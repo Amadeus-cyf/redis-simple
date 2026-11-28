@@ -516,7 +516,8 @@ scripts/run_leak_check.sh
 
 Run the whole suite under ThreadSanitizer after changes to threads, the
 AOF's background work or `fork`, or anything they share with the main
-thread. Run it serially, as the preset does: integration tests share a port.
+thread. Run it serially, as CI does: parallel runs have not been checked
+under it.
 
 ```sh
 cmake --preset thread-sanitizer
