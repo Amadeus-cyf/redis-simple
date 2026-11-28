@@ -15,6 +15,11 @@ concurrency:
 permissions:
   contents: read
 
+# Every `cmake --build` runs this many jobs, one per CPU of the Ubuntu runners.
+# A serial build was most of each sanitizer job's time.
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+
 jobs:
   quality:
     name: Quality / Ubuntu
