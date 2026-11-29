@@ -246,7 +246,7 @@ void Server::RunHandedOverClients(
 }
 
 bool Server::RepliesWaitForAof() const {
-  return aof_ != nullptr && aof_->Fsync() == aof::FsyncPolicy::kAlways;
+  return aof_ != nullptr && aof_->FsyncSetting() == aof::FsyncPolicy::kAlways;
 }
 
 void Server::HoldReplies(Client* const client) {

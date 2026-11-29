@@ -183,7 +183,7 @@ class Aof {
   // the failure backoff is reset, as in Redis.
   void ScheduleRewrite();
   bool RewriteInProgress() const { return rewrite_child_ > 0; }
-  FsyncPolicy Fsync() const { return fsync_; }
+  FsyncPolicy FsyncSetting() const { return fsync_; }
   // `after_fork` runs in the parent, told whether the fork succeeded.
   void SetForkHooks(std::function<void()> before_fork,
                     std::function<void(bool forked)> after_fork) {
