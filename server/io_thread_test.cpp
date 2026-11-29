@@ -60,6 +60,9 @@ class MainThread {
             ran.push_back(handoff.client);
           }
           thread->Return(ran);
+          if (return_twice_) {
+            thread->Return(ran);
+          }
         },
         nullptr, main_running, cron_interval_ms);
   }
@@ -164,6 +167,9 @@ class MainThread {
     held_.clear();
   }
   [[nodiscard]] size_t HeldCount() const { return held_.size(); }
+  // Makes this thread give each handoff's clients back twice, a mistake the
+  // I/O thread must catch.
+  void ReturnTwice() { return_twice_ = true; }
 
   [[nodiscard]] int HandoffBatches() const { return handoff_batches_; }
   [[nodiscard]] const std::vector<Client*>& Closed() const { return closed_; }
@@ -181,6 +187,7 @@ class MainThread {
   IoThread* held_thread_{nullptr};
   std::vector<Client*> held_;
   bool hold_{};
+  bool return_twice_{};
   int handoff_batches_{0};
   RunningFlag running_;
 };
@@ -202,6 +209,18 @@ std::string Receive(MainThread* const main, int fd, size_t expected) {
     return received.size() >= expected;
   }));
   return received;
+}
+
+// Hands a client to the main thread, which gives it back twice. Returns only
+// if the I/O thread lets that pass.
+void ReturnAHandoffTwice() {
+  MainThread main;
+  main.ReturnTwice();
+  const std::unique_ptr<IoThread> thread = main.StartThread();
+  auto [client, peer] = main.Connect(thread.get());
+  Send(peer, "*1\r\n$4\r\nPING\r\n");
+  main.RunFor(std::chrono::seconds(5));
+  thread->Stop();
 }
 }  // namespace
 
@@ -459,5 +478,12 @@ TEST(IoThreadTest, StopsWithClientsStillAssigned) {
   thread->Stop();
   client.reset();
   thread.reset();
+}
+
+TEST(IoThreadDeathTest, AbortsWhenAClientComesBackTwice) {
+  // The I/O thread starts inside the statement: the child process that runs
+  // it is forked from this thread alone.
+  EXPECT_DEATH(ReturnAHandoffTwice(),
+               "Check failed: message.client->HandedToMain");
 }
 }  // namespace redis_simple
