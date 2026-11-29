@@ -42,7 +42,7 @@ cmake -S ${container_repo} -B ${container_build_dir} \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DREDIS_SIMPLE_WARNINGS_AS_ERRORS=ON
-cmake --build ${container_build_dir}
-ctest --test-dir ${container_build_dir} -L unit --output-on-failure
+cmake --build ${container_build_dir} --parallel \"\$(nproc)\"
+ctest --test-dir ${container_build_dir} -L unit --output-on-failure -j \"\$(nproc)\"
 ctest --test-dir ${container_build_dir} -L integration --output-on-failure
 "
