@@ -38,7 +38,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/llvm
-          key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}
+          key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}-${{ hashFiles('scripts/install_llvm.sh') }}
       - name: Install LLVM ${{ steps.llvm.outputs.version }}
         run: scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
       - name: Check clang-format
@@ -196,7 +196,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/llvm
-          key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}
+          key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}-${{ hashFiles('scripts/install_llvm.sh') }}
       - name: Install LLVM ${{ steps.llvm.outputs.version }}
         run: scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
       - name: Configure fuzz build

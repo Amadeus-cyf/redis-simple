@@ -542,7 +542,9 @@ ctest --preset fuzz -L fuzz --output-on-failure
 ```
 
 On macOS, configure the fuzz preset with Homebrew LLVM on `PATH`; Apple Clang
-does not include the libFuzzer runtime.
+does not include the libFuzzer runtime. On Linux, configure it with the Clang
+CI uses: `PATH="$(scripts/install_llvm.sh build/llvm):${PATH}" cmake --preset
+fuzz`.
 
 The leak-check script uses Apple `leaks` for the macOS unit-test binary and
 explicit LeakSanitizer options for the complete Linux sanitizer test suite.

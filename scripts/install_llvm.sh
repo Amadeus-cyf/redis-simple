@@ -20,6 +20,11 @@ readonly version=23.1.6
 readonly x64_sha256=bd4d1c434ff69ef06d19e7934c04708da677e5f2eb51f5bcf052ab91818f0094
 readonly arm64_sha256=e9daa167da28b9e31d30046f05f98e3e7da3647cdbe1c1863e8b223c07ccf291
 readonly major="${version%%.*}"
+# What is kept of the archive, as paths in it under its top directory.
+readonly kept=(bin/clang bin/clang++ "bin/clang-${major}" bin/clang-format
+  bin/clang-tidy bin/run-clang-tidy "lib/clang/${major}")
+# Recorded in DIR, so an installation is reused only when both match.
+readonly installation="${version} ${kept[*]}"
 
 if [[ "${1:-}" == "--print-version" ]]; then
   printf '%s\n' "${version}"
@@ -42,9 +47,10 @@ case "$(uname -s)-$(uname -m)" in
     ;;
 esac
 
-# Holds the installed version, and marks DIR as one this script may replace.
+# Holds the installed version and what was kept, and marks DIR as one this
+# script may replace.
 readonly marker="${directory}/llvm-version"
-if [[ -f "${marker}" && "$(<"${marker}")" == "${version}" ]]; then
+if [[ -f "${marker}" && "$(<"${marker}")" == "${installation}" ]]; then
   (cd "${directory}/bin" && pwd)
   exit 0
 fi
@@ -81,10 +87,7 @@ for attempt in 1 2 3 4 5; do
   sleep 5
 done
 tar -xJf "${archive}" -C "${directory}" --no-same-owner --strip-components=1 \
-  --wildcards "${name}/bin/clang" "${name}/bin/clang++" \
-  "${name}/bin/clang-${major}" "${name}/bin/clang-format" \
-  "${name}/bin/clang-tidy" "${name}/bin/run-clang-tidy" \
-  "${name}/lib/clang/${major}/*"
+  "${kept[@]/#/${name}/}"
 rm "${archive}"
-printf '%s\n' "${version}" >"${marker}"
+printf '%s\n' "${installation}" >"${marker}"
 (cd "${directory}/bin" && pwd)
