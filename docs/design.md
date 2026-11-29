@@ -84,14 +84,17 @@ like `Dict` it does not shrink while a snapshot child shares its pages.
    client with the server (`Server::HoldReplies`), and when the event loop
    has run every client that was readable and is about to wait again,
    `Server::BeforeSleep` writes the AOF buffer to the file once
-   (`Aof::Flush`) and only then sends the held replies, so a client never
-   sees a reply for a write that is not in the file. This is Redis'
+   (`Aof::Flush`) and only then sends the held replies. This is Redis'
    `beforeSleep`, and it is a group commit: with `appendfsync always`, the
    clients served in one iteration share one `write` and one `fsync`
-   instead of paying for one each. A write callback left from an earlier,
-   partly sent reply also waits while its client is held. If the flush
-   fails under `always`, the server stops and the held replies are never
-   sent.
+   instead of paying for one each, and no client sees a reply for a write
+   that is not on disk. The other policies promise less, as in Redis: under
+   `everysec` a write can wait behind a running fsync while its replies go
+   out (see Writing), and with threaded I/O, under `everysec` and `no`, a
+   reply can leave before the write (see Threaded I/O). A write callback
+   left from an earlier, partly sent reply also waits while its client is
+   held. If the flush fails under `always`, the server stops and the held
+   replies are never sent.
 
 ### Idle clients' buffers
 
@@ -207,7 +210,7 @@ hands batches back and forth without a wakeup's two system calls. The main
 thread takes handoffs at the start of `Server::BeforeSleep`, so their
 commands share that iteration's AOF flush. Clients its second look takes
 run after the flush; the next iteration, which then does not wait, flushes
-them and sends their replies.
+them, and with `always` only then gives them back for their replies.
 
 So commands, the database, and the AOF stay on the main thread, and an I/O
 thread only touches its clients' sockets, buffers, and parsers. A client is on

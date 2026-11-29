@@ -122,8 +122,9 @@ class Server {
   bool RepliesWaitForAof() const;
   // Runs each time the event loop is about to wait for events: runs the
   // clients the I/O threads handed over, flushes the AOF once for every
-  // command run since the last time, then lets the replies to those
-  // commands go out.
+  // command run since the last time, then lets out the replies that waited
+  // for the flush: those of this thread's own clients, and with `always`
+  // those of the clients the I/O threads handed over.
   void BeforeSleep();
   // Runs every I/O thread's handed-over clients; returns whether there were.
   bool TakeIoThreadHandoffs();
@@ -158,7 +159,9 @@ class Server {
   std::vector<std::unique_ptr<IoThread>> io_threads_;
   ServerContext context_;
   // Clients whose replies wait for the AOF flush in BeforeSleep: those the
-  // main thread writes to, and those an I/O thread writes to.
+  // main thread writes to, and with `always` those an I/O thread writes to.
+  // Otherwise `returning_clients_` holds only clients of the handoff that
+  // RunHandedOverClients is running, which it gives back before it returns.
   std::vector<Client*> held_clients_;
   std::vector<Client*> returning_clients_;
   std::vector<ReturningBatch> returning_batches_;

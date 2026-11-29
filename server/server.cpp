@@ -211,7 +211,10 @@ void Server::RunHandedOverClients(
   // for its flush, so the clients go back kClientsPerReturn at a time while
   // the rest run. Redis' processClientsFromIOThread, which runs the commands
   // of the clients an I/O thread sent, gives them back as it goes too, with
-  // the same exception (sendPendingClientsToIOThreadIfNeeded).
+  // the same exception (sendPendingClientsToIOThreadIfNeeded). Redis reads
+  // the policy at each send, since CONFIG SET can change it while a handoff
+  // runs; here it is fixed at startup, so reading it once per handoff is
+  // enough.
   const bool wait_for_aof = RepliesWaitForAof();
   const size_t returning_before = returning_clients_.size();
   for (const IoThread::Handoff& handoff : *handoffs) {

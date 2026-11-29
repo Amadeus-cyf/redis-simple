@@ -74,8 +74,13 @@ threads do. `everysec`, the default, syncs on a background thread
 once a second; as in Redis, a write waits up to two seconds while that sync
 still runs (`aof_delayed_fsync` counts the times it stopped waiting), so an
 operating-system crash can cost about the last two seconds. `always` syncs each
-batch (group commit), and `no` leaves syncing to the operating system. Graceful
-shutdown writes and syncs everything pending. `--no-appendfsync-on-rewrite yes`
+batch (group commit), and `no` leaves syncing to the operating system. A crash
+of the server process alone, such as `kill -9`, can lose acknowledged writes
+too, though never under `always`: under `everysec` those of a write still
+waiting for a sync, up to two seconds of them, and with threaded I/O, under
+`everysec` and `no`, those of the current event-loop iteration, whose replies
+can leave before the write. Graceful shutdown writes and syncs everything
+pending. `--no-appendfsync-on-rewrite yes`
 skips syncs while a rewrite or a background save runs, and `--aof-timestamp-enabled yes` writes
 Redis' `#TS:` annotations, which loading skips.
 
