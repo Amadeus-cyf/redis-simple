@@ -702,7 +702,15 @@ Before committing, run the relevant build and tests.
   `scripts/measure/compare_builds.py` summarizes throughput, latency, server CPU,
   and memory for two builds as tables for a pull request, and
   `scripts/measure/measure_server_cpu.sh` measures server CPU for one workload;
-  both run on macOS, where callgrind does not.
+  both run on macOS, where callgrind does not. The benchmark workflow
+  (`.github/workflows/benchmark.yml`) measures every supported platform:
+  Linux x86_64 and arm64, macOS arm64, and macOS x86_64 while GitHub offers
+  Intel runners. It runs for `auto/` pull requests and, by
+  `workflow_dispatch`, for any pull request or for `main` against Redis,
+  through `scripts/measure/benchmark_rounds.py`: base, head, and the base
+  again alternate for five rounds, and the tables give medians, ranges,
+  and the base against itself (A/A), each platform's noise band. Compare a
+  change on each platform with that band.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

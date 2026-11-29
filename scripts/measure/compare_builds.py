@@ -31,7 +31,9 @@ for small differences, and repeat a run before reporting one.
   scripts/measure/compare_builds.py BASELINE BINARY --only memory --case "sorted set"
 
 Works on macOS and Linux. Needs redis-benchmark on PATH, and on macOS
-vmmap, which ships with the Xcode command line tools.
+vmmap, which ships with the Xcode command line tools. benchmark_rounds.py
+runs the same workloads and cases with a third build, the baseline again,
+and reports ranges, for the benchmark workflow.
 """
 
 import argparse
@@ -295,12 +297,13 @@ def percent_change(old, new):
     return f"{(new / old - 1) * 100:+.1f}%" if old else "n/a"
 
 
-def measure_latency(binaries, port, runs, workloads):
-    print("## Latency, throughput, server CPU")
-    print("| Workload | Command | Requests/s old | new | change | p50 ms old "
-          "| new | p99 ms old | new | Server CPU s old | new | change |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- "
-          "| --- |")
+def latency_runs(binaries, port, runs, workloads):
+    """Runs each workload `runs` times per build, alternating between builds.
+
+    binaries maps a build's name to its binary. Yields, per workload, its
+    label, {name: [server CPU seconds of each run]}, and
+    {name: {test: [(requests per second, p50 ms, p99 ms) of each run]}}.
+    """
     for label, server_arguments, workload in workloads:
         cpu = {name: [] for name in binaries}
         tests = {name: {} for name in binaries}
@@ -315,6 +318,16 @@ def measure_latency(binaries, port, runs, workloads):
                     server.stop()
                 for test, values in results.items():
                     tests[name].setdefault(test, []).append(values)
+        yield label, cpu, tests
+
+
+def measure_latency(binaries, port, runs, workloads):
+    print("## Latency, throughput, server CPU")
+    print("| Workload | Command | Requests/s old | new | change | p50 ms old "
+          "| new | p99 ms old | new | Server CPU s old | new | change |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- "
+          "| --- |")
+    for label, cpu, tests in latency_runs(binaries, port, runs, workloads):
         old_cpu, new_cpu = min(cpu["old"]), min(cpu["new"])
         # The CPU time covers the whole workload, so it goes on the first
         # of the workload's rows only.
@@ -333,26 +346,37 @@ def measure_latency(binaries, port, runs, workloads):
         sys.stdout.flush()
 
 
+def memory_runs(binaries, port, cases, settle_seconds, runs=1):
+    """Measures each case `runs` times per build, alternating between builds.
+
+    Yields, per case, its label and {name: [MiB the load added, per run]}.
+    """
+    for label, load in cases:
+        used = {name: [] for name in binaries}
+        for _ in range(runs):
+            for name, binary in binaries.items():
+                server = Server(binary, port)
+                try:
+                    idle = server.memory_kib()
+                    kept_alive = load(server)
+                    # Lets the server finish work it does between requests,
+                    # such as rehashing and shrinking idle clients' buffers.
+                    time.sleep(settle_seconds)
+                    used[name].append((server.memory_kib() - idle) / 1024)
+                    del kept_alive
+                finally:
+                    server.stop()
+        yield label, used
+
+
 def measure_memory(binaries, port, cases, settle_seconds):
     print("\n## Memory")
     print("| Data | Old MiB | New MiB | Change |")
     print("| --- | --- | --- | --- |")
-    for label, load in cases:
-        used = {}
-        for name, binary in binaries.items():
-            server = Server(binary, port)
-            try:
-                idle = server.memory_kib()
-                kept_alive = load(server)
-                # Lets the server finish work it does between requests,
-                # such as rehashing and shrinking idle clients' buffers.
-                time.sleep(settle_seconds)
-                used[name] = (server.memory_kib() - idle) / 1024
-                del kept_alive
-            finally:
-                server.stop()
-        print(f"| {label} | {used['old']:.1f} | {used['new']:.1f} | "
-              f"{percent_change(used['old'], used['new'])} |")
+    for label, used in memory_runs(binaries, port, cases, settle_seconds):
+        old, new = used["old"][0], used["new"][0]
+        print(f"| {label} | {old:.1f} | {new:.1f} | "
+              f"{percent_change(old, new)} |")
         sys.stdout.flush()
 
 
