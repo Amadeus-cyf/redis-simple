@@ -11,6 +11,8 @@ Run every script from the repository root.
   when another process, such as a server left from an earlier run, already
   holds the port.
 - `format.sh`: clang-format wrapper.
+- `install_llvm.sh`: installs the LLVM release CI pins (clang, clang-format,
+  clang-tidy) on Linux.
 - `compare_with_redis.py`, `compare_side_effects.py`, `check_*`,
   `run_redis_compatibility_check.sh`, `build_latest_redis.sh`: comparisons
   with a real Redis.
@@ -105,10 +107,16 @@ Format project C++ files with:
 cmake --build --preset debug --target format
 ```
 
-Formatting is pinned to clang-format 22 so local and CI output remains stable.
-Install it with `brew install llvm` on macOS or `apt install clang-format-22`
-on Ubuntu. `scripts/format.sh` discovers those installations and honors
-`CLANG_FORMAT_BIN` when it points to a clang-format 22 executable.
+Formatting is pinned to clang-format 23 so local and CI output remains stable.
+On Linux, `scripts/install_llvm.sh build/llvm` installs it with the rest of
+the LLVM tools CI uses: it downloads the release it pins (23.1.6) from LLVM's
+GitHub releases, checks the archive against the SHA-256 it pins, and keeps
+clang, clang-format, clang-tidy, run-clang-tidy, and clang's resource
+directory, about 560 MB of the 2 GB archive. An existing installation of that
+version is reused. On macOS, run `brew install llvm`.
+`scripts/format.sh` looks in `build/llvm/bin` first, then discovers other
+installations, and honors `CLANG_FORMAT_BIN` when it points to a clang-format
+23 executable.
 
 Check formatting without modifying files with:
 
@@ -124,7 +132,8 @@ scripts/run_clang_tidy.sh
 
 The wrapper checks every project file, or only the files it is given
 (`scripts/run_clang_tidy.sh server/db/db.cpp`, as regular expressions). It
-uses `build/debug/compile_commands.json` by default and discovers Homebrew's
+uses `build/debug/compile_commands.json` by default, and the clang-tidy in
+`build/llvm/bin` when `scripts/install_llvm.sh` installed one, or Homebrew's
 LLVM toolchain on macOS. Set `BUILD_DIR`, `CLANG_TIDY_BIN`, or
 `RUN_CLANG_TIDY_BIN` to override those defaults.
 

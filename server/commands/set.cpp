@@ -56,7 +56,7 @@ void HandleSCard(Client* const client) {
 }
 
 namespace {
-using Set = ::redis_simple::data_types::Set;
+using ::redis_simple::data_types::Set;
 
 enum class SetLookupStatus : std::uint8_t {
   kOk,

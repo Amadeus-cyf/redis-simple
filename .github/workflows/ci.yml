@@ -29,16 +29,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      # The LLVM tools come from the release scripts/install_llvm.sh pins, not
+      # the runner image, and are cached between runs.
+      - name: Find the pinned LLVM release
+        id: llvm
+        run: echo "version=$(scripts/install_llvm.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore LLVM ${{ steps.llvm.outputs.version }}
+        uses: actions/cache@v4
+        with:
+          path: build/llvm
+          key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}
+      - name: Install LLVM ${{ steps.llvm.outputs.version }}
+        run: scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
       - name: Check clang-format
-        env:
-          CLANG_FORMAT_BIN: clang-format-22
         run: scripts/format.sh --check
       - name: Configure compile commands
         run: cmake --preset debug
       - name: Run clang-tidy
-        env:
-          CLANG_TIDY_BIN: clang-tidy-22
-          RUN_CLANG_TIDY_BIN: run-clang-tidy-22
         run: scripts/run_clang_tidy.sh
 
   build-and-test:
@@ -180,8 +187,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang
+      # The LLVM tools come from the release scripts/install_llvm.sh pins, not
+      # the runner image, and are cached between runs.
+      - name: Find the pinned LLVM release
+        id: llvm
+        run: echo "version=$(scripts/install_llvm.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore LLVM ${{ steps.llvm.outputs.version }}
+        uses: actions/cache@v4
+        with:
+          path: build/llvm
+          key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}
+      - name: Install LLVM ${{ steps.llvm.outputs.version }}
+        run: scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
       - name: Configure fuzz build
         run: cmake --preset fuzz
       - name: Build fuzz targets

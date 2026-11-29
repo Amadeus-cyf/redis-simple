@@ -16,12 +16,15 @@ caught.
 
 ## 1. Always
 
-1. Format the changed C/C++ files with clang-format 22:
+1. Format the changed C/C++ files with clang-format 23:
    `scripts/format.sh`, then `scripts/format.sh --check`. The script rejects
-   other major versions. If version 22 is not installed, use clang-format 21
-   (Apple's Command Line Tools ship it as
-   `/Library/Developer/CommandLineTools/usr/bin/clang-format`), which agrees
-   with 22 on this tree, and check every file, not only the changed lines:
+   other major versions, and looks first in `build/llvm/bin`, where
+   `scripts/install_llvm.sh build/llvm` installs the LLVM release CI uses on
+   Linux (ask first: it downloads 2 GB and keeps 560 MB). If version 23 is
+   not installed, use clang-format 21 or 22 (Apple's Command Line Tools ship
+   21 as `/Library/Developer/CommandLineTools/usr/bin/clang-format`), which
+   agree with 23 on this tree, and check every file, not only the changed
+   lines:
 
    ```sh
    git ls-files '*.h' '*.cpp' ':!:third_party/**' ':!:build/**' |
@@ -30,7 +33,7 @@ caught.
 
    Format with `-i` in place of `--dry-run --Werror`. Do not use a version
    older than 21, and say in the pull request that CI's check is the first
-   with version 22.
+   with version 23.
 2. Lint: `scripts/run_clang_tidy.sh`. Warnings are errors, and test files
    and `benchmarks/` are checked like the rest. The whole project takes a
    while; while iterating, name the changed `.cpp` files and those that
@@ -41,13 +44,20 @@ caught.
      $(git diff --name-only "$(git merge-base origin/main HEAD)" -- '*.cpp')
    ```
 
-   CI runs clang-tidy 22, which flags more than older versions, but every
-   check that has failed CI so far is in clang-tidy 18 too. If no
-   clang-tidy is installed, ask before installing one: `brew install llvm`
-   (the script finds it), or on Ubuntu the `clang-tidy` package, with
-   `CLANG_TIDY_BIN` and `RUN_CLANG_TIDY_BIN` naming its binaries. Without
-   one, read the diff for the patterns in section 6, and say in the pull
-   request that clang-tidy did not run.
+   CI runs clang-tidy 23, which flags more than older versions. Every check
+   that has failed CI so far is in clang-tidy 18 too, but version 23 added
+   four that the move to it fixed code for:
+   `readability-redundant-qualified-alias` (write `using ns::Name;`, not
+   `using Name = ns::Name;`), `performance-string-view-conversions` (no
+   `std::string` temporary for a `std::string_view` parameter),
+   `readability-redundant-lambda-parameter-list` (`[this] {`, not
+   `[this]() {`), and `readability-redundant-nested-if`. If clang-tidy 23 is
+   not installed, ask before installing it: `scripts/install_llvm.sh
+   build/llvm` on Linux (the script looks there first), or `brew install
+   llvm` on macOS. Another version works too, with `CLANG_TIDY_BIN` and
+   `RUN_CLANG_TIDY_BIN` naming its binaries. Without one, read the diff for
+   the patterns in section 6, and say in the pull request that clang-tidy
+   did not run.
 3. Build and test the debug preset:
 
    ```sh
@@ -130,7 +140,7 @@ the conflicts normally. Neither needs a force push.
 - The pull request lists as "not run locally" only the checks that could not
   run here, and says which fallback of section 1 ran instead.
 - After pushing, read the pull request's CI when it finishes and fix
-  failures (section 6); it is the only place clang-format 22, clang-tidy 22,
+  failures (section 6); it is the only place clang-format 23, clang-tidy 23,
   and the macOS jobs all run.
 
 ## 6. When CI fails
@@ -162,7 +172,7 @@ Read the failed step's log: `gh run view <run id> --log-failed`.
 
 | Check | What it flagged | Fix |
 | --- | --- | --- |
-| clang-format 22 | `struct stat info {};`, not formatted with 21 or 22 | format it (`struct stat info{};`), or write `struct stat info = {};` as `server/aof/` does |
+| clang-format | `struct stat info {};`, which 21 and later format as `struct stat info{};` | format it, or write `struct stat info = {};` as `server/aof/` does |
 | `performance-inefficient-vector-operation` | `push_back` or `emplace_back` in a loop whose count is known (twice) | `reserve` before the loop |
 | `bugprone-inc-dec-in-conditions` | `held > 0 && --held == 0` | decrement in a statement of its own, then test |
 | `bugprone-implicit-widening-of-multiplication-result` | `48 * 1024` in a benchmark's `Args` or `ArgsProduct`, which take `int64_t` | `int64_t{48} * 1024` |

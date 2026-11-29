@@ -4,6 +4,14 @@
 # where naming the fields makes the code clearer.
 # modernize-use-std-print is off: std::print needs GCC 14 or a recent libc++,
 # newer than the minimum compilers in README.md.
+# readability-trailing-comma is off: it asks for a comma after the last
+# element of every initializer list that spans lines, which clang-format then
+# answers with a line of its own for the closing brace; Google style asks for
+# neither.
+# bugprone-signed-bitwise is off: clang-tidy 23 moved it from
+# hicpp-signed-bitwise, which this project never enabled, into bugprone-*.
+# Here it reports POSIX flags such as O_NONBLOCK and POLLIN, which are int by
+# definition, unsigned bytes promoted to int, and shifts of int64_t{1}.
 Checks: >
   bugprone-*,
   clang-analyzer-*,
@@ -30,7 +38,9 @@ Checks: >
   -modernize-use-trailing-return-type,
   -readability-function-cognitive-complexity,
   -readability-identifier-length,
-  -readability-magic-numbers
+  -readability-magic-numbers,
+  -readability-trailing-comma,
+  -bugprone-signed-bitwise
 WarningsAsErrors: '*'
 HeaderFilterRegex: '^(?!.*third_party/).*'
 FormatStyle: file

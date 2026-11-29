@@ -82,7 +82,7 @@ std::string RedisCli::ReadReply() {
 }
 
 std::future<std::string> RedisCli::ReadReplyAsync() {
-  return std::async(std::launch::async, [this]() { return ReadReply(); });
+  return std::async(std::launch::async, [this] { return ReadReply(); });
 }
 
 std::optional<std::string> RedisCli::MaybeReadReply() {
