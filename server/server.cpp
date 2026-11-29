@@ -208,14 +208,10 @@ void Server::ResumeIoThreads() {
 void Server::RunHandedOverClients(
     IoThread* const thread, std::vector<IoThread::Handoff>* const handoffs) {
   // Unless the AOF syncs every write (`always`), the replies need not wait
-  // for its flush, so the clients of a large handoff go back to their I/O
-  // thread this many at a time, and it writes their replies while this
-  // thread runs the rest. Redis' processClientsFromIOThread, which runs the
-  // commands of the clients an I/O thread sent, does the same, with the same
-  // exception (sendPendingClientsToIOThreadIfNeeded), every 16 clients. Here
-  // that wakes each of several I/O threads for a few clients at a time,
-  // which costs CPU and gains no throughput.
-  constexpr size_t kClientsPerReturn = 128;
+  // for its flush, so the clients go back kClientsPerReturn at a time while
+  // the rest run. Redis' processClientsFromIOThread, which runs the commands
+  // of the clients an I/O thread sent, gives them back as it goes too, with
+  // the same exception (sendPendingClientsToIOThreadIfNeeded).
   const bool wait_for_aof = RepliesWaitForAof();
   const size_t returning_before = returning_clients_.size();
   for (const IoThread::Handoff& handoff : *handoffs) {

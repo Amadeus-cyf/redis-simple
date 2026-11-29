@@ -29,6 +29,13 @@ namespace redis_simple {
 // thread that calls Run().
 class Server {
  public:
+  // Unless replies wait for the AOF (`appendfsync always`), the clients of a
+  // large handoff go back to their I/O thread this many at a time, so it
+  // writes their replies while the main thread runs the rest. Redis gives
+  // them back every 16 (IO_THREAD_MAX_PENDING_CLIENTS); here that would wake
+  // each of several I/O threads for a few clients at a time, which costs CPU
+  // and gains no throughput.
+  static constexpr size_t kClientsPerReturn = 128;
   // `purge_memory`, when given, returns the calling thread's free heap
   // memory to the system; see MemoryPurger. main passes mimalloc's.
   static std::unique_ptr<Server> Create(
