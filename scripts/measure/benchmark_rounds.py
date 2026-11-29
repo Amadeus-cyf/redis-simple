@@ -19,10 +19,12 @@ range (minimum to maximum) of its runs. The tools:
 
   scripts/measure/benchmark_rounds.py BASE HEAD
   scripts/measure/benchmark_rounds.py BASE HEAD --tools latency,memory \\
-      --workloads "pipeline 16,sorted set" --rounds 3
+      --workloads "small-mix; AOF always, pipeline 16; sorted set" --rounds 3
 
---workloads takes profile_server.sh's workload names, "bytes-per-key", and
-text to look for in compare_builds.py's labels, as its --case does. When
+--workloads takes items separated by semicolons, since some of
+compare_builds.py's labels hold commas: profile_server.sh's workload names,
+"bytes-per-key", and text to look for in compare_builds.py's labels, as its
+--case does. When
 BASE is a redis-server, profile_server.sh and measure_server_memory.sh,
 which run only this server, measure HEAD alone.
 """
@@ -227,7 +229,8 @@ def main():
                         help="comma-separated tools to run (default all: "
                              f"{','.join(TOOLS)})")
     parser.add_argument("--workloads", default="",
-                        help="comma-separated workloads (default all)")
+                        help="workloads separated by semicolons "
+                             "(default all)")
     parser.add_argument("--names", default="base,head",
                         help="the builds' names in the tables (default "
                              "base,head)")
@@ -253,7 +256,8 @@ def main():
     if needs_benchmark and shutil.which("redis-benchmark") is None:
         parser.error("redis-benchmark is not on PATH")
 
-    filters = [item for item in options.workloads.split(",") if item]
+    filters = [item.strip() for item in options.workloads.split(";")
+               if item.strip()]
     profiled = profile_workloads()
     latency_labels = [w[0] for w in compare_builds.LATENCY_WORKLOADS]
     memory_labels = [c[0] for c in compare_builds.MEMORY_CASES]
@@ -262,7 +266,8 @@ def main():
         if item not in profiled and item != "bytes-per-key" and
         not any(item in label for label in latency_labels + memory_labels)]
     if unmatched:
-        parser.error(f"no workload matches: {', '.join(unmatched)}")
+        parser.error(f"no workload matches: {'; '.join(unmatched)} "
+                     "(separate workloads with semicolons)")
 
     def chosen(labels, exact):
         if not filters:

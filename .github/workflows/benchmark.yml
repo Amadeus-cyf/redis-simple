@@ -20,17 +20,25 @@ on:
         type: boolean
         default: false
       workloads:
-        description: Comma-separated workloads (see benchmark_rounds.py --workloads); empty for all
+        description: Workloads separated by semicolons (see benchmark_rounds.py --workloads); empty for all
         type: string
         default: ""
 
+# One run per pull request (or scan) at a time. A run that measures nothing
+# (setup's condition, repeated here, is false) gets a group of its own, so
+# it cannot cancel a dispatched run for the same pull request.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || inputs.pr || 'scan' }}
+  group: >-
+    ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' ||
+    (startsWith(github.head_ref, 'auto/') &&
+    github.event.pull_request.head.repo.full_name == github.repository)) &&
+    (github.event.pull_request.number || inputs.pr || 'scan') ||
+    github.run_id }}
   cancel-in-progress: true
 
+# Only the report job writes, to post its comment.
 permissions:
   contents: read
-  pull-requests: write
 
 defaults:
   run:
@@ -45,11 +53,18 @@ env:
 jobs:
   setup:
     name: Choose the builds
-    # Only the daily automation's pull requests are measured; their
-    # branches start with auto/. Others can be measured with a dispatch.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'auto/')
+    # Only the daily automation's pull requests are measured: their
+    # branches start with auto/ and live in this repository. Others,
+    # forks' included, can be measured with a dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.head_ref, 'auto/') &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       pr: ${{ steps.builds.outputs.pr }}
       base: ${{ steps.builds.outputs.base }}
@@ -102,8 +117,6 @@ jobs:
     # The longest jobs, Linux x86_64's cpu and Intel macOS's memory, take
     # about half an hour.
     timeout-minutes: 45
-    permissions:
-      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -261,6 +274,8 @@ jobs:
     if: ${{ !cancelled() && needs.setup.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      pull-requests: write
 
     steps:
       - uses: actions/download-artifact@v8
