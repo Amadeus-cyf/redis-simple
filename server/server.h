@@ -105,11 +105,14 @@ class Server {
     size_t size;
   };
   // Runs the commands of the clients an I/O thread handed over. They go
-  // back to it, to write the replies, after the AOF flush in BeforeSleep.
-  // Without an AOF they go back as their commands run, a group at a time,
-  // so the I/O thread writes replies while the rest of the handoff runs.
+  // back to it as their commands run, a group at a time, so the I/O thread
+  // writes replies while the rest of the handoff runs; with `appendfsync
+  // always` they go back after the AOF flush in BeforeSleep.
   void RunHandedOverClients(IoThread* thread,
                             std::vector<IoThread::Handoff>* handoffs);
+  // Whether the replies of handed-over clients wait for the AOF flush: with
+  // `always`, as in Redis 8, where they otherwise go back before it.
+  bool RepliesWaitForAof() const;
   // Runs each time the event loop is about to wait for events: runs the
   // clients the I/O threads handed over, flushes the AOF once for every
   // command run since the last time, then lets the replies to those

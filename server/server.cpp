@@ -207,14 +207,16 @@ void Server::ResumeIoThreads() {
 
 void Server::RunHandedOverClients(
     IoThread* const thread, std::vector<IoThread::Handoff>* const handoffs) {
-  // Without an AOF nothing has to be flushed before the replies go out, so
-  // the clients of a large handoff go back to their I/O thread this many at
-  // a time, and it writes their replies while this thread runs the rest.
-  // Redis' processClientsFromIOThread, which runs the commands of the
-  // clients an I/O thread sent, gives them back every 16. Here that wakes
-  // each of several I/O threads for a few clients at a time, which costs CPU
-  // and gains no throughput.
+  // Unless the AOF syncs every write (`always`), the replies need not wait
+  // for its flush, so the clients of a large handoff go back to their I/O
+  // thread this many at a time, and it writes their replies while this
+  // thread runs the rest. Redis' processClientsFromIOThread, which runs the
+  // commands of the clients an I/O thread sent, does the same, with the same
+  // exception (sendPendingClientsToIOThreadIfNeeded), every 16 clients. Here
+  // that wakes each of several I/O threads for a few clients at a time,
+  // which costs CPU and gains no throughput.
   constexpr size_t kClientsPerReturn = 128;
+  const bool wait_for_aof = RepliesWaitForAof();
   const size_t returning_before = returning_clients_.size();
   for (const IoThread::Handoff& handoff : *handoffs) {
     if (handoff.closed) {
@@ -224,7 +226,7 @@ void Server::RunHandedOverClients(
     }
     handoff.client->RunParsedQueries();
     returning_clients_.push_back(handoff.client);
-    if (aof_ == nullptr &&
+    if (!wait_for_aof &&
         returning_clients_.size() - returning_before >= kClientsPerReturn) {
       thread->Return(std::span<Client* const>(returning_clients_)
                          .subspan(returning_before));
@@ -235,12 +237,16 @@ void Server::RunHandedOverClients(
       size > 0) {
     returning_batches_.push_back({thread, size});
   }
-  // Without an AOF no flush has to come first, and an I/O thread that gets
-  // its clients back now writes their replies while the main thread runs
-  // the next handoff.
-  if (aof_ == nullptr) {
+  // An I/O thread that gets its clients back now writes their replies while
+  // the main thread runs the next handoff. With `always` they go back after
+  // the flush in BeforeSleep.
+  if (!wait_for_aof) {
     ReturnClientsToIoThreads();
   }
+}
+
+bool Server::RepliesWaitForAof() const {
+  return aof_ != nullptr && aof_->Fsync() == aof::FsyncPolicy::kAlways;
 }
 
 void Server::HoldReplies(Client* const client) {
@@ -258,7 +264,9 @@ void Server::BeforeSleep() {
   active_expire_.RunFastCycle(db_.get());
   // One write, and one fsync with `always`, persists the commands of every
   // client that ran in this iteration, as Redis' beforeSleep does. Only then
-  // are their replies sent.
+  // are the replies of this thread's own clients sent, and with `always`
+  // those of the clients I/O threads handed over; with `everysec` and `no`
+  // those went back to their I/O thread as their commands ran, as in Redis.
   if (aof_ != nullptr && !aof_->Flush()) {
     // The held replies promise writes that are not on disk, so they are
     // never sent: the clients stay marked, and the server stops.

@@ -66,8 +66,11 @@ renamed into place.
 
 ## Writing and syncing
 
-Mutations are encoded into a buffer that is written before any of their replies
-are sent, as in Redis. `everysec`, the default, syncs on a background thread
+Mutations are encoded into a buffer that is written once per event-loop
+iteration, before the replies the main thread sends itself, as in Redis. With
+threaded I/O, a client's replies wait for that write only under `always`;
+under `everysec` and `no` its I/O thread can send them first, as Redis 8's I/O
+threads do. `everysec`, the default, syncs on a background thread
 once a second; as in Redis, a write waits up to two seconds while that sync
 still runs (`aof_delayed_fsync` counts the times it stopped waiting), so an
 operating-system crash can cost about the last two seconds. `always` syncs each
