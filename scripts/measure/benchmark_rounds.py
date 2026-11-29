@@ -24,9 +24,12 @@ range (minimum to maximum) of its runs. The tools:
 --workloads takes items separated by semicolons, since some of
 compare_builds.py's labels hold commas: profile_server.sh's workload names,
 "bytes-per-key", and text to look for in compare_builds.py's labels, as its
---case does. When
-BASE is a redis-server, profile_server.sh and measure_server_memory.sh,
-which run only this server, measure HEAD alone.
+--case does. When BASE is a redis-server, profile_server.sh and
+measure_server_memory.sh, which run only this server, measure HEAD alone.
+
+--time-limit stops starting measurements after that many minutes, so a slow
+runner still finishes its job: the tables keep the rounds and workloads
+that ran, and a line under each names what was left out.
 """
 
 import argparse
@@ -36,6 +39,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 PROFILE_SERVER = os.path.join(DIRECTORY, "profile_server.sh")
@@ -80,18 +84,22 @@ def print_header(header):
 class Comparison:
     """The builds of one comparison, and the columns of its tables."""
 
-    def __init__(self, baseline, binary, names, rounds):
+    def __init__(self, baseline, binary, names, rounds, minutes):
         self.base, self.head = names
         self.again = f"{self.base} again"
         self.builds = {self.base: baseline, self.head: binary,
                        self.again: baseline}
         self.rounds = rounds
+        self.deadline = time.monotonic() + minutes * 60 if minutes else None
         # profile_server.sh and measure_server_memory.sh pass options only
         # this server has, so they measure a redis-server baseline's head
         # alone.
         self.own_builds = self.builds
         if os.path.basename(baseline) == "redis-server":
             self.own_builds = {self.head: binary}
+
+    def out_of_time(self):
+        return self.deadline is not None and time.monotonic() >= self.deadline
 
     def header(self, first_columns, unit, builds):
         if len(builds) == 1:
@@ -107,6 +115,14 @@ class Comparison:
                              runs[self.again])
         return [*first_cells, cell(base, form), cell(head, form),
                 change(base, head, digits), change(base, again, digits)]
+
+
+def print_left_out(rounds_done, rounds, labels=()):
+    """Notes what a time limit left out of the table above."""
+    if rounds_done < rounds:
+        print(f"**Out of time after {rounds_done} of {rounds} rounds.**\n")
+    if labels:
+        print(f"**Out of time before: {'; '.join(labels)}.**\n")
 
 
 def profile_workloads():
@@ -136,9 +152,12 @@ def run_profile(binary, workloads):
 def measure_instructions(comparison, workloads):
     builds = comparison.own_builds
     runs = {workload: {name: [] for name in builds} for workload in workloads}
-    for round_number in range(1, comparison.rounds + 1):
+    rounds_done = 0
+    while rounds_done < comparison.rounds and not (
+            rounds_done and comparison.out_of_time()):
+        rounds_done += 1
         for name, binary in builds.items():
-            log(f"instructions: round {round_number}, {name}")
+            log(f"instructions: round {rounds_done}, {name}")
             for workload, count in run_profile(binary, workloads).items():
                 runs[workload][name].append(count)
     print("### Instructions (callgrind, `profile_server.sh`)\n")
@@ -146,6 +165,7 @@ def measure_instructions(comparison, workloads):
     for workload in workloads:
         print_row(comparison.row([workload], runs[workload], millions, 2))
     print()
+    print_left_out(rounds_done, comparison.rounds)
 
 
 def run_memory_per_key(binary):
@@ -161,9 +181,12 @@ def run_memory_per_key(binary):
 def measure_bytes_per_key(comparison):
     builds = comparison.own_builds
     runs = {}
-    for round_number in range(1, comparison.rounds + 1):
+    rounds_done = 0
+    while rounds_done < comparison.rounds and not (
+            rounds_done and comparison.out_of_time()):
+        rounds_done += 1
         for name, binary in builds.items():
-            log(f"bytes-per-key: round {round_number}, {name}")
+            log(f"bytes-per-key: round {rounds_done}, {name}")
             for size, per_key in run_memory_per_key(binary).items():
                 runs.setdefault(size, {n: [] for n in builds})[name].append(
                     per_key)
@@ -172,13 +195,20 @@ def measure_bytes_per_key(comparison):
     for size in sorted(runs):
         print_row(comparison.row([str(size)], runs[size], "{:.1f}".format))
     print()
+    print_left_out(rounds_done, comparison.rounds)
 
 
 def measure_latency(comparison, workloads, port):
-    cpu_rows, throughput_rows = [], []
-    for label, cpu, tests in compare_builds.latency_runs(
-            comparison.builds, port, comparison.rounds, workloads):
-        log(f"latency: {label}")
+    cpu_rows, throughput_rows, left_out = [], [], []
+    # The generator measures a workload only when asked for it.
+    results = compare_builds.latency_runs(comparison.builds, port,
+                                          comparison.rounds, workloads)
+    for workload in workloads:
+        if comparison.out_of_time():
+            left_out.append(workload[0])
+            continue
+        log(f"latency: {workload[0]}")
+        label, cpu, tests = next(results)
         cpu_rows.append(comparison.row([label], cpu, "{:.2f}".format))
         for test in tests[comparison.base]:
             # (requests per second, p50 ms, p99 ms) of each run.
@@ -203,18 +233,25 @@ def measure_latency(comparison, workloads, port):
     for row in throughput_rows:
         print_row(row)
     print()
+    print_left_out(comparison.rounds, comparison.rounds, left_out)
 
 
 def measure_memory(comparison, cases, port, settle_seconds):
     kind = "resident" if sys.platform != "darwin" else "physical footprint"
     print(f"### Memory, {kind} (`compare_builds.py`)\n")
     print_header(comparison.header(["Data"], "MiB", comparison.builds))
-    for label, used in compare_builds.memory_runs(
-            comparison.builds, port, cases, settle_seconds,
-            comparison.rounds):
-        log(f"memory: {label}")
+    left_out = []
+    results = compare_builds.memory_runs(comparison.builds, port, cases,
+                                         settle_seconds, comparison.rounds)
+    for case in cases:
+        if comparison.out_of_time():
+            left_out.append(case[0])
+            continue
+        log(f"memory: {case[0]}")
+        label, used = next(results)
         print_row(comparison.row([label], used, "{:.1f}".format))
     print()
+    print_left_out(comparison.rounds, comparison.rounds, left_out)
 
 
 def main():
@@ -239,9 +276,14 @@ def main():
     parser.add_argument("--settle", type=float, default=3.0,
                         help="seconds to wait after loading before reading "
                              "memory (default 3)")
+    parser.add_argument("--time-limit", type=float, default=0,
+                        help="minutes after which no measurement starts "
+                             "(default no limit)")
     options = parser.parse_args()
     if options.rounds < 1:
         parser.error("--rounds must be at least 1")
+    if options.time_limit < 0:
+        parser.error("--time-limit must not be negative")
     tools = [tool for tool in options.tools.split(",") if tool]
     unknown = sorted(set(tools) - set(TOOLS))
     if unknown:
@@ -277,32 +319,41 @@ def main():
                        for item in filters)]
 
     comparison = Comparison(options.baseline, options.binary, names,
-                            options.rounds)
+                            options.rounds, options.time_limit)
     runs = "1 run" if options.rounds == 1 else f"{options.rounds} runs"
     print(f"Median (range) of {runs} per build. Each round "
           f"runs {comparison.base}, {comparison.head}, then "
           f"{comparison.again}; A/A compares {comparison.again} with "
           f"{comparison.base}, the noise band.\n", flush=True)
     compare_builds.raise_open_file_limit()
-    ran = False
-    if "instructions" in tools and chosen(profiled, exact=True):
-        measure_instructions(comparison, chosen(profiled, exact=True))
-        ran = True
-    if "bytes-per-key" in tools and chosen(["bytes-per-key"], exact=True):
-        measure_bytes_per_key(comparison)
-        ran = True
     workloads = [w for w in compare_builds.LATENCY_WORKLOADS
                  if w[0] in chosen(latency_labels, exact=False)]
-    if "latency" in tools and workloads:
-        measure_latency(comparison, workloads, options.port)
-        ran = True
     cases = [c for c in compare_builds.MEMORY_CASES
              if c[0] in chosen(memory_labels, exact=False)]
-    if "memory" in tools and cases:
-        measure_memory(comparison, cases, options.port, options.settle)
-        ran = True
-    if not ran:
+    measurements = [
+        ("instructions", chosen(profiled, exact=True),
+         lambda: measure_instructions(comparison,
+                                      chosen(profiled, exact=True))),
+        ("bytes-per-key", chosen(["bytes-per-key"], exact=True),
+         lambda: measure_bytes_per_key(comparison)),
+        ("latency", workloads,
+         lambda: measure_latency(comparison, workloads, options.port)),
+        ("memory", cases,
+         lambda: measure_memory(comparison, cases, options.port,
+                                options.settle)),
+    ]
+    measurements = [(tool, measure) for tool, selected, measure in measurements
+                    if tool in tools and selected]
+    if not measurements:
         print("No selected workload belongs to these tools.\n")
+    left_out = []
+    for tool, measure in measurements:
+        if comparison.out_of_time():
+            left_out.append(tool)
+        else:
+            measure()
+    if left_out:
+        print(f"**Out of time before: {'; '.join(left_out)}.**\n")
 
 
 if __name__ == "__main__":

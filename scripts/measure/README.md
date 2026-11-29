@@ -118,7 +118,9 @@ commas: `profile_server.sh`'s workload names, `bytes-per-key`, and text to
 look for in `compare_builds.py`'s labels, as its `--case` does. With a
 `redis-server` as the baseline, `profile_server.sh` and
 `measure_server_memory.sh`, which run only this server, measure the head
-alone.
+alone. `--time-limit MINUTES` stops starting rounds, workloads, and tools
+after that long; the tables keep what ran, and a line under each names what
+was left out.
 
 ## The benchmark workflow
 
@@ -150,6 +152,11 @@ take `redis-benchmark` and `redis-cli` from `scripts/build_latest_redis.sh`
 | --- | --- | --- |
 | `cpu` | instruction counts (valgrind from apt), server CPU seconds, throughput | server CPU seconds, throughput |
 | `memory` | memory per key, resident memory after loading data | physical footprint after loading data |
+
+A job stops starting measurements 12 minutes before its 50-minute timeout,
+so a slow runner still reports what it measured, with a warning and a line
+naming what it left out. One Intel macOS runner ran four times slower than
+usual.
 
 Each job writes its tables to its summary and to its log, between a
 `===== BEGIN BENCHMARK REPORT` line and an `===== END BENCHMARK REPORT`

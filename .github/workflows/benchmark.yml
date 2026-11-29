@@ -115,8 +115,9 @@ jobs:
     needs: setup
     runs-on: ${{ matrix.os }}
     # The longest jobs, Linux x86_64's cpu and Intel macOS's memory, take
-    # about half an hour.
-    timeout-minutes: 45
+    # about half an hour. Measuring stops starting work 12 minutes before
+    # this (MEASURE_MINUTES), so a slow runner still reports what it has.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -144,6 +145,9 @@ jobs:
       # Redis' own default allocator on each system, for the scan.
       REDIS_MALLOC: ${{ startsWith(matrix.os, 'ubuntu') && 'jemalloc' || 'libc' }}
       REPORT: report-${{ matrix.order }}-${{ matrix.part }}.md
+      # timeout-minutes less the longest workload seen on a slow runner
+      # (an Intel macOS runner took 8.5 minutes for one) and the report.
+      MEASURE_MINUTES: 38
 
     steps:
       - name: Note the start time
@@ -209,10 +213,15 @@ jobs:
             baseline=base/build/release/redis_simple
             names=base,head
           fi
+          limit=$(( MEASURE_MINUTES - ($(date +%s) - JOB_START) / 60 ))
           tools/scripts/measure/benchmark_rounds.py "${baseline}" \
             head/build/release/redis_simple --rounds "${ROUNDS}" \
-            --tools "${tools}" --workloads "${WORKLOADS}" --names "${names}" |
+            --tools "${tools}" --workloads "${WORKLOADS}" --names "${names}" \
+            --time-limit "$(( limit > 1 ? limit : 1 ))" |
             tee tables.md
+          if grep -q '^\*\*Out of time' tables.md; then
+            echo "::warning::Out of time: this runner was slow, and its tables leave out what they name"
+          fi
       - name: Write the report
         if: always()
         env:
