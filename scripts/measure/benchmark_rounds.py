@@ -63,7 +63,7 @@ def cell(values, form):
 
 
 def millions(count):
-    return f"{count / 1e6:,.1f}M"
+    return f"{count / 1e6:,.2f}M"
 
 
 def print_row(cells):

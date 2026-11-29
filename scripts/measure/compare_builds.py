@@ -45,6 +45,7 @@ import resource
 import shutil
 import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -236,6 +237,11 @@ def idle_connections(port, count, request, reply_bytes):
     connections = []
     for _ in range(count):
         connection = socket.create_connection(("127.0.0.1", port))
+        # Closes with a reset, which leaves the port out of TIME_WAIT. macOS
+        # holds a port there for 30 seconds and has 16,384 of them, which
+        # repeated runs of these connections use up within a minute.
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                              struct.pack("ii", 1, 0))
         connection.sendall(request)
         connections.append(connection)
     for connection in connections:

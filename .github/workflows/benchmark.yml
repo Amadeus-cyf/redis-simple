@@ -99,8 +99,9 @@ jobs:
     name: ${{ matrix.platform }} / ${{ matrix.part }}
     needs: setup
     runs-on: ${{ matrix.os }}
-    # The longest job, memory on Intel macOS, has taken well under this.
-    timeout-minutes: 55
+    # The longest jobs, Linux x86_64's cpu and Intel macOS's memory, take
+    # about half an hour.
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
@@ -236,6 +237,7 @@ jobs:
               cat tables.md
             fi
             if [[ "${OUTCOME}" != success ]]; then
+              echo
               echo "**The job stopped before it finished measuring (${OUTCOME:-not started}); see its log.**"
               echo
             fi
