@@ -29,6 +29,13 @@ namespace redis_simple {
 // thread that calls Run().
 class Server {
  public:
+  // Unless replies wait for the AOF (`appendfsync always`), the clients of a
+  // large handoff go back to their I/O thread this many at a time, so it
+  // writes their replies while the main thread runs the rest. Redis gives
+  // them back every 16 (IO_THREAD_MAX_PENDING_CLIENTS); here that would wake
+  // each of several I/O threads for a few clients at a time, which costs CPU
+  // and gains no throughput.
+  static constexpr size_t kClientsPerReturn = 128;
   // `purge_memory`, when given, returns the calling thread's free heap
   // memory to the system; see MemoryPurger. main passes mimalloc's.
   static std::unique_ptr<Server> Create(
@@ -105,14 +112,19 @@ class Server {
     size_t size;
   };
   // Runs the commands of the clients an I/O thread handed over. They go
-  // back to it, to write the replies, after the AOF flush in BeforeSleep,
-  // or at once when there is no AOF.
+  // back to it as their commands run, a group at a time, so the I/O thread
+  // writes replies while the rest of the handoff runs; with `appendfsync
+  // always` they go back after the AOF flush in BeforeSleep.
   void RunHandedOverClients(IoThread* thread,
                             std::vector<IoThread::Handoff>* handoffs);
+  // Whether the replies of handed-over clients wait for the AOF flush: with
+  // `always`, as in Redis 8, where they otherwise go back before it.
+  bool RepliesWaitForAof() const;
   // Runs each time the event loop is about to wait for events: runs the
   // clients the I/O threads handed over, flushes the AOF once for every
-  // command run since the last time, then lets the replies to those
-  // commands go out.
+  // command run since the last time, then lets out the replies that waited
+  // for the flush: those of this thread's own clients, and with `always`
+  // those of the clients the I/O threads handed over.
   void BeforeSleep();
   // Runs every I/O thread's handed-over clients; returns whether there were.
   bool TakeIoThreadHandoffs();
@@ -147,7 +159,9 @@ class Server {
   std::vector<std::unique_ptr<IoThread>> io_threads_;
   ServerContext context_;
   // Clients whose replies wait for the AOF flush in BeforeSleep: those the
-  // main thread writes to, and those an I/O thread writes to.
+  // main thread writes to, and with `always` those an I/O thread writes to.
+  // Otherwise `returning_clients_` holds only clients of the handoff that
+  // RunHandedOverClients is running, which it gives back before it returns.
   std::vector<Client*> held_clients_;
   std::vector<Client*> returning_clients_;
   std::vector<ReturningBatch> returning_batches_;

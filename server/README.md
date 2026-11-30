@@ -50,7 +50,10 @@ there. For its clients, an I/O thread:
 2. Hands the client to the main thread, which runs the commands in order, so
    commands and data structures stay single-threaded, and flushes the AOF
    once for all the clients that ran in the same event-loop iteration.
-3. Gets the client back, writes the replies, and resumes reading.
+3. Gets the client back, writes the replies, and resumes reading. With
+   `appendfsync always` the client comes back after that flush; otherwise as
+   its commands run, as in Redis 8, so a reply can leave before the AOF
+   write.
 
 A client belongs to one side at a time, and mutex-guarded queues with pipe
 wakeups carry it between them, so no thread spins waiting for another. Each

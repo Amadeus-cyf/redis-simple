@@ -193,11 +193,13 @@ Guidance for AI coding agents working in this repository.
   not copy argument payloads beyond the owned persistence record.
 - `Aof::Append` only encodes into the buffer. `Server::BeforeSleep` calls
   `Aof::Flush` once per event-loop iteration, for every client that ran
-  commands in it, before any of their replies are written (a group commit,
-  as Redis' `beforeSleep` does). Anything that sends a reply must go through
-  it: the read handler calls `Server::HoldReplies`, handed-over clients
-  return to their I/O thread only after the flush, and a write callback
-  skips a client that `AwaitsFlush()`. When the flush fails under `always`,
+  commands in it, before the main thread's own clients get their replies (a
+  group commit, as Redis' `beforeSleep` does): the read handler calls
+  `Server::HoldReplies`, and a write callback skips a client that
+  `AwaitsFlush()`. Clients an I/O thread handed over return to it only after
+  the flush under `always`; under `everysec` and `no` they return as their
+  commands run, so their replies can leave before the write, as in Redis 8
+  (`Server::RepliesWaitForAof`). When the flush fails under `always`,
   the held replies are dropped, never sent;
   call `Flush` before arming test failures that depend on file-write order.
   Only `always` stops the server on a write or fsync error, through `Flush`

@@ -5,6 +5,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -35,15 +36,27 @@
 namespace redis_simple {
 namespace {
 constexpr std::chrono::seconds kTimeout{10};
+// Long enough for requests sent to reach the server, and for replies it
+// sends to arrive.
+constexpr std::chrono::milliseconds kArrivalTime{300};
 constexpr std::string_view kOkReply = "+OK\r\n";
+// More clients than the main thread runs before it gives some back to their
+// I/O thread, unless replies wait for the AOF (`always`): such a handoff
+// goes back in two parts.
+constexpr size_t kLargeHandoff = Server::kClientsPerReturn + 32;
+// Enough for both ends of that many connections and the server's own files.
+constexpr rlim_t kOpenFiles = 1024;
 
-// The real file operations, with a sync the test can hold or fail.
+// The real file operations, with a write or a sync the test can hold, and
+// syncs it can fail.
 class GatedFileOps final : public aof::FileOps {
  public:
   ssize_t Write(int fd, const void* data, size_t size) override {
+    WaitIfWriteHeld();
     return real_->Write(fd, data, size);
   }
   ssize_t WriteVector(int fd, const iovec* blocks, int count) override {
+    WaitIfWriteHeld();
     return real_->WriteVector(fd, blocks, count);
   }
   int Sync(int fd) override {
@@ -66,6 +79,20 @@ class GatedFileOps final : public aof::FileOps {
     return real_->Rename(source, destination);
   }
 
+  void HoldNextWrite() {
+    const std::scoped_lock lock(mutex_);
+    hold_next_write_ = true;
+  }
+  // False if no write was held in time.
+  bool WaitForHeldWrite() {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, kTimeout, [this] { return holding_write_; });
+  }
+  void ReleaseWrite() {
+    const std::scoped_lock lock(mutex_);
+    holding_write_ = false;
+    changed_.notify_all();
+  }
   void HoldNextSync() {
     const std::scoped_lock lock(mutex_);
     hold_next_sync_ = true;
@@ -90,10 +117,22 @@ class GatedFileOps final : public aof::FileOps {
   }
 
  private:
+  void WaitIfWriteHeld() {
+    std::unique_lock lock(mutex_);
+    if (hold_next_write_) {
+      hold_next_write_ = false;
+      holding_write_ = true;
+      changed_.notify_all();
+      changed_.wait(lock, [this] { return !holding_write_; });
+    }
+  }
+
   std::shared_ptr<aof::FileOps> real_{aof::DefaultFileOps()};
   std::mutex mutex_;
   std::condition_variable changed_;
   int sync_calls_{};
+  bool hold_next_write_{};
+  bool holding_write_{};
   bool hold_next_sync_{};
   bool holding_{};
   bool fail_syncs_{};
@@ -119,6 +158,18 @@ int UnusedPort() {
   // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
   close(fd);
   return ntohs(address.sin_port);
+}
+
+// Raises the limit on open files to `count`, or to the hard limit if that is
+// lower: the test and the server hold both ends of each connection in this
+// process.
+void AllowOpenFiles(rlim_t count) {
+  rlimit limit{};
+  RS_CHECK(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+  if (limit.rlim_cur < count) {
+    limit.rlim_cur = std::min(count, limit.rlim_max);
+    RS_CHECK(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+  }
 }
 
 // A blocking client socket whose reads give up after kTimeout.
@@ -183,10 +234,12 @@ class TestClient {
   int fd_{-1};
 };
 
-// A server with `appendfsync always`, running on its own thread.
+// A server running on its own thread, with `appendfsync always` unless a
+// test chooses another policy.
 class ServerTest : public testing::Test {
  protected:
-  void StartServer(int io_threads) {
+  void StartServer(int io_threads,
+                   aof::FsyncPolicy fsync = aof::FsyncPolicy::kAlways) {
     constexpr std::string_view kTemplate = "/tmp/redis_simple_server_XXXXXX";
     std::array<char, kTemplate.size() + 1> path{};
     std::ranges::copy(kTemplate, path.begin());
@@ -198,7 +251,7 @@ class ServerTest : public testing::Test {
     // No RDB file is saved at shutdown.
     options.rdb_options.save_points.clear();
     options.aof_options.directory = root_ + "/appendonlydir";
-    options.aof_options.fsync = aof::FsyncPolicy::kAlways;
+    options.aof_options.fsync = fsync;
     options.aof_options.file_ops = file_ops_;
     options.io_threads = io_threads;
     port_ = options.port;
@@ -237,10 +290,21 @@ class ServerTest : public testing::Test {
     return run_succeeded_;
   }
 
+  void HoldNextWrite() { file_ops_->HoldNextWrite(); }
+  // False if no write was held in time.
+  [[nodiscard]] bool WaitForHeldWrite() {
+    return file_ops_->WaitForHeldWrite();
+  }
+  void ReleaseWrite() { file_ops_->ReleaseWrite(); }
+  void HoldNextSync() { file_ops_->HoldNextSync(); }
+  // False if no sync was held in time.
+  [[nodiscard]] bool WaitForHeldSync() { return file_ops_->WaitForHeldSync(); }
+  void ReleaseSync() { file_ops_->ReleaseSync(); }
   void FailSyncs() { file_ops_->FailSyncs(); }
   [[nodiscard]] bool JoinedServerSucceeded() const { return run_succeeded_; }
 
   void TearDown() override {
+    file_ops_->ReleaseWrite();
     file_ops_->ReleaseSync();
     StopServer();
     std::error_code error;
@@ -252,7 +316,6 @@ class ServerTest : public testing::Test {
   // the next sync.
   void ExpectOneSyncForClientsOfOneIteration() {
     constexpr size_t kLateClients = 4;
-    constexpr std::chrono::milliseconds kArrivalTime{300};
     const TestClient first = std::move(ConnectClients(1).front());
     const std::vector<TestClient> late = ConnectClients(kLateClients);
     const int syncs_before = file_ops_->SyncCalls();
@@ -317,6 +380,102 @@ TEST_F(ServerTest, NeverRepliesThroughAnIoThreadToAWriteTheAofCouldNotSync) {
   client.Send("SET key value\r\n");
   EXPECT_EQ(client.Receive(kOkReply.size()), "");
   EXPECT_TRUE(JoinServer());
+}
+
+TEST_F(ServerTest, HoldsRepliesOfALargeHandoffUntilTheAofSyncs) {
+  AllowOpenFiles(kOpenFiles);
+  // One I/O thread, so that the late clients come in one handoff.
+  StartServer(2);
+  const TestClient first = std::move(ConnectClients(1).front());
+  const std::vector<TestClient> late = ConnectClients(kLargeHandoff);
+
+  HoldNextSync();
+  first.Send("SET first 1\r\n");
+  ASSERT_TRUE(WaitForHeldSync());
+  for (const TestClient& client : late) {
+    client.Send("SET late 1\r\n");
+  }
+  std::this_thread::sleep_for(kArrivalTime);
+  // The late clients' writes run after this sync, and the next one
+  // persists them.
+  HoldNextSync();
+  ReleaseSync();
+  EXPECT_EQ(first.Receive(kOkReply.size()), kOkReply);
+  ASSERT_TRUE(WaitForHeldSync());
+  std::this_thread::sleep_for(kArrivalTime);
+  EXPECT_EQ(
+      std::ranges::count_if(
+          late, [](const TestClient& client) { return client.HasReply(); }),
+      0);
+  ReleaseSync();
+  // Stops at the first client without a reply rather than wait for each.
+  for (const TestClient& client : late) {
+    ASSERT_EQ(client.Receive(kOkReply.size()), kOkReply);
+  }
+  StopServer();
+  EXPECT_TRUE(JoinedServerSucceeded());
+}
+
+TEST_F(ServerTest, RepliesThroughAnIoThreadBeforeTheAofWriteWithEverysec) {
+  // One I/O thread. Unless the AOF syncs every write, a handed-over client's
+  // reply does not wait for the write, as in Redis 8.
+  StartServer(2, aof::FsyncPolicy::kEverySecond);
+  const TestClient client = std::move(ConnectClients(1).front());
+  HoldNextWrite();
+  client.Send("SET key 1\r\n");
+  ASSERT_TRUE(WaitForHeldWrite());
+  EXPECT_EQ(client.Receive(kOkReply.size()), kOkReply);
+  ReleaseWrite();
+  StopServer();
+  EXPECT_TRUE(JoinedServerSucceeded());
+}
+
+TEST_F(ServerTest, RepliesAfterTheAofWriteWithoutIoThreadsWithEverysec) {
+  // The main thread's own clients get their replies after the write, as in
+  // Redis, whose beforeSleep writes the AOF before it sends replies.
+  StartServer(1, aof::FsyncPolicy::kEverySecond);
+  const TestClient client = std::move(ConnectClients(1).front());
+  HoldNextWrite();
+  client.Send("SET key 1\r\n");
+  ASSERT_TRUE(WaitForHeldWrite());
+  std::this_thread::sleep_for(kArrivalTime);
+  EXPECT_FALSE(client.HasReply());
+  ReleaseWrite();
+  EXPECT_EQ(client.Receive(kOkReply.size()), kOkReply);
+  StopServer();
+  EXPECT_TRUE(JoinedServerSucceeded());
+}
+
+TEST_F(ServerTest, RepliesToALargeHandoffBeforeTheAofWriteWithEverysec) {
+  AllowOpenFiles(kOpenFiles);
+  // One I/O thread, so that the late clients come in one handoff.
+  StartServer(2, aof::FsyncPolicy::kEverySecond);
+  const TestClient first = std::move(ConnectClients(1).front());
+  const std::vector<TestClient> late = ConnectClients(kLargeHandoff);
+
+  // While the main thread is in the write of the first client's SET, the
+  // late clients' requests reach the I/O thread, which hands them over
+  // together.
+  HoldNextWrite();
+  first.Send("SET first 1\r\n");
+  ASSERT_TRUE(WaitForHeldWrite());
+  for (const TestClient& client : late) {
+    client.Send("SET late 1\r\n");
+  }
+  std::this_thread::sleep_for(kArrivalTime);
+  // Their replies do not wait for the write of their own SETs, which is the
+  // next one.
+  HoldNextWrite();
+  ReleaseWrite();
+  ASSERT_TRUE(WaitForHeldWrite());
+  // Stops at the first client without a reply rather than wait for each.
+  for (const TestClient& client : late) {
+    ASSERT_EQ(client.Receive(kOkReply.size()), kOkReply);
+  }
+  ReleaseWrite();
+  EXPECT_EQ(first.Receive(kOkReply.size()), kOkReply);
+  StopServer();
+  EXPECT_TRUE(JoinedServerSucceeded());
 }
 }  // namespace
 }  // namespace redis_simple
