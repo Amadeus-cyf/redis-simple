@@ -61,7 +61,9 @@ TEST(SipHashTest, DependsOnKey) {
 
 TEST(SipHashTest, SeedIsStableWithinProcess) {
   EXPECT_EQ(&HashSeed(), &HashSeed());
-  EXPECT_EQ(SeededHash("key"), SeededHash(std::string("key")));
+  // The same bytes in another buffer hash the same.
+  const std::string copy = "key";
+  EXPECT_EQ(SeededHash("key"), SeededHash(copy));
   EXPECT_NE(SeededHash("key1"), SeededHash("key2"));
 }
 }  // namespace redis_simple::utils

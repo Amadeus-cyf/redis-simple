@@ -18,6 +18,14 @@ brew install llvm
 PATH="$(brew --prefix llvm)/bin:${PATH}" cmake --preset fuzz
 ```
 
+On Linux, the preset otherwise takes the system's `clang`. To fuzz with the
+Clang CI uses, configure with the LLVM release `scripts/install_llvm.sh` pins
+first on `PATH`; the script installs it if needed and prints its `bin`:
+
+```sh
+PATH="$(scripts/install_llvm.sh build/llvm):${PATH}" cmake --preset fuzz
+```
+
 ## Names
 
 Each fuzzer is one file, `fuzz/<name>_fuzzer.cpp`, named after the class or

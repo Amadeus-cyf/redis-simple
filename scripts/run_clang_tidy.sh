@@ -6,6 +6,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build_dir="${BUILD_DIR:-${repo_root}/build/debug}"
 source_regex="${SOURCE_REGEX:-^${repo_root}/(?!third_party|build).*}"
 
+# scripts/install_llvm.sh installs the pinned release into build/llvm.
+pinned_bin_dir="${repo_root}/build/llvm/bin"
 llvm_bin_dirs=(
   "/opt/homebrew/opt/llvm/bin"
   "/usr/local/opt/llvm/bin"
@@ -24,6 +26,11 @@ find_tool() {
 
   if [[ -n "${override}" ]]; then
     command -v "${override}" || return 1
+    return 0
+  fi
+
+  if [[ -x "${pinned_bin_dir}/${tool_name}" ]]; then
+    printf '%s\n' "${pinned_bin_dir}/${tool_name}"
     return 0
   fi
 

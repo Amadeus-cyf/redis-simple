@@ -4,8 +4,9 @@ Guidance for AI coding agents working in this repository.
 
 ## Project Style
 
-- Keep this a modern C++23 project. `.clang-format` stays at `c++20`, the
-  newest value clang-format accepts; the formatting rules are the same.
+- Keep this a modern C++23 project. `.clang-format` stays at `c++20`:
+  clang-format 23 also accepts `c++23` and formats this tree the same, but
+  clang-format 21 and 22, the pre-PR check's fallbacks, reject that value.
 - Follow Google C++ style and the checked-in `.clang-format`. `.clang-tidy`
   enables the `google-*` checks and Google naming: `kName` for constexpr,
   `const` static, and global constants (function-local `static const`
@@ -16,7 +17,7 @@ Guidance for AI coding agents working in this repository.
   `starts_with`/`ends_with`, `<bit>`, concepts, `std::ranges` algorithms
   with projections, `std::cmp_*` for mixed-sign comparisons), but avoid
   `std::format` and `std::print`, which need newer standard libraries than
-  the minimum compilers in `README.md`. CI runs clang-tidy 22, which
+  the minimum compilers in `README.md`. CI runs clang-tidy 23, which
   checks more of these than older local versions do.
 - Keep naming consistent with nearby code. Name things with whole words, as
   Google style asks: `index`, `length`, `value`, `buffer`, `connection`, not
@@ -543,7 +544,9 @@ ctest --preset fuzz -L fuzz --output-on-failure
 ```
 
 On macOS, configure the fuzz preset with Homebrew LLVM on `PATH`; Apple Clang
-does not include the libFuzzer runtime.
+does not include the libFuzzer runtime. On Linux, configure it with the Clang
+CI uses: `PATH="$(scripts/install_llvm.sh build/llvm):${PATH}" cmake --preset
+fuzz`.
 
 The leak-check script uses Apple `leaks` for the macOS unit-test binary and
 explicit LeakSanitizer options for the complete Linux sanitizer test suite.
@@ -617,8 +620,13 @@ Before committing, run the relevant build and tests.
 
 ## Project Management
 
-- Run clang-format 22 on changed C/C++ files before committing or pushing. The
+- Run clang-format 23 on changed C/C++ files before committing or pushing. The
   format script rejects other major versions to keep local and CI output equal.
+  CI takes clang-format, clang-tidy, and the fuzzers' clang from the LLVM
+  release `scripts/install_llvm.sh` pins (23.1.6); on Linux,
+  `scripts/install_llvm.sh build/llvm` installs the same tools, which the
+  format and clang-tidy scripts look for first, and on macOS
+  `brew install llvm` does.
 - Use `scripts/format.sh --check` and `scripts/run_clang_tidy.sh` for local
   quality checks; clang-tidy warnings are treated as errors.
 - Never put required side effects inside `assert`; release builds must preserve

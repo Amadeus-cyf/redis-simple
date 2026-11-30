@@ -199,9 +199,9 @@ void HandleZCard(Client* const client) {
 }
 
 namespace {
-using LimitSpec = ::redis_simple::data_types::LimitSpec;
-using RangeByRankSpec = ::redis_simple::data_types::RangeByRankSpec;
-using RangeByScoreSpec = ::redis_simple::data_types::RangeByScoreSpec;
+using ::redis_simple::data_types::LimitSpec;
+using ::redis_simple::data_types::RangeByRankSpec;
+using ::redis_simple::data_types::RangeByScoreSpec;
 
 constexpr std::string_view kFlagByLex = "BYLEX";
 constexpr std::string_view kFlagByScore = "BYSCORE";

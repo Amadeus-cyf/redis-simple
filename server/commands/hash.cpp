@@ -19,7 +19,7 @@
 
 namespace redis_simple::commands::hash {
 namespace {
-using Hash = ::redis_simple::data_types::Hash;
+using ::redis_simple::data_types::Hash;
 constexpr auto kHash = db::RedisObject::ObjectType::kHash;
 
 // Looks up the hash at `key`, replying WRONGTYPE when another type is there.
