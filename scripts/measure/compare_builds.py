@@ -21,7 +21,12 @@ Markdown tables that paste into a pull request:
 
 Every measurement starts a fresh server in an empty directory with saving
 off, and runs alternate between the two builds so that drift on the machine
-affects both. Throughput and latency report the median of the runs; server
+affects both. On Linux each server also starts with transparent huge pages
+turned off, as Redis turns them off for itself by default (`disable-thp`).
+mimalloc asks for huge pages on its arena, and where the kernel allows that
+(the `madvise` setting, common on CI runners), khugepaged collapsing part of
+the arena during a measurement added several MiB to some readings and not
+to others. Throughput and latency report the median of the runs; server
 CPU reports the minimum, which a busy machine disturbs least. Throughput
 and latency still vary by a few percent between runs: trust the CPU column
 for small differences, and repeat a run before reporting one.
@@ -38,6 +43,7 @@ and reports ranges, for the benchmark workflow.
 
 import argparse
 import csv
+import ctypes
 import io
 import os
 import re
@@ -89,6 +95,35 @@ LARGE_VALUE_BYTES = 48 * 1024
 # Enough descriptors for the idle connections on both ends of each socket.
 WANTED_OPEN_FILES = 16384
 
+# The prctl(2) option from <linux/prctl.h>. Looked up here, in the parent,
+# so the forked child only makes the call.
+PR_SET_THP_DISABLE = 41
+PRCTL = (ctypes.CDLL(None, use_errno=True).prctl
+         if sys.platform.startswith("linux") else None)
+
+# proc_pid_rusage(2) on macOS, for the instructions a server retires.
+RUSAGE_INFO_V4 = 4
+PROC_PID_RUSAGE = (
+    ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pid_rusage
+    if sys.platform == "darwin" else None)
+
+
+class RusageInfoV4(ctypes.Structure):
+    """struct rusage_info_v4 from <sys/resource.h>, with the fields before
+    and after its two CPU counters grouped into arrays."""
+    _fields_ = [("uuid", ctypes.c_uint8 * 16),
+                ("before", ctypes.c_uint64 * 29),
+                ("instructions", ctypes.c_uint64),
+                ("cycles", ctypes.c_uint64),
+                ("after", ctypes.c_uint64 * 4)]
+
+
+def disable_transparent_huge_pages():
+    """Runs in the forked server before exec; the setting survives exec.
+    See the module docstring for why."""
+    if PRCTL(PR_SET_THP_DISABLE, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_THP_DISABLE)")
+
 
 class Server:
     """A server process in its own empty directory."""
@@ -99,7 +134,8 @@ class Server:
         self.process = subprocess.Popen(
             [binary, "--port", str(port), "--dir", self.directory,
              "--save", "", *arguments],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            preexec_fn=disable_transparent_huge_pages if PRCTL else None)
         for _ in range(200):
             try:
                 with socket.create_connection(("127.0.0.1", port), 0.2) as s:
@@ -129,6 +165,19 @@ class Server:
         for part in out.strip().split(":"):
             seconds = seconds * 60 + float(part)
         return seconds
+
+    def instructions(self):
+        """Instructions the server has retired so far, or None where this
+        reads none: on Linux, where profile_server.sh counts them with
+        callgrind instead, and in macOS virtual machines without CPU
+        counters, whose count stays at zero."""
+        if PROC_PID_RUSAGE is None:
+            return None
+        info = RusageInfoV4()
+        if PROC_PID_RUSAGE(self.process.pid, RUSAGE_INFO_V4,
+                           ctypes.byref(info)) != 0:
+            raise OSError(ctypes.get_errno(), "proc_pid_rusage")
+        return info.instructions or None
 
     def memory_kib(self):
         """The memory the server holds: see the module docstring."""
@@ -312,24 +361,30 @@ def latency_runs(binaries, port, runs, workloads):
     """Runs each workload `runs` times per build, alternating between builds.
 
     binaries maps a build's name to its binary. Yields, per workload, its
-    label, {name: [server CPU seconds of each run]}, and
+    label, {name: [server CPU seconds of each run]}, {name: [instructions
+    the server retired in each run]} (empty where Server.instructions()
+    counts none), and
     {name: {test: [(requests per second, p50 ms, p99 ms) of each run]}}.
     """
     for label, server_arguments, workload in workloads:
         cpu = {name: [] for name in binaries}
+        instructions = {name: [] for name in binaries}
         tests = {name: {} for name in binaries}
         for _ in range(runs):
             for name, binary in binaries.items():
                 server = Server(binary, port, server_arguments)
                 try:
-                    before = server.cpu_seconds()
+                    before = server.cpu_seconds(), server.instructions()
                     results = run_benchmark(port, workload)
-                    cpu[name].append(server.cpu_seconds() - before)
+                    after = server.cpu_seconds(), server.instructions()
                 finally:
                     server.stop()
+                cpu[name].append(after[0] - before[0])
+                if before[1] is not None and after[1] is not None:
+                    instructions[name].append(after[1] - before[1])
                 for test, values in results.items():
                     tests[name].setdefault(test, []).append(values)
-        yield label, cpu, tests
+        yield label, cpu, instructions, tests
 
 
 def measure_latency(binaries, port, runs, workloads):
@@ -338,7 +393,7 @@ def measure_latency(binaries, port, runs, workloads):
           "| new | p99 ms old | new | Server CPU s old | new | change |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- "
           "| --- |")
-    for label, cpu, tests in latency_runs(binaries, port, runs, workloads):
+    for label, cpu, _, tests in latency_runs(binaries, port, runs, workloads):
         old_cpu, new_cpu = min(cpu["old"]), min(cpu["new"])
         # The CPU time covers the whole workload, so it goes on the first
         # of the workload's rows only.

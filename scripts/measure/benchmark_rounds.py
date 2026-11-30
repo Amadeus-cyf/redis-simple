@@ -13,7 +13,10 @@ range (minimum to maximum) of its runs. The tools:
                   profile_server.sh (Linux, needs valgrind)
   bytes-per-key   resident memory per key, from measure_server_memory.sh
   latency         server CPU seconds, requests per second, and p99 latency
-                  for compare_builds.py's workloads
+                  for compare_builds.py's workloads; on macOS also the
+                  instructions the server retired, where the machine
+                  counts them (virtual machines may not), since CPU
+                  seconds move more between runs there
   memory          the memory compare_builds.py's cases add to the server:
                   resident memory on Linux, the physical footprint on macOS
 
@@ -216,20 +219,23 @@ def measure_bytes_per_key(comparison):
 
 def measure_latency(comparison, workloads, port):
     builds = comparison.builds
-    cpu_rows, throughput_rows, short, skipped = [], [], [], []
+    instruction_rows, cpu_rows, throughput_rows = [], [], []
+    short, skipped = [], []
     for workload in workloads:
         label = workload[0]
         cpu = {name: [] for name in builds}
+        instructions = {name: [] for name in builds}
         tests = {name: {} for name in builds}
         rounds_done = 0
         # One round at a time, so the time limit can stop a workload
         # between rounds; each round runs base, head, and base again.
         for rounds_done in comparison.rounds_in_time():
             log(f"latency: {label}, round {rounds_done}")
-            _, round_cpu, round_tests = next(
+            _, round_cpu, round_instructions, round_tests = next(
                 compare_builds.latency_runs(builds, port, 1, [workload]))
             for name in builds:
                 cpu[name] += round_cpu[name]
+                instructions[name] += round_instructions[name]
                 for test, values in round_tests[name].items():
                     tests[name].setdefault(test, []).extend(values)
         if not rounds_done:
@@ -237,6 +243,9 @@ def measure_latency(comparison, workloads, port):
             continue
         if rounds_done < comparison.rounds:
             short.append((label, rounds_done))
+        if all(len(instructions[name]) == rounds_done for name in builds):
+            instruction_rows.append(
+                comparison.row([label], instructions, millions, 2))
         cpu_rows.append(comparison.row([label], cpu, "{:.2f}".format))
         for test in tests[comparison.base]:
             # (requests per second, p50 ms, p99 ms) of each run.
@@ -249,6 +258,16 @@ def measure_latency(comparison, workloads, port):
                 [f"{statistics.median(p99[comparison.base]):.3f}",
                  f"{statistics.median(p99[comparison.head]):.3f}"])
             label = ""
+    if instruction_rows:
+        print("### Server instructions (`compare_builds.py`)\n")
+        print_header(comparison.header(["Workload"], "instructions", builds))
+        for row in instruction_rows:
+            print_row(row)
+        print()
+    elif sys.platform == "darwin":
+        print("This machine counts no instructions per process, as virtual "
+              "machines without CPU counters do, so only CPU seconds "
+              "compare the server's work.\n")
     print("### Server CPU seconds (`compare_builds.py`)\n")
     print_header(comparison.header(["Workload"], "CPU s", builds))
     for row in cpu_rows:

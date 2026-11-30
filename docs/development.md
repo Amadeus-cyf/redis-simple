@@ -83,10 +83,12 @@ runners). It runs for pull requests from the daily automation's `auto/`
 branches, comparing the commit each branch was cut from with its head, and
 by `workflow_dispatch` for any pull request or for `main` against the latest
 Redis release. Shared runners are noisy, so each job measures the base, the
-head, and the base again in five alternating rounds, and reports medians,
-ranges, and the base against itself as the platform's noise band. Linux
-jobs count instructions with callgrind and measure memory per key; every
-platform measures server CPU, throughput, and memory after loading data.
+head, and the base again in five alternating rounds (ten for macOS's
+server CPU), and reports medians, ranges, and the base against itself as
+the platform's noise band. Linux jobs count instructions with callgrind and
+measure memory per key, macOS jobs count instructions where the runner
+does; every platform measures server CPU, throughput, and memory after
+loading data.
 The tables go to each job's summary and log, and one comment on the pull
 request, updated in place. `scripts/measure/README.md` describes the
 scripts and the workflow's inputs.

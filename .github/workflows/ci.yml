@@ -142,7 +142,7 @@ jobs:
         id: redis
         run: echo "version=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
       - name: Restore the Redis build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/reference-redis
           key: redis-${{ runner.os }}-${{ steps.redis.outputs.version }}

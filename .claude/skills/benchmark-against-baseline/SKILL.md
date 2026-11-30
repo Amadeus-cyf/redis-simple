@@ -112,8 +112,9 @@ at the end.
 Steps 1 to 3 run on one machine. The benchmark workflow
 (`.github/workflows/benchmark.yml`) measures the pull request on Linux
 x86_64 and arm64, macOS arm64, and macOS x86_64 (while GitHub offers Intel
-runners): instruction counts and memory per key on Linux, and server CPU,
-throughput, and memory after loading data on every platform. It runs by
+runners): instruction counts on Linux and on macOS runners that count them,
+memory per key on Linux, and server CPU, throughput, and memory after
+loading data on every platform. It runs by
 itself for `auto/` branches; for any other pull request, dispatch it:
 
 ```sh
@@ -122,7 +123,8 @@ gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/di
 ```
 
 It compares the commit the branch was cut from with the head, alternating
-base, head, and the base again for five rounds, and posts one comment with
+base, head, and the base again for five rounds (ten for macOS's server
+CPU), and posts one comment with
 each platform's tables, which later runs update in place. Read a change on
 each platform against its A/A column: the base against itself, that
 runner's noise. The same rounds run locally with

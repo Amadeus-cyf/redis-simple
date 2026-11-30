@@ -114,10 +114,11 @@ jobs:
     name: ${{ matrix.platform }} / ${{ matrix.part }}
     needs: setup
     runs-on: ${{ matrix.os }}
-    # The longest jobs, Linux x86_64's cpu and Intel macOS's memory, take
-    # about half an hour. Measuring starts no round in the last 8 minutes
+    # The longest job, Intel macOS's cpu with its doubled rounds, takes 35
+    # to 42 minutes; Linux x86_64's cpu and Intel macOS's memory take about
+    # half an hour. Measuring starts no round in the last 8 minutes
     # (MEASURE_MINUTES), so a slow runner still reports what it has.
-    timeout-minutes: 50
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -148,7 +149,7 @@ jobs:
       # timeout-minutes less the round in progress and the report. The
       # longest round, "4 I/O threads, no pipeline" on Intel macOS, takes
       # about 1 minute, and would take 4 on run 46309903364's slow runner.
-      MEASURE_MINUTES: 42
+      MEASURE_MINUTES: 52
 
     steps:
       - name: Note the start time
@@ -173,7 +174,7 @@ jobs:
           submodules: true
           persist-credentials: false
       - name: Restore the Redis build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: redis
           key: benchmark-redis-${{ matrix.os }}-${{ runner.arch }}-${{ env.REDIS_VERSION }}-${{ env.REDIS_MALLOC }}
@@ -200,10 +201,14 @@ jobs:
           WORKLOADS: ${{ inputs.workloads }}
         run: |
           # callgrind and measure_server_memory.sh's resident memory are
-          # Linux only.
+          # Linux only. Without callgrind, macOS compares the server's work
+          # by its CPU seconds, which move more between runs there, so its
+          # cpu job runs twice the rounds; where the virtual machine counts
+          # instructions, a table of those comes first.
+          rounds="${ROUNDS}"
           case "${PART}-${RUNNER_OS}" in
             cpu-Linux) tools=instructions,latency ;;
-            cpu-macOS) tools=latency ;;
+            cpu-macOS) tools=latency rounds=$(( ROUNDS * 2 )) ;;
             memory-Linux) tools=bytes-per-key,memory ;;
             memory-macOS) tools=memory ;;
           esac
@@ -216,7 +221,7 @@ jobs:
           fi
           limit=$(( MEASURE_MINUTES - ($(date +%s) - JOB_START) / 60 ))
           tools/scripts/measure/benchmark_rounds.py "${baseline}" \
-            head/build/release/redis_simple --rounds "${ROUNDS}" \
+            head/build/release/redis_simple --rounds "${rounds}" \
             --tools "${tools}" --workloads "${WORKLOADS}" --names "${names}" \
             --time-limit "$(( limit > 1 ? limit : 1 ))" |
             tee tables.md

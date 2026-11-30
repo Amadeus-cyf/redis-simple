@@ -708,9 +708,10 @@ Before committing, run the relevant build and tests.
   Intel runners. It runs for `auto/` pull requests and, by
   `workflow_dispatch`, for any pull request or for `main` against Redis,
   through `scripts/measure/benchmark_rounds.py`: base, head, and the base
-  again alternate for five rounds, and the tables give medians, ranges,
-  and the base against itself (A/A), each platform's noise band. Compare a
-  change on each platform with that band.
+  again alternate for five rounds (ten for macOS's server CPU, where only
+  runners with CPU counters count instructions), and the tables give
+  medians, ranges, and the base against itself (A/A), each platform's noise
+  band. Compare a change on each platform with that band.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

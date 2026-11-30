@@ -84,7 +84,11 @@ label contains the text. Throughput and latency vary by a few percent
 between runs, so trust the CPU column for small differences, and prefer
 instruction counts where callgrind runs. Its memory is resident memory on
 Linux and the physical footprint on macOS, where resident memory keeps
-counting pages the allocator has returned. `measure_server_cpu.sh` takes
+counting pages the allocator has returned. On Linux each server starts with
+transparent huge pages off, as Redis turns them off for itself by default:
+where the kernel allows them (the `madvise` setting, common on CI runners),
+khugepaged collapsing part of mimalloc's arena added several MiB to some
+readings and not to others. `measure_server_cpu.sh` takes
 extra server arguments in `SERVER_ARGS`, and data to load first in
 `PRELOAD` (`redis-benchmark` arguments) or `PRELOAD_CLI` (a `redis-cli`
 command).
@@ -112,7 +116,11 @@ the numbers move with nothing changed, so a change of about that size is
 noise. `--tools` picks `instructions` (`profile_server.sh`),
 `bytes-per-key` (`measure_server_memory.sh`), and `latency` and `memory`
 (`compare_builds.py`'s workloads and cases), all four by default; all four
-take about 45 minutes on a 2-core machine. `--workloads` takes items
+take about 45 minutes on a 2-core machine. On macOS, where callgrind does
+not run, `latency` also compares the instructions each server retired, from
+`proc_pid_rusage`: they moved 0.2% between runs where CPU seconds moved a few
+percent. Virtual machines without CPU counters count none, and the output
+says so in place of that table. `--workloads` takes items
 separated by semicolons, since some of `compare_builds.py`'s labels hold
 commas: `profile_server.sh`'s workload names, `bytes-per-key`, and text to
 look for in `compare_builds.py`'s labels, as its `--case` does. With a
@@ -146,17 +154,18 @@ supported platform: Linux x86_64 (`ubuntu-26.04`), Linux arm64
 `workloads` narrows a dispatched run, as `--workloads` does. Each platform
 has two jobs, which each build both commits with the release preset and
 take `redis-benchmark` and `redis-cli` from `scripts/build_latest_redis.sh`
-(cached), with five rounds each:
+(cached), with five rounds each, and ten for macOS's `cpu` job, whose CPU
+seconds move more between runs:
 
 | Job | Linux | macOS |
 | --- | --- | --- |
-| `cpu` | instruction counts (valgrind from apt), server CPU seconds, throughput | server CPU seconds, throughput |
+| `cpu` | instruction counts (valgrind from apt), server CPU seconds, throughput | instruction counts where the runner counts them, server CPU seconds, throughput |
 | `memory` | memory per key, resident memory after loading data | physical footprint after loading data |
 
-A job starts no round in the last 8 minutes before its 50-minute timeout,
+A job starts no round in the last 8 minutes before its 60-minute timeout,
 so a slow runner still reports what it measured, with a warning and a line
-naming the rows that ran fewer rounds and the ones it left out. One Intel macOS runner ran four times slower than
-usual.
+naming the rows that ran fewer rounds and the ones it left out. One Intel
+macOS runner ran four times slower than usual.
 
 Each job writes its tables to its summary and to its log, between a
 `===== BEGIN BENCHMARK REPORT` line and an `===== END BENCHMARK REPORT`
