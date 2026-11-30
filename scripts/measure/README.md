@@ -118,8 +118,8 @@ noise. `--tools` picks `instructions` (`profile_server.sh`),
 (`compare_builds.py`'s workloads and cases), all four by default; all four
 take about 45 minutes on a 2-core machine. On macOS, where callgrind does
 not run, `latency` also compares the instructions each server retired, from
-`proc_pid_rusage`: they moved 0.2% between runs where CPU seconds moved a few
-percent. Virtual machines without CPU counters count none, and the output
+`proc_pid_rusage`: on an M5 Max they moved at most 0.3% between identical
+builds. Virtual machines without CPU counters count none, and the output
 says so in place of that table. `--workloads` takes items
 separated by semicolons, since some of `compare_builds.py`'s labels hold
 commas: `profile_server.sh`'s workload names, `bytes-per-key`, and text to
