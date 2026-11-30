@@ -232,6 +232,12 @@ def big_sorted_set(count):
 def idle_connections(port, count, request, reply_bytes):
     """Opens connections that each send one request and read its reply.
 
+    Each reply is read before the next connection opens. Unread replies
+    wait in the kernel's socket buffers, which macOS charges to TCP at the
+    size of their clusters: 3,000 replies of 48 KiB took about 260 MiB.
+    TCP may use a 32nd of memory, about 224 MiB on a 7 GB runner, and past
+    that socket() fails with ENOBUFS.
+
     Returns the connections; the caller keeps them open while it measures.
     """
     connections = []
@@ -242,9 +248,8 @@ def idle_connections(port, count, request, reply_bytes):
         # repeated runs of these connections use up within a minute.
         connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
                               struct.pack("ii", 1, 0))
-        connection.sendall(request)
         connections.append(connection)
-    for connection in connections:
+        connection.sendall(request)
         remaining = reply_bytes
         while remaining > 0:
             received = connection.recv(1 << 16)
