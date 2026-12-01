@@ -166,7 +166,12 @@ supported platform: Linux x86_64 (`ubuntu-26.04`), Linux arm64
   release, built with Redis' default allocator (jemalloc on Linux, libc on
   macOS).
 
-`workloads` narrows a dispatched run, as `--workloads` does. Each platform
+- by `workflow_dispatch` with `base` and `head`, for any two commits (40-digit
+  ids), with `targets` in place of the pull request's line; it posts no
+  comment.
+
+`workloads` narrows a dispatched run, as `--workloads` does, and `platforms`
+set to `linux` leaves out macOS. Each platform
 has two jobs, which each build both commits with the release preset and
 take `redis-benchmark` and `redis-cli` from `scripts/build_latest_redis.sh`
 (cached), with five rounds each, and ten for macOS's `cpu` job, whose CPU
@@ -201,6 +206,7 @@ the status is `pass`:
 | Status | Meaning |
 | --- | --- |
 | `pass` | nothing is worse, and every target shows its gain |
+| `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead |
 | `no-gain` | a target does not show its gain |
 | `regression` | a row is worse by a change that counts (an instruction count, by more than 1%) |
 | `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds |

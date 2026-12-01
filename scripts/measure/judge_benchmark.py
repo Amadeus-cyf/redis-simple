@@ -18,6 +18,7 @@ Statuses, the first that applies:
   regression     a row is worse by a change that counts (an instruction
                  count, by more than 1%)
   no-gain        a target named with --targets does not show its gain
+  pass-partial   nothing else applies, but only Linux was measured
   pass           otherwise
 """
 
@@ -92,20 +93,20 @@ def parse_target(text):
     return tool, label
 
 
-def target_platforms(tool):
+def target_platforms(tool, expected):
     """Where a target must show its gain."""
     if tool in ("instructions", "bytes-per-key"):
         return INSTRUCTION_PLATFORMS
-    return tuple(sorted({platform for platform, _ in EXPECTED}))
+    return tuple(sorted({platform for platform, _ in expected}))
 
 
-def judge_target(rows, target):
+def judge_target(rows, target, expected):
     tool, label = target
     needed = INSTRUCTION_GAIN if tool == "instructions" else MEMORY_GAIN
     found = {row["platform"]: row for row in rows
              if (row["tool"], row["label"]) == target}
     platforms = {}
-    for platform in target_platforms(tool):
+    for platform in target_platforms(tool, expected):
         row = found.get(platform)
         platforms[platform] = {
             "change": row["change"] if row else None,
@@ -116,11 +117,13 @@ def judge_target(rows, target):
             "platforms": platforms}
 
 
-def judge(files, bands, targets=(), judge_changed=False):
+def judge(files, bands, targets=(), judge_changed=False, linux_only=False):
     """files: {(platform, part): the JSON of benchmark_rounds.py --json}."""
+    expected = {key: tools for key, tools in EXPECTED.items()
+                if not linux_only or key[0] in INSTRUCTION_PLATFORMS}
     missing = []
     rows = []
-    for (platform, part), tools in EXPECTED.items():
+    for (platform, part), tools in expected.items():
         data = files.get((platform, part))
         name = f"{platform} / {part}"
         if data is None:
@@ -131,7 +134,7 @@ def judge(files, bands, targets=(), judge_changed=False):
             missing.append(f"{name}: {tool}")
         rows += [judge_row(bands, platform, row) for row in data["rows"]
                  if row["tool"] in tools]
-    verdicts = [judge_target(rows, target) for target in targets]
+    verdicts = [judge_target(rows, target, expected) for target in targets]
     regressions = [row for row in rows if is_regression(row)]
     if judge_changed:
         status = "judge-changed"
@@ -142,7 +145,7 @@ def judge(files, bands, targets=(), judge_changed=False):
     elif not all(verdict["met"] for verdict in verdicts):
         status = "no-gain"
     else:
-        status = "pass"
+        status = "pass-partial" if linux_only else "pass"
     # Worse than the band without being confirmed: worth one more run.
     recheck = [row for row in rows
                if row["band"] is not None and row["change"] > row["band"] and
@@ -209,6 +212,8 @@ def main():
                              "set, 1M members'")
     parser.add_argument("--judge-changed", action="store_true",
                         help="the change edits the measurement scripts")
+    parser.add_argument("--platforms", choices=("all", "linux"),
+                        default="all", help="what was measured")
     parser.add_argument("--output", default="verdict.json")
     options = parser.parse_args()
     try:
@@ -219,7 +224,7 @@ def main():
     with open(BANDS) as file:
         bands = json.load(file)
     verdict = judge(load_files(options.directory), bands, targets,
-                    options.judge_changed)
+                    options.judge_changed, options.platforms == "linux")
     with open(options.output, "w") as file:
         json.dump(verdict, file, indent=1)
     print(summary(verdict))

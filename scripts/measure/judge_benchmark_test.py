@@ -162,6 +162,17 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(self.status("instructions/list-edits",
                                      judge_changed=True), "judge-changed")
 
+    def test_linux_only_run_never_gives_a_full_pass(self):
+        for key in list(self.files):
+            if key[0].startswith("macOS"):
+                del self.files[key]
+        self.assertEqual(self.status(), "incomplete")
+        self.assertEqual(self.status(linux_only=True), "pass-partial")
+        self.assertEqual(self.status("memory/1M strings, 3-byte value",
+                                     linux_only=True), "no-gain")
+        del self.files[("Linux arm64", "cpu")]
+        self.assertEqual(self.status(linux_only=True), "incomplete")
+
     def test_unknown_target(self):
         for text in ("throughput/GET", "cpu/no pipeline", "instructions/"):
             with self.assertRaises(ValueError):
