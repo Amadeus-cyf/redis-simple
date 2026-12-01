@@ -32,9 +32,9 @@ scripts/run_leak_check.sh
 
 On macOS, the script runs the debug unit-test binary under Apple's `leaks`
 tool because Apple AddressSanitizer does not provide LeakSanitizer. It skips
-death tests and `AofTest`, whose forked children stall `leaks`. On
-Linux, it runs the complete sanitizer CTest suite with LeakSanitizer explicitly
-enabled.
+death tests, `AofTest`, and `RdbBackgroundSaveTest`, whose forked children
+stall `leaks`. On Linux, it runs the complete sanitizer CTest suite with
+LeakSanitizer explicitly enabled.
 
 ## Comparing with Redis
 
