@@ -208,7 +208,7 @@ the status is `pass`:
 | `pass` | nothing is worse, and every target shows its gain |
 | `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead |
 | `no-gain` | a target does not show its gain |
-| `regression` | a row is worse by a change that counts (an instruction count, by more than 1%) |
+| `regression` | a row is worse by a change that counts (an instruction count, by more than 1%; bytes per key, by more than 0.25%, two steps of the precision it is printed with) |
 | `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds |
 | `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it |
 | `error` | the judge could not run, such as on a target it cannot read |

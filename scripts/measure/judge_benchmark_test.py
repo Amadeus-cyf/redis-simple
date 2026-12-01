@@ -136,6 +136,13 @@ class JudgeTest(unittest.TestCase):
         self.set_row("macOS arm64", "memory", row("memory", label, 3.0))
         self.assertEqual(self.status(), "regression")
 
+    def test_bytes_per_key_ignores_a_rounding_step(self):
+        for change, status in ((0.11, "pass"), (0.24, "pass"),
+                               (0.3, "regression")):
+            self.set_row("Linux arm64", "memory",
+                         row("bytes-per-key", "36", change, spread=0))
+            self.assertEqual(self.status(), status, change)
+
     def test_memory_target_needs_every_platform(self):
         label = "1M strings, 3-byte value"
         for platform in ("Linux x86_64", "Linux arm64", "macOS arm64"):

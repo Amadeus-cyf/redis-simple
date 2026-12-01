@@ -16,7 +16,8 @@ Statuses, the first that applies:
                  so a person has to judge it
   incomplete     a platform or a row is missing, or ran fewer rounds
   regression     a row is worse by a change that counts (an instruction
-                 count, by more than 1%)
+                 count, by more than 1%, and bytes per key, by more than
+                 0.25%)
   no-gain        a target named with --targets does not show its gain
   pass-partial   nothing else applies, but only Linux was measured
   pass           otherwise
@@ -47,6 +48,9 @@ INSTRUCTION_PLATFORMS = ("Linux x86_64", "Linux arm64")
 INSTRUCTION_GAIN = 2.0
 MEMORY_GAIN = 1.0
 INSTRUCTION_REGRESSION = 1.0
+# measure_server_memory.sh prints tenths of a byte, about 0.11% of a small
+# string key: a step or two of that is rounding, not a change.
+BYTES_PER_KEY_REGRESSION = 0.25
 
 
 def percent(old, new):
@@ -80,8 +84,9 @@ def judge_row(bands, platform, row):
 def is_regression(row):
     if not row["confirmed"] or row["change"] <= 0:
         return False
-    return (row["tool"] != "instructions" or
-            row["change"] > INSTRUCTION_REGRESSION)
+    floors = {"instructions": INSTRUCTION_REGRESSION,
+              "bytes-per-key": BYTES_PER_KEY_REGRESSION}
+    return row["change"] > floors.get(row["tool"], 0)
 
 
 def parse_target(text):
