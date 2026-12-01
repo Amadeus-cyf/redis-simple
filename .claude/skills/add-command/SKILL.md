@@ -42,10 +42,14 @@ request gets, and the differential scripts compare that.
 
 ## 3. Tests
 
-1. Add cases to the command family's test in `integration/commands/`;
-   `INFO`'s are in `connection_client_test.cpp`, and the persistence
-   commands' in `integration/rdb_client_test.cpp` and
-   `integration/aof_client_test.cpp`.
+1. Add cases to the command family's test in `integration/commands/`.
+   `INFO` and the persistence commands are tested in several files:
+   `connection_client_test.cpp` checks `INFO`'s sections and, with the AOF
+   off, `BGREWRITEAOF`'s error and `INFO persistence`;
+   `integration/aof_client_test.cpp` and `integration/rdb_client_test.cpp`
+   check the persistence commands and their `aof_` and `rdb_` `INFO`
+   fields; and `integration/io_threads_client_test.cpp` checks
+   `INFO stats`' threaded I/O counters.
 2. Add edge cases, and the command to the random operations when it fits,
    in `scripts/compare_with_redis.py`.
 3. For a write command, add cases to `scripts/compare_side_effects.py`,
