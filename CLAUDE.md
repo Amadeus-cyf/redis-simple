@@ -639,7 +639,7 @@ Before committing, run the relevant build and tests.
   `server/aof/README.md`, `server/rdb/README.md`, `integration/README.md`,
   `fuzz/README.md`, `benchmarks/README.md`, `scripts/README.md` (test
   runners and checks), `scripts/measure/README.md` (measurement scripts,
-  which CTest and CI do not use), and `docs/development.md` (tooling,
+  which CTest and `ci.yml` do not use), and `docs/development.md` (tooling,
   style, CI). `AGENTS.md` only
   points here, so keep the guidance in this file.
 - Agent skills live in `.claude/skills/<name>/SKILL.md`, and `.agents/skills`
@@ -712,7 +712,18 @@ Before committing, run the relevant build and tests.
   `scripts/measure/compare_builds.py` summarizes throughput, latency, server CPU,
   and memory for two builds as tables for a pull request, and
   `scripts/measure/measure_server_cpu.sh` measures server CPU for one workload;
-  both run on macOS, where callgrind does not.
+  both run on macOS, where callgrind does not. The benchmark workflow
+  (`.github/workflows/benchmark.yml`) measures every supported platform:
+  Linux x86_64 and arm64, macOS arm64, and macOS x86_64 while GitHub offers
+  Intel runners. It runs for `auto/` pull requests and, by
+  `workflow_dispatch`, for any pull request or for `main` against Redis,
+  through `scripts/measure/benchmark_rounds.py`: base, head, and the base
+  again alternate for five rounds (ten for macOS's server CPU, where only
+  runners with CPU counters count instructions), and the tables give
+  medians, ranges, and the base against itself (A/A). A change counts only
+  when it is larger than both its own A/A change and that platform's noise
+  band, which `scripts/measure/README.md` lists, and the base's and head's
+  ranges do not overlap: one run's A/A change does not bound a row's noise.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

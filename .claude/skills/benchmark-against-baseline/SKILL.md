@@ -107,10 +107,38 @@ Patterns seen in this repository:
 Re-run the affected workloads after each fix (`-w`), then the full set once
 at the end.
 
-## 4. Report and clean up
+## 4. Every platform
+
+Steps 1 to 3 run on one machine. The benchmark workflow
+(`.github/workflows/benchmark.yml`) measures the pull request on Linux
+x86_64 and arm64, macOS arm64, and macOS x86_64 (while GitHub offers Intel
+runners): instruction counts on Linux and on macOS runners that count them,
+memory per key on Linux, and server CPU, throughput, and memory after
+loading data on every platform. It runs by
+itself for `auto/` branches; for any other pull request, dispatch it:
+
+```sh
+gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches \
+  -f ref=main -f 'inputs[pr]=<number>'
+```
+
+It compares the commit the branch was cut from with the head, alternating
+base, head, and the base again for five rounds (ten for macOS's server
+CPU), and posts one comment with
+each platform's tables, which later runs update in place. The A/A column
+compares the base with itself, but one run's A/A change does not bound a
+row's noise. A change counts only when it is larger than both its own A/A
+change and that platform's noise band (the table under "Reading the tables"
+in `scripts/measure/README.md`), and the base's and head's ranges do not
+overlap. The same rounds run locally with
+`scripts/measure/benchmark_rounds.py BASE HEAD` (see
+`scripts/measure/README.md`).
+
+## 5. Report and clean up
 
 Put the table from step 2 in the pull request, with the baseline named, and
-explain any change over 1%. Then remove the worktree:
+explain any change over 1%. Add the benchmark workflow's tables, or say
+that they are pending. Then remove the worktree:
 
 ```sh
 git worktree remove --force "${base}"

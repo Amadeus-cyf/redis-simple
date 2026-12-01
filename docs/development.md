@@ -13,6 +13,8 @@ Project management files are checked in:
   statics, `member_` suffixes for private members).
 - `.editorconfig` for editor consistency.
 - `.github/workflows/ci.yml` for CI on push and pull request.
+- `.github/workflows/benchmark.yml` for performance and memory measurements
+  on every supported platform.
 - `CLAUDE.md` for AI coding-agent project guidance; `AGENTS.md` points to it
   for agents that look for that file.
 - `.claude/skills/` for agent skills, such as `pre-pr-check`, which runs the
@@ -74,3 +76,23 @@ cmake --build --preset debug
 ctest --preset debug -L unit --output-on-failure
 ctest --preset debug -L integration --output-on-failure
 ```
+
+## Benchmarks
+
+The benchmark workflow measures performance and memory on Linux x86_64,
+Linux arm64, macOS arm64, and macOS x86_64 (while GitHub offers Intel macOS
+runners). It runs for pull requests from the daily automation's `auto/`
+branches, comparing the commit each branch was cut from with its head, and
+by `workflow_dispatch` for any pull request or for `main` against the latest
+Redis release. Shared runners are noisy, so each job measures the base, the
+head, and the base again in five alternating rounds (ten for macOS's
+server CPU), and reports medians, ranges, and the base against itself
+(A/A). Linux jobs count instructions with callgrind and
+measure memory per key, macOS jobs count instructions where the runner
+does; every platform measures server CPU, throughput, and memory after
+loading data.
+The tables go to each job's summary and log, and one comment on the pull
+request, updated in place. `scripts/measure/README.md` describes the
+scripts and the workflow's inputs, and lists each platform's noise band: a
+change counts only when it is larger than both its own A/A change and that
+band, and the base's and head's ranges do not overlap.
