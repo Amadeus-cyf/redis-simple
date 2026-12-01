@@ -66,13 +66,21 @@ renamed into place.
 
 ## Writing and syncing
 
-Mutations are encoded into a buffer that is written before any of their replies
-are sent, as in Redis. `everysec`, the default, syncs on a background thread
+Mutations are encoded into a buffer that is written once per event-loop
+iteration, before the replies the main thread sends itself, as in Redis. With
+threaded I/O, a client's replies wait for that write only under `always`;
+under `everysec` and `no` its I/O thread can send them first, as Redis 8's I/O
+threads do. `everysec`, the default, syncs on a background thread
 once a second; as in Redis, a write waits up to two seconds while that sync
 still runs (`aof_delayed_fsync` counts the times it stopped waiting), so an
 operating-system crash can cost about the last two seconds. `always` syncs each
-batch (group commit), and `no` leaves syncing to the operating system. Graceful
-shutdown writes and syncs everything pending. `--no-appendfsync-on-rewrite yes`
+batch (group commit), and `no` leaves syncing to the operating system. A crash
+of the server process alone, such as `kill -9`, can lose acknowledged writes
+too, though never under `always`: under `everysec` those of a write still
+waiting for a sync, up to two seconds of them, and with threaded I/O, under
+`everysec` and `no`, those of the current event-loop iteration, whose replies
+can leave before the write. Graceful shutdown writes and syncs everything
+pending. `--no-appendfsync-on-rewrite yes`
 skips syncs while a rewrite or a background save runs, and `--aof-timestamp-enabled yes` writes
 Redis' `#TS:` annotations, which loading skips.
 

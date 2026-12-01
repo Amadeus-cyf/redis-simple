@@ -509,11 +509,10 @@ CompactCheck Loader::CheckCompactListpack(std::string_view blob,
          containers::ListpackReader::Status::kElement) {
     const bool is_key = count % kind.elements_per_entry == 0;
     ++count;
-    if (!element.is_integer) {
-      if (element.string.size() > kind.max_element_length ||
-          utils::ToInt64(element.string).has_value()) {
-        fits = false;
-      }
+    if (!element.is_integer &&
+        (element.string.size() > kind.max_element_length ||
+         utils::ToInt64(element.string).has_value())) {
+      fits = false;
     }
     if (is_key) {
       if (element.is_integer) {

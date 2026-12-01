@@ -128,11 +128,11 @@ std::string_view ErrorName(AofError error);
 // thread. Background threads, like Redis' bio threads, sync files, close
 // replaced ones, and delete retired ones.
 //
-// Mutations are encoded into a buffer that Flush() writes before their
-// replies are sent. With `always` each write is synced; with `everysec` a
-// background thread syncs once a second, and a write waits up to two seconds
-// for a sync still running, as in Redis. A rewrite first switches appends to
-// a new incremental file, then forks a child that writes a snapshot of the
+// Mutations are encoded into a buffer that Flush() writes (see Append). With
+// `always` each write is synced; with `everysec` a background thread syncs
+// once a second, and a write waits up to two seconds for a sync still
+// running, as in Redis. A rewrite first switches appends to a new
+// incremental file, then forks a child that writes a snapshot of the
 // database as the next base file. When the child finishes, a new manifest
 // lists that base and the new incremental file, and the files it replaced
 // are deleted.
@@ -150,8 +150,9 @@ class Aof {
   ~Aof();
 
   // Encodes a successful mutation into the buffer. Nothing reaches the file
-  // until Flush(), which the server calls once per batch of commands read
-  // from a client, before any of their replies are sent.
+  // until Flush(), which the server calls once per event-loop iteration.
+  // The replies wait for it, except that under `everysec` and `no` the
+  // clients of I/O threads can get theirs first (Server::RepliesWaitForAof).
   bool Append(std::string_view command,
               const std::vector<std::string_view>& args, db::RedisDb* db);
   // Brackets the mutations of one EXEC. When it appended more than one
@@ -183,6 +184,7 @@ class Aof {
   // the failure backoff is reset, as in Redis.
   void ScheduleRewrite();
   bool RewriteInProgress() const { return rewrite_child_ > 0; }
+  FsyncPolicy FsyncSetting() const { return fsync_; }
   // `after_fork` runs in the parent, told whether the fork succeeded.
   void SetForkHooks(std::function<void()> before_fork,
                     std::function<void(bool forked)> after_fork) {

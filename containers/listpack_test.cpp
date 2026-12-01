@@ -144,8 +144,8 @@ std::unique_ptr<Listpack> MakePrependedListpack() {
   listpack->Prepend(INT64_MAX - 4);
   listpack->Prepend(std::string(4096, 'e'));
   listpack->Prepend(INT16_MIN + 3);
-  listpack->Prepend(std::string("test string 2"));
-  listpack->Prepend(std::string("123456789"));
+  listpack->Prepend("test string 2");
+  listpack->Prepend("123456789");
   return listpack;
 }
 
@@ -173,13 +173,12 @@ std::unique_ptr<Listpack> MakeReplacedListpack() {
   for (int i = 0; i < 10; ++i) {
     offset = RequireIndex(listpack->Next(offset));
   }
-  listpack->Replace(offset, std::string("test string update"));
+  listpack->Replace(offset, "test string update");
   for (int i = 0; i < 7; ++i) {
     offset = RequireIndex(listpack->Next(offset));
   }
   listpack->Replace(offset, 17);
-  listpack->Replace(RequireIndex(listpack->First()),
-                    std::string("test string update 1"));
+  listpack->Replace(RequireIndex(listpack->First()), "test string update 1");
   listpack->Replace(RequireIndex(listpack->Last()), 217);
   return listpack;
 }

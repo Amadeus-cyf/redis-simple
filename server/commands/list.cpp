@@ -18,8 +18,8 @@
 
 namespace redis_simple::commands::list {
 namespace {
-using List = ::redis_simple::data_types::List;
-using ListEnd = ::redis_simple::containers::ListEnd;
+using ::redis_simple::containers::ListEnd;
+using ::redis_simple::data_types::List;
 constexpr auto kList = db::RedisObject::ObjectType::kList;
 
 // Looks up the list at `key`, replying WRONGTYPE when another type is there.

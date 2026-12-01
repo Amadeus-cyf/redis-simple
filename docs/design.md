@@ -84,14 +84,17 @@ like `Dict` it does not shrink while a snapshot child shares its pages.
    client with the server (`Server::HoldReplies`), and when the event loop
    has run every client that was readable and is about to wait again,
    `Server::BeforeSleep` writes the AOF buffer to the file once
-   (`Aof::Flush`) and only then sends the held replies, so a client never
-   sees a reply for a write that is not in the file. This is Redis'
+   (`Aof::Flush`) and only then sends the held replies. This is Redis'
    `beforeSleep`, and it is a group commit: with `appendfsync always`, the
    clients served in one iteration share one `write` and one `fsync`
-   instead of paying for one each. A write callback left from an earlier,
-   partly sent reply also waits while its client is held. If the flush
-   fails under `always`, the server stops and the held replies are never
-   sent.
+   instead of paying for one each, and no client sees a reply for a write
+   that is not on disk. The other policies promise less, as in Redis: under
+   `everysec` a write can wait behind a running fsync while its replies go
+   out (see Writing), and with threaded I/O, under `everysec` and `no`, a
+   reply can leave before the write (see Threaded I/O). A write callback
+   left from an earlier, partly sent reply also waits while its client is
+   held. If the flush fails under `always`, the server stops and the held
+   replies are never sent.
 
 ### Idle clients' buffers
 
@@ -172,12 +175,21 @@ With `--io-threads` above 1, I/O works as in Redis 8. Each client belongs to
 the `IoThread` with the fewest clients when it connected. That thread's own
 event loop reads the client's socket and frames its requests
 (`Client::ParseQueries`), then hands the client to the main thread. The main
-thread runs the requests (`Client::RunParsedQueries`) and keeps the clients
-until `Server::BeforeSleep` has flushed the AOF, once for every client that
-ran in that iteration, whichever I/O thread it came from. Then it hands the
-clients back, and the I/O thread writes their replies and resumes reading.
-Without an AOF there is nothing to flush, so each handoff's clients go back
-as soon as their requests have run. Each direction moves a whole
+thread runs the requests (`Client::RunParsedQueries`) and hands the clients
+back, and the I/O thread writes their replies and resumes reading. With
+`appendfsync always` the main thread keeps the clients until
+`Server::BeforeSleep` has flushed and synced the AOF, once for every client
+that ran in that iteration, whichever I/O thread it came from, so no reply
+promises a write that is not on disk. Otherwise each handoff's clients go
+back as soon as their requests have run, as Redis 8's
+`sendPendingClientsToIOThreadIfNeeded` sends them unless `appendfsync` is
+`always` (`Server::RepliesWaitForAof`): under `everysec` and `no` a reply can
+leave before the AOF write, which loses nothing those policies promise.
+Those of a large handoff go back 128 at a time: the I/O thread writes their
+replies while the main thread runs the rest. Redis 8 gives clients back
+every 16 (`IO_THREAD_MAX_PENDING_CLIENTS`); with several I/O threads that
+wakes each one for a few clients at a time, which costs CPU and gains no
+throughput. Each direction moves a whole
 batch at once: one lock acquisition, and at most one pipe wakeup, however
 many clients the batch holds, as Redis' `sendPendingClientsToIOThreads` and
 `sendPendingClientsToMainThreadIfNeeded` join whole lists.
@@ -198,7 +210,7 @@ hands batches back and forth without a wakeup's two system calls. The main
 thread takes handoffs at the start of `Server::BeforeSleep`, so their
 commands share that iteration's AOF flush. Clients its second look takes
 run after the flush; the next iteration, which then does not wait, flushes
-them and sends their replies.
+them, and with `always` only then gives them back for their replies.
 
 So commands, the database, and the AOF stay on the main thread, and an I/O
 thread only touches its clients' sockets, buffers, and parsers. A client is on
@@ -260,7 +272,9 @@ given, since it has only one outcome). An `EXEC`'s records are wrapped
 in `MULTI`/`EXEC` records when there is more than one, so replay applies all
 or none of them.
 
-`Aof::Flush` (Redis' `flushAppendOnlyFile`) writes the buffer. With
+`Aof::Flush` (Redis' `flushAppendOnlyFile`) writes the buffer, before the
+main thread sends the replies of its own clients, and with `always` before
+I/O threads get theirs back (see Threaded I/O). With
 `everysec` it queues an fsync on the background sync thread once a second, and
 when a sync is still running it postpones the write for up to two seconds,
 since on Linux the write would block behind it. With `always` it syncs on the

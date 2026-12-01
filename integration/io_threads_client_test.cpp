@@ -1,6 +1,7 @@
 // Many concurrent pipelined clients, so a server started with --io-threads
 // receives batches large enough to share across its I/O threads. Every reply
 // is checked, then the totals and INFO stats.
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <cstddef>
@@ -53,7 +54,8 @@ bool RunRound(cli::RedisCli* const cli, size_t client, size_t round,
   for (const Expected& step : steps) {
     cli->AddCommand(step.command);
   }
-  for (const Expected& step : steps) {
+  // Reads the replies in order and stops at the first that does not match.
+  return std::ranges::all_of(steps, [&](const Expected& step) {
     const std::string actual = cli->ReadReply();
     // The shared counter's value depends on the other clients.
     const bool matches =
@@ -65,10 +67,9 @@ bool RunRound(cli::RedisCli* const cli, size_t client, size_t round,
       RS_LOG_WARN("client %zu round %zu: %.*s got %.80s\n", client, round,
                   static_cast<int>(step.command.front().size()),
                   step.command.front().data(), actual.c_str());
-      return false;
     }
-  }
-  return true;
+    return matches;
+  });
 }
 
 bool RunClients() {
