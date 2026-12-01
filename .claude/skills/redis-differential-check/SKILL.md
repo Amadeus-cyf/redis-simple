@@ -39,15 +39,21 @@ scripts/run_redis_compatibility_check.sh build/debug/redis_simple
 redis-cli -p 6379 shutdown nosave
 ```
 
-Profiling (`scripts/measure/profile_server.sh`, ports from 8200), the memory
-script (8500), `count_syscalls.py` (8700), `measure_snapshot_io.py` (8800),
-and `measure_pauses.py` (8900) use other ports and can run at the same
-time, though timings are steadier one at a time.
+The other scripts start their servers on ports of their own: the comparison
+scripts `compare_with_redis.py` (8700 and 8701), `compare_side_effects.py`
+(6390 and 8090), `check_aof_interop.sh` (8600 and 8601), and
+`check_rdb_interop.py` (8610), and the measurement scripts, profiling
+(`scripts/measure/profile_server.sh`, ports from 8200), the memory script
+(8500), `count_syscalls.py` (8700), `measure_snapshot_io.py` (8800), and
+`measure_pauses.py` (8900). They can run at the same time, though timings
+are steadier one at a time, except `compare_with_redis.py` and
+`count_syscalls.py`, which both use 8700: give one of them another
+`--port`.
 
 ## 2. Every command, edge cases and random operations
 
 `scripts/compare_with_redis.py` starts both servers itself and compares
-replies to about 1,900 fixed edge cases (boundary indices and counts,
+replies to about 3,000 fixed edge cases (boundary indices and counts,
 invalid numbers, wrong types and arities, option combinations) and to seeded
 random operations whose collections grow past their compact encodings, in
 RESP2 and RESP3:
@@ -128,10 +134,13 @@ Sorted-set scores are compared by value: the file stores the double, and how
 replies print it is `compare_with_redis.py`'s concern.
 `--keep` keeps the files when it fails.
 
-The comparison scripts start both servers with `--save ""`, so no background
-save runs during a comparison. `BGSAVE`'s in-progress replies, save points,
-and `MISCONF` depend on timing, so `redis_simple_integration_rdb` covers
-them. To compare them by hand, start both servers with `--save "1 1"` in
+`compare_with_redis.py`, `check_aof_interop.sh`, and `check_rdb_interop.py`
+start both servers with `--save ""`, and `compare_side_effects.py` ends long
+before the earliest default save point (60 seconds), so no save point starts
+a background save during a comparison; `compare_with_redis.py` starts one
+with `BGSAVE` and compares only that reply. `BGSAVE`'s in-progress replies,
+save points, and `MISCONF` depend on timing, so `redis_simple_integration_rdb`
+covers them. To compare them by hand, start both servers with `--save "1 1"` in
 directories of their own, delete the directories, write a key, and after two
 seconds compare `SET`, `PING`, `INFO persistence`, and what `SIGTERM` does
 (both keep running when the final save fails).

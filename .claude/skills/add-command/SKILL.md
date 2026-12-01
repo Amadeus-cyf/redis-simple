@@ -16,11 +16,13 @@ request gets, and the differential scripts compare that.
 1. Add a row to the sorted table in `server/commands/command.cpp`: name
    (upper-case letters, at most 16 bytes), arity, access mode, and key
    positions. Mark it there if it runs before `AUTH`, runs immediately inside
-   `MULTI`, or is refused with `MISCONF` after a failed save.
+   `MULTI`, is rejected inside `MULTI`, or is refused with `MISCONF` after a
+   failed save.
 2. Declare the handler in `server/commands/handlers.h` and implement it in
    the command family's file, `server/commands/<family>.cpp` (`key.cpp`,
-   `string.cpp`, `list.cpp`, `set.cpp`, `zset.cpp`, `hash.cpp`), in the
-   namespace of the same name (`commands::set`).
+   `string.cpp`, `list.cpp`, `set.cpp`, `zset.cpp`, `hash.cpp`,
+   `connection.cpp`, `transaction.cpp`, `persistence.cpp`, `info.cpp`), in
+   the namespace of the same name (`commands::set`).
 3. Rely on the table for arity. Look keys up with `server/commands/lookup.h`.
    Parse integers with `utils::ToInt64` and floats with `utils::ToDouble`.
 4. Read arguments as `std::string_view`s and copy only what is stored.
@@ -40,7 +42,10 @@ request gets, and the differential scripts compare that.
 
 ## 3. Tests
 
-1. Add cases to the command family's test in `integration/commands/`.
+1. Add cases to the command family's test in `integration/commands/`;
+   `INFO`'s are in `connection_client_test.cpp`, and the persistence
+   commands' in `integration/rdb_client_test.cpp` and
+   `integration/aof_client_test.cpp`.
 2. Add edge cases, and the command to the random operations when it fits,
    in `scripts/compare_with_redis.py`.
 3. For a write command, add cases to `scripts/compare_side_effects.py`,

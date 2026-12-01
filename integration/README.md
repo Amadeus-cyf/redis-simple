@@ -16,6 +16,13 @@ End-to-end checks that start the real server. Run them with
   `--io-threads 4`, so rewrites fork while I/O threads run.
 - `redis_simple_integration_aof_command_base`: the same with
   `--aof-use-rdb-preamble no`, so the base file holds commands.
+- `redis_simple_integration_rdb`: `SAVE`, `BGSAVE` (also inside `EXEC`),
+  `LASTSAVE`, save point, save at shutdown, restart loading, `MISCONF` after
+  a failed save, and truncated-file refusal checks, covering the RDB options
+  (`--dir`, `--dbfilename`, `--save`, `--rdbcompression`, `--rdbchecksum`,
+  `--stop-writes-on-bgsave-error`) and the `rdb_` `INFO` fields.
+- `redis_simple_integration_rdb_io_threads`: the same against a server with
+  `--io-threads 4`, so saves fork while I/O threads run.
 - `redis_simple_integration_command_connection`: connection command integration
   checks.
 - `redis_simple_integration_command_key`: generic key command integration
@@ -31,9 +38,9 @@ End-to-end checks that start the real server. Run them with
 - `redis_simple_integration_command_*_io_threads`: each command family again,
   against a server started with `--io-threads 4`.
 - `redis_simple_integration_concurrent_clients_plain` and
-  `..._io_threads`: 32 concurrent pipelined clients, with replies, totals,
-  and `INFO stats` checked. The threaded variant requires batches shared
-  across the I/O threads.
+  `redis_simple_integration_concurrent_clients_io_threads`: 32 concurrent
+  pipelined clients, with replies, totals, and `INFO stats` checked. The
+  threaded variant requires batches shared across the I/O threads.
 
 For debugging a single executable directly:
 
