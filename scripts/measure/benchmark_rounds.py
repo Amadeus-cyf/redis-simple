@@ -36,6 +36,7 @@ under each names the rows that ran fewer and the ones left out.
 """
 
 import argparse
+import json
 import os
 import shutil
 import statistics
@@ -94,6 +95,10 @@ class Comparison:
                        self.again: baseline}
         self.rounds = rounds
         self.deadline = time.monotonic() + minutes * 60 if minutes else None
+        # For --json: one entry per row, and the rows the time limit cut
+        # short or left out.
+        self.records = []
+        self.incomplete = []
         # profile_server.sh and measure_server_memory.sh pass options only
         # this server has, so they measure a redis-server baseline's head
         # alone.
@@ -109,7 +114,20 @@ class Comparison:
         for number in range(1, self.rounds + 1):
             if self.out_of_time():
                 return
+            # Base, head, and base again share each round's seeds, so hash
+            # placement and redis-benchmark's keys are the same for all
+            # three. A build without REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT
+            # ignores the first.
+            os.environ["REDIS_SIMPLE_HASH_SEED"] = str(number)
+            os.environ["MEASURE_SEED"] = str(number)
             yield number
+
+    def record(self, tool, label, runs, rounds_done):
+        """Keeps a row's runs for --json."""
+        names = {self.base: "base", self.head: "head", self.again: "again"}
+        self.records.append({
+            "tool": tool, "label": label, "rounds": rounds_done,
+            "runs": {names[name]: values for name, values in runs.items()}})
 
     def header(self, first_columns, unit, builds):
         if len(builds) == 1:
@@ -174,14 +192,18 @@ def measure_instructions(comparison, workloads):
             for workload, count in run_profile(binary, workloads).items():
                 runs[workload][name].append(count)
     if not rounds_done:
+        comparison.incomplete.append("instructions")
         print_left_out(comparison.rounds, skipped=["instructions"])
         return
     print("### Instructions (callgrind, `profile_server.sh`)\n")
     print_header(comparison.header(["Workload"], "instructions", builds))
     for workload in workloads:
         print_row(comparison.row([workload], runs[workload], millions, 2))
+        comparison.record("instructions", workload, runs[workload],
+                          rounds_done)
     print()
     if rounds_done < comparison.rounds:
+        comparison.incomplete.append("instructions")
         print_left_out(comparison.rounds, [("every row", rounds_done)])
 
 
@@ -206,14 +228,17 @@ def measure_bytes_per_key(comparison):
                 runs.setdefault(size, {n: [] for n in builds})[name].append(
                     per_key)
     if not rounds_done:
+        comparison.incomplete.append("bytes-per-key")
         print_left_out(comparison.rounds, skipped=["bytes-per-key"])
         return
     print("### Memory per key (`measure_server_memory.sh`)\n")
     print_header(comparison.header(["Value bytes"], "bytes/key", builds))
     for size in sorted(runs):
         print_row(comparison.row([str(size)], runs[size], "{:.1f}".format))
+        comparison.record("bytes-per-key", str(size), runs[size], rounds_done)
     print()
     if rounds_done < comparison.rounds:
+        comparison.incomplete.append("bytes-per-key")
         print_left_out(comparison.rounds, [("every row", rounds_done)])
 
 
@@ -246,7 +271,10 @@ def measure_latency(comparison, workloads, port):
         if all(len(instructions[name]) == rounds_done for name in builds):
             instruction_rows.append(
                 comparison.row([label], instructions, millions, 2))
+            comparison.record("server-instructions", label, instructions,
+                              rounds_done)
         cpu_rows.append(comparison.row([label], cpu, "{:.2f}".format))
+        comparison.record("cpu", label, cpu, rounds_done)
         for test in tests[comparison.base]:
             # (requests per second, p50 ms, p99 ms) of each run.
             rps = {name: [run[0] for run in tests[name][test]]
@@ -279,6 +307,7 @@ def measure_latency(comparison, workloads, port):
     for row in throughput_rows:
         print_row(row)
     print()
+    comparison.incomplete += [label for label, _ in short] + skipped
     print_left_out(comparison.rounds, short, skipped)
 
 
@@ -305,7 +334,9 @@ def measure_memory(comparison, cases, port, settle_seconds):
         if rounds_done < comparison.rounds:
             short.append((label, rounds_done))
         print_row(comparison.row([label], used, "{:.1f}".format))
+        comparison.record("memory", label, used, rounds_done)
     print()
+    comparison.incomplete += [label for label, _ in short] + skipped
     print_left_out(comparison.rounds, short, skipped)
 
 
@@ -334,6 +365,9 @@ def main():
     parser.add_argument("--time-limit", type=float, default=0,
                         help="minutes after which no measurement starts "
                              "(default no limit)")
+    parser.add_argument("--json", default="",
+                        help="file to write every run's value to, for "
+                             "judge_benchmark.py")
     options = parser.parse_args()
     if options.rounds < 1:
         parser.error("--rounds must be at least 1")
@@ -412,6 +446,11 @@ def main():
             measure()
     if left_out:
         print(f"**Out of time before: {'; '.join(left_out)}.**\n")
+    if options.json:
+        with open(options.json, "w") as file:
+            json.dump({"rounds": options.rounds,
+                       "incomplete": comparison.incomplete + left_out,
+                       "rows": comparison.records}, file)
 
 
 if __name__ == "__main__":

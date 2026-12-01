@@ -4,7 +4,12 @@ name: benchmark
 # request's base (the commit its branch was cut from) against its head, or
 # main against the latest Redis release. Each job writes its tables to its
 # summary and its log; the report job gathers them into one comment on the
-# pull request, which later runs update in place.
+# pull request, which later runs update in place, and fails unless
+# judge_benchmark.py's verdict on them is "pass".
+#
+# The scripts that measure and judge come from main (from the dispatched ref
+# for a dispatch), never from the pull request, so a change cannot be judged
+# by its own version of them.
 on:
   pull_request:
     branches:
@@ -70,10 +75,14 @@ jobs:
       base: ${{ steps.builds.outputs.base }}
       head: ${{ steps.builds.outputs.head }}
       redis-version: ${{ steps.redis.outputs.version }}
+      measure: ${{ steps.files.outputs.measure }}
+      judge-changed: ${{ steps.files.outputs.judge-changed }}
+      targets: ${{ steps.files.outputs.targets }}
 
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
       - name: Find the base and head commits
         id: builds
@@ -106,6 +115,41 @@ jobs:
             echo "head=${head}"
           } >> "$GITHUB_OUTPUT"
           echo "Base ${base}, head ${head}"
+      - name: Look at what the pull request changes
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ steps.builds.outputs.pr }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          measure=true
+          judge_changed=false
+          targets=
+          if [[ -n "${PR}" ]]; then
+            files="$(gh api "repos/${REPOSITORY}/pulls/${PR}/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)')"
+            # A dispatch asks for the measurement, whatever changed.
+            if [[ "${EVENT}" == pull_request ]] &&
+              scripts/only_docs_changed.sh <<< "${files}"; then
+              measure=false
+            fi
+            if grep -qE '^(scripts/measure/|scripts/build_latest_redis\.sh$|\.github/workflows/benchmark\.yml$)' \
+              <<< "${files}"; then
+              judge_changed=true
+            fi
+            # "Benchmark-Targets: instructions/list-edits; bytes-per-key/36"
+            # in the pull request's body names what it claims to improve.
+            targets="$(gh api "repos/${REPOSITORY}/pulls/${PR}" \
+              --jq '.body // ""' | tr -d '\r' |
+              sed -n 's/^Benchmark-Targets: *//p' | head -n 1)"
+          fi
+          {
+            echo "measure=${measure}"
+            echo "judge-changed=${judge_changed}"
+            echo "targets=${targets}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Measure: ${measure}; judge changed: ${judge_changed}; targets: ${targets:-none}"
       - name: Find the latest Redis release
         id: redis
         run: echo "version=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
@@ -113,6 +157,7 @@ jobs:
   measure:
     name: ${{ matrix.platform }} / ${{ matrix.part }}
     needs: setup
+    if: needs.setup.outputs.measure == 'true'
     runs-on: ${{ matrix.os }}
     # The longest job, Intel macOS's cpu with its doubled rounds, takes 35
     # to 42 minutes; Linux x86_64's cpu and Intel macOS's memory take about
@@ -146,6 +191,9 @@ jobs:
       # Redis' own default allocator on each system, for the scan.
       REDIS_MALLOC: ${{ startsWith(matrix.os, 'ubuntu') && 'jemalloc' || 'libc' }}
       REPORT: report-${{ matrix.order }}-${{ matrix.part }}.md
+      # The held-out workload's sizes: new ones in every run, the same for
+      # every build and round in it.
+      HELD_OUT_SEED: ${{ github.run_id }}
       # timeout-minutes less the round in progress and the report. The
       # longest round, "4 I/O threads, no pipeline" on Intel macOS, takes
       # about 1 minute, and would take 4 on run 46309903364's slow runner.
@@ -154,10 +202,11 @@ jobs:
     steps:
       - name: Note the start time
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
-      # The scripts come from the workflow's own commit, so a dispatch
-      # measures an older pull request with main's scripts.
+      # A dispatch from main measures an older pull request with main's
+      # scripts too.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: tools
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -189,7 +238,8 @@ jobs:
         run: |
           for tree in base head; do
             if [[ -d "${tree}" ]]; then
-              (cd "${tree}" && cmake --preset release &&
+              (cd "${tree}" && cmake --preset release \
+                  -DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON &&
                 cmake --build --preset release --target redis_simple \
                   --parallel "$(getconf _NPROCESSORS_ONLN)")
             fi
@@ -198,6 +248,7 @@ jobs:
         id: measure
         env:
           PART: ${{ matrix.part }}
+          PLATFORM: ${{ matrix.platform }}
           WORKLOADS: ${{ inputs.workloads }}
         run: |
           # callgrind and measure_server_memory.sh's resident memory are
@@ -223,7 +274,8 @@ jobs:
           tools/scripts/measure/benchmark_rounds.py "${baseline}" \
             head/build/release/redis_simple --rounds "${rounds}" \
             --tools "${tools}" --workloads "${WORKLOADS}" --names "${names}" \
-            --time-limit "$(( limit > 1 ? limit : 1 ))" |
+            --time-limit "$(( limit > 1 ? limit : 1 ))" \
+            --json "${PLATFORM}--${PART}.json" |
             tee tables.md
           if grep -q '^\*\*Out of time' tables.md; then
             echo "::warning::Out of time: this runner was slow, and its tables leave out what they name"
@@ -280,24 +332,78 @@ jobs:
           name: ${{ env.REPORT }}
           path: ${{ env.REPORT }}
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: runs-${{ matrix.order }}-${{ matrix.part }}
+          path: "*--*.json"
+          if-no-files-found: ignore
 
   report:
     name: Report
     needs: [setup, measure]
     # Also after a failed job, so the others' tables still reach the pull
     # request; not when a newer run cancelled this one.
-    if: ${{ !cancelled() && needs.setup.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.setup.result == 'success' &&
+      needs.setup.outputs.measure == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
+      contents: read
       pull-requests: write
 
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: tools
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: report-*
           path: reports
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: runs-*
+          path: runs
+          merge-multiple: true
+      - name: Judge the runs
+        id: judge
+        env:
+          PR: ${{ needs.setup.outputs.pr }}
+          TARGETS: ${{ needs.setup.outputs.targets }}
+          JUDGE_CHANGED: ${{ needs.setup.outputs.judge-changed }}
+          WORKLOADS: ${{ inputs.workloads }}
+        run: |
+          mkdir -p runs
+          # The scan has no base to judge by, and a narrowed run not enough
+          # rows.
+          if [[ -z "${PR}" || -n "${WORKLOADS}" ]]; then
+            echo "status=none" >> "$GITHUB_OUTPUT"
+            echo "No verdict: this run measures only a part, or no change." \
+              > verdict.md
+            exit 0
+          fi
+          arguments=(runs --targets "${TARGETS}" --output verdict.json)
+          if [[ "${JUDGE_CHANGED}" == true ]]; then
+            arguments+=(--judge-changed)
+          fi
+          # The tables are still posted when the judge fails, such as on a
+          # target it cannot read.
+          if python3 tools/scripts/measure/judge_benchmark.py \
+            "${arguments[@]}" > verdict.md 2> error.txt; then
+            echo "status=$(jq -r .status verdict.json)" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=error" >> "$GITHUB_OUTPUT"
+            echo "**Verdict: error**: $(tail -n 1 error.txt)" > verdict.md
+          fi
+          cat verdict.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verdict
+          path: verdict.*
       - name: Post the tables
         env:
           GH_TOKEN: ${{ github.token }}
@@ -317,6 +423,8 @@ jobs:
           {
             echo "${marker}"
             echo "**Benchmarks**: ${builds}, from [run ${GITHUB_RUN_ID}](${RUN_URL}) (attempt ${GITHUB_RUN_ATTEMPT}), updated $(date -u '+%Y-%m-%d %H:%M UTC')."
+            echo
+            cat verdict.md
             echo
             if [[ "${MEASURED}" != success ]]; then
               echo "**Some jobs failed or were cancelled (${MEASURED}); their sections are partial or missing.**"
@@ -350,3 +458,9 @@ jobs:
             gh api -X POST "repos/${REPOSITORY}/issues/${PR}/comments" \
               -F body=@comment.md --jq .html_url
           fi
+      - name: Fail unless the verdict is "pass"
+        env:
+          STATUS: ${{ steps.judge.outputs.status }}
+        run: |
+          cat verdict.md
+          [[ "${STATUS}" == pass || "${STATUS}" == none ]]
