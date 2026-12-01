@@ -47,9 +47,14 @@ Among the measurement scripts in `scripts/measure/`, `compare_builds.py`
 uses 7450, `profile_server.sh` ports from 8200, `measure_server_memory.sh`
 8500, `count_syscalls.py` 8700, `measure_snapshot_io.py` 8800, and
 `measure_pauses.py` 8900; `measure_server_cpu.sh` takes its port as its
-first argument. They can run at the same time, though timings are steadier
-one at a time, except `compare_with_redis.py` and `count_syscalls.py`,
-which both use 8700: give one of them another `--port`.
+first argument. `benchmark_rounds.py` starts `compare_builds.py`'s servers
+on its own `--port`, also 7450 by default, and runs `profile_server.sh` and
+`measure_server_memory.sh`, which keep their ports. They can run at the
+same time, though timings are steadier one at a time, with two exceptions.
+`compare_with_redis.py` and `count_syscalls.py` both use 8700: give one of
+them another `--port`. `benchmark_rounds.py` uses the ports of the three
+scripts it runs: give it others with its `--port` and the `PROFILE_PORT`
+and `MEMORY_PORT` variables.
 
 ## 2. Every command, edge cases and random operations
 
