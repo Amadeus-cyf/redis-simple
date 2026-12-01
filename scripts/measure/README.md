@@ -112,9 +112,11 @@ Each round measures the base build, the head build, and the base build
 again; `--rounds` sets how many (default 5). Every table gives each build's
 median with the range of its runs in parentheses, the change from base to
 head, and the A/A change from base to base again. The A/A change is how far
-the numbers move with nothing changed, so a change of about that size is
-noise. `--tools` picks `instructions` (`profile_server.sh`),
-`bytes-per-key` (`measure_server_memory.sh`), and `latency` and `memory`
+the numbers moved this time with nothing changed, so a change of about that
+size is noise; one run's A/A change can also be smaller than the noise, so
+read a change as "Reading the tables" below says. `--tools` picks
+`instructions` (`profile_server.sh`), `bytes-per-key`
+(`measure_server_memory.sh`), and `latency` and `memory`
 (`compare_builds.py`'s workloads and cases), all four by default; all four
 take about 45 minutes on a 2-core machine. On macOS, where callgrind does
 not run, `latency` also compares the instructions each server retired, from
@@ -172,3 +174,30 @@ Each job writes its tables to its summary and to its log, between a
 line, so a script can take them from the logs API. The `report` job
 gathers them into one comment on the pull request, which later runs update
 in place. A newer run for the same pull request cancels an older one.
+
+### Reading the tables
+
+The workflow's own pull request (#122) changed no built code, so in its
+first eight runs (November and December 2026) base and head built the same
+code, and every change was noise. The largest change or A/A change in any row of
+each table gives each platform's noise band (for Linux idle connections,
+from the two runs with transparent huge pages off):
+
+| Platform | Instructions | key-expiry | Server CPU s | Throughput | Bytes per key | Memory after loading | Idle connections |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x86_64 | 0.43% | 1.25% | 9.6% | 11.9% | 1.1% | 2.3% | 0.3% |
+| Linux arm64 | 0.36% | 0.94% | 7.0% | 15.4% | 0.0% | 1.4% | 0.3% |
+| macOS arm64 | n/a | n/a | 37.3% | 62.7% | n/a | 7.7% | 2.6% |
+| macOS x86_64 | n/a | n/a | 34.7% | 35.8% | n/a | 6.0% | 4.8% |
+
+GitHub's macOS runners count no instructions, so macOS instruction counts
+have no band yet.
+
+One run's A/A column does not bound a row's noise. In those runs, rows
+changed by 3.4% (macOS memory) and by 11.5% (macOS server CPU) while their
+own A/A changes stayed at 0.0% and 2.6%. A change therefore counts only when
+it is larger than both its own A/A change and its platform's band, and the
+base's range does not overlap the head's. Otherwise it is not confirmed:
+run that workload again (a dispatch with `pr` and `workloads`), or measure
+it another way, such as with callgrind on one machine. When a later run's
+A/A change goes past a band, widen the band here.

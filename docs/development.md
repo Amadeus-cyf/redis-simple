@@ -86,11 +86,13 @@ branches, comparing the commit each branch was cut from with its head, and
 by `workflow_dispatch` for any pull request or for `main` against the latest
 Redis release. Shared runners are noisy, so each job measures the base, the
 head, and the base again in five alternating rounds (ten for macOS's
-server CPU), and reports medians, ranges, and the base against itself as
-the platform's noise band. Linux jobs count instructions with callgrind and
+server CPU), and reports medians, ranges, and the base against itself
+(A/A). Linux jobs count instructions with callgrind and
 measure memory per key, macOS jobs count instructions where the runner
 does; every platform measures server CPU, throughput, and memory after
 loading data.
 The tables go to each job's summary and log, and one comment on the pull
 request, updated in place. `scripts/measure/README.md` describes the
-scripts and the workflow's inputs.
+scripts and the workflow's inputs, and lists each platform's noise band: a
+change counts only when it is larger than both its own A/A change and that
+band, and the base's and head's ranges do not overlap.

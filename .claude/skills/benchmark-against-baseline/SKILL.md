@@ -125,9 +125,12 @@ gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/di
 It compares the commit the branch was cut from with the head, alternating
 base, head, and the base again for five rounds (ten for macOS's server
 CPU), and posts one comment with
-each platform's tables, which later runs update in place. Read a change on
-each platform against its A/A column: the base against itself, that
-runner's noise. The same rounds run locally with
+each platform's tables, which later runs update in place. The A/A column
+compares the base with itself, but one run's A/A change does not bound a
+row's noise. A change counts only when it is larger than both its own A/A
+change and that platform's noise band (the table under "Reading the tables"
+in `scripts/measure/README.md`), and the base's and head's ranges do not
+overlap. The same rounds run locally with
 `scripts/measure/benchmark_rounds.py BASE HEAD` (see
 `scripts/measure/README.md`).
 

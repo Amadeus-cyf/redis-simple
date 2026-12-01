@@ -46,7 +46,7 @@ defaults:
 
 env:
   # Runs per build and workload. Each round measures base, head, and base
-  # again, so shared runners' drift shows as the A/A noise band.
+  # again, so shared runners' drift shows in the A/A column.
   ROUNDS: 5
   PYTHONUTF8: 1
 

@@ -720,8 +720,10 @@ Before committing, run the relevant build and tests.
   through `scripts/measure/benchmark_rounds.py`: base, head, and the base
   again alternate for five rounds (ten for macOS's server CPU, where only
   runners with CPU counters count instructions), and the tables give
-  medians, ranges, and the base against itself (A/A), each platform's noise
-  band. Compare a change on each platform with that band.
+  medians, ranges, and the base against itself (A/A). A change counts only
+  when it is larger than both its own A/A change and that platform's noise
+  band, which `scripts/measure/README.md` lists, and the base's and head's
+  ranges do not overlap: one run's A/A change does not bound a row's noise.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

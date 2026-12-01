@@ -379,7 +379,10 @@ def main():
     print(f"Median (range) of {runs} per build. Each round "
           f"runs {comparison.base}, {comparison.head}, then "
           f"{comparison.again}; A/A compares {comparison.again} with "
-          f"{comparison.base}, the noise band.\n", flush=True)
+          f"{comparison.base}. A change counts only when it is larger than "
+          "both its A/A change and the platform's noise band "
+          "(scripts/measure/README.md), and the ranges do not overlap.\n",
+          flush=True)
     compare_builds.raise_open_file_limit()
     workloads = [w for w in compare_builds.LATENCY_WORKLOADS
                  if w[0] in chosen(latency_labels, exact=False)]
