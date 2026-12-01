@@ -1,0 +1,352 @@
+name: benchmark
+
+# Measures performance and memory on every supported platform: a pull
+# request's base (the commit its branch was cut from) against its head, or
+# main against the latest Redis release. Each job writes its tables to its
+# summary and its log; the report job gathers them into one comment on the
+# pull request, which later runs update in place.
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number; measures its base against its head
+        type: string
+        default: ""
+      scan:
+        description: Without a pull request, measure main against the latest Redis release
+        type: boolean
+        default: false
+      workloads:
+        description: Workloads separated by semicolons (see benchmark_rounds.py --workloads); empty for all
+        type: string
+        default: ""
+
+# One run per pull request (or scan) at a time. A run that measures nothing
+# (setup's condition, repeated here, is false) gets a group of its own, so
+# it cannot cancel a dispatched run for the same pull request.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' ||
+    (startsWith(github.head_ref, 'auto/') &&
+    github.event.pull_request.head.repo.full_name == github.repository)) &&
+    (github.event.pull_request.number || inputs.pr || 'scan') ||
+    github.run_id }}
+  cancel-in-progress: true
+
+# Only the report job writes, to post its comment.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Runs per build and workload. Each round measures base, head, and base
+  # again, so shared runners' drift shows in the A/A column.
+  ROUNDS: 5
+  PYTHONUTF8: 1
+
+jobs:
+  setup:
+    name: Choose the builds
+    # Only the daily automation's pull requests are measured: their
+    # branches start with auto/ and live in this repository. Others,
+    # forks' included, can be measured with a dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.head_ref, 'auto/') &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.builds.outputs.pr }}
+      base: ${{ steps.builds.outputs.base }}
+      head: ${{ steps.builds.outputs.head }}
+      redis-version: ${{ steps.redis.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Find the base and head commits
+        id: builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          SCAN: ${{ inputs.scan }}
+        run: |
+          if [[ -n "${PR}" && "${SCAN}" == true ]]; then
+            echo "::error::Give a pull request number or choose the scan, not both"
+            exit 1
+          elif [[ -n "${PR}" ]]; then
+            head="$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq .head.sha)"
+            base_branch="$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq .base.ref)"
+            # The commit the branch was cut from, or main's last merge into
+            # it: main may have moved on since.
+            base="$(gh api "repos/${REPOSITORY}/compare/${base_branch}...${head}" \
+              --jq .merge_base_commit.sha)"
+          elif [[ "${SCAN}" == true ]]; then
+            head="${GITHUB_SHA}"
+            base=redis-server
+          else
+            echo "::error::Give a pull request number, or choose the scan"
+            exit 1
+          fi
+          {
+            echo "pr=${PR}"
+            echo "base=${base}"
+            echo "head=${head}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Base ${base}, head ${head}"
+      - name: Find the latest Redis release
+        id: redis
+        run: echo "version=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+
+  measure:
+    name: ${{ matrix.platform }} / ${{ matrix.part }}
+    needs: setup
+    runs-on: ${{ matrix.os }}
+    # The longest job, Intel macOS's cpu with its doubled rounds, takes 35
+    # to 42 minutes; Linux x86_64's cpu and Intel macOS's memory take about
+    # half an hour. Measuring starts no round in the last 8 minutes
+    # (MEASURE_MINUTES), so a slow runner still reports what it has.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-latest, macos-26-intel]
+        # Two jobs per platform keep each well under an hour.
+        part: [cpu, memory]
+        include:
+          - os: ubuntu-26.04
+            platform: Linux x86_64
+            order: 1
+          - os: ubuntu-26.04-arm
+            platform: Linux arm64
+            order: 2
+          - os: macos-latest
+            platform: macOS arm64
+            order: 3
+          # While GitHub offers Intel macOS runners.
+          - os: macos-26-intel
+            platform: macOS x86_64
+            order: 4
+    env:
+      BASE: ${{ needs.setup.outputs.base }}
+      HEAD: ${{ needs.setup.outputs.head }}
+      REDIS_VERSION: ${{ needs.setup.outputs.redis-version }}
+      # Redis' own default allocator on each system, for the scan.
+      REDIS_MALLOC: ${{ startsWith(matrix.os, 'ubuntu') && 'jemalloc' || 'libc' }}
+      REPORT: report-${{ matrix.order }}-${{ matrix.part }}.md
+      # timeout-minutes less the round in progress and the report. The
+      # longest round, "4 I/O threads, no pipeline" on Intel macOS, takes
+      # about 1 minute, and would take 4 on run 46309903364's slow runner.
+      MEASURE_MINUTES: 52
+
+    steps:
+      - name: Note the start time
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+      # The scripts come from the workflow's own commit, so a dispatch
+      # measures an older pull request with main's scripts.
+      - uses: actions/checkout@v7
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: env.BASE != 'redis-server'
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.HEAD }}
+          path: head
+          submodules: true
+          persist-credentials: false
+      - name: Restore the Redis build
+        uses: actions/cache@v6
+        with:
+          path: redis
+          key: benchmark-redis-${{ matrix.os }}-${{ runner.arch }}-${{ env.REDIS_VERSION }}-${{ env.REDIS_MALLOC }}
+      - name: Build Redis ${{ env.REDIS_VERSION }}
+        run: |
+          tools/scripts/build_latest_redis.sh redis
+          echo "${GITHUB_WORKSPACE}/redis/src" >> "$GITHUB_PATH"
+      - name: Install valgrind
+        if: runner.os == 'Linux' && matrix.part == 'cpu'
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - name: Build base and head
+        run: |
+          for tree in base head; do
+            if [[ -d "${tree}" ]]; then
+              (cd "${tree}" && cmake --preset release &&
+                cmake --build --preset release --target redis_simple \
+                  --parallel "$(getconf _NPROCESSORS_ONLN)")
+            fi
+          done
+      - name: Measure
+        id: measure
+        env:
+          PART: ${{ matrix.part }}
+          WORKLOADS: ${{ inputs.workloads }}
+        run: |
+          # callgrind and measure_server_memory.sh's resident memory are
+          # Linux only. Without callgrind, macOS compares the server's work
+          # by its CPU seconds, which move more between runs there, so its
+          # cpu job runs twice the rounds; where the virtual machine counts
+          # instructions, a table of those comes first.
+          rounds="${ROUNDS}"
+          case "${PART}-${RUNNER_OS}" in
+            cpu-Linux) tools=instructions,latency ;;
+            cpu-macOS) tools=latency rounds=$(( ROUNDS * 2 )) ;;
+            memory-Linux) tools=bytes-per-key,memory ;;
+            memory-macOS) tools=memory ;;
+          esac
+          if [[ "${BASE}" == redis-server ]]; then
+            baseline="$(command -v redis-server)"
+            names="Redis ${REDIS_VERSION},main"
+          else
+            baseline=base/build/release/redis_simple
+            names=base,head
+          fi
+          limit=$(( MEASURE_MINUTES - ($(date +%s) - JOB_START) / 60 ))
+          tools/scripts/measure/benchmark_rounds.py "${baseline}" \
+            head/build/release/redis_simple --rounds "${rounds}" \
+            --tools "${tools}" --workloads "${WORKLOADS}" --names "${names}" \
+            --time-limit "$(( limit > 1 ? limit : 1 ))" |
+            tee tables.md
+          if grep -q '^\*\*Out of time' tables.md; then
+            echo "::warning::Out of time: this runner was slow, and its tables leave out what they name"
+          fi
+      - name: Write the report
+        if: always()
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          PART: ${{ matrix.part }}
+          OS: ${{ matrix.os }}
+          OUTCOME: ${{ steps.measure.outcome }}
+        run: |
+          if [[ "${RUNNER_OS}" == Linux ]]; then
+            cpu="$(lscpu | awk -F': *' '/^Model name/ && !n++ { print $2 }')"
+          else
+            cpu="$(sysctl -n machdep.cpu.brand_string)"
+          fi
+          compiler="$(sed -n 's/^CMAKE_CXX_COMPILER:[A-Z]*=//p' \
+            head/build/release/CMakeCache.txt 2>/dev/null || true)"
+          if [[ -n "${compiler}" ]]; then
+            compiler="$("${compiler}" --version | sed -n 1p)"
+          fi
+          if [[ "${BASE}" == redis-server ]]; then
+            builds="Redis ${REDIS_VERSION} (\`MALLOC=${REDIS_MALLOC}\`) against main \`${HEAD:0:7}\`"
+          else
+            builds="Base \`${BASE:0:7}\` against head \`${HEAD:0:7}\`"
+          fi
+          title=CPU
+          if [[ "${PART}" == memory ]]; then
+            title=memory
+          fi
+          minutes=$(( ($(date +%s) - JOB_START + 30) / 60 ))
+          {
+            echo "## ${PLATFORM}: ${title}"
+            echo
+            echo "${builds}. \`${OS}\` (image ${ImageVersion:-unknown}), $(getconf _NPROCESSORS_ONLN) × ${cpu}, ${compiler:-no compiler found}. Job time ${minutes} min."
+            echo
+            if [[ -f tables.md ]]; then
+              cat tables.md
+            fi
+            if [[ "${OUTCOME}" != success ]]; then
+              echo
+              echo "**The job stopped before it finished measuring (${OUTCOME:-not started}); see its log.**"
+              echo
+            fi
+          } > "${REPORT}"
+          cat "${REPORT}" >> "$GITHUB_STEP_SUMMARY"
+          echo "===== BEGIN BENCHMARK REPORT ${REPORT} ====="
+          cat "${REPORT}"
+          echo "===== END BENCHMARK REPORT ${REPORT} ====="
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ env.REPORT }}
+          path: ${{ env.REPORT }}
+          if-no-files-found: ignore
+
+  report:
+    name: Report
+    needs: [setup, measure]
+    # Also after a failed job, so the others' tables still reach the pull
+    # request; not when a newer run cancelled this one.
+    if: ${{ !cancelled() && needs.setup.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: report-*
+          path: reports
+          merge-multiple: true
+      - name: Post the tables
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ needs.setup.outputs.pr }}
+          BASE: ${{ needs.setup.outputs.base }}
+          HEAD: ${{ needs.setup.outputs.head }}
+          MEASURED: ${{ needs.measure.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker="<!-- benchmark-workflow -->"
+          if [[ "${BASE}" == redis-server ]]; then
+            builds="main \`${HEAD:0:7}\` against the latest Redis release"
+          else
+            builds="base \`${BASE:0:7}\` against head \`${HEAD:0:7}\`"
+          fi
+          {
+            echo "${marker}"
+            echo "**Benchmarks**: ${builds}, from [run ${GITHUB_RUN_ID}](${RUN_URL}) (attempt ${GITHUB_RUN_ATTEMPT}), updated $(date -u '+%Y-%m-%d %H:%M UTC')."
+            echo
+            if [[ "${MEASURED}" != success ]]; then
+              echo "**Some jobs failed or were cancelled (${MEASURED}); their sections are partial or missing.**"
+              echo
+            fi
+            shopt -s nullglob
+            for file in reports/report-*.md; do
+              cat "${file}"
+            done
+          } > comment.md
+          # GitHub refuses comments over 65,536 characters.
+          if [[ "$(wc -c < comment.md)" -gt 65000 ]]; then
+            head -c 64000 comment.md > short.md
+            printf '\n\n**Cut short; the whole report is in the run summary.**\n' >> short.md
+            mv short.md comment.md
+          fi
+          tail -n +2 comment.md >> "$GITHUB_STEP_SUMMARY"
+          echo "===== BEGIN BENCHMARK REPORT ====="
+          cat comment.md
+          echo "===== END BENCHMARK REPORT ====="
+          if [[ -z "${PR}" ]]; then
+            exit 0
+          fi
+          id="$(gh api "repos/${REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and
+              (.body | startswith(\"${marker}\"))) | .id" | head -n 1)"
+          if [[ -n "${id}" ]]; then
+            gh api -X PATCH "repos/${REPOSITORY}/issues/comments/${id}" \
+              -F body=@comment.md --jq .html_url
+          else
+            gh api -X POST "repos/${REPOSITORY}/issues/${PR}/comments" \
+              -F body=@comment.md --jq .html_url
+          fi

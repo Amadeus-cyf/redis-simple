@@ -21,7 +21,12 @@ Markdown tables that paste into a pull request:
 
 Every measurement starts a fresh server in an empty directory with saving
 off, and runs alternate between the two builds so that drift on the machine
-affects both. Throughput and latency report the median of the runs; server
+affects both. On Linux each server also starts with transparent huge pages
+turned off, as Redis turns them off for itself by default (`disable-thp`).
+mimalloc asks for huge pages on its arena, and where the kernel allows that
+(the `madvise` setting, common on CI runners), khugepaged collapsing part of
+the arena during a measurement added several MiB to some readings and not
+to others. Throughput and latency report the median of the runs; server
 CPU reports the minimum, which a busy machine disturbs least. Throughput
 and latency still vary by a few percent between runs: trust the CPU column
 for small differences, and repeat a run before reporting one.
@@ -31,11 +36,14 @@ for small differences, and repeat a run before reporting one.
   scripts/measure/compare_builds.py BASELINE BINARY --only memory --case "sorted set"
 
 Works on macOS and Linux. Needs redis-benchmark on PATH, and on macOS
-vmmap, which ships with the Xcode command line tools.
+vmmap, which ships with the Xcode command line tools. benchmark_rounds.py
+runs the same workloads and cases with a third build, the baseline again,
+and reports ranges, for the benchmark workflow.
 """
 
 import argparse
 import csv
+import ctypes
 import io
 import os
 import re
@@ -43,6 +51,7 @@ import resource
 import shutil
 import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -86,6 +95,35 @@ LARGE_VALUE_BYTES = 48 * 1024
 # Enough descriptors for the idle connections on both ends of each socket.
 WANTED_OPEN_FILES = 16384
 
+# The prctl(2) option from <linux/prctl.h>. Looked up here, in the parent,
+# so the forked child only makes the call.
+PR_SET_THP_DISABLE = 41
+PRCTL = (ctypes.CDLL(None, use_errno=True).prctl
+         if sys.platform.startswith("linux") else None)
+
+# proc_pid_rusage(2) on macOS, for the instructions a server retires.
+RUSAGE_INFO_V4 = 4
+PROC_PID_RUSAGE = (
+    ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pid_rusage
+    if sys.platform == "darwin" else None)
+
+
+class RusageInfoV4(ctypes.Structure):
+    """struct rusage_info_v4 from <sys/resource.h>, with the fields before
+    and after its two CPU counters grouped into arrays."""
+    _fields_ = [("uuid", ctypes.c_uint8 * 16),
+                ("before", ctypes.c_uint64 * 29),
+                ("instructions", ctypes.c_uint64),
+                ("cycles", ctypes.c_uint64),
+                ("after", ctypes.c_uint64 * 4)]
+
+
+def disable_transparent_huge_pages():
+    """Runs in the forked server before exec; the setting survives exec.
+    See the module docstring for why."""
+    if PRCTL(PR_SET_THP_DISABLE, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_THP_DISABLE)")
+
 
 class Server:
     """A server process in its own empty directory."""
@@ -96,7 +134,8 @@ class Server:
         self.process = subprocess.Popen(
             [binary, "--port", str(port), "--dir", self.directory,
              "--save", "", *arguments],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            preexec_fn=disable_transparent_huge_pages if PRCTL else None)
         for _ in range(200):
             try:
                 with socket.create_connection(("127.0.0.1", port), 0.2) as s:
@@ -126,6 +165,19 @@ class Server:
         for part in out.strip().split(":"):
             seconds = seconds * 60 + float(part)
         return seconds
+
+    def instructions(self):
+        """Instructions the server has retired so far, or None where this
+        reads none: on Linux, where profile_server.sh counts them with
+        callgrind instead, and in macOS virtual machines without CPU
+        counters, whose count stays at zero."""
+        if PROC_PID_RUSAGE is None:
+            return None
+        info = RusageInfoV4()
+        if PROC_PID_RUSAGE(self.process.pid, RUSAGE_INFO_V4,
+                           ctypes.byref(info)) != 0:
+            raise OSError(ctypes.get_errno(), "proc_pid_rusage")
+        return info.instructions or None
 
     def memory_kib(self):
         """The memory the server holds: see the module docstring."""
@@ -229,14 +281,24 @@ def big_sorted_set(count):
 def idle_connections(port, count, request, reply_bytes):
     """Opens connections that each send one request and read its reply.
 
+    Each reply is read before the next connection opens. Unread replies
+    wait in the kernel's socket buffers, which macOS charges to TCP at the
+    size of their clusters: 3,000 replies of 48 KiB took about 260 MiB.
+    TCP may use a 32nd of memory, about 224 MiB on a 7 GB runner, and past
+    that socket() fails with ENOBUFS.
+
     Returns the connections; the caller keeps them open while it measures.
     """
     connections = []
     for _ in range(count):
         connection = socket.create_connection(("127.0.0.1", port))
-        connection.sendall(request)
+        # Closes with a reset, which leaves the port out of TIME_WAIT. macOS
+        # holds a port there for 30 seconds and has 16,384 of them, which
+        # repeated runs of these connections use up within a minute.
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                              struct.pack("ii", 1, 0))
         connections.append(connection)
-    for connection in connections:
+        connection.sendall(request)
         remaining = reply_bytes
         while remaining > 0:
             received = connection.recv(1 << 16)
@@ -295,26 +357,43 @@ def percent_change(old, new):
     return f"{(new / old - 1) * 100:+.1f}%" if old else "n/a"
 
 
+def latency_runs(binaries, port, runs, workloads):
+    """Runs each workload `runs` times per build, alternating between builds.
+
+    binaries maps a build's name to its binary. Yields, per workload, its
+    label, {name: [server CPU seconds of each run]}, {name: [instructions
+    the server retired in each run]} (empty where Server.instructions()
+    counts none), and
+    {name: {test: [(requests per second, p50 ms, p99 ms) of each run]}}.
+    """
+    for label, server_arguments, workload in workloads:
+        cpu = {name: [] for name in binaries}
+        instructions = {name: [] for name in binaries}
+        tests = {name: {} for name in binaries}
+        for _ in range(runs):
+            for name, binary in binaries.items():
+                server = Server(binary, port, server_arguments)
+                try:
+                    before = server.cpu_seconds(), server.instructions()
+                    results = run_benchmark(port, workload)
+                    after = server.cpu_seconds(), server.instructions()
+                finally:
+                    server.stop()
+                cpu[name].append(after[0] - before[0])
+                if before[1] is not None and after[1] is not None:
+                    instructions[name].append(after[1] - before[1])
+                for test, values in results.items():
+                    tests[name].setdefault(test, []).append(values)
+        yield label, cpu, instructions, tests
+
+
 def measure_latency(binaries, port, runs, workloads):
     print("## Latency, throughput, server CPU")
     print("| Workload | Command | Requests/s old | new | change | p50 ms old "
           "| new | p99 ms old | new | Server CPU s old | new | change |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- "
           "| --- |")
-    for label, server_arguments, workload in workloads:
-        cpu = {name: [] for name in binaries}
-        tests = {name: {} for name in binaries}
-        for _ in range(runs):
-            for name, binary in binaries.items():
-                server = Server(binary, port, server_arguments)
-                try:
-                    before = server.cpu_seconds()
-                    results = run_benchmark(port, workload)
-                    cpu[name].append(server.cpu_seconds() - before)
-                finally:
-                    server.stop()
-                for test, values in results.items():
-                    tests[name].setdefault(test, []).append(values)
+    for label, cpu, _, tests in latency_runs(binaries, port, runs, workloads):
         old_cpu, new_cpu = min(cpu["old"]), min(cpu["new"])
         # The CPU time covers the whole workload, so it goes on the first
         # of the workload's rows only.
@@ -333,26 +412,37 @@ def measure_latency(binaries, port, runs, workloads):
         sys.stdout.flush()
 
 
+def memory_runs(binaries, port, cases, settle_seconds, runs=1):
+    """Measures each case `runs` times per build, alternating between builds.
+
+    Yields, per case, its label and {name: [MiB the load added, per run]}.
+    """
+    for label, load in cases:
+        used = {name: [] for name in binaries}
+        for _ in range(runs):
+            for name, binary in binaries.items():
+                server = Server(binary, port)
+                try:
+                    idle = server.memory_kib()
+                    kept_alive = load(server)
+                    # Lets the server finish work it does between requests,
+                    # such as rehashing and shrinking idle clients' buffers.
+                    time.sleep(settle_seconds)
+                    used[name].append((server.memory_kib() - idle) / 1024)
+                    del kept_alive
+                finally:
+                    server.stop()
+        yield label, used
+
+
 def measure_memory(binaries, port, cases, settle_seconds):
     print("\n## Memory")
     print("| Data | Old MiB | New MiB | Change |")
     print("| --- | --- | --- | --- |")
-    for label, load in cases:
-        used = {}
-        for name, binary in binaries.items():
-            server = Server(binary, port)
-            try:
-                idle = server.memory_kib()
-                kept_alive = load(server)
-                # Lets the server finish work it does between requests,
-                # such as rehashing and shrinking idle clients' buffers.
-                time.sleep(settle_seconds)
-                used[name] = (server.memory_kib() - idle) / 1024
-                del kept_alive
-            finally:
-                server.stop()
-        print(f"| {label} | {used['old']:.1f} | {used['new']:.1f} | "
-              f"{percent_change(used['old'], used['new'])} |")
+    for label, used in memory_runs(binaries, port, cases, settle_seconds):
+        old, new = used["old"][0], used["new"][0]
+        print(f"| {label} | {old:.1f} | {new:.1f} | "
+              f"{percent_change(old, new)} |")
         sys.stdout.flush()
 
 

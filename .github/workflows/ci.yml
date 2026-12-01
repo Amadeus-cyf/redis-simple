@@ -35,7 +35,7 @@ jobs:
         id: llvm
         run: echo "version=$(scripts/install_llvm.sh --print-version)" >> "$GITHUB_OUTPUT"
       - name: Restore LLVM ${{ steps.llvm.outputs.version }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/llvm
           key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}-${{ hashFiles('scripts/install_llvm.sh') }}
@@ -149,7 +149,7 @@ jobs:
         id: redis
         run: echo "version=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
       - name: Restore the Redis build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/reference-redis
           key: redis-${{ runner.os }}-${{ steps.redis.outputs.version }}
@@ -193,7 +193,7 @@ jobs:
         id: llvm
         run: echo "version=$(scripts/install_llvm.sh --print-version)" >> "$GITHUB_OUTPUT"
       - name: Restore LLVM ${{ steps.llvm.outputs.version }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/llvm
           key: llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm.outputs.version }}-${{ hashFiles('scripts/install_llvm.sh') }}

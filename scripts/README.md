@@ -19,7 +19,7 @@ Run every script from the repository root.
 - `make_rdb_fixture.py`: writes the RDB files in `server/rdb/testdata/` with
   a real Redis.
 - [`measure/`](measure/README.md): performance and memory measurement,
-  not used by CTest or CI.
+  not used by CTest or `ci.yml`; the benchmark workflow runs some of them.
 
 ## Leak check
 
