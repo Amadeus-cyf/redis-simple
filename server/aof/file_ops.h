@@ -39,8 +39,8 @@ class FileOps {
   // write has finished. Unlike Sync it flushes no file metadata.
   virtual int WaitForWriteback(int fd, off_t offset, off_t size);
   // Asks the kernel to drop the file's pages that are already on disk from
-  // its page cache (posix_fadvise's DONTNEED). Does nothing where the
-  // platform has no such call.
+  // its page cache (posix_fadvise's DONTNEED), on Linux and FreeBSD, where
+  // Redis does. Does nothing elsewhere.
   virtual int DropPageCache(int fd);
 
   // close() and unlink(), which BackgroundJobs calls on its file thread;
@@ -60,7 +60,7 @@ class FileOps {
 // waits for the bytes of the interval before it, which have had a whole
 // interval to reach the disk, so the writer rarely blocks. Elsewhere each
 // interval is a full Sync. Either way it then asks to drop the file's clean
-// pages from the page cache (which does something only on Linux), unless
+// pages from the page cache (which does something on Linux and FreeBSD), unless
 // told to keep them, so a snapshot does not push
 // the dataset's own memory out.
 class IncrementalSync {
@@ -96,7 +96,7 @@ std::shared_ptr<FileOps> DefaultFileOps();
 int OpenFile(const std::string& path, int flags, mode_t mode = 0);
 // Tells the kernel that `fd` will be read from start to end, so it reads
 // further ahead (posix_fadvise's SEQUENTIAL), as Redis 8.12 does for the RDB
-// and AOF files it loads. Does nothing where that is not available.
+// and AOF files it loads, on Linux and FreeBSD. Does nothing elsewhere.
 void AdviseSequentialReads(int fd);
 // fsync, retried when interrupted.
 bool SyncFile(FileOps* file_ops, int fd);

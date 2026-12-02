@@ -98,7 +98,8 @@ redis_simple_exclude_sources(REDIS_SIMPLE_CORE_SOURCES
   "_test\\.cpp$"
   "/server/main\\.cpp$"
 )
-if(APPLE)
+# kqueue on macOS and the BSDs, epoll on Linux, as Redis' ae.c chooses.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly)$")
   redis_simple_exclude_sources(REDIS_SIMPLE_CORE_SOURCES
     "/event_loop/epoll_poller\\.(cpp|h)$"
   )

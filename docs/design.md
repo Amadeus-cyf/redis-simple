@@ -406,7 +406,8 @@ writer for all of it. Other platforms have no such call and `fsync` each
 interval. After each interval, and after the final `fsync` (which every
 platform still does before the rename), the writer asks the kernel to drop
 the file's pages from its page cache (`posix_fadvise` with `DONTNEED`, on
-Linux), so a snapshot does not crowd out the dataset's memory. As in Redis,
+Linux and FreeBSD, where Redis calls it), so a snapshot does not crowd out
+the dataset's memory. As in Redis,
 the save at shutdown keeps them (`RDBFLAGS_KEEP_CACHE`): the next start
 reads that file. These calls go through `aof::FileOps`, where unit tests
 record their order.

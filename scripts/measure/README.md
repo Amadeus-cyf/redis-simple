@@ -134,10 +134,11 @@ rounds and the ones left out.
 
 ## The benchmark workflow
 
-`.github/workflows/benchmark.yml` runs `benchmark_rounds.py` on every
-supported platform: Linux x86_64 (`ubuntu-26.04`), Linux arm64
-(`ubuntu-26.04-arm`), macOS arm64 (`macos-latest`), and macOS x86_64
-(`macos-26-intel`, while GitHub offers Intel runners). It runs:
+`.github/workflows/benchmark.yml` runs `benchmark_rounds.py` on Linux x86_64
+(`ubuntu-26.04`), Linux arm64 (`ubuntu-26.04-arm`), macOS arm64
+(`macos-latest`), and macOS x86_64 (`macos-26-intel`, while GitHub offers
+Intel runners). The BSDs, which CI tests in virtual machines, are not
+measured yet. It runs:
 
 - for pull requests to `main` from this repository's `auto/` branches,
   the daily automation's, comparing the commit the branch was cut from (its merge

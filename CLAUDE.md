@@ -141,8 +141,9 @@ Guidance for AI coding agents working in this repository.
   sync as they go through `aof::IncrementalSync`, which follows Redis'
   `rioFileWrite`: on Linux `sync_file_range` starts each 4 MiB on its way
   and waits only for the 4 MiB before it, elsewhere it is an `fsync`, and
-  on Linux the file's written pages are dropped from the page cache (not for the
-  save at shutdown, which the next start reads). Those calls are optional
+  on Linux and FreeBSD, where Redis has `posix_fadvise`, the file's written
+  pages are dropped from the page cache (not for the save at shutdown, which
+  the next start reads). Those calls are optional
   members of `aof::FileOps` that default to "not available" (the page
   cache drop to doing nothing), so a test's
   file operations keep the `fsync` path unless they override them.
@@ -670,8 +671,13 @@ Before committing, run the relevant build and tests.
   attribute for a statement, so there the code avoids the call: string-keyed
   Dicts compare keys with `dict_internal::SameBytes`, not `==`, whose
   `std::string_view::compare` call GCC left out of line in every lookup.
-- Keep event-loop pollers platform-selected in `CMakeLists.txt`: `kqueue` for
-  macOS and `epoll` for Linux.
+- Keep event-loop pollers platform-selected in `CMakeLists.txt`: `epoll` for
+  Linux, and `kqueue` for macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD,
+  as Redis' `ae.c` chooses. Code that differs by platform names each system
+  it covers, as Redis' `config.h` does (`HAVE_ACCEPT4`, `HAVE_FADVISE`),
+  instead of treating every system that is not Linux as macOS. CI's `bsd`
+  job builds and tests the debug and release presets on each BSD in a
+  virtual machine.
 - The `redis_simple` executable links the bundled mimalloc submodule and
   replaces global `operator new`/`delete` through `mimalloc-new-delete.h`. Its
   only include sites are `server/main.cpp` and
@@ -717,9 +723,9 @@ Before committing, run the relevant build and tests.
   and memory for two builds as tables for a pull request, and
   `scripts/measure/measure_server_cpu.sh` measures server CPU for one workload;
   both run on macOS, where callgrind does not. The benchmark workflow
-  (`.github/workflows/benchmark.yml`) measures every supported platform:
-  Linux x86_64 and arm64, macOS arm64, and macOS x86_64 while GitHub offers
-  Intel runners. It runs for `auto/` pull requests and, by
+  (`.github/workflows/benchmark.yml`) measures Linux x86_64 and arm64,
+  macOS arm64, and macOS x86_64 while GitHub offers Intel runners; it does
+  not measure the BSDs yet. It runs for `auto/` pull requests and, by
   `workflow_dispatch`, for any pull request or for `main` against Redis,
   through `scripts/measure/benchmark_rounds.py`: base, head, and the base
   again alternate for five rounds (ten for macOS's server CPU, where only

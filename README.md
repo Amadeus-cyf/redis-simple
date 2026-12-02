@@ -10,7 +10,8 @@ CLI client. The executable is `redis_simple`.
 - CMake 3.21+
 - A C++23 compiler (GCC 13+, Clang 17+, or Apple Clang 15+)
 - Git submodules for third-party dependencies
-- macOS (`kqueue`) or Linux (`epoll`)
+- Linux (`epoll`), or macOS, FreeBSD, OpenBSD, NetBSD, or DragonFly BSD
+  (`kqueue`)
 
 ## Build
 

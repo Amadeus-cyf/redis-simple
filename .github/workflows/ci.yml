@@ -114,6 +114,78 @@ jobs:
         if: runner.os == 'Linux'
         run: scripts/run_leak_check.sh
 
+  # GitHub has no BSD runners, so each BSD runs in a virtual machine on a
+  # Linux runner (cross-platform-actions), which gets the checkout when it
+  # starts. FreeBSD and OpenBSD build with their base clang; NetBSD's and
+  # DragonFly BSD's base GCC is older than the project needs, so they take a
+  # newer GCC from their packages and link its C++ library by path.
+  bsd:
+    name: ${{ matrix.preset == 'debug' && 'Build & Test' || 'Release' }} / ${{ matrix.os.name }} ${{ matrix.os.version }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: cpa.sh {0} --sync-files none
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [debug, release]
+        os:
+          - name: FreeBSD
+            system: freebsd
+            version: '15.1'
+            install: sudo pkg install -y cmake
+            cc: cc
+            cxx: c++
+          - name: OpenBSD
+            system: openbsd
+            version: '8.0'
+            install: sudo pkg_add -I cmake-core
+            cc: cc
+            cxx: c++
+          - name: NetBSD
+            system: netbsd
+            version: '11.1'
+            install: sudo pkgin -y install cmake gcc14
+            cc: /usr/pkg/gcc14/bin/gcc
+            cxx: /usr/pkg/gcc14/bin/g++
+            ldflags: -Wl,-R/usr/pkg/gcc14/lib
+          - name: DragonFly BSD
+            system: dragonflybsd
+            version: '6.4.2'
+            install: sudo pkg install -y cmake gcc16
+            cc: gcc16
+            cxx: g++16
+            ldflags: -Wl,-rpath=/usr/local/lib/gcc16
+    env:
+      CC: ${{ matrix.os.cc }}
+      CXX: ${{ matrix.os.cxx }}
+      LDFLAGS: ${{ matrix.os.ldflags }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Start ${{ matrix.os.name }} ${{ matrix.os.version }}
+        uses: cross-platform-actions/action@v1.8.0
+        with:
+          operating_system: ${{ matrix.os.system }}
+          version: ${{ matrix.os.version }}
+          cpu_count: 4
+          memory: 12G
+          sync_files: runner-to-vm
+          environment_variables: CC CXX LDFLAGS CMAKE_BUILD_PARALLEL_LEVEL
+      - name: Install CMake and the compiler
+        run: ${{ matrix.os.install }}
+      - name: Configure ${{ matrix.preset }} build
+        run: cmake --preset ${{ matrix.preset }} -DREDIS_SIMPLE_WARNINGS_AS_ERRORS=ON
+      - name: Build ${{ matrix.preset }} targets
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Run unit test suites
+        run: ctest --preset ${{ matrix.preset }} -L unit --output-on-failure
+      - name: Run integration test suites
+        run: ctest --preset ${{ matrix.preset }} -L integration --output-on-failure
+
   thread-sanitizer:
     name: ThreadSanitizer / Ubuntu
     runs-on: ubuntu-26.04
