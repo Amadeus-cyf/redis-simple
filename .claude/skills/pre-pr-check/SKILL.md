@@ -103,6 +103,7 @@ caught.
 | Tests that compare times, sleep, or wait for another thread | the suite under the `sanitizer` preset, repeated: `ctest --preset sanitizer -R <Suite> --repeat until-fail:20`. Compare a time with one read of the clock: pin it (`RedisDb::PinCommandTime`) or allow a tolerance |
 | Behavior shared with Redis, when a reference server is available | the `redis-differential-check` skill: `scripts/run_redis_compatibility_check.sh` and ad hoc comparisons |
 | Server performance or memory, or a hot path | the `benchmark-against-baseline` skill: profile against a baseline build and report instruction counts, not throughput |
+| The benchmark judge (`scripts/measure/`) or the automation's scripts (`.claude/automation/`) | their unit tests, as CI's Quality job runs them: `python3 -m unittest discover -s scripts/measure -p '*_test.py'` and the same with `-s .claude/automation` |
 | Freeing, expiry, forking, connections, the event loop, or snapshot writing | the matching tool from the `benchmark-against-baseline` skill (`measure_pauses.py`, `count_syscalls.py`, `measure_snapshot_io.py`), against the baseline and `redis-server` |
 
 For the `sanitizer` preset on arm64 Linux with GCC 13 (Ubuntu 24.04 in

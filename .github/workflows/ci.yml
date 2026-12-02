@@ -80,6 +80,8 @@ jobs:
         run: scripts/run_clang_tidy.sh
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
+      - name: Test the automation's scripts
+        run: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 
   build-and-test:
     name: Build & Test / ${{ matrix.os }}

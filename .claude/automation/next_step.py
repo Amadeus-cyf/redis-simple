@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""Decides the automation's next step from GitHub, and prints it as JSON.
+
+The cloud routine runs this first, then starts the one agent it names:
+
+  action        what the run does
+  upgrade       no auto/ pull request is open, and a tracked dependency
+                (check_upstream.py's --json, given with --upstream) is
+                behind: the implementation agent moves to it
+  implement     no auto/ pull request is open: the implementation agent
+                opens one (fixes main first when its CI is red)
+  fix           the open pull request needs its implementation agent: CI
+                fails, the benchmark verdict is not "pass", main conflicts,
+                a review round or the owner's comment is unanswered
+  review        the open pull request is ready for its first review
+  final-check   the open pull request answered a review round, or changed
+                after an LGTM: the review agent checks the fixes ("round" is
+                the round it posts, or "final" once no round is left)
+  none          nothing to do: CI or the benchmark is still running, or the
+                pull request waits for the owner
+
+At most one auto/ pull request is open at a time; with more, the oldest is
+handled and the others are listed. Pull request state always comes from
+GitHub, never from notes. Only REST calls (`gh api`) are made, since
+GraphQL is blocked in the cloud sandbox. The script only reads.
+
+A pull_request workflow runs the pull request's own copy of benchmark.yml,
+which could leave its judge-changed check out, so this script checks the
+changed files itself, from main's code: a pull request that touches the
+measurement scripts or the workflow is never approvable by the automation.
+
+Usage: .claude/automation/next_step.py [--upstream FILE] [--repository R]
+"""
+
+import argparse
+import datetime
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import zipfile
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+from gh_rest import Rest, RestError  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+REPOSITORY = "Amadeus-cyf/redis-simple"
+BRANCH_PREFIX = "auto/"
+MAX_ROUNDS = 3
+# The files benchmark.yml's setup job treats as editing the judge.
+JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
+                         r"|\.github/workflows/benchmark\.yml$)")
+# What the compilers build: a pull request without it gets one review round.
+BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
+                        r"|^CMakePresets\.json$|^cmake/|^third_party/)")
+CI_WORKFLOW = ".github/workflows/ci.yml"
+BENCHMARK_WORKFLOW = ".github/workflows/benchmark.yml"
+BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
+LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+# A run still pending this long after its commit is stuck, not running.
+STALE_HOURS = 12
+FAILED = {"failure", "timed_out", "cancelled", "action_required",
+          "startup_failure", "stale"}
+RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
+
+_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of \d+"
+                    r" · head ([0-9a-f]{7,40})")
+_FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
+                    r" · head ([0-9a-f]{7,40})(.*)")
+_LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
+# Reviews posted before 2026-12-02.
+_LEGACY = "Automated review (daily automation, review agent)"
+_LEGACY_MERGE_SECONDS = 600
+
+
+def parse_time(text):
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def first_line(body):
+    return (body or "").strip().split("\n", 1)[0]
+
+
+def same_commit(short, full):
+    return bool(short) and bool(full) and full.startswith(short[:7])
+
+
+def poster(body, login):
+    """Who wrote a post: "bot", "review", "implementation", "owner", None."""
+    if login.endswith("[bot]"):
+        return "bot"
+    text = (body or "").lstrip()
+    if not text:
+        return None
+    if text.startswith(("🔍", "[review agent]", "Automated review")):
+        return "review"
+    if text.startswith(("🛠", "[implementation agent]")):
+        return "implementation"
+    return "owner"
+
+
+def review_events(reviews):
+    """The review agent's tagged reviews, oldest first."""
+    events = []
+    legacy_rounds = 0
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        line = first_line(review.get("body"))
+        time = review.get("submitted_at")
+        if not time:
+            continue
+        if match := _ROUND.match(line):
+            events.append({"kind": "round", "round": int(match[1]),
+                           "head": match[2], "time": time})
+        elif match := _FINAL.match(line):
+            events.append({"kind": "final", "head": match[1], "time": time,
+                           "not_ready": "not ready" in match[2]})
+        elif match := _LGTM.match(line):
+            events.append({"kind": "lgtm", "head": match[1], "time": time})
+        elif line.startswith(_LEGACY):
+            head = review["commit_id"][:7]
+            if "LGTM" in line:
+                events.append({"kind": "lgtm", "head": head, "time": time})
+                continue
+            last = events[-1] if events else None
+            if (last and last["kind"] == "round" and last["head"] == head and
+                    (parse_time(time) - parse_time(last["time"])
+                     ).total_seconds() < _LEGACY_MERGE_SECONDS):
+                continue
+            legacy_rounds += 1
+            events.append({"kind": "round", "round": legacy_rounds,
+                           "head": head, "time": time})
+    return events
+
+
+def posts(reviews, issue_comments, review_comments):
+    """(time, who) for every post on the pull request, oldest first."""
+    found = []
+    for review in reviews:
+        who = poster(review.get("body"), review["user"]["login"])
+        if who and review.get("submitted_at"):
+            found.append((review["submitted_at"], who))
+    for comment in issue_comments + review_comments:
+        who = poster(comment.get("body"), comment["user"]["login"])
+        if who:
+            found.append((comment["created_at"], who))
+    return sorted(found)
+
+
+def ci_state(runs, check_runs):
+    """The ci workflow's latest run on the head: success, failure, pending,
+    or missing, with the names of failed jobs."""
+    ci_runs = [run for run in runs if run.get("path") == CI_WORKFLOW]
+    if not ci_runs:
+        return {"state": "missing"}
+    run = max(ci_runs, key=lambda r: (r["created_at"], r["id"]))
+    state = {"run": run["id"], "url": run.get("html_url")}
+    if run["status"] != "completed":
+        return {**state, "state": "pending"}
+    if run["conclusion"] in ("success", "skipped", "neutral"):
+        return {**state, "state": "success"}
+    failed = sorted(check["name"] for check in check_runs
+                    if check.get("check_suite", {}).get("id") ==
+                    run.get("check_suite_id") and
+                    check.get("conclusion") in FAILED)
+    return {**state, "state": "failure", "conclusion": run["conclusion"],
+            "failed": failed}
+
+
+def benchmark_comment(issue_comments):
+    """The benchmark workflow's comment: (head, run id, status line)."""
+    for comment in issue_comments:
+        body = comment.get("body") or ""
+        if (comment["user"]["login"] == "github-actions[bot]" and
+                body.startswith(BENCHMARK_MARKER)):
+            head = re.search(r"head `([0-9a-f]{7,40})`", body)
+            run = re.search(r"\[run (\d+)\]", body)
+            status = re.search(r"\*\*Verdict: ([a-z-]+)\*\*", body)
+            return {"head": head and head[1], "run": run and int(run[1]),
+                    "status": status and status[1]}
+    return None
+
+
+def read_verdict(rest, repository, run_id):
+    """verdict.json from a run's verdict artifact; {"status": "none"} when it
+    holds only verdict.md (a run that judged nothing); None if unreadable."""
+    try:
+        artifacts = rest.get_all(
+            f"repos/{repository}/actions/runs/{run_id}/artifacts",
+            key="artifacts")
+        artifact = next((a for a in artifacts if a["name"] == "verdict" and
+                         not a.get("expired")), None)
+        if not artifact:
+            return None
+        data = rest.download(
+            f"repos/{repository}/actions/artifacts/{artifact['id']}/zip")
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = archive.namelist()
+            if "verdict.json" in names:
+                return json.loads(archive.read("verdict.json"))
+            if "verdict.md" in names:
+                return {"status": "none"}
+    except (RestError, zipfile.BadZipFile, KeyError, ValueError):
+        return None
+    return None
+
+
+def benchmark_state(rest, repository, head, runs, dispatched, issue_comments):
+    """The benchmark verdict for the head: pass, pass-partial, no-gain,
+    regression, incomplete, judge-changed, error, none (a narrowed run),
+    pending, or missing."""
+    on_head = [run for run in runs if run.get("path") == BENCHMARK_WORKFLOW]
+    running = [run for run in on_head if run["status"] in RUNNING]
+    if running:
+        run = max(running, key=lambda r: r["created_at"])
+        return {"status": "pending", "run": run["id"],
+                "started": run["created_at"]}
+    comment = benchmark_comment(issue_comments)
+    if comment and same_commit(comment["head"], head) and comment["run"]:
+        verdict = read_verdict(rest, repository, comment["run"])
+        status = (verdict or {}).get("status") or comment["status"] or "error"
+        state = {"status": status, "run": comment["run"],
+                 "source": "artifact" if verdict else "comment"}
+        if verdict and verdict.get("status") != "none":
+            state["targets"] = verdict.get("targets", [])
+            state["regressions"] = verdict.get("regressions", [])
+        return state
+    # A dispatched run measures a pull request from main's ref, so its head
+    # is not on the run; one still running may be measuring this head.
+    running = [run for run in dispatched if run["status"] in RUNNING]
+    if running:
+        run = max(running, key=lambda r: r["created_at"])
+        return {"status": "pending", "run": run["id"],
+                "started": run["created_at"], "dispatched": True}
+    return {"status": "missing"}
+
+
+def only_docs(names, root):
+    """scripts/only_docs_changed.sh's answer for these files."""
+    script = os.path.join(root, "scripts", "only_docs_changed.sh")
+    result = subprocess.run([script], input="\n".join(names) + "\n",
+                            text=True, capture_output=True, check=False)
+    return result.returncode == 0
+
+
+def pr_state(rest, repository, number, root):
+    base = f"repos/{repository}"
+    pull = rest.get(f"{base}/pulls/{number}")
+    head = pull["head"]["sha"]
+    files = rest.get_all(f"{base}/pulls/{number}/files")
+    names = [f["filename"] for f in files] + [
+        f["previous_filename"] for f in files if f.get("previous_filename")]
+    reviews = rest.get_all(f"{base}/pulls/{number}/reviews")
+    issue_comments = rest.get_all(f"{base}/issues/{number}/comments")
+    review_comments = rest.get_all(f"{base}/pulls/{number}/comments")
+    runs = rest.get_all(f"{base}/actions/runs?head_sha={head}",
+                        key="workflow_runs")
+    check_runs = rest.get_all(f"{base}/commits/{head}/check-runs",
+                              key="check_runs")
+    dispatched = rest.get(
+        f"{base}/actions/workflows/benchmark.yml/runs"
+        "?event=workflow_dispatch&per_page=20")["workflow_runs"]
+    commit = rest.get(f"{base}/git/commits/{head}")
+    docs_only = only_docs(names, root)
+    targets = re.search(r"^Benchmark-Targets: *(.*)$",
+                        (pull.get("body") or "").replace("\r", ""),
+                        re.MULTILINE)
+    lgtm_comments = [c for c in issue_comments
+                     if (c.get("body") or "").startswith(LGTM_COMMENT)]
+    return {
+        "number": number,
+        "title": pull["title"],
+        "url": pull["html_url"],
+        "draft": pull["draft"],
+        "head": head,
+        "head_time": commit["committer"]["date"],
+        "mergeable_state": pull.get("mergeable_state"),
+        "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
+        "built_code": any(BUILT_CODE.search(n) for n in names),
+        "docs_only": docs_only,
+        "targets": targets[1].strip() if targets else "",
+        "reviews": review_events(reviews),
+        "posts": posts(reviews, issue_comments, review_comments),
+        "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
+        "ci": ci_state(runs, check_runs),
+        "benchmark": ({"status": "not-needed"} if docs_only else
+                      benchmark_state(rest, repository, head, runs,
+                                      dispatched, issue_comments)),
+    }
+
+
+def main_ci(rest, repository):
+    """The conclusion of main's latest finished ci run. A newer push cancels
+    an older run, so cancelled runs say nothing about main."""
+    runs = rest.get(f"repos/{repository}/actions/workflows/ci.yml/runs"
+                    "?branch=main&event=push&per_page=10")["workflow_runs"]
+    done = [run for run in runs if run["status"] == "completed" and
+            run["conclusion"] != "cancelled"]
+    if not done:
+        return None
+    run = max(done, key=lambda r: r["created_at"])
+    return {"conclusion": run["conclusion"], "url": run.get("html_url"),
+            "head": run["head_sha"]}
+
+
+def mark_covered(upstream, pulls):
+    """Each item behind upstream, with the open pull request that already
+    moves it (any branch's: the owner's and Dependabot's count)."""
+    items = []
+    for item in (upstream or {}).get("behind", []):
+        words = [w.lower() for w in item.get("keywords") or [item["name"]]]
+        covering = [p["number"] for p in pulls
+                    if any(w in (p["title"] + " " + p["head"]["ref"]).lower()
+                           for w in words)]
+        items.append({**item, "covered_by": covering})
+    return items
+
+
+def gather(rest, repository, upstream=None, root=ROOT):
+    pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
+    auto = sorted((p for p in pulls
+                   if p["head"]["ref"].startswith(BRANCH_PREFIX) and
+                   ((p["head"].get("repo") or {}).get("full_name") ==
+                    repository)), key=lambda p: p["number"])
+    state = {"auto": [p["number"] for p in auto],
+             "upstream": mark_covered(upstream, pulls)}
+    if auto:
+        state["pr"] = pr_state(rest, repository, auto[0]["number"], root)
+    else:
+        state["main_ci"] = main_ci(rest, repository)
+    return state
+
+
+def hours_since(text, now):
+    return (now - parse_time(text)).total_seconds() / 3600
+
+
+def decide_pr(pr, now):
+    """The action for the open pull request, and why."""
+    ci, benchmark = pr["ci"], pr["benchmark"]
+    approvable = not pr["judge_changed"] and benchmark["status"] != (
+        "judge-changed")
+    max_rounds = MAX_ROUNDS if pr["built_code"] else 1
+    extra = {"approvable": approvable, "max_rounds": max_rounds}
+    posts_by = {}
+    for time, who in pr["posts"]:
+        posts_by[who] = time
+    stale = hours_since(pr["head_time"], now) > STALE_HOURS
+
+    if pr["mergeable_state"] == "dirty":
+        return "fix", "the branch conflicts with main: merge origin/main", extra
+    if posts_by.get("owner", "") > posts_by.get("implementation", ""):
+        return "fix", "the owner commented after the last answer", extra
+    if ci["state"] == "failure":
+        return ("fix", "CI fails on the head: " +
+                (", ".join(ci["failed"]) or ci["conclusion"]), extra)
+    if ci["state"] in ("pending", "missing"):
+        if stale:
+            return ("fix", f"CI is {ci['state']} {STALE_HOURS}+ hours after "
+                    "the head was committed: rerun it", extra)
+        return "none", f"CI is {ci['state']} on the head", extra
+    status = benchmark["status"]
+    if status == "pending":
+        if hours_since(benchmark["started"], now) > STALE_HOURS:
+            return ("fix", "the benchmark run has not finished in "
+                    f"{STALE_HOURS} hours: rerun it", extra)
+        return "none", "the benchmark is still running", extra
+    if status == "missing":
+        return ("fix", "no benchmark verdict for the head: dispatch the "
+                "benchmark workflow for it", extra)
+    if status == "none":
+        return ("fix", "the latest benchmark run was narrowed: dispatch a "
+                "full one for the head", extra)
+    if status not in ("pass", "not-needed", "judge-changed"):
+        return ("fix", f"the benchmark verdict is {status}: find out why "
+                "(\"When the gain is missing\")", extra)
+
+    events = pr["reviews"]
+    if not events:
+        return "review", "ready for its first review", {**extra, "round": 1}
+    last = events[-1]
+    current = same_commit(last["head"], pr["head"])
+    answered = not current or posts_by.get("implementation", "") > (
+        last["time"])
+    if last["kind"] == "lgtm":
+        if current and pr["lgtm_comment"] and not pr["draft"]:
+            return "none", "LGTM on the head: waits for the owner to merge", \
+                extra
+        if current:
+            return ("final-check", "the LGTM on the head is not finished "
+                    "(its comment, or the change from draft)",
+                    {**extra, "round": "final"})
+        return ("final-check", "new commits since the LGTM",
+                {**extra, "round": "final"})
+    rounds = max((e.get("round", 0) for e in events), default=0)
+    if last["kind"] == "final" and not answered:
+        if last["not_ready"]:
+            return "none", "the final check left it to the owner", extra
+        return "fix", "the final check left a must-fix", extra
+    if not answered:
+        return "fix", f"review round {rounds} is not answered", extra
+    if last["kind"] == "round" and rounds < max_rounds:
+        return ("final-check", f"round {rounds} was answered",
+                {**extra, "round": rounds + 1})
+    return ("final-check", f"round {rounds} of {max_rounds} was answered: "
+            "only the final check is left", {**extra, "round": "final"})
+
+
+def decide(state, now):
+    if "pr" not in state:
+        if state.get("main_ci") and state["main_ci"]["conclusion"] in FAILED:
+            return {"action": "implement", "pr": None,
+                    "reason": "CI fails on main: fix it",
+                    "main_ci": state["main_ci"]}
+        free = [item for item in state["upstream"] if not item["covered_by"]]
+        if free:
+            return {"action": "upgrade", "pr": None,
+                    "reason": f"{free[0]['name']} {free[0]['current']} is "
+                    f"behind {free[0]['latest']}", "upgrade": free[0],
+                    "upstream": state["upstream"]}
+        return {"action": "implement", "pr": None,
+                "reason": "no auto/ pull request is open",
+                "upstream": state["upstream"]}
+    pr = state["pr"]
+    action, reason, extra = decide_pr(pr, now)
+    decision = {"action": action, "pr": pr["number"], "reason": reason,
+                **extra, "url": pr["url"], "title": pr["title"],
+                "head": pr["head"], "draft": pr["draft"],
+                "judge_changed": not extra["approvable"],
+                "docs_only": pr["docs_only"], "targets": pr["targets"],
+                "ci": pr["ci"], "benchmark": pr["benchmark"],
+                "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),
+                                   default=0)}
+    if len(state["auto"]) > 1:
+        decision["others"] = state["auto"][1:]
+        decision["reason"] += (f"; {len(state['auto']) - 1} more auto/ pull "
+                               "requests are open: only one should be")
+    waiting = [item for item in state["upstream"] if not item["covered_by"]]
+    if waiting:
+        decision["upstream"] = waiting
+    return decision
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--upstream", help="check_upstream.py --json output")
+    parser.add_argument("--repository", default=REPOSITORY)
+    arguments = parser.parse_args()
+    upstream = None
+    if arguments.upstream:
+        with open(arguments.upstream) as file:
+            upstream = json.load(file)
+    try:
+        state = gather(Rest(), arguments.repository, upstream)
+    except RestError as error:
+        print(json.dumps({"action": "none", "pr": None,
+                          "reason": f"error: {error}"}, indent=1))
+        return 1
+    now = datetime.datetime.now(datetime.timezone.utc)
+    print(json.dumps(decide(state, now), indent=1, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

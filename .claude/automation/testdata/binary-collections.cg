@@ -1,0 +1,78 @@
+# callgrind format
+version: 1
+creator: callgrind-3.25.1
+pid: 4242
+cmd:  build/release/redis_simple --port 8200 --save
+part: 1
+
+
+desc: I1 cache:
+desc: D1 cache:
+desc: LL cache:
+
+desc: Timerange: Basic block 0 - 184467
+desc: Trigger: Program termination
+
+positions: line
+events: Ir
+summary: 1000000
+
+
+ob=(1) /usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1
+fl=(1) ???
+fn=(1) _dl_start
+0 97000
+
+ob=(2) /work/build/release/redis_simple
+fl=(2) /work/server/main.cpp
+fn=(2) main
+12 1000
++2 2000
+cfl=(3) /work/server/event_loop.cpp
+cfn=(3) EventLoop::Run()
+calls=1 40
++1 900000
+
+fl=(3)
+fn=(3)
+40 50000
+cfl=(4) /work/server/commands/zset.cpp
+cfn=(4) commands::zset::ZRange(Client&, CommandArgs const&)
+calls=100 10
++1 600000
+cfl=(5) /work/server/client.cpp
+cfn=(5) Client::AddReply(std::string&&)
+calls=100 7
++3 247000
+* 3000
+
+fl=(4)
+fn=(4)
+10 100000
+fi=(6) /work/data_types/zset.h
+22 50000
+fe=(4)
+cfl=(7) /work/containers/skiplist.h
+cfn=(6) Skiplist::Visit(...)
+calls=100 5
+11 450000
+
+fl=(7)
+fn=(6)
+5 400000
+cfn=(6)
+calls=10 5
++1 30000
++2 50000
+
+fl=(5)
+fn=(5)
+7 232000
+cfn=(7) Client::Touch()
+calls=100 3
++1 15000
+
+fn=(7)
+3 15000
+
+totals: 1000000
