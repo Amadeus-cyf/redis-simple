@@ -3,9 +3,9 @@ name: benchmark
 # Measures performance and memory on every supported platform: a pull
 # request's base (the commit its branch was cut from) against its head, or
 # main against the latest Redis release. Each job writes its tables to its
-# summary and its log; the report job gathers them into one comment on the
-# pull request, which later runs update in place, and fails unless
-# judge_benchmark.py's verdict on them is "pass".
+# summary and its log; the report job gathers them, folded under the
+# verdict, into one comment on the pull request, which later runs update in
+# place, and fails unless judge_benchmark.py's verdict on them is "pass".
 #
 # The scripts that measure and judge come from main (from the dispatched ref
 # for a dispatch), never from the pull request, so a change cannot be judged
@@ -97,6 +97,7 @@ jobs:
       judge-changed: ${{ steps.files.outputs.judge-changed }}
       targets: ${{ steps.files.outputs.targets || inputs.targets }}
       platforms: ${{ steps.platforms.outputs.platforms }}
+      runners: ${{ steps.platforms.outputs.runners }}
 
     steps:
       - uses: actions/checkout@v7
@@ -190,24 +191,33 @@ jobs:
         env:
           PLATFORMS: ${{ inputs.platforms || 'all' }}
         run: |
-          # macOS x86_64 while GitHub offers Intel macOS runners.
-          jq -c --arg wanted "${PLATFORMS}" \
-            'map(select($wanted == "all" or (.os | startswith("ubuntu"))))' \
-            <<'EOF' | sed 's/^/platforms=/' >> "$GITHUB_OUTPUT"
-          [{"os": "ubuntu-26.04", "name": "Linux x86_64", "order": 1},
-           {"os": "ubuntu-26.04-arm", "name": "Linux arm64", "order": 2},
-           {"os": "macos-latest", "name": "macOS arm64", "order": 3},
-           {"os": "macos-26-intel", "name": "macOS x86_64", "order": 4}]
-          EOF
+          # The measure job's matrix holds only the platforms' names, which
+          # GitHub shows in its jobs' names; the runner and the report's
+          # place are looked up by name. macOS x86_64 while GitHub offers
+          # Intel macOS runners.
+          runners='{"Linux x86_64": {"os": "ubuntu-26.04", "order": 1},
+            "Linux arm64": {"os": "ubuntu-26.04-arm", "order": 2},
+            "macOS arm64": {"os": "macos-latest", "order": 3},
+            "macOS x86_64": {"os": "macos-26-intel", "order": 4}}'
+          {
+            echo "runners=$(jq -c . <<< "${runners}")"
+            echo "platforms=$(jq -c --arg wanted "${PLATFORMS}" \
+              '[to_entries[] | select($wanted == "all" or
+                (.value.os | startswith("ubuntu"))) | .key]' <<< "${runners}")"
+          } >> "$GITHUB_OUTPUT"
       - name: Find the latest Redis release
         id: redis
         run: echo "version=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
 
   measure:
-    name: ${{ matrix.target.name }} / ${{ matrix.part }}
+    # A name without matrix values: GitHub appends them, as in "Measure
+    # (Linux x86_64, cpu)", and a pull request that measures nothing shows
+    # "Measure", where a name built from them shows the expressions, since
+    # a skipped job's matrix is never expanded.
+    name: Measure
     needs: setup
     if: needs.setup.outputs.measure == 'true'
-    runs-on: ${{ matrix.target.os }}
+    runs-on: ${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].os }}
     # The longest job, Intel macOS's cpu with its doubled rounds, takes 35
     # to 42 minutes; Linux x86_64's cpu and Intel macOS's memory take about
     # half an hour. Measuring starts no round in the last 8 minutes
@@ -216,7 +226,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(needs.setup.outputs.platforms) }}
+        platform: ${{ fromJSON(needs.setup.outputs.platforms) }}
         # Two jobs per platform keep each well under an hour.
         part: [cpu, memory]
     env:
@@ -224,8 +234,10 @@ jobs:
       HEAD: ${{ needs.setup.outputs.head }}
       REDIS_VERSION: ${{ needs.setup.outputs.redis-version }}
       # Redis' own default allocator on each system, for the scan.
-      REDIS_MALLOC: ${{ startsWith(matrix.target.os, 'ubuntu') && 'jemalloc' || 'libc' }}
-      REPORT: report-${{ matrix.target.order }}-${{ matrix.part }}.md
+      OS: ${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].os }}
+      ORDER: ${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].order }}
+      REDIS_MALLOC: ${{ startsWith(fromJSON(needs.setup.outputs.runners)[matrix.platform].os, 'ubuntu') && 'jemalloc' || 'libc' }}
+      REPORT: report-${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].order }}-${{ matrix.part }}.md
       # The held-out workload's sizes: new ones in every run, the same for
       # every build and round in it.
       HELD_OUT_SEED: ${{ github.run_id }}
@@ -261,7 +273,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: redis
-          key: benchmark-redis-${{ matrix.target.os }}-${{ runner.arch }}-${{ env.REDIS_VERSION }}-${{ env.REDIS_MALLOC }}
+          key: benchmark-redis-${{ env.OS }}-${{ runner.arch }}-${{ env.REDIS_VERSION }}-${{ env.REDIS_MALLOC }}
       - name: Build Redis ${{ env.REDIS_VERSION }}
         run: |
           tools/scripts/build_latest_redis.sh redis
@@ -283,7 +295,7 @@ jobs:
         id: measure
         env:
           PART: ${{ matrix.part }}
-          PLATFORM: ${{ matrix.target.name }}
+          PLATFORM: ${{ matrix.platform }}
           WORKLOADS: ${{ inputs.workloads }}
         run: |
           # callgrind and measure_server_memory.sh's resident memory are
@@ -318,9 +330,8 @@ jobs:
       - name: Write the report
         if: always()
         env:
-          PLATFORM: ${{ matrix.target.name }}
+          PLATFORM: ${{ matrix.platform }}
           PART: ${{ matrix.part }}
-          OS: ${{ matrix.target.os }}
           OUTCOME: ${{ steps.measure.outcome }}
         run: |
           if [[ "${RUNNER_OS}" == Linux ]]; then
@@ -370,7 +381,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: runs-${{ matrix.target.order }}-${{ matrix.part }}
+          name: runs-${{ env.ORDER }}-${{ matrix.part }}
           path: "*--*.json"
           if-no-files-found: ignore
 
@@ -467,9 +478,16 @@ jobs:
               echo "**Some jobs failed or were cancelled (${MEASURED}); their sections are partial or missing.**"
               echo
             fi
+            # Each job's tables fold under its first line ("## Linux x86_64:
+            # CPU"), so the verdict above is what the comment shows.
             shopt -s nullglob
             for file in reports/report-*.md; do
-              cat "${file}"
+              echo "<details><summary>$(sed -n '1s/^## //p' "${file}")</summary>"
+              echo
+              tail -n +2 "${file}"
+              echo
+              echo "</details>"
+              echo
             done
           } > comment.md
           # GitHub refuses comments over 65,536 characters.
