@@ -12,10 +12,12 @@
 # Requires valgrind (Linux), redis-benchmark, and redis-cli. Set PROFILE_PORT
 # to change the first port used (default 8200) and PROFILE_OUTPUT_DIR to keep
 # the callgrind files for callgrind_annotate (default: a temporary directory).
+# MEASURE_SEED seeds redis-benchmark's random keys, and HELD_OUT_SEED the
+# held-out workload's sizes.
 
 set -euo pipefail
 
-readonly ALL_WORKLOADS="small-mix,pipelined-get,unpipelined,large-values,mid-values,collections,aof-writes,key-expiry,rdb-save-load,aof-load,list-edits"
+readonly ALL_WORKLOADS="small-mix,pipelined-get,unpipelined,large-values,mid-values,collections,aof-writes,key-expiry,rdb-save-load,aof-load,list-edits,held-out"
 
 usage() {
   echo "usage: $0 [-w workload[,workload...]] BINARY [BASELINE]" >&2
@@ -73,7 +75,8 @@ cli() {
 # redis-benchmark warns that it cannot read CONFIG, which this server does
 # not implement; other messages still reach stderr.
 bench() {
-  redis-benchmark -p "${port}" -q "$@" 2>&1 >/dev/null |
+  redis-benchmark -p "${port}" -q \
+    ${MEASURE_SEED:+--seed "${MEASURE_SEED}"} "$@" 2>&1 >/dev/null |
     { grep -v "Could not fetch server CONFIG" || true; } >&2
 }
 
@@ -143,6 +146,35 @@ load_key_expiry() {
   for _ in $(seq 1 100); do
     echo "SCAN 0 COUNT 500 MATCH profile:key:1*"
   done | cli >/dev/null
+}
+
+# Writes and reads collections whose sizes and value lengths are drawn from
+# HELD_OUT_SEED, so a change cannot be tuned to the sizes the other workloads
+# use. Both builds of a comparison must get the same seed.
+load_held_out() {
+  RANDOM="${HELD_OUT_SEED:-1}"
+  local round count length value i
+  for round in 1 2 3 4; do
+    count=$((20 + RANDOM % 1500))
+    length=$((1 + RANDOM % 200))
+    value="$(printf '%*s' "${length}" '' | tr ' ' v)"
+    {
+      for ((i = 1; i <= count; i++)); do
+        echo "SET held:string:${round}:${i} ${value}"
+        echo "HSET held:hash:${round} field:${i} ${value}"
+        echo "SADD held:set:${round} ${value}:${i}"
+        echo "ZADD held:zset:${round} ${i} member:${i}"
+        echo "RPUSH held:list:${round} ${value}"
+        echo "GET held:string:${round}:${i}"
+        echo "HGET held:hash:${round} field:${i}"
+        echo "ZSCORE held:zset:${round} member:${i}"
+      done
+      echo "HGETALL held:hash:${round}"
+      echo "SMEMBERS held:set:${round}"
+      echo "ZRANGE held:zset:${round} 0 -1 WITHSCORES"
+      echo "LRANGE held:list:${round} 0 -1"
+    } | cli >/dev/null
+  done
 }
 
 # Edits lists by position: a listpack list and a quicklist, with LSET,
@@ -222,6 +254,10 @@ profile() {
     key-expiry)
       start_server "${binary}" "${output}"
       load_key_expiry
+      ;;
+    held-out)
+      start_server "${binary}" "${output}"
+      load_held_out
       ;;
     list-edits)
       start_server "${binary}" "${output}"

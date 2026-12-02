@@ -728,6 +728,11 @@ Before committing, run the relevant build and tests.
   when it is larger than both its own A/A change and that platform's noise
   band, which `scripts/measure/README.md` lists, and the base's and head's
   ranges do not overlap: one run's A/A change does not bound a row's noise.
+  `scripts/measure/judge_benchmark.py` applies those rules and gives the
+  verdict. Keep the scripts that measure and judge checked out from `main` in
+  that workflow, so no pull request is judged by its own version of them, and
+  keep `REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT` off in every build that is
+  not a measurement.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

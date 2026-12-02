@@ -200,9 +200,11 @@ class Server:
 
 def run_benchmark(port, arguments):
     """Returns {test: (requests per second, p50 ms, p99 ms)}."""
+    seed = os.environ.get("MEASURE_SEED")
+    seed_arguments = ["--seed", seed] if seed else []
     out = subprocess.check_output(
-        ["redis-benchmark", "-p", str(port), "--csv", *arguments], text=True,
-        stderr=subprocess.DEVNULL)
+        ["redis-benchmark", "-p", str(port), "--csv", *seed_arguments,
+         *arguments], text=True, stderr=subprocess.DEVNULL)
     result = {}
     for record in csv.DictReader(io.StringIO(out)):
         # Test names carry a suffix, such as "LRANGE_100 (first 100
