@@ -241,7 +241,7 @@ from the two runs with transparent huge pages off):
 
 | Platform | Instructions | key-expiry | Server CPU s | Throughput | Bytes per key | Memory after loading | Idle connections |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x86_64 | 0.43% | 1.25% | 9.6% | 11.9% | 1.1% | 2.3% | 0.3% |
+| Linux x86_64 | 0.43% | 1.25% | 13.4% | 11.9% | 1.1% | 2.3% | 0.3% |
 | Linux arm64 | 0.36% | 0.94% | 7.0% | 15.4% | 0.0% | 1.4% | 0.3% |
 | macOS arm64 | n/a | n/a | 37.3% | 62.7% | n/a | 7.7% | 2.6% |
 | macOS x86_64 | n/a | n/a | 34.7% | 35.8% | n/a | 6.0% | 4.8% |
@@ -257,4 +257,10 @@ base's range does not overlap the head's. Otherwise it is not confirmed:
 run that workload again (a dispatch with `pr` and `workloads`), or measure
 it another way, such as with callgrind on one machine. When a later run's
 A/A change goes past a band, widen the band here and in `noise_bands.json`.
-`held-out` has no measured band yet; the judge uses 1.25%.
+Linux x86_64's server CPU band went from 9.6% to 13.4% after one of five
+no-change runs in December 2026, whose base and head differed by 13.3%.
+
+In those five runs, with the paired seeds, no instruction count moved by
+more than 0.26% between identical builds (`key-expiry` at most 0.12%, which
+had moved by up to 1.25% before the seeds were paired, and `held-out` at most
+0.03%), so `held-out` takes the platform's instruction band.

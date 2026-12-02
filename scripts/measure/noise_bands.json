@@ -2,8 +2,8 @@
   "Linux x86_64": {
     "instructions": 0.43,
     "instructions/key-expiry": 1.25,
-    "instructions/held-out": 1.25,
-    "cpu": 9.6,
+    "instructions/held-out": 0.43,
+    "cpu": 13.4,
     "bytes-per-key": 1.1,
     "memory": 2.3,
     "memory/idle": 0.3
@@ -11,7 +11,7 @@
   "Linux arm64": {
     "instructions": 0.36,
     "instructions/key-expiry": 0.94,
-    "instructions/held-out": 1.25,
+    "instructions/held-out": 0.36,
     "cpu": 7.0,
     "bytes-per-key": 0.0,
     "memory": 1.4,
