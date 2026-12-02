@@ -6,6 +6,10 @@ updates:
     schedule:
       interval: "monthly"
 
+  # Submodules follow the branch .gitmodules names, or their default branch.
+  # mimalloc stays on dev2, its 2.x line: with v3.7.1 (#127), the macOS
+  # release build exported no operator delete, so libc++ freed mimalloc's
+  # memory with the system free and the server aborted at exit.
   - package-ecosystem: "gitsubmodule"
     directory: "/"
     schedule:
