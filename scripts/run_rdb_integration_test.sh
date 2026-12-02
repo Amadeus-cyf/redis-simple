@@ -55,7 +55,8 @@ stop_server || exit $?
 # SAVE wrote the file in --dir under --dbfilename, in Redis' format, and left
 # no temporary file behind.
 rdb_path="${work_dir}/${rdb_name}"
-if [ "$(head -c 9 "$rdb_path")" != "REDIS0011" ]; then
+# dd, not head -c, which POSIX lacks and OpenBSD rejects.
+if [ "$(dd if="$rdb_path" bs=9 count=1 2>/dev/null)" != "REDIS0011" ]; then
   echo "SAVE did not write an RDB file at ${rdb_path}" >&2
   exit 1
 fi
@@ -79,7 +80,7 @@ stop_server || exit $?
 
 # A damaged file stops the server instead of starting it with partial data.
 size="$(wc -c <"$rdb_path")"
-head -c "$((size / 2))" "$rdb_path" >"${rdb_path}.cut"
+dd if="$rdb_path" of="${rdb_path}.cut" bs="$((size / 2))" count=1 2>/dev/null
 mv "${rdb_path}.cut" "$rdb_path"
 if start_server; then
   echo "the server started from a truncated RDB file" >&2
