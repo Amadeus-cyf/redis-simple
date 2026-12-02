@@ -4,9 +4,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <numeric>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,8 +57,9 @@ void IntsetInsertAscending(benchmark::State& state) {
 
 // SADD of integers in random order, each moving half the intset on average.
 void IntsetInsertShuffled(benchmark::State& state) {
-  std::vector<int64_t> values(static_cast<size_t>(state.range(0)));
-  std::ranges::iota(values, int64_t{0});
+  // std::ranges::iota needs libc++ 21; FreeBSD 15's base libc++ is 19.
+  const auto ascending = std::views::iota(int64_t{0}, state.range(0));
+  std::vector<int64_t> values(ascending.begin(), ascending.end());
   std::mt19937 generator = SeededRng(0);
   std::ranges::shuffle(values, generator);
   for (auto _ : state) {
