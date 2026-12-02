@@ -160,6 +160,8 @@ jobs:
   # newer GCC from their packages and link its C++ library by path.
   bsd:
     name: ${{ matrix.preset == 'debug' && 'Build & Test' || 'Release' }} / ${{ matrix.os.name }} ${{ matrix.os.version }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     defaults:
