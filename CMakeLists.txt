@@ -140,6 +140,11 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
   set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
   set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  # mimalloc 3 defaults to FULL on Linux, which purges nothing smaller than a
+  # 2 MiB transparent huge page: 3,000 idle clients' freed buffers stayed
+  # resident, 2.7 MiB grew to 6.7 MiB. ON still lets the kernel back large
+  # regions with huge pages, but purges by page, as mimalloc 2 did.
+  set(MI_ALLOW_THP ON CACHE STRING "" FORCE)
   add_subdirectory("third_party/mimalloc" EXCLUDE_FROM_ALL)
 endif()
 # Keeps an executable's replacement operator new and delete exported. The C++
