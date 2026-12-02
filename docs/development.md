@@ -96,7 +96,9 @@ measure memory per key, macOS jobs count instructions where the runner
 does; every platform measures server CPU, throughput, and memory after
 loading data.
 The tables go to each job's summary and log, and one comment on the pull
-request, updated in place. `scripts/measure/README.md` describes the
+request, updated in place, which shows the verdict and folds each job's
+tables under one line. The measure jobs are named `Measure (PLATFORM,
+PART)`. `scripts/measure/README.md` describes the
 scripts and the workflow's inputs, and lists each platform's noise band: a
 change counts only when it is larger than both its own A/A change and that
 band, and the base's and head's ranges do not overlap. `judge_benchmark.py`

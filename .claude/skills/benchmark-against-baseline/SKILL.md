@@ -124,14 +124,15 @@ gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/di
 
 It compares the commit the branch was cut from with the head, alternating
 base, head, and the base again for five rounds (ten for macOS's server
-CPU), and posts one comment with
-each platform's tables, which later runs update in place. The A/A column
+CPU), and posts one comment, which later runs update in place: the
+verdict, then each job's tables folded under a line such as "Linux
+x86_64: CPU". The A/A column
 compares the base with itself, but one run's A/A change does not bound a
 row's noise. A change counts only when it is larger than both its own A/A
 change and that platform's noise band (the table under "Reading the tables"
 in `scripts/measure/README.md`), and the base's and head's ranges do not
 overlap. `judge_benchmark.py` applies that rule to every row, and the comment
-starts with its verdict: read that before the tables. A pull request that
+starts with its verdict: read that before opening the tables. A pull request that
 claims a gain names it in its body (`Benchmark-Targets:`, see "The verdict" in
 `scripts/measure/README.md`). The same rounds run locally with
 `scripts/measure/benchmark_rounds.py BASE HEAD` (see
