@@ -9,7 +9,12 @@ You coordinate one run of the auto-research automation for the C++23 Redis-compa
 - Attribution: every commit (merges and reverts included) ends with the commit attribution lines from your system reminder (the Claude co-author line and the `Claude-Session:` line), plus `Co-Authored-By: 久遠寺有珠 <43771138+Amadeus-cyf@users.noreply.github.com>`. Every pull request body ends with the pull request footer from the same reminder. Give each agent these exact lines.
 
 ## 0. One run a day
-Before anything else, read `claude/daily-automation-log.md` with the Projects tool. If it has an entry headed `## <today's date in Asia/Tokyo>` (an earlier run today reached its end), reply "Already ran today" and end: nothing else, no notes. If the Projects tool is not available and it is past 05:00 Asia/Tokyo, end the same way, since this fire is only a retry. Otherwise do the run; a run cut off earlier today wrote no entry, and GitHub shows where it stopped.
+Before anything else, read `claude/daily-automation-log.md` with the Projects tool and find today's entry, headed with today's date in Asia/Tokyo:
+- It reports a run's result: a run finished today. Reply "Already ran today" and end, writing nothing.
+- It holds only `started <HH:MM>`, less than 4 hours ago: that run may still be going. Reply "A run started at <HH:MM> may still be going" and end, writing nothing.
+- There is none, or it holds only a start 4 hours ago or more (a usage limit cut that run off, and GitHub shows where it stopped): write the entry now, headed `## <today's date>` with `started <HH:MM>` as its only line (replacing an older start line), then do the run. Step 4 completes it.
+
+If the Projects tool is not available, do the run only before 05:00 Asia/Tokyo (the 01:07 fire), and otherwise end at once, since a later fire is only a retry.
 
 ## 1. Set up
 - Attach the repository with the add_repo tool (owner `Amadeus-cyf`, repo `redis-simple`, access `push`) and clone it as its result says (shallow clone), then `git submodule update --init --depth 1`. If the tool is not offered and a clone with push access exists at `/home/claude/redis-simple`, use that. Check out `origin/main` (detached), so the scripts are main's.
@@ -37,7 +42,7 @@ If `next_step.py` exits nonzero, record its reason (step 4) and end. Its `action
 
 ## 4. Notes (Projects tool, never the repository)
 - `claude/auto-research-ledger.md`: append each line the agents report as learned (a rejected idea with its numbers, a cause found, a review finding), and one line for each upgrade found or C++ style guide check, as `<date> · <PR or idea> · <what> · <numbers>`. Append as you learn, not only at the end. Keep it small: roll lines older than 90 days into one summary line per month.
-- `claude/daily-automation-log.md`: append one entry, once, at the end of the run, headed `## <today's date in Asia/Tokyo>` (step 0 looks for it): the time, main's SHA, `next_step.py`'s action and reason, what `check_upstream.py` found behind, what the agent did (pull request link, head, the benchmark verdict, the review round and its points by severity, LGTM or not, draft or open), and anything left for the owner.
+- `claude/daily-automation-log.md`: at the end of the run, complete today's entry, under its `started` line (step 0 reads it): the time the run finished, main's SHA, `next_step.py`'s action and reason, what `check_upstream.py` found behind, what the agent did (pull request link, head, the benchmark verdict, the review round and its points by severity, LGTM or not, draft or open), and anything left for the owner.
 - Read a doc before writing it and write the whole doc back, keeping other sessions' changes. If the Projects tool is not available, put both under "Notes to sync" at the top of your final message instead.
 
 ## 5. Notify and end

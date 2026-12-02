@@ -11,9 +11,10 @@ what it needs, or reviews it, with the agents in `.claude/agents/`.
 - **Schedule:** Sunday, Tuesday, and Thursday at 01:07 Asia/Tokyo, and again at
   06:07 and 14:07 the same days (`CRON_TZ=Asia/Tokyo 7 1,6,14 * * 0,2,4`). The
   later fires only retry a run a usage limit stopped: a fire the limit rejects
-  costs nothing, and a run that finds today's entry in the Project's
-  `claude/daily-automation-log.md`, which a run writes only when it reaches its
-  end, stops at once.
+  costs nothing. Each run first writes `started <time>` as today's entry in the
+  Project's `claude/daily-automation-log.md` and completes the entry when it
+  ends; a later fire stops at once when today's entry is complete, or when its
+  run started less than 4 hours ago and may still be going.
 - **Prompt:** `routine-prompt.md` is the routine's prompt. The routine keeps its
   own copy, so change both together: edit the file in a pull request, then put
   the same text into the routine.
