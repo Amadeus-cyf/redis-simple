@@ -681,8 +681,9 @@ Before committing, run the relevant build and tests.
   in `.gitmodules`): with v3.7.1, the macOS release build (LTO) exported no
   `operator delete`, so libc++'s thread-exit cleanup freed mimalloc's memory
   with the system `free` and the server aborted at exit. Check that the
-  release binary exports every `operator delete` (`nm -m`) before moving. Keep libc `malloc` unoverridden, keep sanitizer builds on the
-  default allocator, and keep `REDIS_SIMPLE_USE_MIMALLOC=OFF` building. Allocate
+  release binary exports every `operator delete` (`nm -m`) before moving.
+  Keep libc `malloc` unoverridden, keep sanitizer builds on the default
+  allocator, and keep `REDIS_SIMPLE_USE_MIMALLOC=OFF` building. Allocate
   with `new` (containers, `std::make_unique`), never `malloc`, so allocations go
   through mimalloc.
   mimalloc keeps its default purge delay, so a busy server reuses freed
