@@ -4,11 +4,22 @@ The scripts the auto-research routine runs to choose each run's step. The
 agents they start are defined in `.claude/agents/`. Run them from the
 repository root.
 
-The auto-research automation is a cloud routine that runs three times a week and
-does one step per run: it opens one `auto/` pull request, answers what it
-needs, or reviews it, with the agents in `.claude/agents/`. These scripts
-only read; they call GitHub's REST API through `gh api`, since GraphQL is
-blocked in the cloud sandbox:
+The auto-research automation is a cloud routine (a scheduled Claude Code
+session) that does one step per run: it opens one `auto/` pull request, answers
+what it needs, or reviews it, with the agents in `.claude/agents/`.
+
+- **Schedule:** Sunday, Tuesday, and Thursday at 01:07 Asia/Tokyo, and again at
+  06:07 and 14:07 the same days (`CRON_TZ=Asia/Tokyo 7 1,6,14 * * 0,2,4`). The
+  later fires only retry a run a usage limit stopped: a fire the limit rejects
+  costs nothing, and a run that finds today's entry in the Project's
+  `claude/daily-automation-log.md`, which a run writes only when it reaches its
+  end, stops at once.
+- **Prompt:** `routine-prompt.md` is the routine's prompt. The routine keeps its
+  own copy, so change both together: edit the file in a pull request, then put
+  the same text into the routine.
+
+These scripts only read; they call GitHub's REST API through `gh api`, since
+GraphQL is blocked in the cloud sandbox:
 
 - `next_step.py [--upstream FILE]` prints the run's step as JSON: `upgrade`,
   `implement`, `fix`, `review`, `final-check`, or `none`, with the pull request
