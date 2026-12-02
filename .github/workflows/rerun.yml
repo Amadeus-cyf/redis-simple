@@ -1,0 +1,31 @@
+name: rerun
+
+# Reruns a ci or benchmark run whose only failures are jobs that no hosted
+# runner took; scripts/rerun_unacquired_jobs.sh says when. This workflow and
+# the script always come from main.
+on:
+  workflow_run:
+    workflows: [ci, benchmark]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    name: Rerun jobs no runner took
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: scripts/rerun_unacquired_jobs.sh "${RUN_ID}"

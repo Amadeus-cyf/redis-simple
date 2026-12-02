@@ -27,7 +27,8 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-"${server_binary}" --dir "${work_dir}" >"${server_log}" 2>&1 &
+"${server_binary}" --port "${server_port}" --dir "${work_dir}" \
+  >"${server_log}" 2>&1 &
 server_pid=$!
 
 for _ in {1..50}; do

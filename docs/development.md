@@ -13,6 +13,10 @@ Project management files are checked in:
   statics, `member_` suffixes for private members).
 - `.editorconfig` for editor consistency.
 - `.github/workflows/ci.yml` for CI on push and pull request.
+- `.github/workflows/rerun.yml`, which reruns a `ci` or `benchmark` run whose
+  only failures are jobs that no hosted runner took, up to three times
+  (`scripts/rerun_unacquired_jobs.sh`). GitHub gives up on such a job after
+  about 15 minutes; any other failure is left alone.
 - `.github/workflows/benchmark.yml` for performance and memory measurements
   on every supported platform.
 - `CLAUDE.md` for AI coding-agent project guidance; `AGENTS.md` points to it

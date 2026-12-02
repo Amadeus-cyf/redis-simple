@@ -623,7 +623,7 @@ Before committing, run the relevant build and tests.
 - Run clang-format 23 on changed C/C++ files before committing or pushing. The
   format script rejects other major versions to keep local and CI output equal.
   CI takes clang-format, clang-tidy, and the fuzzers' clang from the LLVM
-  release `scripts/install_llvm.sh` pins (23.1.6); on Linux,
+  release `scripts/install_llvm.sh` pins (23.1.7); on Linux,
   `scripts/install_llvm.sh build/llvm` installs the same tools, which the
   format and clang-tidy scripts look for first, and on macOS
   `brew install llvm` does.
@@ -677,7 +677,11 @@ Before committing, run the relevant build and tests.
   only include sites are `server/main.cpp` and
   `benchmarks/mimalloc_new_delete.cpp`, which `redis_simple_benchmarks` builds
   only with `REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC`. Each executable includes it
-  at most once. Keep libc `malloc` unoverridden, keep sanitizer builds on the
+  at most once. On macOS, such an executable calls
+  `redis_simple_export_new_and_delete` in `CMakeLists.txt`: with LTO, Apple's
+  linker may inline and drop a replacement `operator delete`, and libc++ then
+  frees mimalloc's memory with the system `free`, as with mimalloc 3.7.1
+  before that. Keep libc `malloc` unoverridden, keep sanitizer builds on the
   default allocator, and keep `REDIS_SIMPLE_USE_MIMALLOC=OFF` building. Allocate
   with `new` (containers, `std::make_unique`), never `malloc`, so allocations go
   through mimalloc.
