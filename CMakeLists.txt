@@ -142,8 +142,23 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   add_subdirectory("third_party/mimalloc" EXCLUDE_FROM_ALL)
 endif()
+# Keeps an executable's replacement operator new and delete exported. The C++
+# library frees some of what inline code in the executable allocates, such as
+# a std::thread's state, with the operator delete the executable exports. With
+# LTO, Apple's linker may inline a global function into every caller and drop
+# it, as it did each operator delete with mimalloc 3: the library then freed
+# mimalloc's memory with the system's free, and the server aborted at exit.
+function(redis_simple_export_new_and_delete target)
+  if(APPLE)
+    target_link_options(${target} PRIVATE
+      "LINKER:-exported_symbol,__Znw*" "LINKER:-exported_symbol,__Zna*"
+      "LINKER:-exported_symbol,__Zdl*" "LINKER:-exported_symbol,__Zda*")
+  endif()
+endfunction()
+
 if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND REDIS_SIMPLE_USE_MIMALLOC)
   target_link_libraries(redis_simple PRIVATE mimalloc-static)
+  redis_simple_export_new_and_delete(redis_simple)
   target_compile_definitions(redis_simple PRIVATE REDIS_SIMPLE_USE_MIMALLOC)
 endif()
 
@@ -548,6 +563,7 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC)
   target_sources(redis_simple_benchmarks
     PRIVATE "${CMAKE_SOURCE_DIR}/benchmarks/mimalloc_new_delete.cpp")
   target_link_libraries(redis_simple_benchmarks PRIVATE mimalloc-static)
+  redis_simple_export_new_and_delete(redis_simple_benchmarks)
 endif()
 
 if(REDIS_SIMPLE_BUILD_FUZZERS)
