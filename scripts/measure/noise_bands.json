@@ -1,0 +1,30 @@
+{
+  "Linux x86_64": {
+    "instructions": 0.43,
+    "instructions/key-expiry": 1.25,
+    "instructions/held-out": 0.43,
+    "cpu": 13.4,
+    "bytes-per-key": 1.1,
+    "memory": 2.3,
+    "memory/idle": 0.3
+  },
+  "Linux arm64": {
+    "instructions": 0.36,
+    "instructions/key-expiry": 0.94,
+    "instructions/held-out": 0.36,
+    "cpu": 7.0,
+    "bytes-per-key": 0.0,
+    "memory": 1.4,
+    "memory/idle": 0.3
+  },
+  "macOS arm64": {
+    "cpu": 37.3,
+    "memory": 7.7,
+    "memory/idle": 2.6
+  },
+  "macOS x86_64": {
+    "cpu": 34.7,
+    "memory": 6.0,
+    "memory/idle": 4.8
+  }
+}

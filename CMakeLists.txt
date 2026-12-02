@@ -7,6 +7,9 @@ option(REDIS_SIMPLE_USE_MIMALLOC
   "Allocate the server's C++ objects with the bundled mimalloc" ON)
 option(REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC
   "Build redis_simple_benchmarks with mimalloc, to compare allocators" OFF)
+option(REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT
+  "Measurement builds only: take the hash seed from REDIS_SIMPLE_HASH_SEED"
+  OFF)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -115,6 +118,10 @@ redis_simple_exclude_sources(REDIS_SIMPLE_CLI_SOURCES "_test\\.cpp$")
 
 add_library(redis_simple_core STATIC ${REDIS_SIMPLE_CORE_SOURCES})
 redis_simple_configure_target(redis_simple_core)
+if(REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT)
+  target_compile_definitions(redis_simple_core
+    PRIVATE REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT)
+endif()
 target_link_libraries(redis_simple_core PUBLIC Threads::Threads)
 
 add_library(redis_simple_cli STATIC ${REDIS_SIMPLE_CLI_SOURCES})

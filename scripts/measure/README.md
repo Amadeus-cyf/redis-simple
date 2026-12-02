@@ -15,11 +15,11 @@ scripts/measure/profile_server.sh build/release/redis_simple path/to/baseline/re
 scripts/measure/measure_server_memory.sh build/release/redis_simple path/to/baseline/redis_simple
 ```
 
-`profile_server.sh` runs eleven workloads: a small command mix, pipelined and
+`profile_server.sh` runs twelve workloads: a small command mix, pipelined and
 unpipelined `GET`/`SET`, 4 KB and 36-byte values, 1,000-member collection
 reads, writes with AOF on, keys with TTLs plus `SCAN`, saving and loading
-an RDB file of every type, replaying an AOF, and editing lists by
-position. Pick some with
+an RDB file of every type, replaying an AOF, editing lists by position, and
+`held-out`, collections of drawn sizes (below). Pick some with
 `-w`, for example `-w unpipelined,aof-writes`. It counts instructions rather
 than time because counts barely vary between runs, so differences of a few
 percent are reliable even on a busy or small machine. Counts miss cache-miss
@@ -132,6 +132,19 @@ alone. `--time-limit MINUTES` starts no round after that long; the tables keep
 the rounds that ran, and a line under each names the rows that ran fewer
 rounds and the ones left out.
 
+Every round gives its three builds the same two seeds, the round's number:
+`REDIS_SIMPLE_HASH_SEED`, the server's hash seed, and `MEASURE_SEED`, which
+`profile_server.sh` and `compare_builds.py` pass to `redis-benchmark --seed`.
+Hash placement and random keys then differ between rounds but not between
+base and head. Only builds configured with
+`-DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON` read the first; leave it off in
+any other build, since a server whose hash seed is known is open to hash
+flooding. `--json FILE` writes every run's value for `judge_benchmark.py`.
+
+`profile_server.sh`'s `held-out` workload draws its collection sizes and value
+lengths from `HELD_OUT_SEED`. The benchmark workflow sets a new one in every
+run, so a change cannot be tuned to the sizes that judge it.
+
 ## The benchmark workflow
 
 `.github/workflows/benchmark.yml` runs `benchmark_rounds.py` on every
@@ -153,7 +166,12 @@ supported platform: Linux x86_64 (`ubuntu-26.04`), Linux arm64
   release, built with Redis' default allocator (jemalloc on Linux, libc on
   macOS).
 
-`workloads` narrows a dispatched run, as `--workloads` does. Each platform
+- by `workflow_dispatch` with `base` and `head`, for any two commits (40-digit
+  ids), with `targets` in place of the pull request's line; it posts no
+  comment.
+
+`workloads` narrows a dispatched run, as `--workloads` does, and `platforms`
+set to `linux` leaves out macOS. Each platform
 has two jobs, which each build both commits with the release preset and
 take `redis-benchmark` and `redis-cli` from `scripts/build_latest_redis.sh`
 (cached), with five rounds each, and ten for macOS's `cpu` job, whose CPU
@@ -175,6 +193,44 @@ line, so a script can take them from the logs API. The `report` job
 gathers them into one comment on the pull request, which later runs update
 in place. A newer run for the same pull request cancels an older one.
 
+A pull request whose files are all documentation (`scripts/only_docs_changed.sh`)
+is not measured. The scripts that measure and judge come from `main`, never
+from the pull request.
+
+### The verdict
+
+`judge_benchmark.py` decides from every job's `--json` file, and the `report`
+job puts its summary above the tables, uploads `verdict.json`, and fails unless
+the status is `pass`:
+
+| Status | Meaning |
+| --- | --- |
+| `pass` | nothing is worse, and every target shows its gain |
+| `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead |
+| `no-gain` | a target does not show its gain |
+| `regression` | a row is worse by a change that counts (an instruction count, by more than 1%; bytes per key, by more than 0.25%, two steps of the precision it is printed with) |
+| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds |
+| `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it |
+| `error` | the judge could not run, such as on a target it cannot read |
+
+A pull request names what it claims to improve on one line of its body, and
+needs the gain on every target. An instruction or bytes-per-key target needs
+it on both Linux platforms (2% fewer instructions, 1% fewer bytes), and a
+memory target on all four (1% less):
+
+```text
+Benchmark-Targets: instructions/list-edits; bytes-per-key/36
+```
+
+Without that line the verdict only looks for regressions. Throughput is never
+judged. A run narrowed with `workloads` gets no verdict. The bands the judge
+uses are in `noise_bands.json`; keep the table below in step with it. The
+judge's tests run in CI's Quality job:
+
+```sh
+python3 -m unittest discover -s scripts/measure -p '*_test.py'
+```
+
 ### Reading the tables
 
 The workflow's own pull request (#122) changed no built code, so in its
@@ -185,7 +241,7 @@ from the two runs with transparent huge pages off):
 
 | Platform | Instructions | key-expiry | Server CPU s | Throughput | Bytes per key | Memory after loading | Idle connections |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x86_64 | 0.43% | 1.25% | 9.6% | 11.9% | 1.1% | 2.3% | 0.3% |
+| Linux x86_64 | 0.43% | 1.25% | 13.4% | 11.9% | 1.1% | 2.3% | 0.3% |
 | Linux arm64 | 0.36% | 0.94% | 7.0% | 15.4% | 0.0% | 1.4% | 0.3% |
 | macOS arm64 | n/a | n/a | 37.3% | 62.7% | n/a | 7.7% | 2.6% |
 | macOS x86_64 | n/a | n/a | 34.7% | 35.8% | n/a | 6.0% | 4.8% |
@@ -200,4 +256,11 @@ it is larger than both its own A/A change and its platform's band, and the
 base's range does not overlap the head's. Otherwise it is not confirmed:
 run that workload again (a dispatch with `pr` and `workloads`), or measure
 it another way, such as with callgrind on one machine. When a later run's
-A/A change goes past a band, widen the band here.
+A/A change goes past a band, widen the band here and in `noise_bands.json`.
+Linux x86_64's server CPU band went from 9.6% to 13.4% after one of five
+no-change runs in December 2026, whose base and head differed by 13.3%.
+
+In those five runs, with the paired seeds, no instruction count moved by
+more than 0.26% between identical builds (`key-expiry` at most 0.12%, which
+had moved by up to 1.25% before the seeds were paired, and `held-out` at most
+0.03%), so `held-out` takes the platform's instruction band.
