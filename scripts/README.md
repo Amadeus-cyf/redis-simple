@@ -109,7 +109,7 @@ cmake --build --preset debug --target format
 
 Formatting is pinned to clang-format 23 so local and CI output remains stable.
 On Linux, `scripts/install_llvm.sh build/llvm` installs it with the rest of
-the LLVM tools CI uses: it downloads the release it pins (23.1.6) from LLVM's
+the LLVM tools CI uses: it downloads the release it pins (23.1.7) from LLVM's
 GitHub releases, checks the archive against the SHA-256 it pins, and keeps
 clang, clang-format, clang-tidy, run-clang-tidy, and clang's resource
 directory, about 560 MB of the 2 GB archive. An existing installation of that
