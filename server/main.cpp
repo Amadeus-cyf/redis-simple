@@ -29,6 +29,15 @@ constexpr redis_simple::MemoryPurger::PurgeFunction kPurgeMemory = nullptr;
 }  // namespace
 
 int main(int argc, char* argv[]) {
+#ifdef REDIS_SIMPLE_USE_MIMALLOC
+  // mimalloc 3 keeps a freed page for 1 second, and arena memory 4, before
+  // returning it to the system, where 2.x kept them 10 and 100 milliseconds.
+  // MemoryPurger's collection, once a second, then found 3,000 idle clients'
+  // buffers still held: their memory more than doubled on Linux. Keep 2.x's
+  // delays, which still let a busy server reuse its pages.
+  mi_option_set(mi_option_purge_delay, 10);
+  mi_option_set(mi_option_arena_purge_mult, 10);
+#endif
   const redis_simple::OptionsResult result =
       redis_simple::ParseServerOptions(argc, argv);
   if (result.status == redis_simple::OptionsStatus::kHelp) {
