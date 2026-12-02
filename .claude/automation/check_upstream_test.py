@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests of check_upstream.py, on GitHub responses and command output
 recorded on 2026-12-02 (testdata/upstream.json), with a made-up checkout
-holding only the lines the script reads. No test reaches the network.
+holding only the lines the script reads, and git output recorded on
+2026-12-03 (GIT_COMMANDS) for when the API refuses. No test reaches the
+network.
 
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
@@ -38,6 +40,50 @@ FILES = {
         "      - uses: ./local-action\n",
 }
 
+GOOGLETEST = "29c6d63146d587e062217a5dfbbbaaedfab04f9e"
+BENCHMARK = "a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c"
+MIMALLOC = "1c842769cd1ef35f044f659804806505b58f0b48"
+
+
+def ls_remote(*tags):
+    return "\n".join(f"{index:040x}\trefs/tags/{tag}"
+                     for index, tag in enumerate(tags))
+
+
+def compare_over_git(repository, tag, commit, released, committed):
+    """The commands released_after runs, in its scratch repository."""
+    return {
+        "[scratch] git init --quiet --bare": "",
+        f"[scratch] git fetch --quiet --depth=1 https://github.com/"
+        f"{repository}.git refs/tags/{tag}:refs/tags/{tag} {commit}": "",
+        f"[scratch] git log -1 --format=%ct refs/tags/{tag}": released,
+        f"[scratch] git log -1 --format=%ct {commit}": committed,
+    }
+
+
+# What git answered on 2026-12-03, trimmed to a few tags per repository.
+GIT_COMMANDS = {
+    "git ls-remote --tags --refs https://github.com/llvm/llvm-project.git":
+        ls_remote("llvmorg-23.1.6", "llvmorg-23.1.7", "llvmorg-24-init",
+                  "llvmorg-24.1.0-rc1"),
+    "git ls-remote --tags --refs https://github.com/google/googletest.git":
+        ls_remote("v1.17.0", "v1.18.0", "release-1.8.1"),
+    "git ls-remote --tags --refs https://github.com/google/benchmark.git":
+        ls_remote("v1.9.4", "v1.10.0"),
+    "git ls-remote --tags --refs https://github.com/microsoft/mimalloc.git":
+        ls_remote("v2.2.7", "v3.7.1", "v3.7.2", "win-m4"),
+    "git ls-remote --tags --refs https://github.com/actions/checkout.git":
+        ls_remote("v6.1.0", "v7", "v7.0.0", "v7.0.1"),
+    "git ls-remote --tags --refs https://github.com/actions/cache.git":
+        ls_remote("v6", "v6.0.1"),
+    "git ls-remote --tags --refs "
+    "https://github.com/actions/upload-artifact.git":
+        ls_remote("v7", "v7.0.0"),
+    "git ls-remote --tags --refs "
+    "https://github.com/actions/download-artifact.git":
+        ls_remote("v8", "v8.0.1", "v8.0.2", "v3.1.0-node20"),
+}
+
 
 class CheckUpstreamTest(unittest.TestCase):
     def setUp(self):
@@ -60,8 +106,9 @@ class CheckUpstreamTest(unittest.TestCase):
             file.write(text)
 
     def run_command(self, arguments, root):
-        self.assertEqual(root, self.root)
         command = " ".join(arguments)
+        if root != self.root:
+            command = f"[scratch] {command}"
         if command not in self.commands:
             raise subprocess.CalledProcessError(1, arguments)
         return self.commands[command]
@@ -138,6 +185,71 @@ class CheckUpstreamTest(unittest.TestCase):
         releases.insert(0, {"tag_name": "v3.9.0", "draft": True,
                             "prerelease": False})
         self.assertEqual(self.check()[1]["mimalloc"]["latest"], "v3.7.2")
+
+    def refuse_api(self, compares):
+        """The API refuses every request, as in a cloud run; git answers,
+        and each released_after call is served the next of `compares`, or
+        fails once they run out."""
+        self.responses.clear()
+        self.commands.update(GIT_COMMANDS)
+        pending = list(compares)
+        commands = self.commands
+
+        def run_command(arguments, root):
+            if (root != self.root and arguments[:2] == ["git", "init"]
+                    and pending):
+                commands.update(pending.pop(0))
+            return CheckUpstreamTest.run_command(self, arguments, root)
+        self.run_command = run_command
+
+    def test_tags_over_git_when_the_api_refuses(self):
+        self.refuse_api([
+            compare_over_git("google/googletest", "v1.18.0", GOOGLETEST,
+                             "1786382357", "1795903834"),
+            compare_over_git("google/benchmark", "v1.10.0", BENCHMARK,
+                             "1791972522", "1791972522"),
+            compare_over_git("microsoft/mimalloc", "v3.7.2", MIMALLOC,
+                             "1796086473", "1795553330"),
+        ])
+        result, items = self.check()
+        self.assertEqual([item["name"] for item in result["behind"]],
+                         ["mimalloc"])
+        self.assertFalse([item for item in result["items"]
+                          if item.get("error")])
+        # Tags with a suffix, such as rc and init tags, do not count.
+        self.assertEqual(items["llvm"]["latest"], "23.1.7")
+        self.assertIn("from git tags", items["llvm"]["detail"])
+        self.assertEqual(items["actions/download-artifact"]["latest"],
+                         "v8.0.2")
+        self.assertIn("v3.7.2 is newer than 1c84276",
+                      items["mimalloc"]["detail"])
+        # googletest's release is on a side branch, older than the commit.
+        self.assertFalse(items["googletest"]["behind"])
+        # benchmark's commit is the release itself.
+        self.assertFalse(items["benchmark"]["behind"])
+
+    def test_newer_tag_over_git(self):
+        self.refuse_api([])
+        self.write(".gitmodules", "")
+        self.write(".github/workflows/ci.yml",
+                   "      - uses: actions/checkout@v6\n")
+        self.write(".github/workflows/benchmark.yml", "")
+        self.write("scripts/install_llvm.sh", "readonly version=23.1.6\n")
+        result, _ = self.check()
+        self.assertEqual([item["name"] for item in result["behind"]],
+                         ["llvm", "actions/checkout"])
+
+    def test_both_the_api_and_git_fail(self):
+        self.refuse_api([])
+        del self.commands["git ls-remote --tags --refs "
+                          "https://github.com/llvm/llvm-project.git"]
+        _, items = self.check()
+        self.assertIsNone(items["llvm"]["behind"])
+        self.assertIn("no fixture", items["llvm"]["error"])
+        self.assertIn("git ls-remote failed", items["llvm"]["error"])
+        # A failed comparison over git names both failures as well.
+        self.assertIn("comparing over git failed",
+                      items["googletest"]["error"])
 
 
 if __name__ == "__main__":
