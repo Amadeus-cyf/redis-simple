@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-26.04]
+        os: [macos-latest, ubuntu-26.04, ubuntu-26.04-arm]
 
     steps:
       - uses: actions/checkout@v7
@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-26.04]
+        os: [macos-latest, ubuntu-26.04, ubuntu-26.04-arm]
 
     steps:
       - uses: actions/checkout@v7
@@ -97,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-26.04]
+        os: [macos-latest, ubuntu-26.04, ubuntu-26.04-arm]
 
     steps:
       - uses: actions/checkout@v7

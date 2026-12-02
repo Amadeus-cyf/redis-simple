@@ -64,9 +64,11 @@ CI runs for pull requests targeting `main` and for pushes to `main`. A new run
 for the same pull request or branch cancels any older run still in progress,
 avoiding duplicate branch-push runs and work on superseded commits.
 
-GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS and Ubuntu
-26.04, so both event-loop pollers are built and tested. macOS also runs Apple
-`leaks`; Ubuntu runs LeakSanitizer, ThreadSanitizer, clang-format 23,
+GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS arm64 and
+on Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on
+both CPU architectures, are built and tested. macOS also runs Apple `leaks`;
+Ubuntu runs LeakSanitizer on both architectures, and on x86_64
+ThreadSanitizer, clang-format 23,
 clang-tidy 23, and bounded libFuzzer smoke tests built with Clang 23. The last
 three come from the LLVM release `scripts/install_llvm.sh` pins, cached
 between runs. A separate Ubuntu job builds the latest
