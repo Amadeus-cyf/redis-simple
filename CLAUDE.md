@@ -568,8 +568,8 @@ For the `sanitizer` preset in such a container on an arm64 host (Apple
 silicon), set `ASAN_OPTIONS=detect_stack_use_after_return=0`. Ubuntu 24.04's
 GCC 13 on arm64 never frees a function's fake stack frame when it returns, so
 once the fake stack fills, every call scans all of it: `FloatsTest` took over
-400 s there against 6 s in CI, and tests with timeouts fail. CI's GCC 15 on
-x86_64 keeps the check.
+400 s there against 6 s in CI, and tests with timeouts fail. CI's GCC 15
+keeps the check on both x86_64 and arm64, where `FloatsTest` takes 6 s.
 
 Before committing, run the relevant build and tests.
 

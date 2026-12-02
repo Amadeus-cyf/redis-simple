@@ -109,7 +109,8 @@ Docker on Apple silicon), set `ASAN_OPTIONS=detect_stack_use_after_return=0`;
 `scripts/run_leak_check.sh` adds its options to it. That GCC never reuses
 the stack frames of ASan's use-after-return check, so each call gets slower
 until tests time out: `FloatsTest` took over 400 s there, 1.5 s with the
-option, and 5.5 s in CI, whose GCC 15 on x86_64 keeps the check.
+option, and 6 s in CI, whose GCC 15 keeps the check on both x86_64 and
+arm64.
 
 ## 3. Renames
 
