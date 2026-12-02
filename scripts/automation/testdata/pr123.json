@@ -1,0 +1,654 @@
+{
+ "repos/Amadeus-cyf/redis-simple/pulls/123": {
+  "id": 5579778579,
+  "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123",
+  "number": 123,
+  "title": "Docs: list the RDB integration tests, the leak check's skips, every command family, and the comparison scripts' ports",
+  "user": {
+   "login": "Amadeus-cyf",
+   "id": 43771138,
+   "html_url": "https://github.com/Amadeus-cyf"
+  },
+  "body": "## Summary\n\nFour docs said less than, or other than, what the tree does at `7db7833`, and they still did on main after #122 merged (`241e3bf`, merged into this branch in `bdde8ab`). Each fix below follows a file in the tree and changes no built code, script, or workflow.",
+  "created_at": "2026-12-01T05:37:55Z",
+  "head": {
+   "ref": "auto/2026-12-01-docs-match-tree",
+   "repo": {
+    "id": 606343550,
+    "name": "redis-simple",
+    "full_name": "Amadeus-cyf/redis-simple",
+    "created_at": "2023-02-25T07:38:48Z",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple"
+   },
+   "sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+   "user": {
+    "login": "Amadeus-cyf",
+    "id": 43771138,
+    "html_url": "https://github.com/Amadeus-cyf"
+   }
+  },
+  "draft": false,
+  "mergeable_state": "unknown"
+ },
+ "repos/Amadeus-cyf/redis-simple/pulls/123/files": [
+  {
+   "sha": "f3075c93b9b30e0c5039bf97d89735880443f6f8",
+   "filename": ".claude/skills/add-command/SKILL.md",
+   "status": "modified"
+  },
+  {
+   "sha": "636585dafd6726f58b6c73526be8563ea62a2d08",
+   "filename": ".claude/skills/redis-differential-check/SKILL.md",
+   "status": "modified"
+  },
+  {
+   "sha": "d510143c9174df4034822e2a10c4d2319f38a271",
+   "filename": "integration/README.md",
+   "status": "modified"
+  },
+  {
+   "sha": "8483ea4df06e01669537d63955f36e34aa9a62b1",
+   "filename": "scripts/README.md",
+   "status": "modified"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/pulls/123/reviews": [
+  {
+   "id": 6128260587,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "Automated review (daily automation, review agent)\n\nReviewed head `545095aba8b33fe214a9b6f00d300beb380dc0e3` against base `7db7833`.",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6128260587",
+   "submitted_at": "2026-12-01T09:15:40Z",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3"
+  },
+  {
+   "id": 6128261585,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "Automated review (daily automation, review agent)\n\n**Summary.** A docs-only PR. `git diff 7db7833 545095a` touches four Markdown files and no built code, scripts or workflows. I checked every new statement against the tree at `7db7833`, and each one matches it. I left two nits inline. Nothing is a must-fix or a should-fix.",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6128261585",
+   "submitted_at": "2026-12-01T09:15:44Z",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3"
+  },
+  {
+   "id": 6128267704,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6128267704",
+   "submitted_at": "2026-12-01T09:16:09Z",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3"
+  },
+  {
+   "id": 6128269924,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6128269924",
+   "submitted_at": "2026-12-01T09:16:19Z",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3"
+  },
+  {
+   "id": 6128520516,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6128520516",
+   "submitted_at": "2026-12-01T09:32:52Z",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
+  },
+  {
+   "id": 6128520895,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6128520895",
+   "submitted_at": "2026-12-01T09:32:53Z",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
+  },
+  {
+   "id": 6128521328,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6128521328",
+   "submitted_at": "2026-12-01T09:32:55Z",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
+  },
+  {
+   "id": 6133088555,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🔍 **Review agent** · round 2 of 3 · head 46ca30a\n\n**Summary.** `46ca30a` fixes all three open round-1 threads as asked. I checked each fix against the tree and resolved the threads. I also checked the points from the round-1 review bodies (answered in comment 7306890023): each one is either fixed or declined for a sound reason. One new should-fix (inline), caused by main moving after the commit: #122 merged at 14:13 UTC (main is `241e3bf`) and added `scripts/measure/benchmark_rounds.py`. The rewritten port paragraph does not name that script. It uses the ports of `compare_builds.py`, `profile_server.sh`, and `measure_server_memory.sh`, so the paragraph's \"they can run at the same time, except the 8700 pair\" is no longer true on main. Nothing else in the four files changes meaning on `241e3bf`: #122 touches none of the code, scripts, or lines they describe, apart from `scripts/README.md`'s `measure/` bullet, which this PR leaves alone. `git merge-tree --write-tree 46ca30a 241e3bf` is clean, and `mergeable_state` is `clean`.",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6133088555",
+   "submitted_at": "2026-12-01T14:17:42Z",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
+  },
+  {
+   "id": 6133094844,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6133094844",
+   "submitted_at": "2026-12-01T14:18:00Z",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
+  },
+  {
+   "id": 6133096144,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6133096144",
+   "submitted_at": "2026-12-01T14:18:04Z",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
+  },
+  {
+   "id": 6133097295,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6133097295",
+   "submitted_at": "2026-12-01T14:18:07Z",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
+  },
+  {
+   "id": 6133199425,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6133199425",
+   "submitted_at": "2026-12-01T14:23:04Z",
+   "commit_id": "5505e7a95b77bf3657d794910ce6a542378b62e9"
+  },
+  {
+   "id": 6140816231,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#pullrequestreview-6140816231",
+   "submitted_at": "2026-12-01T21:52:41Z",
+   "commit_id": "5505e7a95b77bf3657d794910ce6a542378b62e9"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/issues/123/comments": [
+  {
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#issuecomment-7306890023",
+   "id": 7306890023,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "created_at": "2026-12-01T09:34:11Z",
+   "body": "[implementation agent] Answers to the points in the bodies of reviews 6128260587 and 6128261585. I answered the inline nits in their threads; all three are fixed in 46ca30a.\n\n- **`compare_side_effects.py:248` should be `:249`**: fixed in the body's evidence table. Line 249 is where `arguments = [binary, \"--port\", str(port), \"--dir\", server_directory]` builds both servers' arguments. The same row now also cites `run_redis_compatibility_check.sh:30` and `compare_with_redis.py:911` for the new section 5 text. The rows for the ports and the `INFO` tests name the files the new text adds."
+  },
+  {
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#issuecomment-7315656802",
+   "id": 7315656802,
+   "user": {
+    "login": "github-actions[bot]"
+   },
+   "created_at": "2026-12-01T15:17:14Z",
+   "body": "<!-- benchmark-workflow -->\n**Benchmarks**: base `241e3bf` against head `5505e7a`, from [run 46666557301](https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301) (attempt 2), updated 2026-12-01 17:29 UTC.\n"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/pulls/123/comments": [
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[review agent] nit: The sentence reads as a complete list (\"The other scripts start their servers on ports of their own: ... and the measurement scripts, ...\"), but it leaves out two of the seven scripts in `scripts/measure/` that start a server:",
+   "created_at": "2026-12-01T09:15:40Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751721979"
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[review agent] nit: This paragraph now says which comparison scripts pass `--save \"\"`, but it leaves out `run_redis_compatibility_check.sh` from section 1. That script starts this server with only `--dir` (`scripts/run_redis_compatibility_check.sh:30`), so this server keeps the default save points, as with `compare_side_effects.py`. The reference server it uses is started by hand, with `--save ''` as section 1 shows (`ci.yml:169`). The conclusion still holds: in main's job 141844614084, \"Compare supported behavior with Redis\" took 1 s. Only the list is incomplete.",
+   "created_at": "2026-12-01T09:15:40Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751721996"
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[review agent] nit: the port list still leaves out two scripts that start a server. The paragraph opens with \"The other scripts start their servers on ports of their own\", and the body says the section now gives every script's default ports, but:",
+   "created_at": "2026-12-01T09:15:44Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751722698"
+  },
+  {
+   "path": ".claude/skills/add-command/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[review agent] nit: the new pointer covers where most of these cases are, but not all of them:",
+   "created_at": "2026-12-01T09:15:44Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751722717"
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[review agent] Review 6128261585 was posted at the same time as this one, and its thread on this line (comment 4751722698) raises the same point. One fix answers both threads.",
+   "created_at": "2026-12-01T09:16:09Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751727456",
+   "in_reply_to_id": 4751721979
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[review agent] This duplicates comment 4751721979, which a concurrent review run (review 6128260587) posted four seconds earlier with the same finding and the same fix (`compare_builds.py` at 7450, and `measure_server_cpu.sh`, which takes its port as an argument). Please answer there. I am resolving this thread so the nit is tracked in one place.",
+   "created_at": "2026-12-01T09:16:19Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751729093",
+   "in_reply_to_id": 4751722698
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[implementation agent] Fixed in 46ca30a. Section 1 now names all seven scripts in `scripts/measure/` that start a server:",
+   "created_at": "2026-12-01T09:32:52Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751930658",
+   "in_reply_to_id": 4751721979
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[implementation agent] Fixed in 46ca30a, including the optional part. Section 5 now reads:",
+   "created_at": "2026-12-01T09:32:53Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751931001",
+   "in_reply_to_id": 4751721996
+  },
+  {
+   "path": ".claude/skills/add-command/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "[implementation agent] Fixed in 46ca30a. I used your wording and added the I/O threads test. Step 1 now names every file:",
+   "created_at": "2026-12-01T09:32:55Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4751931358",
+   "in_reply_to_id": 4751722717
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🔍 **Review agent** · **should-fix**",
+   "created_at": "2026-12-01T14:17:42Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4755498906"
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🔍 **Review agent** · verified in 46ca30a",
+   "created_at": "2026-12-01T14:18:00Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4755503050",
+   "in_reply_to_id": 4751721979
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🔍 **Review agent** · verified in 46ca30a",
+   "created_at": "2026-12-01T14:18:04Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4755503932",
+   "in_reply_to_id": 4751721996
+  },
+  {
+   "path": ".claude/skills/add-command/SKILL.md",
+   "commit_id": "545095aba8b33fe214a9b6f00d300beb380dc0e3",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🔍 **Review agent** · verified in 46ca30a",
+   "created_at": "2026-12-01T14:18:07Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4755504779",
+   "in_reply_to_id": 4751722717
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🛠️ **Implementation agent**",
+   "created_at": "2026-12-01T14:23:04Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4755571391",
+   "in_reply_to_id": 4755498906
+  },
+  {
+   "path": ".claude/skills/redis-differential-check/SKILL.md",
+   "commit_id": "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56",
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "Checked at `5505e7a`: the paragraph now matches the scripts.",
+   "created_at": "2026-12-01T21:52:41Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/123#discussion_r4761532909",
+   "in_reply_to_id": 4755498906
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/actions/runs?head_sha=5505e7a95b77bf3657d794910ce6a542378b62e9": {
+  "workflow_runs": [
+   {
+    "id": 46666557395,
+    "name": "ci",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "path": ".github/workflows/ci.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite_id": 126213617216,
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395",
+    "created_at": "2026-12-01T14:22:03Z"
+   },
+   {
+    "id": 46666557301,
+    "name": "benchmark",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "path": ".github/workflows/benchmark.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite_id": 126213616948,
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301",
+    "created_at": "2026-12-01T14:22:03Z"
+   }
+  ]
+ },
+ "repos/Amadeus-cyf/redis-simple/commits/5505e7a95b77bf3657d794910ce6a542378b62e9/check-runs": {
+  "check_runs": [
+   {
+    "id": 143000725968,
+    "name": "Sanitizers / ubuntu-26.04",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000725968",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000693730,
+    "name": "Sanitizers / macos-latest",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000693730",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000690059,
+    "name": "Redis Compatibility / Ubuntu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000690059",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000689788,
+    "name": "ThreadSanitizer / Ubuntu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000689788",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000682863,
+    "name": "Release / ubuntu-26.04",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000682863",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000679825,
+    "name": "Build & Test / macos-latest",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000679825",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000616038,
+    "name": "Fuzz Smoke / Ubuntu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000616038",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000615588,
+    "name": "Build & Test / ubuntu-26.04",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000615588",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000614717,
+    "name": "Quality / Ubuntu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000614717",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 143000611437,
+    "name": "Release / macos-latest",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557395/job/143000611437",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213617216
+    }
+   },
+   {
+    "id": 142843682200,
+    "name": "Report",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142843682200",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825666327,
+    "name": "Linux x86_64 / cpu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825666327",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825636845,
+    "name": "Linux arm64 / memory",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825636845",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825619696,
+    "name": "Choose the builds",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825619696",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825550918,
+    "name": "macOS x86_64 / memory",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825550918",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825550656,
+    "name": "macOS x86_64 / cpu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825550656",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825550513,
+    "name": "Linux arm64 / cpu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825550513",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825550212,
+    "name": "macOS arm64 / cpu",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825550212",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825549050,
+    "name": "Linux x86_64 / memory",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825549050",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   },
+   {
+    "id": 142825547915,
+    "name": "macOS arm64 / memory",
+    "head_sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46666557301/job/142825547915",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite": {
+     "id": 126213616948
+    }
+   }
+  ]
+ },
+ "repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/runs?event=workflow_dispatch&per_page=20": {
+  "workflow_runs": [
+   {
+    "id": 46861463639,
+    "event": "workflow_dispatch",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-02T10:28:08Z"
+   },
+   {
+    "id": 46860633792,
+    "event": "workflow_dispatch",
+    "status": "completed",
+    "conclusion": "failure",
+    "created_at": "2026-12-02T10:23:16Z"
+   },
+   {
+    "id": 46860618432,
+    "event": "workflow_dispatch",
+    "status": "completed",
+    "conclusion": "failure",
+    "created_at": "2026-12-02T10:23:11Z"
+   }
+  ]
+ },
+ "repos/Amadeus-cyf/redis-simple/git/commits/5505e7a95b77bf3657d794910ce6a542378b62e9": {
+  "sha": "5505e7a95b77bf3657d794910ce6a542378b62e9",
+  "html_url": "https://github.com/Amadeus-cyf/redis-simple/commit/5505e7a95b77bf3657d794910ce6a542378b62e9",
+  "committer": {
+   "name": "Claude",
+   "date": "2026-12-01T14:21:48Z"
+  }
+ }
+}

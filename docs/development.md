@@ -24,6 +24,9 @@ Project management files are checked in:
 - `.claude/skills/` for agent skills, such as `pre-pr-check`, which runs the
   checks a change needs before a pull request. `.agents/skills` links to the
   same folder for agents that look there.
+- `.claude/agents/` for the auto-research automation's agents,
+  `auto-implement` and `auto-review`, and `scripts/automation/` for the
+  scripts that choose each run's step (`scripts/README.md`, "Automation").
 
 The root `CMakeLists.txt` is target-based. Production, test, and benchmark
 sources are discovered from scoped project directories with

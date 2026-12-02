@@ -20,6 +20,42 @@ Run every script from the repository root.
   a real Redis.
 - [`measure/`](measure/README.md): performance and memory measurement,
   not used by CTest or `ci.yml`; the benchmark workflow runs some of them.
+- `automation/`: the auto-research automation's scripts (below).
+
+## Automation
+
+The auto-research automation is a cloud routine that runs twice a week and
+does one step per run: it opens one `auto/` pull request, answers what it
+needs, or reviews it, with the agents in `.claude/agents/`. These scripts
+only read; they call GitHub's REST API through `gh api`, since GraphQL is
+blocked in the cloud sandbox:
+
+- `automation/next_step.py [--upstream FILE]` prints the run's step as
+  JSON: `upgrade`, `implement`, `fix`, `review`, `final-check`, or `none`,
+  with the pull request and why. It counts review rounds from the review
+  agent's tagged reviews, reads CI and the benchmark verdict (the `verdict`
+  artifact) for the head, waits while either still runs, and keeps one
+  `auto/` pull request open at a time. It checks the changed files itself
+  for edits to the benchmark judge, since a pull request's benchmark run
+  uses its own copy of the workflow.
+- `automation/check_upstream.py [--json]` lists what is behind its latest
+  release: the Redis release `CLAUDE.md` follows, CI's LLVM pin, the
+  submodules, and the GitHub Actions. Its `--json` output is
+  `next_step.py`'s `--upstream`, which skips an upgrade an open pull
+  request already makes. It reminds the reader to check the Google style
+  guide's C++ version, a web page.
+- `automation/hot_functions.py DIR --function NAME` shows each function's
+  share of a workload's instructions, from the callgrind files
+  `measure/profile_server.sh` keeps in `PROFILE_OUTPUT_DIR`, and whether a
+  function's inclusive share can reach the judge's 2% gain. An idea whose
+  function cannot is dropped before an agent spends anything on it.
+
+Their tests use recorded GitHub responses and a callgrind file in
+`automation/testdata/`, and run in CI's Quality job:
+
+```sh
+python3 -m unittest discover -s scripts/automation -p '*_test.py'
+```
 
 ## Leak check
 

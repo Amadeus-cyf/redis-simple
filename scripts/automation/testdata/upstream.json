@@ -1,0 +1,553 @@
+{
+ "responses": {
+  "repos/llvm/llvm-project/releases?per_page=100": [
+   {
+    "tag_name": "llvmorg-23.1.7",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.6",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.5",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.4",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.3",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-23.1.0-rc3",
+    "draft": false,
+    "prerelease": true
+   },
+   {
+    "tag_name": "llvmorg-23.1.0-rc2",
+    "draft": false,
+    "prerelease": true
+   },
+   {
+    "tag_name": "llvmorg-22.1.8",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "llvmorg-22.1.7",
+    "draft": false,
+    "prerelease": false
+   }
+  ],
+  "repos/google/googletest/releases?per_page=100": [
+   {
+    "tag_name": "v1.18.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.17.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.16.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.15.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.15.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.14.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.13.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "release-1.12.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "release-1.12.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "release-1.11.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "release-1.10.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "release-1.8.1",
+    "draft": false,
+    "prerelease": false
+   }
+  ],
+  "repos/google/googletest/compare/v1.18.0...29c6d63146d587e062217a5dfbbbaaedfab04f9e": {
+   "status": "diverged",
+   "ahead_by": 50,
+   "behind_by": 1,
+   "base_commit": {
+    "commit": {
+     "committer": {
+      "date": "2026-08-10T17:19:17Z"
+     }
+    }
+   },
+   "commits": [
+    {
+     "commit": {
+      "committer": {
+       "date": "2026-11-28T22:10:34Z"
+      }
+     }
+    }
+   ]
+  },
+  "repos/google/benchmark/releases?per_page=100": [
+   {
+    "tag_name": "v1.10.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.9.5",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.9.4",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.9.3",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.9.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.9.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.9.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.8.5",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.8.4",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.8.3",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.8.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v1.8.1",
+    "draft": false,
+    "prerelease": false
+   }
+  ],
+  "repos/google/benchmark/compare/v1.10.0...a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c": {
+   "status": "identical",
+   "ahead_by": 0,
+   "behind_by": 0,
+   "base_commit": {
+    "commit": {
+     "committer": {
+      "date": "2026-10-14T10:08:42Z"
+     }
+    }
+   },
+   "commits": []
+  },
+  "repos/microsoft/mimalloc/releases?per_page=100": [
+   {
+    "tag_name": "v3.7.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.7.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.7.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.6.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.6.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.5.3",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.5.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.5.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.5.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.4.5",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.4.4",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.4.3",
+    "draft": false,
+    "prerelease": false
+   }
+  ],
+  "repos/microsoft/mimalloc/compare/v3.7.2...1c842769cd1ef35f044f659804806505b58f0b48": {
+   "status": "behind",
+   "ahead_by": 0,
+   "behind_by": 93,
+   "base_commit": {
+    "commit": {
+     "committer": {
+      "date": "2026-12-01T00:54:33Z"
+     }
+    }
+   },
+   "commits": []
+  },
+  "repos/actions/checkout/releases?per_page=100": [
+   {
+    "tag_name": "v7.0.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.1.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.1.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.4.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.7.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v2.8.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v7.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.0.3",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.0.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.0.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.1",
+    "draft": false,
+    "prerelease": false
+   }
+  ],
+  "repos/actions/cache/releases?per_page=100": [
+   {
+    "tag_name": "v5.1.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.1.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.5",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.4",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.3",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.3.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.5.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.2.4",
+    "draft": false,
+    "prerelease": false
+   }
+  ],
+  "repos/actions/upload-artifact/releases?per_page=100": [
+   {
+    "tag_name": "v7.0.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v7.0.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.2.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.2.2-node20",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v7.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.6.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.6.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.6.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.5.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.4.3",
+    "draft": false,
+    "prerelease": false
+   }
+  ],
+  "repos/actions/download-artifact/releases?per_page=100": [
+   {
+    "tag_name": "v8.0.2",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.1.0-node20",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v3.1.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v8.0.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v8.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v7.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v6.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v5.0.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.3.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.2.1",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.2.0",
+    "draft": false,
+    "prerelease": false
+   },
+   {
+    "tag_name": "v4.1.9",
+    "draft": false,
+    "prerelease": false
+   }
+  ]
+ },
+ "commands": {
+  "scripts/build_latest_redis.sh --print-version": "8.12.0",
+  "git ls-tree HEAD third_party/googletest": "160000 commit 29c6d63146d587e062217a5dfbbbaaedfab04f9e\tthird_party/googletest",
+  "git ls-tree HEAD third_party/benchmark": "160000 commit a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c\tthird_party/benchmark",
+  "git ls-tree HEAD third_party/mimalloc": "160000 commit 1c842769cd1ef35f044f659804806505b58f0b48\tthird_party/mimalloc"
+ }
+}

@@ -649,6 +649,13 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
+- The auto-research automation (a cloud routine that opens and reviews one
+  `auto/` pull request at a time) starts the agents defined in
+  `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
+  at `xhigh` effort and point to this file and the skills instead of
+  copying them. `scripts/automation/next_step.py` decides each run's step
+  from GitHub; keep the review tags it counts rounds from (in
+  `auto-review.md`) and its judge-changed paths (benchmark.yml's) in step.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

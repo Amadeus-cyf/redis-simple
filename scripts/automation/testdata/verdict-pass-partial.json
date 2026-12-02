@@ -1,0 +1,128 @@
+{
+ "status": "pass-partial",
+ "rows": 72,
+ "targets": [],
+ "regressions": [],
+ "recheck": [
+  {
+   "platform": "Linux x86_64",
+   "tool": "bytes-per-key",
+   "label": "36",
+   "change": 2.55,
+   "aa": 0.11,
+   "band": 1.1,
+   "confirmed": false
+  }
+ ],
+ "gains": [
+  {
+   "platform": "Linux x86_64",
+   "tool": "memory",
+   "label": "1M strings, 3-byte value",
+   "change": -2.41,
+   "aa": 0.0,
+   "band": 2.3,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux x86_64",
+   "tool": "memory",
+   "label": "1M strings, 36-byte value",
+   "change": -2.41,
+   "aa": 0.0,
+   "band": 2.3,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux x86_64",
+   "tool": "memory",
+   "label": "3,000 idle connections after PING",
+   "change": -53.88,
+   "aa": -0.06,
+   "band": 0.3,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux x86_64",
+   "tool": "memory",
+   "label": "3,000 idle connections after a 48 KiB GET",
+   "change": -45.69,
+   "aa": -0.13,
+   "band": 0.3,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "bytes-per-key",
+   "label": "3",
+   "change": -2.75,
+   "aa": -0.11,
+   "band": 0.0,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "bytes-per-key",
+   "label": "36",
+   "change": -2.64,
+   "aa": 0.0,
+   "band": 0.0,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "memory",
+   "label": "1M strings, 3-byte value",
+   "change": -2.38,
+   "aa": 0.0,
+   "band": 1.4,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "memory",
+   "label": "1M strings, 36-byte value",
+   "change": -2.38,
+   "aa": 0.0,
+   "band": 1.4,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "memory",
+   "label": "one sorted set, 1M members",
+   "change": -1.51,
+   "aa": 0.0,
+   "band": 1.4,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "memory",
+   "label": "200k hashes of 8 fields",
+   "change": -2.2,
+   "aa": -0.01,
+   "band": 1.4,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "memory",
+   "label": "3,000 idle connections after PING",
+   "change": -52.04,
+   "aa": -0.12,
+   "band": 0.3,
+   "confirmed": true
+  },
+  {
+   "platform": "Linux arm64",
+   "tool": "memory",
+   "label": "3,000 idle connections after a 48 KiB GET",
+   "change": -51.21,
+   "aa": 0.0,
+   "band": 0.3,
+   "confirmed": true
+  }
+ ],
+ "missing": []
+}
