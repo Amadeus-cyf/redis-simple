@@ -16,9 +16,9 @@ set -euo pipefail
 # To move to another release, change the version and both archives' SHA-256,
 # which the release's build attestation next to each archive lists
 # (LLVM-<version>-Linux-<arch>.tar.xz.jsonl, a base64 in-toto statement).
-readonly version=23.1.6
-readonly x64_sha256=bd4d1c434ff69ef06d19e7934c04708da677e5f2eb51f5bcf052ab91818f0094
-readonly arm64_sha256=e9daa167da28b9e31d30046f05f98e3e7da3647cdbe1c1863e8b223c07ccf291
+readonly version=23.1.7
+readonly x64_sha256=18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
+readonly arm64_sha256=66cef051e42dd9b131130495079886549a51c6c03766636a7ec3d505c04ff153
 readonly major="${version%%.*}"
 # What is kept of the archive, as paths in it under its top directory.
 readonly kept=(bin/clang bin/clang++ "bin/clang-${major}" bin/clang-format

@@ -623,7 +623,7 @@ Before committing, run the relevant build and tests.
 - Run clang-format 23 on changed C/C++ files before committing or pushing. The
   format script rejects other major versions to keep local and CI output equal.
   CI takes clang-format, clang-tidy, and the fuzzers' clang from the LLVM
-  release `scripts/install_llvm.sh` pins (23.1.6); on Linux,
+  release `scripts/install_llvm.sh` pins (23.1.7); on Linux,
   `scripts/install_llvm.sh build/llvm` installs the same tools, which the
   format and clang-tidy scripts look for first, and on macOS
   `brew install llvm` does.
