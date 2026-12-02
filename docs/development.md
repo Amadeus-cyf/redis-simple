@@ -18,18 +18,23 @@ Project management files are checked in:
   (`scripts/rerun_unacquired_jobs.sh`). GitHub gives up on such a job after
   about 15 minutes; any other failure is left alone.
 - `.github/workflows/benchmark.yml` for performance and memory measurements
-  on every supported platform.
+  on Linux and macOS.
 - `CLAUDE.md` for AI coding-agent project guidance; `AGENTS.md` points to it
   for agents that look for that file.
 - `.claude/skills/` for agent skills, such as `pre-pr-check`, which runs the
   checks a change needs before a pull request. `.agents/skills` links to the
   same folder for agents that look there.
+- `.claude/agents/` for the auto-research automation's agents,
+  `auto-implement` and `auto-review`, and `.claude/automation/` for the
+  scripts that choose each run's step (its `README.md`).
 
 The root `CMakeLists.txt` is target-based. Production, test, and benchmark
 sources are discovered from scoped project directories with
 `GLOB_RECURSE CONFIGURE_DEPENDS`, while test files and executable entry points
 are excluded from library targets explicitly. Platform-specific event-loop
-pollers are selected at configure time: `kqueue` on macOS and `epoll` on Linux.
+pollers are selected at configure time: `epoll` on Linux, and `kqueue` on
+macOS and the BSDs (FreeBSD, OpenBSD, NetBSD, DragonFly BSD), as Redis'
+`ae.c` chooses.
 
 ## C++ Style
 
@@ -64,15 +69,26 @@ CI runs for pull requests targeting `main` and for pushes to `main`. A new run
 for the same pull request or branch cancels any older run still in progress,
 avoiding duplicate branch-push runs and work on superseded commits.
 
-GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS and Ubuntu
-26.04, so both event-loop pollers are built and tested. macOS also runs Apple
-`leaks`; Ubuntu runs LeakSanitizer, ThreadSanitizer, clang-format 23,
+GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS arm64 and
+on Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on
+both CPU architectures, are built and tested. macOS also runs Apple `leaks`;
+Ubuntu runs LeakSanitizer on both architectures, and on x86_64
+ThreadSanitizer, clang-format 23,
 clang-tidy 23, and bounded libFuzzer smoke tests built with Clang 23. The last
 three come from the LLVM release `scripts/install_llvm.sh` pins, cached
 between runs. A separate Ubuntu job builds the latest
 stable Redis release (`scripts/build_latest_redis.sh`) and compares
 supported behavior with it: replies, change counts and `WATCH`, and AOF and
-RDB files in both directions. Locally, the first of those checks is:
+RDB files in both directions.
+
+GitHub has no BSD runners, so the `bsd` job builds the debug and release
+presets and runs their unit and integration tests in a virtual machine on a
+Linux runner, through `cross-platform-actions/action`: FreeBSD 15.1 and
+OpenBSD 8.0 with their base clang, and NetBSD 11.1 (GCC 14 from pkgsrc) and
+DragonFly BSD 6.4.2 (GCC 16 from dports), whose base GCC is older than the
+project needs. Each takes the newest release the action offers.
+
+Locally, the debug build and its tests are:
 
 ```sh
 cmake --preset debug
@@ -96,7 +112,9 @@ measure memory per key, macOS jobs count instructions where the runner
 does; every platform measures server CPU, throughput, and memory after
 loading data.
 The tables go to each job's summary and log, and one comment on the pull
-request, updated in place. `scripts/measure/README.md` describes the
+request, updated in place, which shows the verdict and folds each job's
+tables under one line. The measure jobs are named `Measure (PLATFORM,
+PART)`. `scripts/measure/README.md` describes the
 scripts and the workflow's inputs, and lists each platform's noise band: a
 change counts only when it is larger than both its own A/A change and that
 band, and the base's and head's ranges do not overlap. `judge_benchmark.py`

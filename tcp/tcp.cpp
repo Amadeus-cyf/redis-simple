@@ -55,10 +55,12 @@ int TcpGenericCreateSocket(int domain, int type, int protocol, bool non_block) {
   return socket_fd;
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+    defined(__NetBSD__) || defined(__DragonFly__)
 // accept4 makes the socket nonblocking and close-on-exec in the accepting
 // system call, which saves the four fcntl calls that would set those flags
-// afterwards on every connection, as Redis' anetGenericAccept does.
+// afterwards on every connection, as Redis' anetGenericAccept does where it
+// has accept4 (HAVE_ACCEPT4: Linux and the BSDs, not macOS).
 constexpr bool kAcceptSetsSocketFlags = true;
 
 int TcpGenericAccept(int socket_fd, sockaddr* address, socklen_t* length) {

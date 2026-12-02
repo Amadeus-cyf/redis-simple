@@ -147,10 +147,11 @@ run, so a change cannot be tuned to the sizes that judge it.
 
 ## The benchmark workflow
 
-`.github/workflows/benchmark.yml` runs `benchmark_rounds.py` on every
-supported platform: Linux x86_64 (`ubuntu-26.04`), Linux arm64
-(`ubuntu-26.04-arm`), macOS arm64 (`macos-latest`), and macOS x86_64
-(`macos-26-intel`, while GitHub offers Intel runners). It runs:
+`.github/workflows/benchmark.yml` runs `benchmark_rounds.py` on Linux x86_64
+(`ubuntu-26.04`), Linux arm64 (`ubuntu-26.04-arm`), macOS arm64
+(`macos-latest`), and macOS x86_64 (`macos-26-intel`, while GitHub offers
+Intel runners). The BSDs, which CI tests in virtual machines, are not
+measured yet. It runs:
 
 - for pull requests to `main` from this repository's `auto/` branches,
   the daily automation's, comparing the commit the branch was cut from (its merge
@@ -191,7 +192,11 @@ Each job writes its tables to its summary and to its log, between a
 `===== BEGIN BENCHMARK REPORT` line and an `===== END BENCHMARK REPORT`
 line, so a script can take them from the logs API. The `report` job
 gathers them into one comment on the pull request, which later runs update
-in place. A newer run for the same pull request cancels an older one.
+in place: the verdict, then each job's tables folded in a `<details>`
+block under its title ("Linux x86_64: CPU"), so the comment is a dozen
+lines until one is opened. The measure jobs are named `Measure
+(PLATFORM, PART)`: the matrix holds only those two values, and the setup
+job's `runners` output maps each platform to its runner. A newer run for the same pull request cancels an older one.
 
 A pull request whose files are all documentation (`scripts/only_docs_changed.sh`)
 is not measured. The scripts that measure and judge come from `main`, never

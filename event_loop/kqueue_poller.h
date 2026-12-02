@@ -1,7 +1,12 @@
 #ifndef REDIS_SIMPLE_EVENT_LOOP_KQUEUE_POLLER_H_
 #define REDIS_SIMPLE_EVENT_LOOP_KQUEUE_POLLER_H_
 
+// OpenBSD's <sys/event.h> uses types from <sys/types.h> without including
+// it, so that comes first, as in Redis' ae_kqueue.c.
+// clang-format off
+#include <sys/types.h>
 #include <sys/event.h>
+// clang-format on
 
 #include <memory>
 #include <vector>

@@ -96,12 +96,14 @@ caught.
 | --- | --- |
 | Ownership, memory layout, assertions, low-level data structures | `release` and `sanitizer` presets (build plus `ctest`), then `scripts/run_leak_check.sh` |
 | Request parsing, data types, core containers, buffers, expiration, persistence, event loop | `fuzz` preset: build `redis_simple_fuzzers`, then `ctest --preset fuzz -L fuzz`. Where the fuzz preset cannot link (no libFuzzer runtime), still compile every changed fuzzer (`clang++ -std=c++23 -fsyntax-only -I. fuzz/<name>_fuzzer.cpp`) and run it through a small `main` that calls `LLVMFuzzerTestOneInput` on a few inputs, linked with the sanitizer build's `libredis_simple_core.a`; otherwise CI is the first to build them |
+| Code that differs by platform (an `#if` on the system, a system call one platform lacks) | compare with the same feature check in Redis' `src/config.h`. Only CI's `bsd` jobs build on the BSDs, so read them after pushing |
 | AOF (`server/aof/`) | `redis_simple_integration_aof`, `redis_simple_integration_aof_io_threads`, and `redis_simple_integration_aof_command_base` (the base file as commands), the sanitizer suite, and the `thread-sanitizer` preset's suite (the AOF background thread and the rewrite's `fork`). With a `redis-server` installed, `scripts/check_aof_interop.sh` (see the `redis-differential-check` skill), and compare behavior changes with the latest Redis `src/aof.c` |
 | RDB (`server/rdb/`), or the byte format of `Listpack` or `Intset` | `redis_simple_integration_rdb` and `redis_simple_integration_rdb_io_threads`, the `RdbTest`, `RdbBackgroundSaveTest`, `ListpackTest`, `ListpackReaderTest`, and `IntsetTest` suites (which compare bytes with vectors Redis produced), the sanitizer suite, `rdb_fuzzer`, and, for `BGSAVE` or anything that forks, the `thread-sanitizer` suite. With a `redis-server` 7.2 or later, `scripts/check_rdb_interop.py` (see the `redis-differential-check` skill), and compare behavior changes with the latest Redis `src/rdb.c` |
 | Threaded I/O (`server/io_thread*`, client handoff, `Client::ParseQueries`/`RunParsedQueries`) | the `*_io_threads` integration variants, and the `thread-sanitizer` preset: `cmake --preset thread-sanitizer`, build, then `ctest --preset thread-sanitizer` (serially, as CI does: parallel runs have not been checked under it) |
 | Tests that compare times, sleep, or wait for another thread | the suite under the `sanitizer` preset, repeated: `ctest --preset sanitizer -R <Suite> --repeat until-fail:20`. Compare a time with one read of the clock: pin it (`RedisDb::PinCommandTime`) or allow a tolerance |
 | Behavior shared with Redis, when a reference server is available | the `redis-differential-check` skill: `scripts/run_redis_compatibility_check.sh` and ad hoc comparisons |
 | Server performance or memory, or a hot path | the `benchmark-against-baseline` skill: profile against a baseline build and report instruction counts, not throughput |
+| The benchmark judge (`scripts/measure/`) or the automation's scripts (`.claude/automation/`) | their unit tests, as CI's Quality job runs them: `python3 -m unittest discover -s scripts/measure -p '*_test.py'` and the same with `-s .claude/automation` |
 | Freeing, expiry, forking, connections, the event loop, or snapshot writing | the matching tool from the `benchmark-against-baseline` skill (`measure_pauses.py`, `count_syscalls.py`, `measure_snapshot_io.py`), against the baseline and `redis-server` |
 
 For the `sanitizer` preset on arm64 Linux with GCC 13 (Ubuntu 24.04 in
@@ -109,7 +111,8 @@ Docker on Apple silicon), set `ASAN_OPTIONS=detect_stack_use_after_return=0`;
 `scripts/run_leak_check.sh` adds its options to it. That GCC never reuses
 the stack frames of ASan's use-after-return check, so each call gets slower
 until tests time out: `FloatsTest` took over 400 s there, 1.5 s with the
-option, and 5.5 s in CI, whose GCC 15 on x86_64 keeps the check.
+option, and 6 s in CI, whose GCC 15 keeps the check on both x86_64 and
+arm64.
 
 ## 3. Renames
 
@@ -164,6 +167,12 @@ Read the failed step's log: `gh run view <run id> --log-failed`.
   under that preset (`--repeat until-fail:20`) before suspecting the change.
   The one past case compared two reads of the clock, a millisecond apart
   under macOS ASan; it now pins the time.
+- **A BSD job fails.** The `bsd` jobs run each BSD in a virtual machine,
+  so there is no local run to repeat; read the failed step's log. A compile
+  or link error there usually comes from code that takes the macOS path for
+  every system that is not Linux: name each system in the check, as Redis'
+  `config.h` does. NetBSD and DragonFly BSD build with GCC from their
+  packages, so a GCC-only warning can show there before the Linux jobs.
 - **A test fails or times out locally but passes in CI.** Compare its time
   with the suite's time in CI's log (ctest prints each one) before changing
   the test: the local toolchain can be the slow part, as GCC 13's ASan on

@@ -17,6 +17,20 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
+# CMake archives LTO objects with llvm-ar, and finds none on OpenBSD, which
+# installs LLVM's archiver as ar and ranlib. project() has already written
+# the missing path into these rules, so they are replaced.
+if(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD" AND
+   CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  foreach(lang IN ITEMS C CXX)
+    set(CMAKE_${lang}_ARCHIVE_CREATE_IPO
+      "<CMAKE_AR> cr <TARGET> <LINK_FLAGS> <OBJECTS>")
+    set(CMAKE_${lang}_ARCHIVE_APPEND_IPO
+      "<CMAKE_AR> r <TARGET> <LINK_FLAGS> <OBJECTS>")
+    set(CMAKE_${lang}_ARCHIVE_FINISH_IPO "<CMAKE_RANLIB> <TARGET>")
+  endforeach()
+endif()
+
 find_package(spdlog QUIET)
 find_package(Threads REQUIRED)
 
@@ -101,7 +115,8 @@ redis_simple_exclude_sources(REDIS_SIMPLE_CORE_SOURCES
   "_test\\.cpp$"
   "/server/main\\.cpp$"
 )
-if(APPLE)
+# kqueue on macOS and the BSDs, epoll on Linux, as Redis' ae.c chooses.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly)$")
   redis_simple_exclude_sources(REDIS_SIMPLE_CORE_SOURCES
     "/event_loop/epoll_poller\\.(cpp|h)$"
   )

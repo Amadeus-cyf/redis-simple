@@ -141,8 +141,9 @@ Guidance for AI coding agents working in this repository.
   sync as they go through `aof::IncrementalSync`, which follows Redis'
   `rioFileWrite`: on Linux `sync_file_range` starts each 4 MiB on its way
   and waits only for the 4 MiB before it, elsewhere it is an `fsync`, and
-  on Linux the file's written pages are dropped from the page cache (not for the
-  save at shutdown, which the next start reads). Those calls are optional
+  on Linux and FreeBSD, where Redis has `posix_fadvise`, the file's written
+  pages are dropped from the page cache (not for the save at shutdown, which
+  the next start reads). Those calls are optional
   members of `aof::FileOps` that default to "not available" (the page
   cache drop to doing nothing), so a test's
   file operations keep the `fsync` path unless they override them.
@@ -568,8 +569,8 @@ For the `sanitizer` preset in such a container on an arm64 host (Apple
 silicon), set `ASAN_OPTIONS=detect_stack_use_after_return=0`. Ubuntu 24.04's
 GCC 13 on arm64 never frees a function's fake stack frame when it returns, so
 once the fake stack fills, every call scans all of it: `FloatsTest` took over
-400 s there against 6 s in CI, and tests with timeouts fail. CI's GCC 15 on
-x86_64 keeps the check.
+400 s there against 6 s in CI, and tests with timeouts fail. CI's GCC 15
+keeps the check on both x86_64 and arm64, where `FloatsTest` takes 6 s.
 
 Before committing, run the relevant build and tests.
 
@@ -639,7 +640,8 @@ Before committing, run the relevant build and tests.
   `server/aof/README.md`, `server/rdb/README.md`, `integration/README.md`,
   `fuzz/README.md`, `benchmarks/README.md`, `scripts/README.md` (test
   runners and checks), `scripts/measure/README.md` (measurement scripts,
-  which CTest and `ci.yml` do not use), and `docs/development.md` (tooling,
+  which CTest and `ci.yml` do not use), `.claude/automation/README.md`
+  (the auto-research automation's scripts), and `docs/development.md` (tooling,
   style, CI). `AGENTS.md` only
   points here, so keep the guidance in this file.
 - Agent skills live in `.claude/skills/<name>/SKILL.md`, and `.agents/skills`
@@ -649,6 +651,13 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
+- The auto-research automation (a cloud routine that opens and reviews one
+  `auto/` pull request at a time) starts the agents defined in
+  `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
+  at `xhigh` effort and point to this file and the skills instead of
+  copying them. `.claude/automation/next_step.py` decides each run's step
+  from GitHub; keep the review tags it counts rounds from (in
+  `auto-review.md`) and its judge-changed paths (benchmark.yml's) in step.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
@@ -670,8 +679,13 @@ Before committing, run the relevant build and tests.
   attribute for a statement, so there the code avoids the call: string-keyed
   Dicts compare keys with `dict_internal::SameBytes`, not `==`, whose
   `std::string_view::compare` call GCC left out of line in every lookup.
-- Keep event-loop pollers platform-selected in `CMakeLists.txt`: `kqueue` for
-  macOS and `epoll` for Linux.
+- Keep event-loop pollers platform-selected in `CMakeLists.txt`: `epoll` for
+  Linux, and `kqueue` for macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD,
+  as Redis' `ae.c` chooses. Code that differs by platform names each system
+  it covers, as Redis' `config.h` does (`HAVE_ACCEPT4`, `HAVE_FADVISE`),
+  instead of treating every system that is not Linux as macOS. CI's `bsd`
+  job builds and tests the debug and release presets on each BSD in a
+  virtual machine.
 - The `redis_simple` executable links the bundled mimalloc submodule and
   replaces global `operator new`/`delete` through `mimalloc-new-delete.h`. Its
   only include sites are `server/main.cpp` and
@@ -717,9 +731,9 @@ Before committing, run the relevant build and tests.
   and memory for two builds as tables for a pull request, and
   `scripts/measure/measure_server_cpu.sh` measures server CPU for one workload;
   both run on macOS, where callgrind does not. The benchmark workflow
-  (`.github/workflows/benchmark.yml`) measures every supported platform:
-  Linux x86_64 and arm64, macOS arm64, and macOS x86_64 while GitHub offers
-  Intel runners. It runs for `auto/` pull requests and, by
+  (`.github/workflows/benchmark.yml`) measures Linux x86_64 and arm64,
+  macOS arm64, and macOS x86_64 while GitHub offers Intel runners; it does
+  not measure the BSDs yet. It runs for `auto/` pull requests and, by
   `workflow_dispatch`, for any pull request or for `main` against Redis,
   through `scripts/measure/benchmark_rounds.py`: base, head, and the base
   again alternate for five rounds (ten for macOS's server CPU, where only

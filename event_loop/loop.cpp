@@ -19,10 +19,12 @@
 #include "logging/logger.h"
 #include "utils/time.h"
 
-#ifdef __APPLE__
-#include "event_loop/kqueue_poller.h"
-#elifdef __linux__
+// epoll on Linux, kqueue on macOS and the BSDs, as Redis' ae.c chooses.
+#ifdef __linux__
 #include "event_loop/epoll_poller.h"
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+    defined(__NetBSD__) || defined(__DragonFly__)
+#include "event_loop/kqueue_poller.h"
 #else
 #error "Unsupported event loop platform"
 #endif
@@ -102,10 +104,10 @@ Loop::Loop(std::unique_ptr<EventPoller> event_poller)
     : event_poller_(std::move(event_poller)) {}
 
 std::unique_ptr<Loop> Loop::Create() {
-#ifdef __APPLE__
-  auto event_poller = KqueuePoller::Create(kMaxReadyEvents);
-#elifdef __linux__
+#ifdef __linux__
   auto event_poller = EpollPoller::Create(kMaxReadyEvents);
+#else
+  auto event_poller = KqueuePoller::Create(kMaxReadyEvents);
 #endif
   if (!event_poller) {
     return nullptr;

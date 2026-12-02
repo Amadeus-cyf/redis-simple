@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Tests of hot_functions.py, on a callgrind file in the format callgrind
+writes (testdata/binary-collections.cg: compressed names, inlined files,
+and a recursive call), whose shares are worked out by hand in it.
+
+Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
+"""
+
+import contextlib
+import io
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+import hot_functions  # noqa: E402
+
+PROFILE = os.path.join(DIRECTORY, "testdata", "binary-collections.cg")
+
+
+class HotFunctionsTest(unittest.TestCase):
+    def report(self, *wanted, paths=(PROFILE,)):
+        return hot_functions.report(hot_functions.load(paths), wanted, 20,
+                                    2.0)
+
+    def shares(self, result, workload="collections"):
+        return {f["name"]: (f["self"], f["inclusive"])
+                for f in result["workloads"][workload]["functions"]}
+
+    def test_shares(self):
+        result = self.report()
+        self.assertEqual(result["workloads"]["collections"]["total"],
+                         1_000_000)
+        shares = self.shares(result)
+        # Inclusive: own cost plus calls, without the recursive call, which
+        # its own cost already holds.
+        self.assertEqual(shares["Skiplist::Visit(...)"], (45.0, 45.0))
+        self.assertEqual(
+            shares["commands::zset::ZRange(Client&, CommandArgs const&)"],
+            (15.0, 60.0))
+        self.assertEqual(shares["EventLoop::Run()"], (5.3, 90.0))
+        self.assertEqual(shares["Client::AddReply(std::string&&)"],
+                         (23.2, 24.7))
+        self.assertEqual(shares["main"], (0.3, 90.3))
+        self.assertEqual(sum(s for s, _ in shares.values()), 100.0)
+        first = result["workloads"]["collections"]["functions"][0]
+        self.assertEqual(first["name"], "Skiplist::Visit(...)")
+
+    def test_gate(self):
+        result = self.report("Client::Touch()")
+        self.assertFalse(result["reachable"])
+        match = result["workloads"]["collections"]["matches"][0]
+        self.assertEqual((match["inclusive"], match["needed_cut"]),
+                         (1.5, 133.3))
+        result = self.report("ZRange")
+        self.assertTrue(result["reachable"])
+        match = result["workloads"]["collections"]["matches"][0]
+        self.assertEqual(match["name"],
+                         "commands::zset::ZRange(Client&, CommandArgs const&)")
+        self.assertEqual(match["needed_cut"], 3.3)
+
+    def test_exact_name_wins_over_substrings(self):
+        result = self.report("main")
+        names = [m["name"] for m in
+                 result["workloads"]["collections"]["matches"]]
+        self.assertEqual(names, ["main"])
+
+    def test_directory_adds_the_load_servers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shutil.copy(PROFILE, os.path.join(directory, "binary-aof-load.cg"))
+            shutil.copy(PROFILE,
+                        os.path.join(directory, "binary-aof-load.cg.load1"))
+            shutil.copy(PROFILE, os.path.join(directory,
+                                              "baseline-aof-load.cg"))
+            result = self.report(paths=(directory,))
+        self.assertEqual(list(result["workloads"]), ["aof-load"])
+        self.assertEqual(result["workloads"]["aof-load"]["total"], 2_000_000)
+        self.assertEqual(self.shares(result, "aof-load")["main"],
+                         (0.3, 90.3))
+
+    def test_other_layouts(self):
+        # Two position columns (--dump-instr=yes), Ir not the first event,
+        # and no totals line.
+        text = ("positions: instr line\nevents: Dr Ir\n"
+                "fn=(1) f\n0x10 3 7 30\ncfn=(2) g\ncalls=1 0x20 4\n"
+                "0x11 3 1 70\nfn=(2)\n0x20 4 5 70\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "x.cg")
+            with open(path, "w") as file:
+                file.write(text)
+            result = self.report(paths=(path,))
+        self.assertEqual(result["workloads"]["x"]["total"], 100)
+        self.assertEqual(self.shares(result, "x"),
+                         {"f": (30.0, 100.0), "g": (70.0, 70.0)})
+
+    def test_main_exit_status(self):
+        for wanted, status in ((["--function", "Client::Touch()"], 1),
+                               (["--function", "Visit"], 0), ([], 0)):
+            arguments = ["hot_functions.py", PROFILE, *wanted]
+            with unittest.mock.patch.object(sys, "argv", arguments), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(hot_functions.main(), status)
+            self.assertIn("collections: 1,000,000 instructions",
+                          output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
