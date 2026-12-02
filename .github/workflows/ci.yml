@@ -153,7 +153,9 @@ jobs:
           - name: DragonFly BSD
             system: dragonflybsd
             version: '6.4.2'
-            install: sudo pkg install -y cmake gcc16
+            # The image's packages are older than the repository's, which
+            # cmake-core needs (OpenSSL), so they are upgraded first.
+            install: sudo pkg upgrade -y && sudo pkg install -y cmake-core gcc16
             cc: gcc16
             cxx: g++16
             ldflags: -Wl,-rpath=/usr/local/lib/gcc16
