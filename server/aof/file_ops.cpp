@@ -47,7 +47,10 @@ class SystemFileOps final : public FileOps {
                            SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
                                SYNC_FILE_RANGE_WAIT_AFTER);
   }
+#endif
 
+#if defined(__linux__) || defined(__FreeBSD__)
+  // Where Redis has posix_fadvise (HAVE_FADVISE: Linux and FreeBSD).
   int DropPageCache(int fd) override {
     // Offset and length 0 mean the whole file. posix_fadvise returns the
     // error number instead of setting errno.
@@ -130,7 +133,7 @@ int OpenFile(const std::string& path, int flags, mode_t mode) {
 }
 
 void AdviseSequentialReads(int fd) {
-#ifdef __linux__
+#if defined(__linux__) || defined(__FreeBSD__)
   // A hint: loading goes on without it.
   posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
 #else

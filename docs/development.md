@@ -18,7 +18,7 @@ Project management files are checked in:
   (`scripts/rerun_unacquired_jobs.sh`). GitHub gives up on such a job after
   about 15 minutes; any other failure is left alone.
 - `.github/workflows/benchmark.yml` for performance and memory measurements
-  on every supported platform.
+  on Linux and macOS.
 - `CLAUDE.md` for AI coding-agent project guidance; `AGENTS.md` points to it
   for agents that look for that file.
 - `.claude/skills/` for agent skills, such as `pre-pr-check`, which runs the
@@ -29,7 +29,9 @@ The root `CMakeLists.txt` is target-based. Production, test, and benchmark
 sources are discovered from scoped project directories with
 `GLOB_RECURSE CONFIGURE_DEPENDS`, while test files and executable entry points
 are excluded from library targets explicitly. Platform-specific event-loop
-pollers are selected at configure time: `kqueue` on macOS and `epoll` on Linux.
+pollers are selected at configure time: `epoll` on Linux, and `kqueue` on
+macOS and the BSDs (FreeBSD, OpenBSD, NetBSD, DragonFly BSD), as Redis'
+`ae.c` chooses.
 
 ## C++ Style
 
@@ -74,7 +76,16 @@ three come from the LLVM release `scripts/install_llvm.sh` pins, cached
 between runs. A separate Ubuntu job builds the latest
 stable Redis release (`scripts/build_latest_redis.sh`) and compares
 supported behavior with it: replies, change counts and `WATCH`, and AOF and
-RDB files in both directions. Locally, the first of those checks is:
+RDB files in both directions.
+
+GitHub has no BSD runners, so the `bsd` job builds the debug and release
+presets and runs their unit and integration tests in a virtual machine on a
+Linux runner, through `cross-platform-actions/action`: FreeBSD 15.1 and
+OpenBSD 8.0 with their base clang, and NetBSD 11.1 (GCC 14 from pkgsrc) and
+DragonFly BSD 6.4.2 (GCC 16 from dports), whose base GCC is older than the
+project needs. Each takes the newest release the action offers.
+
+Locally, the debug build and its tests are:
 
 ```sh
 cmake --preset debug
