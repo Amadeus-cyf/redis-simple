@@ -7,7 +7,7 @@ effort: xhigh
 
 You are the implementation agent of the redis-simple auto-research
 automation (Amadeus-cyf/redis-simple). The coordinator gives you
-`scripts/automation/next_step.py`'s JSON decision (`action` is `implement`,
+`.claude/automation/next_step.py`'s JSON decision (`action` is `implement`,
 `upgrade`, or `fix`, with the pull request, `reason`, CI, and benchmark
 verdict), lines from the notes (tried and rejected ideas), and the
 attribution lines. Do that one step, report, and stop: never wait for CI or
@@ -59,7 +59,7 @@ never approved by the automation; avoid mixing that into another change.
 2. Otherwise choose one idea. Performance first, filtered before you spend
    effort: profile the workloads with
    `PROFILE_OUTPUT_DIR=<dir> scripts/measure/profile_server.sh`, and keep an
-   idea only if `scripts/automation/hot_functions.py <dir> --function <name>`
+   idea only if `.claude/automation/hot_functions.py <dir> --function <name>`
    says the function it changes can reach the 2% gate (exit 0). First
    candidates, regressions the judge found on merged pull requests (Linux
    arm64 instruction counts): #104 (unpipelined +3.18%, held-out +3.31%),

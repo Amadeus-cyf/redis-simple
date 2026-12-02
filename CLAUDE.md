@@ -639,7 +639,8 @@ Before committing, run the relevant build and tests.
   `server/aof/README.md`, `server/rdb/README.md`, `integration/README.md`,
   `fuzz/README.md`, `benchmarks/README.md`, `scripts/README.md` (test
   runners and checks), `scripts/measure/README.md` (measurement scripts,
-  which CTest and `ci.yml` do not use), and `docs/development.md` (tooling,
+  which CTest and `ci.yml` do not use), `.claude/automation/README.md`
+  (the auto-research automation's scripts), and `docs/development.md` (tooling,
   style, CI). `AGENTS.md` only
   points here, so keep the guidance in this file.
 - Agent skills live in `.claude/skills/<name>/SKILL.md`, and `.agents/skills`
@@ -653,7 +654,7 @@ Before committing, run the relevant build and tests.
   `auto/` pull request at a time) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
   at `xhigh` effort and point to this file and the skills instead of
-  copying them. `scripts/automation/next_step.py` decides each run's step
+  copying them. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
   `auto-review.md`) and its judge-changed paths (benchmark.yml's) in step.
 - Keep CMake target-based. Source files are discovered by scoped directory

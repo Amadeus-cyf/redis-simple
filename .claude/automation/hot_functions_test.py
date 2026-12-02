@@ -3,7 +3,7 @@
 writes (testdata/binary-collections.cg: compressed names, inlined files,
 and a recursive call), whose shares are worked out by hand in it.
 
-Run with: python3 -m unittest discover -s scripts/automation -p '*_test.py'
+Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
 import contextlib

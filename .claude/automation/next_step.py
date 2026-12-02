@@ -29,7 +29,7 @@ which could leave its judge-changed check out, so this script checks the
 changed files itself, from main's code: a pull request that touches the
 measurement scripts or the workflow is never approvable by the automation.
 
-Usage: scripts/automation/next_step.py [--upstream FILE] [--repository R]
+Usage: .claude/automation/next_step.py [--upstream FILE] [--repository R]
 """
 
 import argparse

@@ -3,7 +3,7 @@
 recorded on 2026-12-02 (testdata/upstream.json), with a made-up checkout
 holding only the lines the script reads. No test reaches the network.
 
-Run with: python3 -m unittest discover -s scripts/automation -p '*_test.py'
+Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
 import json

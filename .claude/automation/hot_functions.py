@@ -22,7 +22,7 @@ does.
 Usage:
   PROFILE_OUTPUT_DIR=/tmp/profile scripts/measure/profile_server.sh \\
       -w collections build/release/redis_simple
-  scripts/automation/hot_functions.py /tmp/profile \\
+  .claude/automation/hot_functions.py /tmp/profile \\
       --function 'Listpack::Find'
 Exits 1 when --function is given and no match can reach the gate.
 """
@@ -36,7 +36,8 @@ import re
 import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(DIRECTORY), "measure"))
+ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "measure"))
 from judge_benchmark import INSTRUCTION_GAIN  # noqa: E402
 
 _COMPRESSED = re.compile(r"^\((\d+)\)(?: (.*))?$")

@@ -19,7 +19,7 @@ Releases that are drafts or prereleases, and tags with a suffix, do not
 count. The Google C++ style guide's C++ version is a web page, so only a
 reminder to read it is printed.
 
-Usage: scripts/automation/check_upstream.py [--json]
+Usage: .claude/automation/check_upstream.py [--json]
 Exits 0 whatever it finds; an item it could not check carries "error".
 """
 

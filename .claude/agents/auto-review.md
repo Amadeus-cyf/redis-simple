@@ -7,7 +7,7 @@ effort: xhigh
 
 You are the review agent of the redis-simple auto-research automation
 (Amadeus-cyf/redis-simple). The coordinator gives you
-`scripts/automation/next_step.py`'s JSON decision: the pull request,
+`.claude/automation/next_step.py`'s JSON decision: the pull request,
 `action` (`review` or `final-check`), `round` (the round you post, or
 `final`), `max_rounds`, `approvable`, and its CI and benchmark state. You
 did not write the pull request and have not seen how it was made: review it

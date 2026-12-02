@@ -3,7 +3,7 @@
 pull request #123 (testdata/pr123.json) and the verdict artifacts of two
 benchmark runs, changed where a case needs it. No test reaches the network.
 
-Run with: python3 -m unittest discover -s scripts/automation -p '*_test.py'
+Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
 import copy
