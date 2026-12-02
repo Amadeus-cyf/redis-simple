@@ -21,6 +21,37 @@ env:
   CMAKE_BUILD_PARALLEL_LEVEL: 4
 
 jobs:
+  # A pull request that changes only documentation runs the Quality job alone.
+  # A push to main runs everything.
+  changes:
+    name: Find what changed
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          code=true
+          if [[ -n "${PR}" ]]; then
+            files="$(gh api "repos/${REPOSITORY}/pulls/${PR}/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)')"
+            if scripts/only_docs_changed.sh <<< "${files}"; then
+              code=false
+            fi
+          fi
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+
   quality:
     name: Quality / Ubuntu
     runs-on: ubuntu-26.04
@@ -47,9 +78,13 @@ jobs:
         run: cmake --preset debug
       - name: Run clang-tidy
         run: scripts/run_clang_tidy.sh
+      - name: Test the benchmark judge
+        run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
 
   build-and-test:
     name: Build & Test / ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -74,6 +109,8 @@ jobs:
 
   release:
     name: Release / ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -93,6 +130,8 @@ jobs:
 
   sanitizers:
     name: Sanitizers / ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -190,6 +229,8 @@ jobs:
 
   thread-sanitizer:
     name: ThreadSanitizer / Ubuntu
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
 
     steps:
@@ -211,6 +252,8 @@ jobs:
 
   redis-compatibility:
     name: Redis Compatibility / Ubuntu
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
 
     steps:
@@ -255,6 +298,8 @@ jobs:
 
   fuzz:
     name: Fuzz Smoke / Ubuntu
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
 
     steps:

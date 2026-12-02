@@ -110,4 +110,9 @@ The tables go to each job's summary and log, and one comment on the pull
 request, updated in place. `scripts/measure/README.md` describes the
 scripts and the workflow's inputs, and lists each platform's noise band: a
 change counts only when it is larger than both its own A/A change and that
-band, and the base's and head's ranges do not overlap.
+band, and the base's and head's ranges do not overlap. `judge_benchmark.py`
+applies those rules, and the workflow's `report` job fails unless its verdict
+is `pass`. The scripts that measure and judge come from `main`, not from the
+pull request. In both workflows, a pull request that changes only
+documentation skips what it cannot affect: the benchmarks, and every CI job
+but Quality.

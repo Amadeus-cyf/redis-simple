@@ -7,6 +7,9 @@ option(REDIS_SIMPLE_USE_MIMALLOC
   "Allocate the server's C++ objects with the bundled mimalloc" ON)
 option(REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC
   "Build redis_simple_benchmarks with mimalloc, to compare allocators" OFF)
+option(REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT
+  "Measurement builds only: take the hash seed from REDIS_SIMPLE_HASH_SEED"
+  OFF)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -130,6 +133,10 @@ redis_simple_exclude_sources(REDIS_SIMPLE_CLI_SOURCES "_test\\.cpp$")
 
 add_library(redis_simple_core STATIC ${REDIS_SIMPLE_CORE_SOURCES})
 redis_simple_configure_target(redis_simple_core)
+if(REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT)
+  target_compile_definitions(redis_simple_core
+    PRIVATE REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT)
+endif()
 target_link_libraries(redis_simple_core PUBLIC Threads::Threads)
 
 add_library(redis_simple_cli STATIC ${REDIS_SIMPLE_CLI_SOURCES})
@@ -155,6 +162,11 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
   set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
   set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  # mimalloc 3 defaults to FULL on Linux, which purges nothing smaller than a
+  # 2 MiB transparent huge page: 3,000 idle clients' freed buffers stayed
+  # resident, 2.7 MiB grew to 6.7 MiB. ON still lets the kernel back large
+  # regions with huge pages, but purges by page, as mimalloc 2 did.
+  set(MI_ALLOW_THP ON CACHE STRING "" FORCE)
   add_subdirectory("third_party/mimalloc" EXCLUDE_FROM_ALL)
 endif()
 # Keeps an executable's replacement operator new and delete exported. The C++

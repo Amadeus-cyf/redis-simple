@@ -130,7 +130,10 @@ compares the base with itself, but one run's A/A change does not bound a
 row's noise. A change counts only when it is larger than both its own A/A
 change and that platform's noise band (the table under "Reading the tables"
 in `scripts/measure/README.md`), and the base's and head's ranges do not
-overlap. The same rounds run locally with
+overlap. `judge_benchmark.py` applies that rule to every row, and the comment
+starts with its verdict: read that before the tables. A pull request that
+claims a gain names it in its body (`Benchmark-Targets:`, see "The verdict" in
+`scripts/measure/README.md`). The same rounds run locally with
 `scripts/measure/benchmark_rounds.py BASE HEAD` (see
 `scripts/measure/README.md`).
 
