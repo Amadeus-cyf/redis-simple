@@ -26,7 +26,8 @@ Project management files are checked in:
   same folder for agents that look there.
 - `.claude/agents/` for the auto-research automation's agents,
   `auto-implement` and `auto-review`, and `.claude/automation/` for the
-  scripts that choose each run's step (its `README.md`).
+  routine's prompt (`routine-prompt.md`), its schedule, and the scripts that
+  choose each run's step (its `README.md`).
 
 The root `CMakeLists.txt` is target-based. Production, test, and benchmark
 sources are discovered from scoped project directories with
