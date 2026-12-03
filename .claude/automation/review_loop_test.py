@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of review_loop.py's table, on GitHub responses recorded from pull
-requests #141, #142 and #144 (testdata/review-loop-pr<n>.json) and on
+requests #136, #141, #142 and #144 (testdata/review-loop-pr<n>.json) and on
 synthetic loops. No test reaches the network.
 
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
@@ -189,6 +189,19 @@ class RecordedTest(unittest.TestCase):
                           ["pushed 1 commit", "1.1–1.6 fixed"]])
         self.assertEqual(now, "waiting for review round 2 (draft)")
 
+    def test_pull_request_136(self):
+        rows, now = table(review_loop.render(data_of(recorded(136), 136),
+                                             REPOSITORY, NOW))
+        # The inline must-fix (1.1) waits for a benchmark run, so its answer
+        # fixes nothing. The implementation agent answers the review's joint
+        # list ("2. **should-fix**", "4. **nit**") in its comment: 1.3 is
+        # the body's should-fix and 1.4 its second nit.
+        self.assertEqual(rows[1], ["fix", "", "answered, no push",
+                                   "1.2–1.4 fixed; 1.1 answered", ""])
+        self.assertEqual(rows[0][2:4],
+                         ["must-fix", "1 must-fix, 1 should-fix, 2 nit"])
+        self.assertEqual(now, "waiting for review round 2 (draft)")
+
     def test_round_two_shows_the_verified_points(self):
         responses = recorded(142)
         reviews = responses[f"{BASE}/pulls/142/reviews"]
@@ -358,6 +371,14 @@ class ParseTest(unittest.TestCase):
                                          ("nit", 3), ("nit", 4)])
         self.assertEqual(review_loop.answer_status(named[("nit", 3)]),
                          "declined")
+        joint = review_loop.named_answers(
+            "1. **must-fix**, the gate: open.\n2. **should-fix**, x: fixed.\n"
+            "3. **nit**, y: declined.\n4. **nit**, z: dropped.")
+        self.assertEqual(
+            {key: review_loop.answer_status(text)
+             for key, text in joint.items()},
+            {("must-fix", 1): "answered", ("should-fix", 1): "fixed",
+             ("nit", 1): "declined", ("nit", 2): "fixed"})
 
     def test_label_list(self):
         self.assertEqual(review_loop.label_list(

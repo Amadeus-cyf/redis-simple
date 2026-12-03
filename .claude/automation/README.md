@@ -89,6 +89,6 @@ when the table changed. `next_step.py` never reads it. The comment starts
 with 🔍, so it never counts as an owner's comment to answer. A pull request
 with no tagged review gets no comment, `--dry-run` prints the table and
 writes nothing, and a failure prints one `error:` line and exits 1, blocking
-nothing. Its tests use responses recorded from #141, #142 and #144, and
+nothing. Its tests use responses recorded from #136, #141, #142 and #144, and
 check that it reads every tag line in `auto-review.md` as `next_step.py`
 does.

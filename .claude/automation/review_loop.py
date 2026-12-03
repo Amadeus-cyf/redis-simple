@@ -82,9 +82,9 @@ _HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)"
                       re.IGNORECASE)
 _ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+")
 _TAGGED_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+\*\*(must-fix|should-fix"
-                          r"|nits?):?\*\*", re.IGNORECASE)
+                          r"|nits?):?\*\*(.*)", re.IGNORECASE)
 # How the implementation agent's answer to a point begins.
-_FIXED = re.compile(r"\b(?:fixed|done)\b", re.IGNORECASE)
+_FIXED = re.compile(r"\b(?:fixed|done|dropped|removed)\b", re.IGNORECASE)
 _DECLINED = re.compile(r"\b(?:declin\w*|not fix\w*|won't fix|will not fix"
                        r"|(?:left|leave) (?:it )?(?:for|to) the owner"
                        r"|no change)\b", re.IGNORECASE)
@@ -150,8 +150,11 @@ def body_points(body):
 
 def named_answers(body):
     """{(severity, number): text} for the points a comment answers by name
-    (`**Nit 2**: fixed`) or as numbered items under a severity heading."""
+    (`**Nit 2**: fixed`), as numbered items under a severity heading, or as
+    list items that start with their severity (`4. **nit**, ...: fixed`,
+    the second nit item being nit 2)."""
     found = {}
+    tagged_items = dict.fromkeys(SEVERITIES, 0)
     section = None
     after_blank = True
     for line in (body or "").replace("\r", "").split("\n"):
@@ -160,6 +163,10 @@ def named_answers(body):
             continue
         if heading := _HEADING.match(line.strip()):
             section = severity_name(heading[1])
+        elif tagged := _TAGGED_ITEM.match(line):
+            severity = severity_name(tagged[1])
+            tagged_items[severity] += 1
+            found.setdefault((severity, tagged_items[severity]), tagged[2])
         elif section and (item := _NUMBERED.match(line)):
             found.setdefault((section, int(item[1])), item[2])
         elif after_blank and not line.startswith((" ", "\t")):
