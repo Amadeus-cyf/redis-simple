@@ -48,12 +48,18 @@ GraphQL is blocked in the cloud sandbox:
   request's benchmark run uses its own copy of the workflow.
   - A run counts as stuck 12 hours after its latest attempt started (a rerun
     starts the count again), and the step is then `fix`.
-  - A dispatched benchmark run is waited for only when its name says it is
-    for this pull request (`benchmark.yml`'s `run-name`, "Benchmark pull
-    request #N"), and it comes before the comment it will replace. The
-    comment counts only when the run it names is one of this pull request's.
-  - A `pass` holds only for the targets it judged: when the body's
-    `Benchmark-Targets` line names others, the step is `fix` (a new run).
+  - A dispatched benchmark run is waited for only when it was dispatched
+    from `main` and its name says it is for this pull request
+    (`benchmark.yml`'s `run-name`, "Benchmark pull request #N"), and it
+    comes before the comment it will replace. A dispatch from another ref
+    gets the same name but measures and judges with that ref's scripts, so
+    it is not counted. The comment counts only when the run it names is one
+    of this pull request's: the `pull_request` run on its head or a dispatch
+    from `main` for it. When GitHub cannot say what that run is (any answer
+    but "not found"), the step is not decided.
+  - A `pass` or `no-gain` holds only for the targets it judged: when the
+    body's `Benchmark-Targets` line names others, the step is `fix` (a new
+    run).
     The reason names the rows an `incomplete` verdict lacks, and the judge's
     message when it failed.
   - A pull request closed without merging that names a dependency and its

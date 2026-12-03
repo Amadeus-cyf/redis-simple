@@ -35,10 +35,11 @@ which could leave its judge-changed check out, so this script checks the
 changed files itself, from main's code: a pull request that touches the
 measurement scripts or the workflow is never approvable by the automation.
 A verdict holds only for what it judged: editing the body's
-Benchmark-Targets line starts no run, so a "pass" that judged other targets
-than the body now names needs a new run. The workflow's comment counts only
-when the run it names is a benchmark run of this pull request: one on its
-head, or one dispatched for it.
+Benchmark-Targets line starts no run, so a "pass" or "no-gain" that judged
+other targets than the body now names needs a new run. The workflow's
+comment counts only when the run it names is a benchmark run of this pull
+request: the pull_request run on its head, or one dispatched from main for
+it. A dispatch from another ref measures and judges with that ref's scripts.
 
 An upgrade is named once per release: a pull request closed without merging
 that names the dependency and its latest release (the implementation agent
@@ -77,10 +78,12 @@ BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 BENCHMARK_WORKFLOW = ".github/workflows/benchmark.yml"
 BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
-# benchmark.yml's run-name for a run dispatched for a pull request. Such a
-# run is on main's commit, and the API does not show a run's inputs, so the
-# name is the only sign of which pull request it measures.
+# benchmark.yml's run-name for a run dispatched for a pull request. The API
+# does not show a run's inputs, so the name is the only sign of which pull
+# request it measures. It does not say which ref was dispatched, and that
+# ref's scripts measure and judge, so only a dispatch from main counts.
 DISPATCH_TITLE = "Benchmark pull request #{}"
+DISPATCH_BRANCH = "main"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
 # A run still pending this long after it started is stuck, not running.
 STALE_HOURS = 12
@@ -251,17 +254,29 @@ def read_verdict(rest, repository, run_id):
     return None
 
 
+def dispatched_from_main_for(run, number):
+    """Whether a benchmark run was dispatched from main for this pull
+    request. A dispatch from another ref (the pull request's own branch
+    included) gets the same name but measures and judges with that ref's
+    scripts, so it is not counted."""
+    return (run.get("event") == "workflow_dispatch" and
+            run.get("head_branch") == DISPATCH_BRANCH and
+            run.get("display_title") == DISPATCH_TITLE.format(number))
+
+
 def dispatched_for(rest, repository, number, run_id):
-    """Whether a run is the benchmark workflow's, dispatched for this pull
-    request: asked of GitHub when the run is older than the dispatched runs
-    already listed."""
+    """Whether a run is the benchmark workflow's, dispatched from main for
+    this pull request: asked of GitHub when the run is older than the
+    dispatched runs already listed. Only GitHub's "not found" means it is
+    not; any other failure is raised, so the step is not decided on it."""
     try:
         run = rest.get(f"repos/{repository}/actions/runs/{run_id}")
-    except RestError:
-        return False
+    except RestError as error:
+        if "(HTTP 404)" in str(error):
+            return False
+        raise
     return (run.get("path") == BENCHMARK_WORKFLOW and
-            run.get("event") == "workflow_dispatch" and
-            run.get("display_title") == DISPATCH_TITLE.format(number))
+            dispatched_from_main_for(run, number))
 
 
 def benchmark_state(rest, repository, number, head, runs, dispatched,
@@ -269,13 +284,17 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
     pending, or missing."""
-    on_head = [run for run in runs if run.get("path") == BENCHMARK_WORKFLOW]
+    # The pull_request run on the head. A dispatch on the head's commit
+    # (from the pull request's branch) is not one: it judges with the
+    # branch's scripts.
+    on_head = [run for run in runs if run.get("path") == BENCHMARK_WORKFLOW
+               and run.get("event") == "pull_request"]
     # A dispatched run measures a pull request from main's ref, so its head
     # is not on the run: only its name says which pull request it is for. A
-    # dispatch for another pull request, or the scan of main, is not this
-    # one's.
+    # dispatch for another pull request, the scan of main, or a dispatch from
+    # another ref is not this one's.
     for_pull = [run for run in dispatched
-                if run.get("display_title") == DISPATCH_TITLE.format(number)]
+                if dispatched_from_main_for(run, number)]
     # A run still going comes before the comment: it replaces the verdict
     # the comment shows, and a second dispatch would cancel it.
     running = [run for run in on_head + for_pull if run["status"] in RUNNING]
@@ -503,16 +522,19 @@ def decide_pr(pr, now):
                 f"{', …' if len(missing) > 3 else ''})" if missing else "")
         return ("fix", f"the benchmark verdict is {status}{rows}: dispatch "
                 "a full run for the head", extra)
+    # Both depend on the targets the judge was given: one that judged others
+    # than the body now names says nothing about the claim.
+    if status in ("pass", "no-gain") and "targets" in benchmark:
+        judged = sorted(target["target"] for target in benchmark["targets"])
+        if judged != claimed_targets(pr["targets"]):
+            return ("fix", "the body's Benchmark-Targets line is not what "
+                    f"the {status} verdict judged "
+                    f"({'; '.join(judged) or 'no target'}): dispatch a full "
+                    "run for the head", extra)
     if status not in ("pass", "not-needed", "judge-changed"):
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return ("fix", f"the benchmark verdict is {status}{detail}: find "
                 "out why", extra)
-    if status == "pass" and "targets" in benchmark:
-        judged = sorted(target["target"] for target in benchmark["targets"])
-        if judged != claimed_targets(pr["targets"]):
-            return ("fix", "the body's Benchmark-Targets line is not what "
-                    f"the verdict judged ({'; '.join(judged) or 'no target'}"
-                    "): dispatch a full run for the head", extra)
 
     events = pr["reviews"]
     if not events:

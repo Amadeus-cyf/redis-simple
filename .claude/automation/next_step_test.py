@@ -46,7 +46,8 @@ def verdict_zip(**files):
 
 class FakeRest:
     """Serves recorded responses by path; get_all ignores pagination. A path
-    in `changing` serves its list's responses in turn, then the last one."""
+    in `changing` serves its list's responses in turn, then the last one; a
+    response that is a RestError is raised."""
 
     def __init__(self, responses, downloads=None, changing=None):
         self.responses = responses
@@ -60,6 +61,8 @@ class FakeRest:
                                  else answers[0])
         if path not in self.responses:
             raise RestError(f"no fixture for {path}")
+        if isinstance(self.responses[path], RestError):
+            raise self.responses[path]
         return copy.deepcopy(self.responses[path])
 
     def get_all(self, path, key=None):
@@ -100,14 +103,17 @@ class NextStepTest(unittest.TestCase):
     def reviews(self):
         return self.responses[f"{BASE}/pulls/123/reviews"]
 
+    # By path, as next_step.py finds them: with benchmark.yml's run-name, a
+    # run's name is its title, not the workflow's.
     def ci_run(self):
         runs = self.responses[f"{BASE}/actions/runs?head_sha={HEAD}"]
-        return next(r for r in runs["workflow_runs"] if r["name"] == "ci")
+        return next(r for r in runs["workflow_runs"]
+                    if r["path"] == next_step.CI_WORKFLOW)
 
     def benchmark_run(self):
         runs = self.responses[f"{BASE}/actions/runs?head_sha={HEAD}"]
         return next(r for r in runs["workflow_runs"]
-                    if r["name"] == "benchmark")
+                    if r["path"] == next_step.BENCHMARK_WORKFLOW)
 
     def dispatched(self):
         return self.responses[
@@ -249,6 +255,7 @@ class NextStepTest(unittest.TestCase):
         self.build_code()
         run = {"id": 5, "event": "workflow_dispatch", "status": "in_progress",
                "conclusion": None, "created_at": "2026-12-01T23:00:00Z",
+               "head_branch": "main",
                "display_title": "Benchmark main against Redis"}
         self.dispatched().insert(0, run)
         # Another dispatch (the scan of main, another pull request, a run
@@ -258,7 +265,12 @@ class NextStepTest(unittest.TestCase):
             run["display_title"] = title
             self.assertEqual(self.decide()["benchmark"]["status"], "pass",
                              title)
-        run["display_title"] = "Benchmark pull request #123"
+        # Nor is one for it from another ref, which judges with that ref's
+        # scripts.
+        run.update(display_title="Benchmark pull request #123",
+                   head_branch="automation-defects")
+        self.assertEqual(self.decide()["benchmark"]["status"], "pass")
+        run["head_branch"] = "main"
         decision = self.decide()
         self.assertEqual(decision["benchmark"], {
             "status": "pending", "run": 5, "dispatched": True,
@@ -282,6 +294,7 @@ class NextStepTest(unittest.TestCase):
         self.dispatched().insert(0, {
             "id": 5, "event": "workflow_dispatch", "status": "queued",
             "conclusion": None, "created_at": "2026-12-01T23:00:00Z",
+            "head_branch": "main",
             "display_title": "Benchmark pull request #123"})
         decision = self.decide()
         self.assertEqual(decision["benchmark"]["status"], "pending")
@@ -325,7 +338,7 @@ class NextStepTest(unittest.TestCase):
                       decision["reason"])
         self.assertIn("dispatch a full run", decision["reason"])
 
-    def test_pass_holds_only_for_the_targets_it_judged(self):
+    def test_pass_and_no_gain_hold_only_for_the_targets_they_judged(self):
         # Editing the body's Benchmark-Targets line starts no run, so the
         # head's "pass" may have judged other targets than the body names.
         self.build_code()
@@ -342,6 +355,18 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "fix")
         self.assertIn("no target", decision["reason"])
+        # "no-gain" says a target judged shows no gain: once the line names
+        # another, the claim was never judged, and a new run judges it.
+        self.verdict.update(status="no-gain", targets=[
+            {"target": "instructions/collections", "needed": -2.0,
+             "met": False}])
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("not what the no-gain verdict judged "
+                      "(instructions/collections): dispatch a full run",
+                      decision["reason"])
+        self.verdict["targets"][0]["target"] = "instructions/list-edits"
+        self.assertIn("is no-gain: find out why", self.decide()["reason"])
 
     def test_comment_must_name_a_benchmark_run_of_the_pull_request(self):
         # Any workflow's job can post as github-actions[bot] and upload an
@@ -353,6 +378,7 @@ class NextStepTest(unittest.TestCase):
             self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"])
         run = {"id": 777, "path": ".github/workflows/other.yml",
                "event": "pull_request", "head_sha": HEAD,
+               "head_branch": "main",
                "display_title": "Benchmark pull request #123"}
         self.responses[f"{BASE}/actions/runs/777"] = run
         decision = self.decide()
@@ -360,14 +386,44 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertIn("run 777, which is not a benchmark run of this pull "
                       "request", decision["reason"])
-        # A run dispatched for it, too old to be among the listed ones.
+        # A run dispatched from main for it, too old to be among the listed
+        # ones.
         run.update(path=".github/workflows/benchmark.yml",
                    event="workflow_dispatch")
         self.assertEqual(self.decide()["benchmark"]["status"], "pass")
         run["display_title"] = "Benchmark pull request #12"
         self.assertEqual(self.decide()["benchmark"]["status"], "missing")
-        del self.responses[f"{BASE}/actions/runs/777"]
+        # Named for it, but dispatched from another branch: that branch's
+        # scripts measured and judged it.
+        run.update(display_title="Benchmark pull request #123",
+                   head_branch="automation-defects")
         self.assertEqual(self.decide()["benchmark"]["status"], "missing")
+        # GitHub says the run does not exist.
+        self.responses[f"{BASE}/actions/runs/777"] = RestError(
+            f"gh api {BASE}/actions/runs/777: gh: Not Found (HTTP 404)")
+        self.assertEqual(self.decide()["benchmark"]["status"], "missing")
+        # Any other failure decides nothing, rather than dispatch a full run.
+        self.responses[f"{BASE}/actions/runs/777"] = RestError(
+            f"gh api {BASE}/actions/runs/777: gh: Server Error (HTTP 502)")
+        status, decision, _ = self.run_main()
+        self.assertEqual(status, 1)
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("error: gh api", decision["reason"])
+        self.assertIn("HTTP 502", decision["reason"])
+
+    def test_dispatch_on_the_head_is_not_the_pull_request_run(self):
+        # A dispatch from the pull request's own branch runs on its head's
+        # commit, with that branch's scripts: it is not the head's
+        # pull_request run, and not a dispatch from main.
+        self.build_code()
+        run = self.benchmark_run()
+        run.update(event="workflow_dispatch", head_branch="auto/x",
+                   display_title="Benchmark pull request #123")
+        self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}"] = run
+        self.assertEqual(self.decide()["benchmark"]["status"], "missing")
+        run.update(status="in_progress", conclusion=None,
+                   created_at="2026-12-01T22:00:00Z")
+        self.assertNotEqual(self.decide()["benchmark"]["status"], "pending")
 
     def test_judge_changed_is_never_approvable(self):
         self.files().append({"filename": "scripts/measure/noise_bands.json"})

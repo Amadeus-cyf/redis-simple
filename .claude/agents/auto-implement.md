@@ -138,7 +138,7 @@ Do what `reason` says, on the same pull request:
 - Verdict not `pass`: `incomplete`, `pass-partial`, `none`, or `missing`
   needs a full run, dispatched from `main` with the pull request's number
   alone (the run's name, "Benchmark pull request #<n>", is how the next run
-  knows to wait for it):
+  knows to wait for it; a dispatch from any other ref is not counted):
   `gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches -f ref=main -f 'inputs[pr]=<n>'`.
   `benchmark.missing` lists the rows an `incomplete` verdict lacks: when a
   full run lacked them before, read that job's log before dispatching
