@@ -694,6 +694,11 @@ Before committing, run the relevant build and tests.
   instead of treating every system that is not Linux as macOS. CI's `bsd`
   job builds and tests the debug and release presets on each BSD in a
   virtual machine.
+- Set `SO_REUSEADDR` only on sockets that bind a chosen address: listeners
+  and `TcpBindAndConnect` with a `local` address. On a connecting socket the
+  kernel binds, OpenBSD then picks local ports a connection to the same peer
+  still holds in `TIME_WAIT`, and `connect()` fails with `EADDRINUSE`, which
+  made the integration clients fail on OpenBSD now and then.
 - The `redis_simple` executable links the bundled mimalloc submodule and
   replaces global `operator new`/`delete` through `mimalloc-new-delete.h`. Its
   only include sites are `server/main.cpp` and

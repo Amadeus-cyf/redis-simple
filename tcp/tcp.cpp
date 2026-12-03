@@ -36,7 +36,8 @@ int TcpSetReuseAddr(int socket_fd) {
   return ToInt(TcpStatusCode::kOk);
 }
 
-int TcpGenericCreateSocket(int domain, int type, int protocol, bool non_block) {
+int TcpGenericCreateSocket(int domain, int type, int protocol, bool non_block,
+                           bool reuse_addr) {
   // Centralize socket setup so callers do not forget reuseaddr or nonblocking
   // mode when creating listening and client sockets.
   int socket_fd = socket(domain, type, protocol);
@@ -44,7 +45,7 @@ int TcpGenericCreateSocket(int domain, int type, int protocol, bool non_block) {
     return ToInt(TcpStatusCode::kError);
   }
   if (SetCloseOnExec(socket_fd) == TcpStatusCode::kError ||
-      TcpSetReuseAddr(socket_fd) < 0) {
+      (reuse_addr && TcpSetReuseAddr(socket_fd) < 0)) {
     close(socket_fd);
     return ToInt(TcpStatusCode::kError);
   }
@@ -141,7 +142,8 @@ int SetCloseOnExec(int fd) {
 }  // namespace
 
 int TcpCreateSocket(int domain, bool non_block) {
-  return TcpGenericCreateSocket(domain, SOCK_STREAM, 0, non_block);
+  return TcpGenericCreateSocket(domain, SOCK_STREAM, 0, non_block,
+                                /*reuse_addr=*/true);
 }
 
 int TcpBindAndConnect(const TcpAddress& remote,
@@ -157,9 +159,14 @@ int TcpBindAndConnect(const TcpAddress& remote,
   int socket_fd = -1;
   for (const addrinfo* candidate = info; candidate != nullptr;
        candidate = candidate->ai_next) {
-    socket_fd =
-        TcpGenericCreateSocket(candidate->ai_family, candidate->ai_socktype,
-                               candidate->ai_protocol, non_block);
+    // SO_REUSEADDR only where the caller binds a local address, which is
+    // what it is for. On a socket the kernel binds when it connects, it lets
+    // OpenBSD pick a local port that a connection to the same peer still
+    // holds in TIME_WAIT, and connect() then fails with EADDRINUSE; without
+    // it the kernel skips those ports.
+    socket_fd = TcpGenericCreateSocket(
+        candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol,
+        non_block, /*reuse_addr=*/local.has_value());
     if (socket_fd < 0) {
       continue;
     }
@@ -175,7 +182,8 @@ int TcpBindAndConnect(const TcpAddress& remote,
       // For nonblocking sockets, EINPROGRESS means the connection attempt is
       // still valid and completion will be reported by the writable event.
       if (!non_block || errno != EINPROGRESS) {
-        RS_LOG_DEBUG("connect error: %s\n", std::strerror(errno));
+        RS_LOG_WARN("connect to %s:%d failed: %s\n", remote.ip.c_str(),
+                    remote.port, std::strerror(errno));
         close(socket_fd);
         socket_fd = -1;
         continue;

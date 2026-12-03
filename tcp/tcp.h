@@ -31,7 +31,9 @@ struct TcpAddress {
 
 // Creates a close-on-exec stream socket with SO_REUSEADDR set.
 int TcpCreateSocket(int domain, bool non_block);
-// Connects to `remote` over IPv4, from `local` if given. With `non_block`
+// Connects to `remote` over IPv4, from `local` if given; only then does the
+// socket get SO_REUSEADDR, which on OpenBSD would let the kernel pick a
+// local port still in TIME_WAIT with the same peer. With `non_block`
 // the connection may still be in progress when the descriptor is returned;
 // the socket turns writable when it completes, and IsSocketError tells
 // whether it succeeded.

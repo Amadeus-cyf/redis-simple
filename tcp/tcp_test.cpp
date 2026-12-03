@@ -22,6 +22,42 @@ TEST(TcpTest, CreatedSocketIsNonblockingAndCloseOnExec) {
   close(fd);
 }
 
+// A connecting socket the kernel binds gets no SO_REUSEADDR, so the kernel
+// never gives it a local port still in TIME_WAIT with the same peer, which
+// OpenBSD's connect() then refuses with EADDRINUSE; a listener and a socket
+// bound to a chosen local address do get it.
+TEST(TcpTest, OnlyListenersAndLocallyBoundSocketsReuseAddresses) {
+  const auto reuses_address = [](int fd) {
+    int value = 0;
+    socklen_t length = sizeof(value);
+    EXPECT_EQ(getsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &value, &length), 0);
+    return value != 0;
+  };
+  const int listener = TcpCreateSocket(AF_INET, false);
+  ASSERT_GE(listener, 0);
+  ASSERT_EQ(TcpBind(listener, TcpAddress("127.0.0.1", 0)), TcpStatusCode::kOk);
+  ASSERT_EQ(TcpListen(listener), TcpStatusCode::kOk);
+  EXPECT_TRUE(reuses_address(listener));
+  sockaddr_in bound{};
+  socklen_t bound_length = sizeof(bound);
+  ASSERT_EQ(
+      getsockname(listener, reinterpret_cast<sockaddr*>(&bound), &bound_length),
+      0);
+  const TcpAddress remote("127.0.0.1", ntohs(bound.sin_port));
+
+  const int unbound = TcpBindAndConnect(remote, std::nullopt, false);
+  ASSERT_GE(unbound, 0);
+  EXPECT_FALSE(reuses_address(unbound));
+  const int bound_client =
+      TcpBindAndConnect(remote, TcpAddress("127.0.0.1", 0), false);
+  ASSERT_GE(bound_client, 0);
+  EXPECT_TRUE(reuses_address(bound_client));
+
+  close(bound_client);
+  close(unbound);
+  close(listener);
+}
+
 TEST(TcpTest, AcceptedSocketSendsAtOnceAndProbesSilentPeers) {
   const int listener = TcpCreateSocket(AF_INET, false);
   ASSERT_GE(listener, 0);
