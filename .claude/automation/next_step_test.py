@@ -180,6 +180,23 @@ class NextStepTest(unittest.TestCase):
         self.opt_in()
         self.assertEqual(self.decide()["max_rounds"], 5)
 
+    def test_round_1_fixes_the_count(self):
+        # Fixes grew the pull request past 1,000 lines after round 1 said 3.
+        self.build_code()
+        self.pull().update(additions=1100, deletions=20)
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
+                    time="2026-12-01T19:00:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 5505e7a")
+        self.comment("🛠️ **Implementation agent** · fixed in 5505e7a")
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["round"]),
+                         (3, 3))
+        # A tag past MAX_ROUNDS counts as MAX_ROUNDS.
+        self.reviews()[0]["body"] = self.reviews()[0]["body"].replace(
+            "of 3", "of 9")
+        self.assertEqual(self.decide()["max_rounds"], 5)
+
     def test_verdict_other_than_pass_needs_a_fix(self):
         self.build_code()
         for status in ("pass-partial", "no-gain", "regression", "incomplete",

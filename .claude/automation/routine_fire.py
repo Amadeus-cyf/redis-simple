@@ -7,7 +7,10 @@ for rerun.yml and routine-fire.yml.
                  fire=true and text=<payload> to GITHUB_OUTPUT:
     - a run that failed at attempt 1 with no failure a rerun repeats
       (ci_failures.DETERMINISTIC_STEPS) has its failed jobs rerun once
-      instead, to see whether they are a flake;
+      instead, to see whether they are a flake. A job that ran out of
+      time is one such failure, though its run ends "cancelled"; any
+      other cancelled run (the owner's cancel, or a newer push's) says
+      nothing;
     - jobs no runner took are rerun_unacquired_jobs.sh's, and the
       benchmark's verdict is next_step.py's: neither fires;
     - any other failure fires "ci-failure" when ci_failures.py would fix it
@@ -17,9 +20,11 @@ for rerun.yml and routine-fire.yml.
       head has been quiet for ci_failures.QUIET_MINUTES;
     - a passing run fires "gate-passed" when it completes the gate of an
       open pull request the automation drives (ci_failures.driven) on its
-      head: its ci run and its latest benchmark run (one dispatched from
-      main for it included) have both passed, so the review or the final
-      check starts without waiting for the schedule;
+      head, as next_step.py's benchmark state sees it: its latest ci run
+      has passed, and so has the benchmark run the benchmark comment names
+      for the head (a run dispatched from main for it included), unless
+      only docs changed and no benchmark is needed. So the review or the
+      final check starts without waiting for the schedule;
     - a passing ci run of main after a failing one fires "ci-failure" for
       the first pull request that main's failure held back and that is now
       due a fix.
@@ -42,8 +47,10 @@ redirect is never followed, so the token goes nowhere else.
 
 Environment: GITHUB_REPOSITORY, GH_TOKEN (for gh), GITHUB_OUTPUT. With
 DRY_RUN=1, decide and post say what they would do and do it not: no rerun,
-no wait, no outputs. With ROUTINE_FIRE_SET=false (the workflows' secrets are
-not set, so fire starts nothing), they skip their waits.
+no wait, no outputs. With ROUTINE_FIRE_SET=false (the workflows' secrets, or
+their ROUTINE_FIRE_ENABLED variable, are not set, so fire starts nothing),
+they skip their waits. Until the owner sets that variable to true,
+routine-fire.yml's job does not run, and rerun.yml's runs only to rerun.
 
 Usage: routine_fire.py decide RUN_ID | routine_fire.py post |
 routine_fire.py fire
@@ -77,8 +84,6 @@ FIRE_HEADERS = {"anthropic-version": "2023-06-01",
                 "anthropic-beta": "experimental-cc-routine-2026-04-01",
                 "Content-Type": "application/json"}
 MAX_RETRY_WAIT = 120
-# benchmark.yml's name for a run dispatched for a pull request.
-DISPATCH_TITLE = re.compile(r"Benchmark pull request #(\d{1,10})")
 # Who may start the routine with a post: the owner, and collaborators.
 OWNER_SIDE = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # In a review a routine run posts: that run takes the next step itself.
@@ -177,74 +182,116 @@ def passed(rest, repository, run, clock):
     return gate(rest, repository, run)
 
 
+def head_comment(rest, base, pull):
+    """The benchmark comment on the pull request when it names a run for
+    the pull request's head, else None."""
+    comment = next_step.benchmark_comment(
+        rest.get_all(f"{base}/issues/{pull['number']}/comments"))
+    if comment and comment["run"] and next_step.same_commit(
+            comment["head"], pull["head"]["sha"]):
+        return comment
+    return None
+
+
+def docs_only(rest, base, number):
+    """Whether the pull request changes only docs, as next_step.py checks:
+    then no benchmark is needed."""
+    files = rest.get_all(f"{base}/pulls/{number}/files")
+    names = [f["filename"] for f in files] + [
+        f["previous_filename"] for f in files if f.get("previous_filename")]
+    return next_step.only_docs(names, next_step.ROOT)
+
+
 def gate_pull(rest, repository, run):
     """The open pull request the automation drives whose head the run
-    measured, or why there is none. A pull request's own run is on its
-    head; a dispatched benchmark run is on main's commit, and only its name
-    says which pull request it measures."""
+    measured, with its benchmark comment for the head when it was read, or
+    why there is none. A pull request's own run is on its head. A
+    dispatched benchmark run is on main's commit, and is named "benchmark":
+    only the benchmark comment, which its Report job posts before the run
+    ends, says which pull request it measured."""
     base = f"repos/{repository}"
-    if run.get("event") == "pull_request":
-        branch = run.get("head_branch") or ""
-        owner = repository.split("/")[0]
-        pulls = rest.get_all(f"{base}/pulls?state=open&head={owner}:"
-                             f"{urllib.parse.quote(branch, safe='/')}")
-        pull = next((p for p in pulls if p["head"]["ref"] == branch), None)
-    else:
-        named = DISPATCH_TITLE.fullmatch(run.get("display_title") or "")
-        if (run.get("event") != "workflow_dispatch" or not named or
+    if run.get("event") == "workflow_dispatch":
+        if (run.get("path") != ci_failures.BENCHMARK_WORKFLOW or
                 run.get("head_branch") != "main"):
             return "it passed"
-        pull = rest.get(f"{base}/pulls/{int(named[1])}")
-        if pull.get("state") != "open":
-            return "its pull request is not open"
+        for pull in rest.get_all(f"{base}/pulls?state=open"):
+            if not ci_failures.driven(pull, repository):
+                continue
+            comment = head_comment(rest, base, pull)
+            if comment and comment["run"] == run["id"]:
+                return pull, comment
+        return ("no open pull request's benchmark comment names it for "
+                "the pull request's head")
+    if run.get("event") != "pull_request":
+        return "it passed"
+    branch = run.get("head_branch") or ""
+    owner = repository.split("/")[0]
+    pulls = rest.get_all(f"{base}/pulls?state=open&head={owner}:"
+                         f"{urllib.parse.quote(branch, safe='/')}")
+    pull = next((p for p in pulls if p["head"]["ref"] == branch), None)
     if not pull:
         return "no open pull request has its branch"
     if (pull["head"].get("repo") or {}).get("full_name") != repository:
         return "a fork's pull request"
     if not ci_failures.driven(pull, repository):
         return "it passed"
-    if (run.get("event") == "pull_request" and
-            pull["head"]["sha"] != run["head_sha"]):
+    if pull["head"]["sha"] != run["head_sha"]:
         return "the branch has moved on"
-    return pull
+    return pull, None
+
+
+def gate_benchmark(rest, base, pull, run, runs, comment):
+    """The benchmark run that judges the pull request's head, the way
+    next_step.benchmark_state picks it: a benchmark run still going on the
+    head comes first (one benchmark.yml skips, off auto/, ends at once and
+    measures nothing), then the run the benchmark comment names for the
+    head. None when only docs changed (no benchmark is needed); a string
+    says why the gate is not met yet."""
+    if docs_only(rest, base, pull["number"]):
+        return None
+    if any(r.get("path") == ci_failures.BENCHMARK_WORKFLOW and
+           r.get("status") in next_step.RUNNING for r in runs):
+        return "a benchmark run is still going on the head"
+    comment = comment or head_comment(rest, base, pull)
+    if not comment:
+        return "the benchmark comment names no run for the head"
+    if comment["run"] == run["id"]:
+        return run
+    named = rest.get(f"{base}/actions/runs/{comment['run']}")
+    if named.get("path") != ci_failures.BENCHMARK_WORKFLOW:
+        return "the benchmark comment names a run of another workflow"
+    return named
 
 
 def gate(rest, repository, run):
     """A passing run fires once it completes the gate of an open pull
     request the automation drives, on its head: the latest ci run there
-    passed, and so did the latest benchmark run, the one the benchmark
-    comment names for the head when it names one (a dispatched run
-    included). The one of the two that finished last fires."""
+    passed, and so did the benchmark run gate_benchmark finds, unless only
+    docs changed. The one of the two that finished last fires."""
     base = f"repos/{repository}"
-    pull = gate_pull(rest, repository, run)
-    if isinstance(pull, str):
-        return outcome("nothing", pull)
+    found = gate_pull(rest, repository, run)
+    if isinstance(found, str):
+        return outcome("nothing", found)
+    pull, comment = found
     head, branch = pull["head"]["sha"], pull["head"]["ref"]
     runs = rest.get_all(f"{base}/actions/runs?head_sha={head}",
                         key="workflow_runs")
     ci = ci_failures.latest(runs, ci_failures.CI_WORKFLOW, "pull_request",
                             branch)
-    benchmark = ci_failures.latest(runs, ci_failures.BENCHMARK_WORKFLOW,
-                                   "pull_request", branch)
-    comment = next_step.benchmark_comment(
-        rest.get_all(f"{base}/issues/{pull['number']}/comments"))
-    if comment and comment["run"] and next_step.same_commit(
-            comment["head"], head):
-        if comment["run"] == run["id"]:
-            benchmark = run
-        elif comment["run"] != (benchmark or {}).get("id"):
-            benchmark = rest.get(f"{base}/actions/runs/{comment['run']}")
-            if benchmark.get("path") != ci_failures.BENCHMARK_WORKFLOW:
-                return outcome("nothing", "the benchmark comment names a "
-                               "run of another workflow")
-    elif run.get("event") == "workflow_dispatch":
-        return outcome("nothing", "the benchmark comment does not name it "
-                       "for the pull request's head")
+    benchmark = gate_benchmark(rest, base, pull, run, runs, comment)
+    if isinstance(benchmark, str):
+        return outcome("nothing", benchmark)
     if not ci:
         return outcome("nothing", "no ci run on the head")
-    if run["id"] not in (ci["id"], (benchmark or {}).get("id")):
-        return outcome("nothing", "a newer run of its workflow judges the "
-                       "head")
+    if run["path"] == ci_failures.CI_WORKFLOW:
+        if run["id"] != ci["id"]:
+            return outcome("nothing", "a newer ci run judges the head")
+    elif not benchmark:
+        return outcome("nothing", "only docs changed, so no benchmark is "
+                       "needed: the ci run fires")
+    elif run["id"] != benchmark["id"]:
+        return outcome("nothing", "the benchmark comment names another run "
+                       "for the head")
     for each in (r for r in (ci, benchmark) if r):
         if each["status"] != "completed" or each["conclusion"] != "success":
             return outcome("nothing", f"{ci_failures.WORKFLOWS[each['path']]}"
@@ -269,13 +316,22 @@ def recovered(rest, repository, run, clock):
         return outcome("nothing", "it passed")
     runs = rest.get(f"{base}/actions/workflows/ci.yml/runs?branch=main"
                     "&event=push&per_page=10")["workflow_runs"]
-    before = [r for r in runs if ci_failures.newest(r) <
-              ci_failures.newest(run) and r.get("status") == "completed" and
-              r.get("conclusion") != "cancelled"]
-    previous = max(before, key=ci_failures.newest) if before else None
-    if (run.get("run_attempt") or 1) == 1 and not (
-            previous and previous.get("conclusion") in
-            ci_failures.FAILED_RUN):
+    before = sorted((r for r in runs if ci_failures.newest(r) <
+                     ci_failures.newest(run) and
+                     r.get("status") == "completed"),
+                    key=ci_failures.newest, reverse=True)
+    # The newest finished run before it that says something: a cancelled
+    # one does only when a job ran out of time.
+    scan = ci_failures.Scan(rest, repository)
+    failed_before = False
+    for each in before:
+        red = scan.red(each)
+        if red is None:
+            raise RestError("; ".join(scan.errors))
+        if red or each.get("conclusion") != "cancelled":
+            failed_before = red
+            break
+    if (run.get("run_attempt") or 1) == 1 and not failed_before:
         return outcome("nothing", "it passed")
     if not head_is_current(rest, base, run):
         return outcome("nothing", "main has moved on")
@@ -401,16 +457,23 @@ def decide(rest, repository, run_id, clock=None, sleep=time.sleep):
         return outcome("nothing", "a fork's run")
     if run.get("status") != "completed":
         return outcome("nothing", "it is running again")
-    if run.get("conclusion") == "success":
+    conclusion = run.get("conclusion")
+    if conclusion == "success":
         return passed(rest, repository, run, clock)
-    if run.get("conclusion") not in ci_failures.FAILED_RUN:
-        return outcome("nothing", f"it ended {run.get('conclusion')}")
+    if conclusion not in ci_failures.FAILED_RUN | {"cancelled"}:
+        return outcome("nothing", f"it ended {conclusion}")
     if not head_is_current(rest, base, run):
         return outcome("nothing", "the branch has moved on")
     attempt = run.get("run_attempt") or 1
     jobs = rest.get_all(f"{base}/actions/runs/{run['id']}/attempts/{attempt}"
                         "/jobs", key="jobs")
-    failed = ci_failures.run_failures(run, jobs)
+    timed_out = ci_failures.timeouts(jobs, lambda job: rest.get_all(
+        f"{base}/check-runs/{job}/annotations"))
+    failed = ci_failures.run_failures(run, jobs, timed_out)
+    if not ci_failures.failed_run(run, failed):
+        # The owner's cancel, or a newer push's.
+        return outcome("nothing", "it was cancelled, and no job ran out of "
+                       "time")
     if not ci_failures.step_failures(failed):
         return outcome("nothing", "only jobs no runner took, or the "
                        "benchmark's verdict, failed")

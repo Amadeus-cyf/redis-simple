@@ -7,7 +7,16 @@ Each job that failed in a run's latest attempt is one of these kinds:
   verdict  benchmark.yml's Report job failed at its verdict step: that is
            the benchmark's answer, which next_step.py's own step handles
   step     a step failed; "deterministic" when a rerun cannot change its
-           outcome (formatting, clang-tidy, configuring, compiling)
+           outcome (formatting, clang-tidy, configuring, compiling), or
+           the job ran out of time ("timed_out"), which a rerun on a
+           faster runner can change
+
+A job that runs out of time ends "cancelled", at the step it was running,
+and so does its run, as when the owner cancels a run or a newer push
+does: only the job's check-run annotation (TIMEOUT_NOTE) tells them apart.
+So a job cancelled at a step failed only when it ran out of time, and a
+cancelled run failed only when one of its jobs did. A job no runner took
+never reached a step, and its run ends "failure".
 
 A failing run is a target when it is the latest run of ci.yml on the head
 of main or of an open pull request from this repository's branches (never
@@ -85,6 +94,9 @@ MAX_CI_FIXES = 2
 FLAKE_DAYS = 7
 FLAKE_CHECKS = 3  # flake candidates whose head commit's comments are read
 FAILED_RUN = {"failure", "timed_out", "startup_failure"}
+# GitHub's annotation on a job that ran out of time: "The job has exceeded
+# the maximum execution time of 1h30m0s".
+TIMEOUT_NOTE = "has exceeded the maximum execution time"
 
 
 def utc_now():
@@ -120,19 +132,43 @@ def is_fix(branch):
     return branch.startswith((FIX_CI_PREFIX, FIX_FLAKE_PREFIX))
 
 
-def classify(job, benchmark=False):
-    """A failed job's kind and step, or None for one that did not fail."""
+def cancelled_at_step(job):
+    """Whether a job was cancelled after it started: by its timeout, or by
+    a cancel of its run."""
+    return job.get("conclusion") == "cancelled" and bool(job.get("steps"))
+
+
+def timeouts(jobs, annotations):
+    """The ids of the jobs that ran out of time. annotations(job id) reads a
+    job's check-run annotations (None when it cannot); only the jobs
+    cancelled at a step are read."""
+    return {job["id"] for job in jobs if cancelled_at_step(job) and any(
+        TIMEOUT_NOTE in (note.get("message") or "")
+        for note in annotations(job["id"]) or [])}
+
+
+def classify(job, benchmark=False, timed_out=()):
+    """A failed job's kind and step, or None for one that did not fail.
+    timed_out holds the ids of the jobs that ran out of time (timeouts());
+    another job cancelled at a step was cancelled with its run."""
     if job.get("conclusion") not in ("failure", "timed_out", "cancelled"):
         return None
-    failure = {"job": job["name"], "id": job["id"], "url": job.get("html_url")}
+    failure = {"job": job["name"], "id": job["id"], "url": job.get("html_url"),
+               "completed_at": job.get("completed_at")}
     steps = job.get("steps") or []
     if not steps:
         return {**failure, "kind": "runner", "step": None,
                 "deterministic": False}
+    late = job["id"] in timed_out
+    if cancelled_at_step(job) and not late:
+        return None
     # A job that hits its timeout ends with its running step cancelled.
     step = next((s["name"] for s in steps if s.get("conclusion") == "failure"),
                 None) or next((s["name"] for s in steps if s.get("conclusion")
                                in ("cancelled", "timed_out")), None)
+    if late:
+        return {**failure, "kind": "step", "step": step,
+                "deterministic": False, "timed_out": True}
     if benchmark and job["name"] == "Report" and step == VERDICT_STEP:
         return {**failure, "kind": "verdict", "step": step,
                 "deterministic": True}
@@ -140,20 +176,28 @@ def classify(job, benchmark=False):
             "deterministic": step in DETERMINISTIC_STEPS}
 
 
-def failures(jobs, benchmark=False):
+def failures(jobs, benchmark=False, timed_out=()):
     """The failed jobs among an attempt's, classified."""
-    return [failure for failure in (classify(job, benchmark) for job in jobs)
-            if failure]
+    return [failure for failure in (classify(job, benchmark, timed_out)
+                                    for job in jobs) if failure]
 
 
-def run_failures(run, jobs):
+def run_failures(run, jobs, timed_out=()):
     """The failed jobs of a run's latest attempt, classified. A run that did
     not start has no jobs, and counts as one deterministic failure."""
-    failed = failures(jobs, run.get("path") == BENCHMARK_WORKFLOW)
+    failed = failures(jobs, run.get("path") == BENCHMARK_WORKFLOW, timed_out)
     if not failed and run.get("conclusion") == "startup_failure":
         failed = [{"job": "(the workflow)", "id": None, "url": None,
                    "kind": "step", "step": "startup", "deterministic": True}]
     return failed
+
+
+def failed_run(run, failed):
+    """Whether a finished run failed, given its failures: its conclusion
+    says so, or it was cancelled because a job ran out of time."""
+    if run.get("conclusion") == "cancelled":
+        return any(failure.get("timed_out") for failure in failed)
+    return run.get("conclusion") in FAILED_RUN
 
 
 def step_failures(failed):
@@ -199,6 +243,7 @@ class Scan:
         self.rest = rest
         self.base = f"repos/{repository}"
         self.errors = []
+        self.attempts = {}
 
     def read(self, what, path, key=None, every=True):
         try:
@@ -210,11 +255,30 @@ class Scan:
             self.errors.append(f"{what}: {error}")
             return None
 
-    def failed_jobs(self, run):
-        jobs = self.read(f"run {run['id']}'s jobs",
-                         f"actions/runs/{run['id']}/attempts/"
-                         f"{run.get('run_attempt') or 1}/jobs", key="jobs")
-        return None if jobs is None else run_failures(run, jobs)
+    def timeouts(self, jobs):
+        return timeouts(jobs, lambda job: self.read(
+            f"job {job}'s annotations", f"check-runs/{job}/annotations"))
+
+    def failed_jobs(self, run, attempt=None):
+        """The failures of the run's latest attempt (or of attempt), or None
+        when GitHub could not be read."""
+        what = (f"run {run['id']}'s attempt {attempt}" if attempt else
+                f"run {run['id']}'s jobs")
+        attempt = attempt or run.get("run_attempt") or 1
+        if (run["id"], attempt) not in self.attempts:
+            jobs = self.read(what, f"actions/runs/{run['id']}/attempts/"
+                             f"{attempt}/jobs", key="jobs")
+            self.attempts[run["id"], attempt] = None if jobs is None else (
+                run_failures(run, jobs, self.timeouts(jobs)))
+        return self.attempts[run["id"], attempt]
+
+    def red(self, run):
+        """Whether a finished run failed (failed_run), or None when GitHub
+        could not be read. Only a cancelled run's jobs are read for it."""
+        if run.get("conclusion") != "cancelled":
+            return run.get("conclusion") in FAILED_RUN
+        failed = self.failed_jobs(run)
+        return None if failed is None else failed_run(run, failed)
 
 
 def scan_main(scan):
@@ -228,14 +292,26 @@ def scan_main(scan):
     if runs is None:
         return None, None
     # An owner's cancel, or a newer push, cancels a run: it says nothing.
-    live = sorted((run for run in runs if not (
-        run.get("status") == "completed" and
-        run.get("conclusion") == "cancelled")), key=newest, reverse=True)
+    # A job's timeout cancels it too, and that is a failure. Only the runs
+    # down to the newest finished one matter.
+    live = []
+    for run in sorted(runs, key=newest, reverse=True):
+        if (run.get("status") == "completed" and
+                run.get("conclusion") == "cancelled"):
+            if any(r.get("status") == "completed" for r in live):
+                continue
+            red = scan.red(run)
+            if red is None:
+                return None, None
+            if not red:
+                continue
+        live.append(run)
     if not live:
         return None, set()
     done = next((r for r in live if r.get("status") == "completed"), None)
+    red = bool(done and scan.red(done))
     red_failed = []
-    if done and done.get("conclusion") in FAILED_RUN:
+    if red:
         red_failed = scan.failed_jobs(done)
         if red_failed is None:
             return None, None
@@ -243,7 +319,8 @@ def scan_main(scan):
     run = live[0]
     target = {"target": "main", "pr": None, "branch": "main",
               **run_facts(run), "failed": [], "ci_fixes": [], "red": False}
-    if target["pending"] or run.get("conclusion") not in FAILED_RUN:
+    # A finished newest run is the newest finished one.
+    if target["pending"] or not red:
         return target, main_failed
     comments = scan.read("main's head commit comments",
                          f"commits/{target['head']}/comments")
@@ -279,7 +356,7 @@ def scan_pull(scan, pull):
             if run["path"] == CI_WORKFLOW:
                 return {**target, **run_facts(run), "failed": []}
             continue
-        if run["conclusion"] not in FAILED_RUN:
+        if not scan.red(run):
             continue
         failed = scan.failed_jobs(run)
         if failed is None or not [f for f in failed if f["kind"] != "verdict"]:
@@ -312,14 +389,9 @@ def scan_flakes(scan, repository, now):
                 repository):
             continue
         for attempt in range(1, run["run_attempt"]):
-            jobs = scan.read(f"run {run['id']}'s attempt {attempt}",
-                             f"actions/runs/{run['id']}/attempts/{attempt}"
-                             "/jobs", key="jobs")
-            # A cancelled job is the owner's cancel, or no runner's.
-            for job in jobs or []:
-                if job.get("conclusion") not in ("failure", "timed_out"):
-                    continue
-                failure = classify(job)
+            # The jobs no runner took, and the ones cancelled with their
+            # run, are not flakes; a job that ran out of time is.
+            for failure in scan.failed_jobs(run, attempt) or []:
                 if (failure["kind"] != "step" or
                         failure["step"] in GITHUB_STEPS):
                     continue
@@ -329,7 +401,7 @@ def scan_flakes(scan, repository, now):
                              "head": run["head_sha"],
                              "branch": run.get("head_branch"),
                              "on_main": run["event"] == "push",
-                             "time": job.get("completed_at") or
+                             "time": failure.get("completed_at") or
                              run["created_at"]})
     groups = {}
     for item in seen:

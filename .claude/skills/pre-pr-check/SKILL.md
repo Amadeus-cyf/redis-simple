@@ -152,7 +152,9 @@ Read the failed step's log: `gh run view <run id> --log-failed`.
 
 `rerun.yml` reruns failed jobs by itself first: jobs no hosted runner took,
 and once, a first attempt's jobs when no failed step is one a rerun cannot
-change (formatting, clang-tidy, configuring, compiling). So a failure at
+change (formatting, clang-tidy, configuring, compiling). A job that ran out
+of its `timeout-minutes` counts, though GitHub shows its run as cancelled;
+its annotation says "has exceeded the maximum execution time". So a failure at
 attempt 2 or later has been rerun already, and one a rerun cleared was a
 flake. Once the owner has set it up, a failure that stays starts the
 auto-research automation (`.claude/automation/README.md`, "Runs GitHub

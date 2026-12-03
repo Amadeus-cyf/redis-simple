@@ -11,6 +11,16 @@ name: routine-fire
 # or a review a routine run posted. It waits two minutes, and only the
 # newest post that fires starts a run, so a review and its inline comments
 # start one.
+# The job's condition, which GitHub checks without a runner, already drops
+# what the script would surely drop: every event until the owner sets the
+# ROUTINE_FIRE_ENABLED variable to true (a secret cannot be read there),
+# a bot's post or another author's, an empty review (each inline reply
+# comes with one), the implementation agent's posts (tagged 🛠), the
+# review agent's comments (tagged 🔍) and LGTM reviews, and a routine
+# run's posts (its marker). These checks ignore case and the script's do
+# not, so each drops only posts the script drops in any casing: the tags
+# are emoji, a 🔍 review that is not a round or final check fires nothing,
+# and only a routine run writes the marker.
 # An issue_comment job runs main's copy of this workflow, with secrets, for
 # any commenter, so only the owner's side's comments get here; the
 # pull_request events run the pull request's merge commit, which has
@@ -38,7 +48,18 @@ jobs:
   fire:
     name: Start the routine for a post or the label
     if: >-
-      (github.event_name == 'issue_comment' &&
+      vars.ROUTINE_FIRE_ENABLED == 'true' &&
+      (github.event.review.user.type || github.event.comment.user.type) !=
+      'Bot' &&
+      !startsWith(github.event.review.body || github.event.comment.body,
+      '🛠') &&
+      !startsWith(github.event.comment.body, '🔍') &&
+      !startsWith(github.event.review.body, '🔍 **Review agent** · LGTM') &&
+      !contains(github.event.review.body || github.event.comment.body,
+      '<!-- auto-research:routine -->') &&
+      (github.event_name != 'pull_request_review' ||
+      github.event.review.body != '') &&
+      ((github.event_name == 'issue_comment' &&
       github.event.issue.pull_request &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
       github.event.comment.author_association)) ||
@@ -48,7 +69,7 @@ jobs:
       github.event.label.name == 'auto-loop') ||
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
       github.event.review.author_association ||
-      github.event.comment.author_association)))
+      github.event.comment.author_association))))
     runs-on: ubuntu-26.04
     # The choice waits two minutes for the posts that come with this one.
     timeout-minutes: 10

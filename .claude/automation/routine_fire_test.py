@@ -28,9 +28,10 @@ import routine_fire  # noqa: E402
 import ci_failures  # noqa: E402
 import next_step  # noqa: E402
 from ci_failures_test import (  # noqa: E402
-    BASE, BENCHMARK, MAIN_HEAD, MAIN_RUN, MAIN_RUNS, NETBSD_RUN, NOW,
-    OPENBSD_RUN, REPOSITORY, VERDICT_RUN, CiCase, FakeRest, at, failing_at,
-    named)
+    BASE, BENCHMARK, DISPATCHED_RUN, FLAKE_HEAD, LABELED_CI, LABELED_HEAD,
+    MAIN_HEAD, MAIN_RUN, MAIN_RUNS, NETBSD_RUN, NOW, OPEN_PULLS, OPENBSD_RUN,
+    REPOSITORY, SKIPPED_BENCHMARK, TIMEOUT_HEAD, TIMEOUT_JOB, TIMEOUT_RUN,
+    VERDICT_RUN, CiCase, FakeRest, at, failing_at, named)
 
 URL = ("https://api.anthropic.com/v1/claude_code/routines/"
        "trig_0123456789abcdef/fire")
@@ -102,7 +103,10 @@ class DecideTest(CiCase):
         run.update(status="in_progress", conclusion=None)
         self.assertEqual(self.decide(MAIN_RUN)["why"], "it is running again")
         run.update(status="completed", conclusion="cancelled")
-        self.assertEqual(self.decide(MAIN_RUN)["why"], "it ended cancelled")
+        self.assertEqual(self.decide(MAIN_RUN)["why"],
+                         "it was cancelled, and no job ran out of time")
+        run.update(conclusion="skipped")
+        self.assertEqual(self.decide(MAIN_RUN)["why"], "it ended skipped")
         run.update(conclusion="success", run_attempt=1)
         self.assertEqual(self.decide(MAIN_RUN)["why"], "it passed")
         run.update(conclusion="failure", path=".github/workflows/rerun.yml")
@@ -117,6 +121,28 @@ class DecideTest(CiCase):
         self.run_on(fix, conclusion="success")
         self.assertEqual(self.decide(MAIN_RUN),
                          {"do": "nothing", "why": "#150 fixes it"})
+
+    def test_a_timeout_is_rerun_once_then_fires(self):
+        # Main's run 47101118072 ended "cancelled": OpenBSD's job ran out of
+        # time.
+        self.responses[f"{BASE}/git/ref/heads/main"] = {
+            "object": {"sha": TIMEOUT_HEAD}}
+        self.responses[f"{BASE}/commits/{TIMEOUT_HEAD}/comments"] = []
+        self.assertEqual(self.decide(TIMEOUT_RUN)["do"], "rerun")
+        run = self.recorded(TIMEOUT_RUN)
+        run["run_attempt"] = 2
+        self.set_jobs(run, self.jobs(TIMEOUT_RUN))
+        self.responses[MAIN_RUNS] = {"workflow_runs": [run]}
+        self.assertEqual(self.decide(TIMEOUT_RUN), {
+            "do": "fire", "why": "CI fails on main",
+            "text": f"ci-failure run {TIMEOUT_RUN} attempt 2 workflow ci "
+            f"head {TIMEOUT_HEAD} branch main"})
+        # With the owner's cancel in its place, it says nothing.
+        self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"] = (
+            self.responses[f"{BASE}/check-runs/143542728990/annotations"])
+        self.assertEqual(self.decide(TIMEOUT_RUN), {
+            "do": "nothing",
+            "why": "it was cancelled, and no job ran out of time"})
 
     def test_the_benchmark_fires_only_when_it_errs(self):
         self.responses[f"{BASE}/git/ref/heads/main"] = {
@@ -210,9 +236,13 @@ class DecideTest(CiCase):
         self.responses[listed] = [pull]
         ci = self.run_on(pull, conclusion="success", updated=5)
         benchmark = self.run_on(pull, path=BENCHMARK, status="in_progress")
-        self.assertIn("has not passed", self.decide(ci["id"])["why"])
+        self.assertEqual(self.decide(ci["id"])["why"],
+                         "a benchmark run is still going on the head")
         benchmark.update(status="completed", conclusion="success",
                          updated_at=at(2))
+        # Until the comment names it, next_step.py finds no verdict either.
+        self.assertEqual(self.decide(ci["id"])["why"],
+                         "the benchmark comment names no run for the head")
         self.comment_benchmark(pull, benchmark)
         self.assertEqual(self.decide(ci["id"])["why"],
                          "the other workflow's run fires")
@@ -220,17 +250,39 @@ class DecideTest(CiCase):
             "do": "fire", "why": "#139 passes its gate",
             "text": f"gate-passed run {benchmark['id']} attempt 1 workflow "
             f"benchmark head {pull['head']['sha']} branch {branch}"})
-        # An older run of the same workflow says nothing.
+        # Other runs on the head say nothing.
         older = self.run_on(pull, path=BENCHMARK, conclusion="success",
                             created=90, updated=80)
-        self.assertIn("newer run", self.decide(older["id"])["why"])
-        # Without a benchmark run, the ci run fires.
+        self.assertEqual(self.decide(older["id"])["why"],
+                         "the benchmark comment names another run for the "
+                         "head")
+        older_ci = self.run_on(pull, conclusion="success", created=90,
+                               updated=80)
+        self.assertEqual(self.decide(older_ci["id"])["why"],
+                         "a newer ci run judges the head")
+        # A verdict other than pass fails the run, which fires nothing.
+        benchmark["conclusion"] = "failure"
+        self.assertEqual(self.decide(ci["id"])["why"],
+                         "benchmark has not passed on the head")
+        # With no benchmark run or comment, the gate is not met...
         runs = self.responses[f"{BASE}/actions/runs?head_sha="
                               f"{pull['head']['sha']}"]["workflow_runs"]
-        runs.remove(benchmark)
-        runs.remove(older)
+        for each in (benchmark, older, older_ci):
+            runs.remove(each)
         self.responses[f"{BASE}/issues/139/comments"] = []
-        self.assertEqual(self.decide(ci["id"])["do"], "fire")
+        self.assertEqual(self.decide(ci["id"])["why"],
+                         "the benchmark comment names no run for the head")
+        # ...unless only docs changed: then the ci run fires alone.
+        self.responses[f"{BASE}/pulls/139/files"] = [
+            {"filename": "README.md", "status": "modified"}]
+        self.assertEqual(self.decide(ci["id"]), {
+            "do": "fire", "why": "#139 passes its gate",
+            "text": f"gate-passed run {ci['id']} attempt 1 workflow ci head "
+            f"{pull['head']['sha']} branch {branch}"})
+        benchmark["conclusion"] = "success"
+        self.assertEqual(self.decide(benchmark["id"])["why"],
+                         "only docs changed, so no benchmark is needed: the "
+                         "ci run fires")
         pull["head"]["sha"] = "f" * 40
         self.assertEqual(self.decide(ci["id"])["why"],
                          "the branch has moved on")
@@ -240,6 +292,8 @@ class DecideTest(CiCase):
         # Another pull request's passing run fires nothing, unless the owner
         # opted it in; a fork's never does.
         other = self.pull(141, "feature")
+        self.responses[f"{BASE}/pulls/141/files"] = [
+            {"filename": "docs/design.md", "status": "modified"}]
         listed = f"{BASE}/pulls?state=open&head=Amadeus-cyf:feature"
         self.responses[listed] = [other]
         passed = self.run_on(other, conclusion="success")
@@ -255,41 +309,73 @@ class DecideTest(CiCase):
         self.assertEqual(self.decide(passed["id"])["why"],
                          "a fork's pull request")
 
+    def test_a_skipped_benchmark_run_never_judges_a_head(self):
+        # #144, labeled: off auto/, benchmark.yml skipped its run on the head,
+        # and no comment names a run, so its passing ci run waits for one
+        # dispatched from main, unless only docs changed.
+        branch = "automation-upstream-checks"
+        pull = self.pull(144, branch, head=LABELED_HEAD)
+        pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
+        self.responses[f"{BASE}/pulls?state=open&head=Amadeus-cyf:"
+                       f"{branch}"] = [pull]
+        self.assertEqual(self.decide(SKIPPED_BENCHMARK)["why"],
+                         "it ended skipped")
+        self.assertEqual(self.decide(LABELED_CI)["why"],
+                         "the benchmark comment names no run for the head")
+        self.responses[f"{BASE}/pulls/144/files"] = [
+            {"filename": "README.md", "status": "modified"},
+            {"filename": "LICENSE", "status": "modified"}]
+        self.assertEqual(self.decide(LABELED_CI), {
+            "do": "fire", "why": "#144 passes its gate",
+            "text": f"gate-passed run {LABELED_CI} attempt 1 workflow ci head "
+            f"{LABELED_HEAD} branch {branch}"})
+
     def test_a_dispatched_benchmark_run_completes_the_gate(self):
-        branch = "auto/2026-12-03-lookup"
-        pull = self.pull(139, branch)
-        self.responses[f"{BASE}/pulls/139"] = {**pull, "state": "open"}
-        heads = f"{BASE}/pulls?state=open&head=Amadeus-cyf:{branch}"
-        self.responses[heads] = [pull]
-        ci = self.run_on(pull, conclusion="success", updated=50)
-        self.run_on(pull, path=BENCHMARK, updated=40)  # incomplete
-        self.responses[f"{BASE}/actions/runs?head_sha={MAIN_HEAD}"] = {
-            "workflow_runs": []}
-        main = {"head": {"ref": "main", "sha": MAIN_HEAD,
-                         "repo": {"full_name": REPOSITORY}}}
-        dispatched = self.run_on(main, path=BENCHMARK, conclusion="success",
-                                 event="workflow_dispatch", updated=1)
-        dispatched["display_title"] = "Benchmark pull request #139"
-        self.assertIn("does not name it", self.decide(dispatched["id"])["why"])
-        self.comment_benchmark(pull, dispatched)
-        self.assertEqual(self.decide(dispatched["id"]), {
-            "do": "fire", "why": "#139 passes its gate",
-            "text": f"gate-passed run {dispatched['id']} attempt 1 workflow "
-            f"benchmark head {pull['head']['sha']} branch {branch}"})
-        # When ci finishes after it, ci fires.
-        ci["updated_at"] = at(0)
-        self.assertEqual(self.decide(dispatched["id"])["why"],
+        # #143, labeled: main's dispatched run 47099396049, titled
+        # "benchmark", measured its head; the comment benchmark.yml posted
+        # 3 s before the run ended names it.
+        branch = "mimalloc-page-meta"
+        pull = self.pull(143, branch, head=FLAKE_HEAD)
+        pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
+        self.responses[f"{BASE}/pulls?state=open&head=Amadeus-cyf:"
+                       f"{branch}"] = [pull]
+        dispatched = self.recorded(DISPATCHED_RUN)
+        self.assertEqual((dispatched["display_title"], dispatched["event"]),
+                         ("benchmark", "workflow_dispatch"))
+        # Its verdict was a regression; say it passed.
+        dispatched["conclusion"] = "success"
+        comment = self.responses[f"{BASE}/issues/143/comments"][0]
+        comment["body"] = comment["body"].replace("Verdict: regression",
+                                                  "Verdict: pass")
+        # #143's ci run (attempt 2) ended at 12:57:53, after it: ci fires.
+        self.assertEqual(self.decide(DISPATCHED_RUN)["why"],
                          "the other workflow's run fires")
-        self.assertEqual(self.decide(ci["id"])["do"], "fire")
-        # Only main's dispatch for an open pull request counts.
-        self.responses[f"{BASE}/pulls/139"]["state"] = "closed"
-        self.assertEqual(self.decide(dispatched["id"])["why"],
-                         "its pull request is not open")
-        dispatched["head_branch"] = "auto/2026-12-03-lookup"
-        self.assertEqual(self.decide(dispatched["id"])["why"], "it passed")
-        dispatched.update(head_branch="main",
-                          display_title="Benchmark main against Redis")
-        self.assertEqual(self.decide(dispatched["id"])["why"], "it passed")
+        self.assertEqual(self.decide(OPENBSD_RUN), {
+            "do": "fire", "why": "#143 passes its gate",
+            "text": f"gate-passed run {OPENBSD_RUN} attempt 2 workflow ci "
+            f"head {FLAKE_HEAD} branch {branch}"})
+        # Had ci ended first, the dispatched run would fire.
+        runs = self.responses[f"{BASE}/actions/runs?head_sha={FLAKE_HEAD}"]
+        ci = next(r for r in runs["workflow_runs"] if r["id"] == OPENBSD_RUN)
+        ci["updated_at"] = "2026-12-03T12:20:00Z"
+        self.assertEqual(self.decide(DISPATCHED_RUN), {
+            "do": "fire", "why": "#143 passes its gate",
+            "text": f"gate-passed run {DISPATCHED_RUN} attempt 1 workflow "
+            f"benchmark head {FLAKE_HEAD} branch {branch}"})
+        # Only a comment on an open pull request the automation drives, for
+        # its head, maps a dispatched run to it.
+        unnamed = ("no open pull request's benchmark comment names it for "
+                   "the pull request's head")
+        pull["labels"] = []
+        self.assertEqual(self.decide(DISPATCHED_RUN)["why"], unnamed)
+        pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
+        pull["head"]["sha"] = "f" * 40
+        self.assertEqual(self.decide(DISPATCHED_RUN)["why"], unnamed)
+        pull["head"]["sha"] = FLAKE_HEAD
+        self.responses[OPEN_PULLS].remove(pull)
+        self.assertEqual(self.decide(DISPATCHED_RUN)["why"], unnamed)
+        dispatched["head_branch"] = branch
+        self.assertEqual(self.decide(DISPATCHED_RUN)["why"], "it passed")
 
     def test_main_passing_again_fires_for_a_pull_request_it_held_back(self):
         red = self.red_main(minutes_ago=90, attempt=2)

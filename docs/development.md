@@ -17,9 +17,11 @@ Project management files are checked in:
   only failures are jobs that no hosted runner took, up to three times
   (`scripts/rerun_unacquired_jobs.sh`; GitHub gives up on such a job after
   about 15 minutes), reruns a first attempt's other failed jobs once to tell
-  a flake, unless a failed step is one a rerun cannot change, and starts the
-  auto-research routine for a failure that stays or for a pull request the
-  automation drives that passed its gate (`.claude/automation/README.md`).
+  a flake (a job that ran out of time included, whose run ends
+  "cancelled"), unless a failed step is one a rerun cannot change, and starts
+  the auto-research routine for a failure that stays or for a pull request
+  the automation drives that passed its gate (`.claude/automation/README.md`;
+  only once the owner sets the `ROUTINE_FIRE_ENABLED` variable).
 - `.github/workflows/routine-fire.yml`, which starts the same routine for a
   review, a comment, or the `auto-loop` label on a pull request the
   automation drives.

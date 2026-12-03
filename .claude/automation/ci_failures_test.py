@@ -2,9 +2,11 @@
 """Tests of ci_failures.py, and of next_step.py's decisions with it, on
 GitHub responses recorded from this repository's runs: in
 testdata/ci-runs.json, the first attempts of five ci runs that passed when
-rerun, main's latest runs, and a benchmark run whose verdict failed; and
-pull request #123's (testdata/pr123.json). Cases change them where they
-need to. No test reaches the network.
+rerun, main's latest runs, a run of main cancelled when a job ran out of
+time, a benchmark run whose verdict failed, and the runs, files, and
+benchmark comment routine_fire_test.py's gate cases read; and pull request
+#123's (testdata/pr123.json). Cases change them where they need to. No
+test reaches the network.
 
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
@@ -48,6 +50,19 @@ MAIN_HEAD = "fb6bf27e8aa1e54a756e5ab999c528772da7eef8"
 OPENBSD_RUN = 47099341441
 FLAKE_HEAD = "b795c10c9f413603c6ed87381aea1116a1917e02"
 OWNER_CANCEL_RUN = 46904443945  # the owner cancelled OpenBSD's job
+# main at 39b977c, attempt 1: OpenBSD's unit tests ran out of time, and the
+# run ended cancelled.
+TIMEOUT_RUN = 47101118072
+TIMEOUT_JOB = 144234915765
+TIMEOUT_HEAD = "39b977c9991f1a5e58c31ca3e602c1c4476d46de"
+# #144 (branch automation-upstream-checks at c4c1369), labeled: ci passed,
+# and benchmark.yml skipped its run, off auto/.
+LABELED_HEAD = "c4c1369e275edcc2390ae3446bcce93b81628c27"
+LABELED_CI = 47101880368
+SKIPPED_BENCHMARK = 47101880652
+# #143 (mimalloc-page-meta at FLAKE_HEAD): main's dispatched benchmark run,
+# named "benchmark", which the comment on #143 names; and #143's ci run.
+DISPATCHED_RUN = 47099396049
 UNACQUIRED_RUN = 46860951351  # no runner took macOS' release job
 VERDICT_RUN = 47099400803  # a dispatched benchmark: the verdict failed
 PR123_HEAD = "5505e7a95b77bf3657d794910ce6a542378b62e9"
@@ -151,6 +166,8 @@ class CiCase(unittest.TestCase):
         self.responses.setdefault(f"{BASE}/actions/runs?head_sha={head}",
                                   {"workflow_runs": []})
         self.responses.setdefault(f"{BASE}/issues/{number}/comments", [])
+        self.responses.setdefault(f"{BASE}/pulls/{number}/files", [
+            {"filename": "server/db/db.cpp", "status": "modified"}])
         ref = urllib.parse.quote(branch, safe="/")
         self.responses[f"{BASE}/git/ref/heads/{ref}"] = {
             "object": {"sha": head}}
@@ -207,14 +224,45 @@ class ClassifyTest(CiCase):
         unacquired = ci_failures.failures(self.jobs(UNACQUIRED_RUN))
         self.assertEqual([f["kind"] for f in unacquired], ["runner"])
         self.assertFalse(ci_failures.rerun_may_fix(unacquired))
-        # A job that ran out of time, or was cancelled, ends at the step
-        # that was running.
-        [cancelled] = ci_failures.failures(self.jobs(OWNER_CANCEL_RUN))
-        self.assertEqual((cancelled["kind"], cancelled["step"]),
-                         ("step", "Run unit test suites"))
+        # A job cancelled with its run did not fail; one that ran out of
+        # time did, at the step that was running.
+        cancelled = self.jobs(OWNER_CANCEL_RUN)
+        self.assertEqual(ci_failures.failures(cancelled), [])
+        [late] = ci_failures.failures(cancelled, timed_out={143542728990})
+        self.assertEqual((late["kind"], late["step"], late["timed_out"]),
+                         ("step", "Run unit test suites", True))
+        self.assertTrue(ci_failures.rerun_may_fix([late]))
         built = failing_at(self.jobs(OPENBSD_RUN), "Build release targets")
         self.assertFalse(ci_failures.rerun_may_fix(
             ci_failures.failures(built)))
+
+    def test_a_timeout_is_told_from_a_cancel_by_its_annotation(self):
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        run = self.recorded(TIMEOUT_RUN)
+        self.assertEqual(scan.timeouts(self.jobs(TIMEOUT_RUN)),
+                         {TIMEOUT_JOB})
+        self.assertTrue(scan.red(run))
+        [failure] = scan.failed_jobs(run)
+        self.assertEqual((failure["job"], failure["step"],
+                          failure["timed_out"]),
+                         ("Build & Test / OpenBSD 8.0",
+                          "Run unit test suites", True))
+        # The owner's cancel says nothing. Without its annotations, a job
+        # counts as cancelled (the error is listed); without its run's
+        # jobs, the run is not known.
+        owner = {**self.recorded(OWNER_CANCEL_RUN), "run_attempt": 1,
+                 "conclusion": "cancelled"}
+        self.assertFalse(scan.red(owner))
+        self.assertEqual(scan.errors, [])
+        del self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"]
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        self.assertFalse(scan.red(run))
+        self.assertEqual(len(scan.errors), 1)
+        self.responses[f"{BASE}/actions/runs/{TIMEOUT_RUN}/attempts/1/jobs"
+                       ] = RestError("HTTP 502")
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        self.assertIsNone(scan.red(run))
+        self.assertEqual(len(scan.errors), 1)
 
     def test_benchmark_verdict_or_error(self):
         run = self.recorded(VERDICT_RUN)
@@ -368,6 +416,32 @@ class MainTest(CiCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "none")
         self.assertIn("answered this run", decision["reason"])
+
+    def test_a_timeout_on_main_is_a_failure(self):
+        run = self.recorded(TIMEOUT_RUN)
+        self.responses[MAIN_RUNS] = {"workflow_runs": [run]}
+        self.responses[f"{BASE}/commits/{TIMEOUT_HEAD}/comments"] = []
+        finished = ci_failures.parse_time(run["updated_at"])
+        later = finished + datetime.timedelta(minutes=30)
+        decision = self.decide(now=later)
+        self.assertEqual((decision["action"], decision["failure"]["target"],
+                          decision["failure"]["run"]),
+                         ("fix-ci", "main", TIMEOUT_RUN))
+        [failure] = decision["failure"]["failed"]
+        self.assertEqual((failure["step"], failure["timed_out"]),
+                         ("Run unit test suites", True))
+        # rerun.yml reruns it first: a faster runner may finish in time.
+        decision = self.decide(now=finished + datetime.timedelta(minutes=5))
+        self.assertIn("rerun.yml reruns it once", decision["reason"])
+        # The owner's cancel says nothing: main's run is the one before.
+        self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"] = (
+            self.responses[f"{BASE}/check-runs/143542728990/annotations"])
+        older = {**run, "id": TIMEOUT_RUN - 1, "conclusion": "success",
+                 "created_at": "2026-12-03T10:00:00Z"}
+        self.responses[MAIN_RUNS] = {"workflow_runs": [run, older]}
+        ci = self.gather(now=later)
+        self.assertEqual((ci["main"]["run"], ci["main"]["red"]),
+                         (TIMEOUT_RUN - 1, False))
 
     def test_an_unread_main_is_left_to_next_step(self):
         run = self.red_main()
@@ -532,6 +606,19 @@ class FlakeTest(CiCase):
                          "fix-flake")
         review = {"action": "review", "pr": 123, "reason": "round 1"}
         self.assertEqual(ci_failures.decide(ci, review, NOW), review)
+
+    def test_a_timeout_that_passed_on_a_rerun_is_a_flake(self):
+        run = {**self.recorded(TIMEOUT_RUN), "conclusion": "success",
+               "run_attempt": 2}
+        self.responses[RECENT_RUNS]["workflow_runs"].append(run)
+        # The owner's cancel of the same job and step is not one.
+        [flake] = [f for f in self.gather()["flakes"]
+                   if f["step"] == "Run unit test suites"]
+        self.assertEqual((flake["platform"], flake["count"], flake["on_main"],
+                          flake["jobs"]),
+                         ("OpenBSD 8.0", 1, True,
+                          ["Build & Test / OpenBSD 8.0"]))
+        self.assertEqual(flake["seen"][0]["run"], TIMEOUT_RUN)
 
     def test_a_newer_fix_flake_pull_request_answers_it(self):
         fix = {"number": 152, "state": "closed", "merged_at": at(60),

@@ -36,7 +36,8 @@ then the auto/ pull request, each when the ones before it have nothing to
 do; with no auto/ pull request open and nothing to do on them, the step
 is upgrade or implement. A pull request gets review rounds by its size
 (ROUNDS_BY_SIZE: its added and deleted lines) when it changes built code
-or is opted in, and one round otherwise.
+or is opted in, and one round otherwise; once round 1 is posted, the
+count its tag gives ("round 1 of N") holds as fixes grow it.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
 handled and the others are listed. Pull request state always comes from
@@ -89,7 +90,7 @@ FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
 
-_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of \d+"
+_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
                     r" · head ([0-9a-f]{7,40})")
 _FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
@@ -136,7 +137,8 @@ def review_events(reviews):
             continue
         if match := _ROUND.match(line):
             events.append({"kind": "round", "round": int(match[1]),
-                           "head": match[2], "time": time})
+                           "of": int(match[2]), "head": match[3],
+                           "time": time})
         elif match := _FINAL.match(line):
             events.append({"kind": "final", "head": match[1], "time": time,
                            "not_ready": "not ready" in match[2]})
@@ -477,8 +479,13 @@ def decide(state, now):
 
 
 def rounds_for(pr):
-    """Review rounds: by size for built code or an opted-in pull request,
-    else one."""
+    """Review rounds: the N of round 1's tag ("round 1 of N") once it is
+    posted, so the count holds as fixes grow the pull request; before it,
+    by size for built code or an opted-in pull request, else one."""
+    first = next((e["of"] for e in pr["reviews"] if e["kind"] == "round"
+                  and e["round"] == 1 and e.get("of")), None)
+    if first:
+        return min(first, MAX_ROUNDS)
     if not (pr["built_code"] or pr["opted_in"]):
         return 1
     return next((rounds for most, rounds in ROUNDS_BY_SIZE

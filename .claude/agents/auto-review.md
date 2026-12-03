@@ -83,7 +83,9 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 `max_rounds` comes with the decision, from the pull request's size in
 changed lines (added plus deleted): 3 up to 300, 4 up to 1,000, and 5
 above. A pull request that changes no built code gets 1, unless it is
-labeled `auto-loop`, which keeps its size's.
+labeled `auto-loop`, which keeps its size's. Once round 1 is posted, its
+tag ("round 1 of N") fixes N, so fixes that grow the pull request do not
+add rounds; tag every later round with the same N.
 
 - Round 1 (`action: review`): raise everything you find in one review. If
   nothing but nits, give the LGTM at once and list the nits.

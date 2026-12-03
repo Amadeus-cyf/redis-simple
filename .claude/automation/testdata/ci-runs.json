@@ -1016,5 +1016,733 @@
     ]
    }
   ]
- }
+ },
+ "repos/Amadeus-cyf/redis-simple/actions/runs/47101118072": {
+  "id": 47101118072,
+  "name": "ci",
+  "path": ".github/workflows/ci.yml",
+  "event": "push",
+  "status": "completed",
+  "conclusion": "cancelled",
+  "run_attempt": 1,
+  "head_branch": "main",
+  "head_sha": "39b977c9991f1a5e58c31ca3e602c1c4476d46de",
+  "created_at": "2026-12-03T11:58:58Z",
+  "updated_at": "2026-12-03T13:32:37Z",
+  "run_started_at": "2026-12-03T11:58:58Z",
+  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072",
+  "display_title": "Automation: check upstream releases over git when the API refuses (#140)",
+  "head_repository": {
+   "full_name": "Amadeus-cyf/redis-simple"
+  }
+ },
+ "repos/Amadeus-cyf/redis-simple/actions/runs/47101118072/attempts/1/jobs": {
+  "jobs": [
+   {
+    "id": 144234839772,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Quality / Ubuntu",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005959",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234839772",
+    "started_at": "2026-12-03T11:59:01Z",
+    "completed_at": "2026-12-03T12:09:23Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234840443,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Find what changed",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005960",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234840443",
+    "started_at": "2026-12-03T11:59:01Z",
+    "completed_at": "2026-12-03T11:59:07Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915510,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Fuzz Smoke / Ubuntu",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005963",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915510",
+    "started_at": "2026-12-03T11:59:09Z",
+    "completed_at": "2026-12-03T12:00:23Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915540,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "ThreadSanitizer / Ubuntu",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005967",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915540",
+    "started_at": "2026-12-03T12:00:25Z",
+    "completed_at": "2026-12-03T12:04:18Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915565,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Redis Compatibility / Ubuntu",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005971",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915565",
+    "started_at": "2026-12-03T12:02:23Z",
+    "completed_at": "2026-12-03T12:03:49Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915588,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Sanitizers / ubuntu-26.04-arm",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005961",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915588",
+    "started_at": "2026-12-03T11:59:12Z",
+    "completed_at": "2026-12-03T12:02:18Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915591,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Release / ubuntu-26.04",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005965",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915591",
+    "started_at": "2026-12-03T11:59:09Z",
+    "completed_at": "2026-12-03T12:02:10Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915625,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Release / ubuntu-26.04-arm",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005962",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915625",
+    "started_at": "2026-12-03T11:59:12Z",
+    "completed_at": "2026-12-03T12:01:56Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915631,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Release / macos-latest",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000006000",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915631",
+    "started_at": "2026-12-03T12:25:14Z",
+    "completed_at": "2026-12-03T12:28:25Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915640,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Sanitizers / ubuntu-26.04",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005975",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915640",
+    "started_at": "2026-12-03T12:05:34Z",
+    "completed_at": "2026-12-03T12:10:15Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915657,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Build & Test / ubuntu-26.04",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005964",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915657",
+    "started_at": "2026-12-03T11:59:09Z",
+    "completed_at": "2026-12-03T12:02:21Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915676,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Build & Test / macos-latest",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000006002",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915676",
+    "started_at": "2026-12-03T12:28:39Z",
+    "completed_at": "2026-12-03T12:32:15Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915711,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Build & Test / ubuntu-26.04-arm",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005968",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915711",
+    "started_at": "2026-12-03T12:02:00Z",
+    "completed_at": "2026-12-03T12:04:26Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915745,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Build & Test / NetBSD 11.1",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005969",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915745",
+    "started_at": "2026-12-03T12:02:11Z",
+    "completed_at": "2026-12-03T12:08:19Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915759,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Build & Test / FreeBSD 15.1",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005974",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915759",
+    "started_at": "2026-12-03T12:04:28Z",
+    "completed_at": "2026-12-03T12:09:59Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915760,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Release / DragonFly BSD 6.4.2",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005978",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915760",
+    "started_at": "2026-12-03T12:05:57Z",
+    "completed_at": "2026-12-03T12:12:42Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915765,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Build & Test / OpenBSD 8.0",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "runner_name": "GitHub Actions 1000005970",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915765",
+    "started_at": "2026-12-03T12:02:19Z",
+    "completed_at": "2026-12-03T13:32:36Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v7",
+      "number": 2,
+      "conclusion": "success"
+     },
+     {
+      "name": "Start OpenBSD 8.0",
+      "number": 3,
+      "conclusion": "success"
+     },
+     {
+      "name": "Install CMake and the compiler",
+      "number": 4,
+      "conclusion": "success"
+     },
+     {
+      "name": "Configure debug build",
+      "number": 5,
+      "conclusion": "success"
+     },
+     {
+      "name": "Build debug targets",
+      "number": 6,
+      "conclusion": "success"
+     },
+     {
+      "name": "Run unit test suites",
+      "number": 7,
+      "conclusion": "cancelled"
+     },
+     {
+      "name": "Run integration test suites",
+      "number": 8,
+      "conclusion": "skipped"
+     },
+     {
+      "name": "Post Start OpenBSD 8.0",
+      "number": 15,
+      "conclusion": "success"
+     },
+     {
+      "name": "Post Run actions/checkout@v7",
+      "number": 16,
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "number": 17,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915774,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Release / OpenBSD 8.0",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005966",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915774",
+    "started_at": "2026-12-03T11:59:10Z",
+    "completed_at": "2026-12-03T12:07:55Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915798,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Build & Test / DragonFly BSD 6.4.2",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005972",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915798",
+    "started_at": "2026-12-03T12:03:52Z",
+    "completed_at": "2026-12-03T12:08:49Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915846,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Sanitizers / macos-latest",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000006015",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915846",
+    "started_at": "2026-12-03T12:49:45Z",
+    "completed_at": "2026-12-03T12:53:35Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234915975,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Release / FreeBSD 15.1",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005979",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915975",
+    "started_at": "2026-12-03T12:05:57Z",
+    "completed_at": "2026-12-03T12:14:25Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 144234916075,
+    "run_id": 47101118072,
+    "run_attempt": 1,
+    "name": "Release / NetBSD 11.1",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1000005980",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234916075",
+    "started_at": "2026-12-03T12:06:41Z",
+    "completed_at": "2026-12-03T12:12:28Z",
+    "steps": [
+     {
+      "name": "Set up job",
+      "number": 1,
+      "conclusion": "success"
+     }
+    ]
+   }
+  ]
+ },
+ "repos/Amadeus-cyf/redis-simple/check-runs/144234915765/annotations": [
+  {
+   "path": ".github",
+   "annotation_level": "failure",
+   "title": "",
+   "message": "The job has exceeded the maximum execution time of 1h30m0s"
+  },
+  {
+   "path": ".github",
+   "annotation_level": "failure",
+   "title": "",
+   "message": "The operation was canceled."
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/check-runs/143542728990/annotations": [
+  {
+   "path": ".github",
+   "annotation_level": "failure",
+   "title": "",
+   "message": "The run was canceled by @Amadeus-cyf."
+  },
+  {
+   "path": ".github",
+   "annotation_level": "failure",
+   "title": "",
+   "message": "The operation was canceled."
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/actions/runs?head_sha=c4c1369e275edcc2390ae3446bcce93b81628c27": {
+  "workflow_runs": [
+   {
+    "id": 47101880368,
+    "name": "ci",
+    "path": ".github/workflows/ci.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "head_branch": "automation-upstream-checks",
+    "head_sha": "c4c1369e275edcc2390ae3446bcce93b81628c27",
+    "created_at": "2026-12-03T12:03:38Z",
+    "updated_at": "2026-12-03T12:49:39Z",
+    "run_started_at": "2026-12-03T12:03:38Z",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880368",
+    "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
+    "head_repository": {
+     "full_name": "Amadeus-cyf/redis-simple"
+    }
+   },
+   {
+    "id": 47101880652,
+    "name": "benchmark",
+    "path": ".github/workflows/benchmark.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "skipped",
+    "run_attempt": 1,
+    "head_branch": "automation-upstream-checks",
+    "head_sha": "c4c1369e275edcc2390ae3446bcce93b81628c27",
+    "created_at": "2026-12-03T12:03:38Z",
+    "updated_at": "2026-12-03T12:03:39Z",
+    "run_started_at": "2026-12-03T12:03:38Z",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880652",
+    "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
+    "head_repository": {
+     "full_name": "Amadeus-cyf/redis-simple"
+    }
+   }
+  ]
+ },
+ "repos/Amadeus-cyf/redis-simple/actions/runs/47101880368": {
+  "id": 47101880368,
+  "name": "ci",
+  "path": ".github/workflows/ci.yml",
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "success",
+  "run_attempt": 1,
+  "head_branch": "automation-upstream-checks",
+  "head_sha": "c4c1369e275edcc2390ae3446bcce93b81628c27",
+  "created_at": "2026-12-03T12:03:38Z",
+  "updated_at": "2026-12-03T12:49:39Z",
+  "run_started_at": "2026-12-03T12:03:38Z",
+  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880368",
+  "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
+  "head_repository": {
+   "full_name": "Amadeus-cyf/redis-simple"
+  }
+ },
+ "repos/Amadeus-cyf/redis-simple/actions/runs/47101880652": {
+  "id": 47101880652,
+  "name": "benchmark",
+  "path": ".github/workflows/benchmark.yml",
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "skipped",
+  "run_attempt": 1,
+  "head_branch": "automation-upstream-checks",
+  "head_sha": "c4c1369e275edcc2390ae3446bcce93b81628c27",
+  "created_at": "2026-12-03T12:03:38Z",
+  "updated_at": "2026-12-03T12:03:39Z",
+  "run_started_at": "2026-12-03T12:03:38Z",
+  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880652",
+  "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
+  "head_repository": {
+   "full_name": "Amadeus-cyf/redis-simple"
+  }
+ },
+ "repos/Amadeus-cyf/redis-simple/pulls/144/files": [
+  {
+   "filename": ".claude/agents/auto-implement.md",
+   "status": "modified"
+  },
+  {
+   "filename": ".claude/automation/README.md",
+   "status": "modified"
+  },
+  {
+   "filename": ".claude/automation/check_upstream.py",
+   "status": "modified"
+  },
+  {
+   "filename": ".claude/automation/check_upstream_test.py",
+   "status": "modified"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/actions/runs?head_sha=b795c10c9f413603c6ed87381aea1116a1917e02": {
+  "workflow_runs": [
+   {
+    "id": 47099340987,
+    "name": "benchmark",
+    "path": ".github/workflows/benchmark.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "skipped",
+    "run_attempt": 1,
+    "head_branch": "mimalloc-page-meta",
+    "head_sha": "b795c10c9f413603c6ed87381aea1116a1917e02",
+    "created_at": "2026-12-03T11:47:40Z",
+    "updated_at": "2026-12-03T11:47:41Z",
+    "run_started_at": "2026-12-03T11:47:40Z",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099340987",
+    "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
+    "head_repository": {
+     "full_name": "Amadeus-cyf/redis-simple"
+    }
+   },
+   {
+    "id": 47099341441,
+    "name": "ci",
+    "path": ".github/workflows/ci.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "run_attempt": 2,
+    "head_branch": "mimalloc-page-meta",
+    "head_sha": "b795c10c9f413603c6ed87381aea1116a1917e02",
+    "created_at": "2026-12-03T11:47:40Z",
+    "updated_at": "2026-12-03T12:57:53Z",
+    "run_started_at": "2026-12-03T12:52:05Z",
+    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099341441",
+    "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
+    "head_repository": {
+     "full_name": "Amadeus-cyf/redis-simple"
+    }
+   }
+  ]
+ },
+ "repos/Amadeus-cyf/redis-simple/actions/runs/47099340987": {
+  "id": 47099340987,
+  "name": "benchmark",
+  "path": ".github/workflows/benchmark.yml",
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "skipped",
+  "run_attempt": 1,
+  "head_branch": "mimalloc-page-meta",
+  "head_sha": "b795c10c9f413603c6ed87381aea1116a1917e02",
+  "created_at": "2026-12-03T11:47:40Z",
+  "updated_at": "2026-12-03T11:47:41Z",
+  "run_started_at": "2026-12-03T11:47:40Z",
+  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099340987",
+  "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
+  "head_repository": {
+   "full_name": "Amadeus-cyf/redis-simple"
+  }
+ },
+ "repos/Amadeus-cyf/redis-simple/pulls/143/files": [
+  {
+   "filename": "CLAUDE.md",
+   "status": "modified"
+  },
+  {
+   "filename": "CMakeLists.txt",
+   "status": "modified"
+  },
+  {
+   "filename": "server/client.cpp",
+   "status": "modified"
+  },
+  {
+   "filename": "server/request_parser.cpp",
+   "status": "modified"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/actions/runs/47099396049": {
+  "id": 47099396049,
+  "name": "benchmark",
+  "path": ".github/workflows/benchmark.yml",
+  "event": "workflow_dispatch",
+  "status": "completed",
+  "conclusion": "failure",
+  "run_attempt": 1,
+  "head_branch": "main",
+  "head_sha": "2bd6102d163b5b7efda0715d8c53009c8231a60c",
+  "created_at": "2026-12-03T11:48:02Z",
+  "updated_at": "2026-12-03T12:28:46Z",
+  "run_started_at": "2026-12-03T11:48:02Z",
+  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099396049",
+  "display_title": "benchmark",
+  "head_repository": {
+   "full_name": "Amadeus-cyf/redis-simple"
+  }
+ },
+ "repos/Amadeus-cyf/redis-simple/issues/143/comments": [
+  {
+   "id": 7378310454,
+   "user": {
+    "login": "github-actions[bot]",
+    "type": "Bot"
+   },
+   "author_association": "NONE",
+   "created_at": "2026-12-03T12:28:43Z",
+   "updated_at": "2026-12-03T12:28:43Z",
+   "body": "<!-- benchmark-workflow -->\n**Benchmarks**: base `2bd6102` against head `b795c10`, from [run 47099396049](https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099396049) (attempt 1), updated 2026-12-03 12:28 UTC.\n\n**Verdict: regression** (114 rows)"
+  }
+ ]
 }
