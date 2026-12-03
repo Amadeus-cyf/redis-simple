@@ -79,7 +79,9 @@ each round and each answer:
   verdict, its points by severity, the points it verified, and a link to the
   review), and between them a fix row: the commits pushed and which points,
   numbered `k.i` (inline points first, then those only the review's body
-  lists), the implementation agent fixed or declined;
+  lists), the implementation agent fixed or declined. Inline points are
+  verified in their threads; a point only a body lists, in a later review's
+  body, under `**Round <k>, checked**` (the form `auto-review.md` gives);
 - a `Now:` line saying what the loop waits for, such as the answer to a round,
   the next round, the owner, or the merge.
 
@@ -91,4 +93,4 @@ with no tagged review gets no comment, `--dry-run` prints the table and
 writes nothing, and a failure prints one `error:` line and exits 1, blocking
 nothing. Its tests use responses recorded from #136, #141, #142 and #144, and
 check that it reads every tag line in `auto-review.md` as `next_step.py`
-does.
+does, and the form of a body's checks as `auto-review.md` gives it.

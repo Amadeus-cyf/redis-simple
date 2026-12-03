@@ -8,7 +8,10 @@ and the implementation agent after answering a round. It reads only the
 posts the agents in .claude/agents/ tag:
 
   pulls/<n>/reviews    a review whose first line is the review agent's
-                       round, final check, or LGTM tag is a row
+                       round, final check, or LGTM tag is a row; its body
+                       checks the points an earlier round's body alone
+                       listed, in a list under `**Round <k>, checked**`
+                       (`- Nit 2: verified in <commit>`)
   pulls/<n>/comments   an inline comment whose first line is
                        `🔍 **Review agent** · **<severity>**` is a point of
                        its review; replies in its thread say how it was
@@ -93,6 +96,22 @@ _DECLINED = re.compile(r"\b(?:declin\w*|not fix\w*|won't fix|will not fix"
 _MENTION = re.compile(r"\b(must-fix|should-fix|nits?)\s*#?\s*(\d+)\b",
                       re.IGNORECASE)
 _NUMBERED = re.compile(r"^ ?(\d+)[.)]\s+(.*)")
+# A later review's check of the points an earlier round's body alone lists,
+# in its own body: a list under a heading naming that round
+# (`**Round 1, checked**`), each item naming a point as that round numbered
+# it (`- Nit 2: verified in abc1234`). An item that gives no status takes
+# its heading's (`**Round 1, verified**`).
+_ROUND_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)round (\d+)\b"
+                            r"([^*]*)(?:\*\*.*)?$", re.IGNORECASE)
+_ANY_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*:?$)")
+_CHECK_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+(?:\*\*)?(must-fix"
+                         r"|should-fix|nits?)\s*#?\s*(\d+)\b(.*)",
+                         re.IGNORECASE)
+_CHECK_WORDS = (r"(verified|accepted|left for the owner|still open"
+                r"|still wrong|not fixed)")
+_ITEM_STATUS = re.compile(r"^[\s*:·—–-]*(?:\([^)]*\)[\s*:·—–-]*)?" +
+                          _CHECK_WORDS, re.IGNORECASE)
+_HEADING_STATUS = re.compile(r"\b" + _CHECK_WORDS + r"\b", re.IGNORECASE)
 
 
 def first_line(body):
@@ -202,6 +221,41 @@ def checked_status(body):
         return "still open"
     return {"verified in": "verified", "accepted": "accepted"}.get(
         match[1], match[1])
+
+
+def _check_word(word):
+    word = word.lower()
+    if word in ("verified", "accepted", "left for the owner"):
+        return word
+    return "still open"
+
+
+def body_checks(body):
+    """{(round, severity, number): status} for the points of earlier rounds
+    a review's body checks, each status one checked_status() gives."""
+    found = {}
+    section = None  # (the round, its heading's status or None)
+    after_blank = True
+    for line in (body or "").replace("\r", "").split("\n"):
+        if not line.strip():
+            after_blank = True
+            continue
+        if heading := _ROUND_HEADING.match(line.strip()):
+            word = _HEADING_STATUS.search(heading[2])
+            section = (int(heading[1]), _check_word(word[1]) if word else None)
+        elif _ANY_HEADING.match(line.strip()):
+            section = None
+        elif section and (item := _CHECK_ITEM.match(line)):
+            word = _ITEM_STATUS.match(item[3])
+            status = _check_word(word[1]) if word else section[1]
+            if status:
+                found.setdefault((section[0], severity_name(item[1]),
+                                  int(item[2])), status)
+        elif (after_blank and not _ITEM.match(line) and
+              not line.startswith((" ", "\t"))):
+            section = None
+        after_blank = False
+    return found
 
 
 def poster(body, login):
@@ -321,14 +375,14 @@ class Loop:
                                        for p in points)}
             points.append(point)
             self.points[comment["id"]] = point
-        for event in self.events:
+        for index, event in enumerate(self.events):
             listed = body_points(event["body"])
             for severity in SEVERITIES:
                 inline = sum(p["severity"] == severity
                              for p in event["points"])
                 for number in range(inline + 1, listed[severity] + 1):
                     event["points"].append(
-                        {"event": None, "severity": severity,
+                        {"event": index, "severity": severity,
                          "comment": None, "number": number})
             for i, point in enumerate(event["points"], 1):
                 point["label"] = f"{event['prefix']}.{i}"
@@ -347,6 +401,25 @@ class Loop:
                 _seconds(comment["created_at"])))
             self.events[index]["checked"][point["label"]] = checked_status(
                 comment["body"])
+        # A point only its review's body lists has no thread: a later
+        # review checks it in its own body. Inline points count only from
+        # their threads.
+        for index, event in enumerate(self.events):
+            for (number, severity, n), status in body_checks(
+                    event["body"]).items():
+                if point := self._body_point(index, number, severity, n):
+                    event["checked"][point["label"]] = status
+
+    def _body_point(self, index, number, severity, n):
+        """Point `<severity> n`, listed only in the body, of the last round
+        `number` before event `index`, or None."""
+        for event in reversed(self.events[:index]):
+            if event["kind"] == "round" and event["round"] == number:
+                return next((p for p in event["points"]
+                             if p["comment"] is None and
+                             (p["severity"], p["number"]) == (severity, n)),
+                            None)
+        return None
 
     def _posts(self, reviews):
         """(time, who, kind, item) for every tagged or owner post."""

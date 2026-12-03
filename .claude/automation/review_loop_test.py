@@ -154,17 +154,36 @@ class RecordedTest(unittest.TestCase):
         responses = recorded(142)
         rows, now = table(review_loop.render(data_of(responses, 142),
                                              REPOSITORY, NOW))
-        review = responses[f"{BASE}/pulls/142/reviews"][0]
+        first, second = [review for review in
+                         responses[f"{BASE}/pulls/142/reviews"]
+                         if review["body"]]
         self.assertEqual(rows, [
             ["1", link("265f933c50da2de546f9c848c601f3de644d8ba3"),
              "points to fix", "2 should-fix, 2 nit",
-             f"[review]({review['html_url']})"],
+             f"[review]({first['html_url']})"],
             # The body's nit 2 is 1.4: the implementation agent answered it
             # in its comment on the pull request ("Nit 2 ...: fixed").
             ["fix", link("6131558e8ab6a8ba31fd5b703202bfe4bc1e9d2a"),
-             "pushed 1 commit", "1.1–1.4 fixed", ""]])
-        # The review agent has verified the fixes in their threads, but its
-        # round 2 is not posted yet.
+             "pushed 1 commit", "1.1–1.4 fixed", ""],
+            # 1.1–1.3 are verified in their threads, and 1.4, which has no
+            # thread, in round 2's body ("Round 1, verified", "- Nit 2: ...").
+            ["2", link("6131558e8ab6a8ba31fd5b703202bfe4bc1e9d2a"),
+             "no points", "1.1–1.4 verified",
+             f"[review]({second['html_url']})"]])
+        # As next_step.py reads it: a round on the head stays unanswered
+        # until the implementation agent posts after it.
+        self.assertEqual(now, "waiting for the implementation agent to "
+                              "answer round 2")
+
+    def test_pull_request_142_before_round_two(self):
+        responses = recorded(142)
+        reviews = responses[f"{BASE}/pulls/142/reviews"]
+        reviews[:] = [review for review in reviews
+                      if not review["body"].startswith(
+                          "🔍 **Review agent** · round 2")]
+        rows, now = table(review_loop.render(data_of(responses, 142),
+                                             REPOSITORY, NOW))
+        self.assertEqual([row[0] for row in rows], ["1", "fix"])
         self.assertEqual(now, "waiting for review round 2")
 
     def test_pull_request_144(self):
@@ -201,23 +220,6 @@ class RecordedTest(unittest.TestCase):
         self.assertEqual(rows[0][2:4],
                          ["must-fix", "1 must-fix, 1 should-fix, 2 nit"])
         self.assertEqual(now, "waiting for review round 2 (draft)")
-
-    def test_round_two_shows_the_verified_points(self):
-        responses = recorded(142)
-        reviews = responses[f"{BASE}/pulls/142/reviews"]
-        reviews.append({"id": 1, "user": {"login": OWNER},
-                        "body": "🔍 **Review agent** · round 2 of 5 · head "
-                                "6131558\n\nNo new points.",
-                        "submitted_at": "2026-12-03T13:30:00Z",
-                        "html_url": "https://example.invalid/round2"})
-        rows, now = table(review_loop.render(data_of(responses, 142),
-                                             REPOSITORY, NOW))
-        self.assertEqual(rows[2][:4], [
-            "2", link("6131558e8ab6a8ba31fd5b703202bfe4bc1e9d2a"),
-            "no points", "1.1–1.3 verified"])
-        self.assertEqual(len(rows), 3)
-        self.assertEqual(now, "waiting for the implementation agent to "
-                              "answer round 2")
 
 
 class SyntheticTest(unittest.TestCase):
@@ -326,6 +328,32 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(pull.table()[1], "waiting for the implementation "
                          "agent to answer the owner's comment")
 
+    def test_body_only_points_checked_in_the_next_body(self):
+        pull = Synthetic(A)
+        nit, = pull.review("🔍 **Review agent** · round 1 of 3 · head "
+                           "aaaaaaa", ["nit"],
+                           body="**Should-fix**\n1. Only here.\n2. Here "
+                                "too.\n\n**Nits**\n1. Inline.")
+        pull.push(B)
+        pull.reply(nit, "🛠️ **Implementation agent** · fixed in bbbbbbb")
+        pull.comment("🛠️ **Implementation agent** · round 1 answered\n\n"
+                     "- Should-fix 1: fixed in bbbbbbb.\n"
+                     "- Should-fix 2: declined: no change is needed.")
+        # The body names the inline nit too, but only its thread counts,
+        # and it has no reply from the review agent.
+        pull.review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb",
+                    body="**Round 1, checked**\n"
+                         "- Should-fix 2: still open: it still matters.\n"
+                         "- Should-fix 1: verified in bbbbbbb.\n"
+                         "- Nit 1: verified in bbbbbbb.\n\n"
+                         "**Nits**\n1. Nit 1: a new one, not a check.")
+        rows, _ = pull.table()
+        self.assertEqual([row[:4] for row in rows], [
+            ["1", link(A), "points to fix", "2 should-fix, 1 nit"],
+            ["fix", link(B), "pushed 1 commit", "1.1, 1.2 fixed; 1.3 declined"],
+            ["2", link(B), "points to fix",
+             "1 nit; 1.2 verified; 1.3 still open"]])
+
     def test_rewritten_branch(self):
         pull = Synthetic(A)
         pull.review("🔍 **Review agent** · round 1 of 3 · head aaaaaaa",
@@ -380,26 +408,60 @@ class ParseTest(unittest.TestCase):
             {("must-fix", 1): "answered", ("should-fix", 1): "fixed",
              ("nit", 1): "declined", ("nit", 2): "fixed"})
 
+    def test_body_checks(self):
+        # #142's round 2: the heading gives the status.
+        self.assertEqual(review_loop.body_checks(
+            "**Gate.** Green.\n\n**Round 1, verified**\n- Should-fix 1: x.\n"
+            "- Nit 2: `ci_run()` finds runs by `path`.\n\n**What I checked**"
+            "\n- Nit 3: not a check."),
+            {(1, "should-fix", 1): "verified", (1, "nit", 2): "verified"})
+        # Each item's own status wins; one with none under a heading with
+        # none is skipped.
+        self.assertEqual(review_loop.body_checks(
+            "### Round 2\n1. **Nit 1**: still open: x\n"
+            "2. Must-fix 1 (`a.py`): accepted: fair\n- Nit 3: looks right\n"
+            "- Should-fix 2 · left for the owner\n- Nit 4: still wrong\n"
+            "- Should-fix 1: not fixed yet"),
+            {(2, "nit", 1): "still open", (2, "must-fix", 1): "accepted",
+             (2, "should-fix", 2): "left for the owner",
+             (2, "nit", 4): "still open", (2, "should-fix", 1): "still open"})
+        # Not under a round's heading: a new round's own list, or a
+        # paragraph that names a round.
+        self.assertEqual(review_loop.body_checks(
+            "**Nits**\n1. Nit 1: verified elsewhere.\n\nRound 1 of an "
+            "independent review.\n- Nit 1: verified in abc1234\n\n"
+            "**Round 1, verified**\nNo list.\n\nA paragraph.\n- Nit 1: x"),
+            {})
+
     def test_label_list(self):
         self.assertEqual(review_loop.label_list(
             ["1.1", "1.2", "1.3", "1.5", "2.1", "2.2"]),
             "1.1–1.3, 1.5, 2.1, 2.2")
 
 
-def doc_tag_lines():
-    """The review agent's tag lines in auto-review.md, its placeholders
-    filled."""
+def auto_review_md():
+    """auto-review.md, its lines joined."""
     path = os.path.join(DIRECTORY, "..", "agents", "auto-review.md")
     with open(path) as file:
-        text = " ".join(file.read().split())
+        return " ".join(file.read().split())
+
+
+def doc_spans(pattern):
+    """The spans in backticks in auto-review.md that start with `pattern`,
+    its placeholders filled."""
     filled = {"<k>": "2", "<sha7>": "abc1234", "<commit>": "abc1234",
               "<why>": "fair"}
     lines = []
-    for span in re.findall(r"`(🔍 \*\*Review agent[^`]*)`", text):
+    for span in re.findall(f"`({pattern}[^`]*)`", auto_review_md()):
         for placeholder, value in filled.items():
             span = span.replace(placeholder, value)
         lines.append(span)
     return lines
+
+
+def doc_tag_lines():
+    """The review agent's tag lines in auto-review.md."""
+    return doc_spans(r"🔍 \*\*Review agent")
 
 
 class TagsTest(unittest.TestCase):
@@ -457,6 +519,21 @@ class TagsTest(unittest.TestCase):
         judge = [review_loop.parse_tag(line) for line in lines
                  if "judges" in line]
         self.assertTrue(judge and all(tag["judge"] for tag in judge))
+
+    def test_auto_review_md_body_checks(self):
+        """The form auto-review.md gives a later review's check of a point
+        only an earlier body listed."""
+        heading, = doc_spans(r"\*\*Round ")
+        item, = doc_spans(r"- Nit ")
+        self.assertEqual(review_loop.body_checks(f"{heading}\n{item}"),
+                         {(2, "nit", 2): "verified"})
+        for other, status in (("accepted: <why>", "accepted"),
+                              ("still open: <why>", "still open"),
+                              ("left for the owner", "left for the owner")):
+            self.assertIn(f"`{other}`", auto_review_md())
+            self.assertEqual(review_loop.body_checks(
+                f"{heading}\n- Nit 2: {other.replace('<why>', 'fair')}"),
+                {(2, "nit", 2): status}, other)
 
     def test_table_is_never_an_owner_comment(self):
         body = review_loop.render(data_of(recorded(142), 142), REPOSITORY,

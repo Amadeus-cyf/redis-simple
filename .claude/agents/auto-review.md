@@ -80,8 +80,13 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
   `🔍 **Review agent** · verified in <commit>` and resolve it; declined for
   sound reasons, reply `🔍 **Review agent** · accepted: <why>` and resolve
   it; declined unconvincingly, say why it still matters (after contesting
-  it twice, reply `🔍 **Review agent** · left for the owner`). Review only
-  what the new commits changed. Check that the owner's comments were
+  it twice, reply `🔍 **Review agent** · left for the owner`). A point an
+  earlier round listed only in its body has no thread: give its status in
+  this review's body, as a list under the line `**Round <k>, checked**`,
+  one item per point, named as round <k> numbered it:
+  `- Nit 2: verified in <commit>` (or `accepted: <why>`,
+  `still open: <why>`, `left for the owner`). `review_loop.py` reads that
+  list, so keep its form. Review only what the new commits changed. Check that the owner's comments were
   answered. Nothing but nits left: LGTM.
 - Final check (`round: final`: no round is left, or commits came after an
   LGTM): raise only must-fix points. None: LGTM, listing open should-fix
