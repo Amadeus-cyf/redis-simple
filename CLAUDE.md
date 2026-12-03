@@ -758,6 +758,14 @@ Before committing, run the relevant build and tests.
   conventions.
 - Keep CI branch pushes limited to `main`; validate feature branches through
   pull requests targeting `main`, and cancel superseded runs for the same ref.
+- CI runs only its Quality job, and the benchmark workflow measures nothing,
+  for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
+  `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
+  `next_step.py`'s `docs_only`. Quality runs for every change and runs the
+  automation's unit tests, so those tests are all that checks a change to
+  `.claude/automation/`. Keep anything a build, test, or other CI job reads
+  out of `.claude/`, and keep every path outside `.claude/` that
+  `next_step.py`'s `BUILT_CODE` matches counted as code by the script.
 - Avoid unrelated refactors while making focused changes.
 - Do not reintroduce stale mock targets that are not part of CTest or normal
   project workflows.

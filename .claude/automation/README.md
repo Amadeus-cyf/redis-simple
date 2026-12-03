@@ -2,7 +2,10 @@
 
 The auto-research routine's prompt and schedule, and the scripts it runs to
 choose each run's step. The agents they start are defined in
-`.claude/agents/`. Run the scripts from the repository root.
+`.claude/agents/`. Run the scripts from the repository root. A pull request
+that changes only `.claude/` and Markdown runs CI's Quality job alone
+(`scripts/only_docs_changed.sh`), so the scripts' unit tests, below, are all
+that checks it.
 
 The auto-research automation is a cloud routine (a scheduled Claude Code
 session) that does one step per run: it opens one `auto/` pull request, answers
