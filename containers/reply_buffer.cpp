@@ -10,6 +10,17 @@
 #include "utils/check.h"
 
 namespace redis_simple::containers {
+namespace {
+// Moves `from` into `to`, which must be null, and leaves `from` null. A
+// move-assignment would also free what `to` held, and GCC 15 on Linux
+// x86_64 compiles it as a call to an out-of-line `reset`, 13 instructions
+// per link.
+void LinkInto(std::unique_ptr<ReplyChunk>& to,
+              std::unique_ptr<ReplyChunk>& from) {
+  to.swap(from);
+}
+}  // namespace
+
 ReplyBuffer::ReplyBuffer(size_t buffer_size, size_t chunk_size)
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
     : buffer_(new char[buffer_size]),
@@ -82,11 +93,22 @@ void ReplyBuffer::AppendToList(const char* s, size_t length) {
     length -= nwritten;
   }
   if (length > 0) {
-    auto node = ReplyChunk::CreateWritable(std::max(length, chunk_size_));
+    auto node = TakeChunk(length);
     std::memcpy(node->Data(), s, length);
     node->used = length;
     PushNode(std::move(node));
   }
+}
+
+std::unique_ptr<ReplyChunk> ReplyBuffer::TakeChunk(size_t length) {
+  if (spare_ == nullptr || length > chunk_size_) {
+    return ReplyChunk::CreateWritable(std::max(length, chunk_size_));
+  }
+  std::unique_ptr<ReplyChunk> chunk = std::move(spare_);
+  LinkInto(spare_, chunk->next);
+  --spare_count_;
+  spare_taken_ = true;
+  return chunk;
 }
 
 void ReplyBuffer::FillBlocks(std::vector<iovec>* const blocks) {
@@ -144,6 +166,19 @@ void ReplyBuffer::ConsumeList(size_t nwritten) {
 void ReplyBuffer::ReleaseBuffer() {
   RS_CHECK(Empty());
   buffer_.reset();
+  // At most kMaxSpareChunks are linked, so freeing them does not recurse far.
+  spare_.reset();
+  spare_count_ = 0;
+  spare_taken_ = false;
+}
+
+bool ReplyBuffer::ReleaseUnusedSpares() {
+  if (std::exchange(spare_taken_, false) || spare_ == nullptr) {
+    return false;
+  }
+  spare_.reset();
+  spare_count_ = 0;
+  return true;
 }
 
 void ReplyBuffer::PushNode(std::unique_ptr<ReplyChunk> node) {
@@ -159,11 +194,23 @@ void ReplyBuffer::PushNode(std::unique_ptr<ReplyChunk> node) {
 }
 
 void ReplyBuffer::PopFront() {
-  reply_bytes_ -= reply_head_->capacity;
+  std::unique_ptr<ReplyChunk> chunk = std::move(reply_head_);
+  reply_bytes_ -= chunk->capacity;
   --node_count_;
-  reply_head_ = std::move(reply_head_->next);
+  LinkInto(reply_head_, chunk->next);
   if (reply_head_ == nullptr) {
     reply_tail_ = nullptr;
+  }
+  const bool follows_owned_reply = head_follows_owned_reply_;
+  head_follows_owned_reply_ = !chunk->Writable() && reply_head_ != nullptr;
+  // Moved and shared chunks own their reply, and a larger writable chunk was
+  // sized for one long reply: only default-sized storage is worth keeping,
+  // and only when copied replies overflowed into it.
+  if (spare_count_ < kMaxSpareChunks && chunk->Writable() &&
+      chunk->capacity == chunk_size_ && !follows_owned_reply) {
+    LinkInto(chunk->next, spare_);
+    LinkInto(spare_, chunk);
+    ++spare_count_;
   }
 }
 }  // namespace redis_simple::containers

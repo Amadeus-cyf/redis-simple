@@ -226,6 +226,15 @@ Guidance for AI coding agents working in this repository.
   buffers that grow with a request or reply a release there, and keep
   `DynamicBuffer` and `ReplyBuffer` usable after `Release()` and
   `ReleaseBuffer()`.
+- `ReplyBuffer` keeps at most two sent default-sized chunks
+  (`kMaxSpareChunks`) for the copied replies that next overflow its main
+  buffer, never the chunk that follows a moved or shared reply nor a larger
+  one. It counts them in `BufferCapacity()` and frees them in
+  `ReleaseBuffer()` and in `ReleaseUnusedSpares()`, which the idle sweep
+  calls on every visit, to a client that read or not, and which frees them
+  unless one was used since the previous visit. `TakeChunk` and `PopFront`
+  link chunks with `LinkInto`, a swap, not a move-assignment. Why, and what
+  it costs: `docs/design.md`.
 - Threaded I/O (`--io-threads` above 1) works like Redis 8; see
   `docs/design.md`. Keep commands, the database, and the AOF on the main
   thread, and I/O threads to the client's socket, buffers, and parser. A

@@ -245,8 +245,11 @@ ssize_t Client::ReadQuery() {
 }
 
 bool Client::ReleaseIdleBuffers() {
+  // The reply chunks kept for reuse go back once a visit finds none of them
+  // used since the previous one, even from a client that keeps reading.
+  const bool released_spares = reply_buffer_.ReleaseUnusedSpares();
   if (std::exchange(read_since_sweep_, false)) {
-    return false;
+    return released_spares;
   }
   const size_t capacity = BufferCapacity();
   // An empty query buffer holds no partial request, so nothing views it.
@@ -260,7 +263,7 @@ bool Client::ReleaseIdleBuffers() {
     reply_buffer_.ReleaseBuffer();
     ReleaseStorage(&reply_blocks_);
   }
-  return BufferCapacity() != capacity;
+  return released_spares || BufferCapacity() != capacity;
 }
 
 ssize_t Client::SendReply() {

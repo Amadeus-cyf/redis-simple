@@ -1,6 +1,8 @@
 // Many concurrent pipelined clients, so a server started with --io-threads
-// receives batches large enough to share across its I/O threads. Every reply
-// is checked, then the totals and INFO stats.
+// receives batches large enough to share across its I/O threads. Every few
+// rounds a client also pipelines GETs whose replies overflow its main reply
+// buffer into chunks, which an I/O thread sends and the client keeps for its
+// next such batch. Every reply is checked, then the totals and INFO stats.
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -24,6 +26,14 @@ constexpr size_t kRounds = 150;
 // its reply needs several writes.
 constexpr size_t kLargeValueInterval = 50;
 constexpr size_t kLargeValueBytes = size_t{128} * 1024;
+// Every this many rounds a client sets a value small enough to be copied
+// into its replies and reads it this many times in the same pipeline: about
+// 32 KiB of replies, which reuse the chunks the previous batch left. The
+// value changes every round, so a reused chunk that still held an old reply
+// would show.
+constexpr size_t kOverflowInterval = 5;
+constexpr size_t kOverflowGets = 8;
+constexpr size_t kOverflowValueBytes = size_t{4} * 1024;
 
 struct Expected {
   std::vector<std::string_view> command;
@@ -41,6 +51,10 @@ bool RunRound(cli::RedisCli* const cli, size_t client, size_t round,
   const std::string list = "io:list:" + std::to_string(client);
   const std::string count = std::to_string(round + 1);
   const std::string large_key = "io:large:" + std::to_string(client);
+  const std::string overflow_key = "io:overflow:" + std::to_string(client);
+  const std::string overflow_value(kOverflowValueBytes,
+                                   static_cast<char>('a' + (round % 26)));
+  const std::string overflow_reply = overflow_value + "\n";
 
   std::vector<Expected> steps = {
       {{"SET", key, value}, "OK\n"},     {{"GET", key}, value + "\n"},
@@ -50,6 +64,12 @@ bool RunRound(cli::RedisCli* const cli, size_t client, size_t round,
   if (round % kLargeValueInterval == 0) {
     steps.push_back({{"SET", large_key, large_value}, "OK\n"});
     steps.push_back({{"GET", large_key}, large_value + "\n"});
+  }
+  if (round % kOverflowInterval == 0) {
+    steps.push_back({{"SET", overflow_key, overflow_value}, "OK\n"});
+    for (size_t i = 0; i < kOverflowGets; ++i) {
+      steps.push_back({{"GET", overflow_key}, overflow_reply});
+    }
   }
   for (const Expected& step : steps) {
     cli->AddCommand(step.command);

@@ -23,6 +23,14 @@ class ReplyBuffer {
   // Moved replies at least this large are queued without copying; smaller
   // ones are copied so pipelined replies share chunks.
   static constexpr size_t kMinMovedReplySize = size_t{4} * 1024;
+  // Chunks kept once they are sent, for the replies that next overflow the
+  // main buffer. Two, with the main buffer, hold 48 KiB of copied replies:
+  // a pipeline of eight GETs of 4 KiB values queues 32,840 bytes, and
+  // allocated and freed two chunks for every batch. A chunk that follows a
+  // moved or shared reply is not kept: it holds what trails that reply (a
+  // large GET's CRLF), and a client that reads one large value and goes
+  // idle would hold 16 KiB more until the idle sweep.
+  static constexpr size_t kMaxSpareChunks = 2;
 
   ReplyBuffer() : ReplyBuffer(kDefaultBufferSize, kDefaultChunkSize) {}
   ReplyBuffer(size_t buffer_size, size_t chunk_size);
@@ -37,9 +45,11 @@ class ReplyBuffer {
   size_t ReplyBytes() const { return reply_bytes_; }
   size_t PendingBytes() const { return pending_bytes_; }
   size_t BufferSize() const { return size_; }
-  // Bytes allocated for the main buffer: none after ReleaseBuffer().
+  // Bytes allocated for the main buffer and the spare chunks, which hold no
+  // reply: none after ReleaseBuffer().
   size_t BufferCapacity() const {
-    return buffer_ != nullptr ? buffer_capacity_ : 0;
+    return (buffer_ != nullptr ? buffer_capacity_ : 0) +
+           spare_count_ * chunk_size_;
   }
   size_t Append(const char* s, size_t length);
   size_t Append(std::string&& reply);
@@ -51,13 +61,22 @@ class ReplyBuffer {
   // Replaces `blocks` with the unsent bytes in order, for writev.
   void FillBlocks(std::vector<iovec>* blocks);
   bool Empty() const { return size_ == 0 && node_count_ == 0; }
-  // Frees the main buffer of a buffer that is Empty(). The next reply
-  // allocates it again.
+  // Frees the main buffer and the spare chunks of a buffer that is Empty().
+  // The next replies allocate them again.
   void ReleaseBuffer();
+  // Frees the spare chunks unless one was taken for a reply since the
+  // previous call, and returns whether it freed any. The idle sweep calls it
+  // on every visit, busy client or not, so a client that stops overflowing
+  // its main buffer, or overflowed it once, gives them back within a visit
+  // or two.
+  bool ReleaseUnusedSpares();
 
  private:
   size_t AppendToBuffer(const char* s, size_t length);
   void AppendToList(const char* s, size_t length);
+  // A writable chunk with room for `length` bytes: a spare one when it is
+  // large enough. The caller sets its `used`.
+  std::unique_ptr<ReplyChunk> TakeChunk(size_t length);
   size_t ConsumeBuffer(size_t nwritten);
   void ConsumeList(size_t nwritten);
   void PushNode(std::unique_ptr<ReplyChunk> node);
@@ -75,6 +94,15 @@ class ReplyBuffer {
   size_t node_count_{};
   size_t reply_bytes_{};
   size_t pending_bytes_{};
+  // Sent writable chunks of chunk_size_, linked through `next`: at most
+  // kMaxSpareChunks.
+  std::unique_ptr<ReplyChunk> spare_;
+  size_t spare_count_{};
+  // Whether a spare chunk was taken since the last ReleaseUnusedSpares().
+  bool spare_taken_{};
+  // Whether the chunk that preceded the list's head held a moved or shared
+  // reply.
+  bool head_follows_owned_reply_{};
 };
 }  // namespace redis_simple::containers
 
