@@ -113,7 +113,8 @@ _NUMBERED = re.compile(r"^ ?(\d+)[.)]\s+(.*)")
 # in its own body: a list under a heading naming that round
 # (`**Round 1, checked**`), each item naming a point as that round numbered
 # it (`- Nit 2: verified in abc1234`). An item that gives no status takes
-# its heading's (`**Round 1, verified**`).
+# its heading's (`**Round 1, verified**`). A negated word (`not verified`)
+# is still open, never the word it negates.
 _ROUND_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)round (\d+)\b"
                             r"([^*]*)(?:\*\*.*)?$", re.IGNORECASE)
 _ANY_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*:?$)")
@@ -121,7 +122,8 @@ _CHECK_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+(?:\*\*)?(must-fix"
                          r"|should-fix|nits?)\s*#?\s*(\d+)\b(.*)",
                          re.IGNORECASE)
 _CHECK_WORDS = (r"(verified|accepted|left for the owner|still open"
-                r"|still wrong|not fixed)")
+                r"|still wrong|not fixed|not (?:yet )?(?:verified|accepted)"
+                r"|unverified)")
 _ITEM_STATUS = re.compile(r"^[\s*:·—–-]*(?:\([^)]*\)[\s*:·—–-]*)?" +
                           _CHECK_WORDS, re.IGNORECASE)
 _HEADING_STATUS = re.compile(r"\b" + _CHECK_WORDS + r"\b", re.IGNORECASE)

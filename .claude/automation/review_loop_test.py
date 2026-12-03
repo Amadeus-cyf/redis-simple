@@ -487,6 +487,20 @@ class ParseTest(unittest.TestCase):
             {(2, "nit", 1): "still open", (2, "must-fix", 1): "accepted",
              (2, "should-fix", 2): "left for the owner",
              (2, "nit", 4): "still open", (2, "should-fix", 1): "still open"})
+        # A negated word is still open, in an item or a heading.
+        self.assertEqual(review_loop.body_checks(
+            "**Round 1, verified**\n- Nit 2: not verified: still fails\n"
+            "- Nit 3: not yet verified\n- Nit 4: unverified\n"
+            "- Nit 5: not accepted\n\n**Round 2, not verified**\n- Nit 1: x"),
+            {(1, "nit", 2): "still open", (1, "nit", 3): "still open",
+             (1, "nit", 4): "still open", (1, "nit", 5): "still open",
+             (2, "nit", 1): "still open"})
+        # A heading right after the list, with no blank line, ends it.
+        for heading in ("### What I checked", "**What I checked**"):
+            self.assertEqual(review_loop.body_checks(
+                f"**Round 1, checked**\n- Nit 1: verified in a\n{heading}\n"
+                "- Nit 2: verified in b"),
+                {(1, "nit", 1): "verified"}, heading)
         # Not under a round's heading: a new round's own list, or a
         # paragraph that names a round.
         self.assertEqual(review_loop.body_checks(
