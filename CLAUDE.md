@@ -697,7 +697,9 @@ Before committing, run the relevant build and tests.
   `.claude/automation/review_loop.py`, which the review agent runs after
   each round and the implementation agent after each answer, keeps a pull
   request's review loop table from the same tags; its tests check that it
-  reads them as `next_step.py` does. The tags are first lines: the review
+  reads them as `next_step.py` does. How a review body lists and checks
+  points is `.claude/automation/review_body.py`'s, which `next_step.py`
+  imports rather than copies. The tags are first lines: the review
   agent's LGTM review and comment, and a not-ready final check, also end with
   a `**Conclusion: …**` line, since its posts from the owner's account can
   comment but never approve.

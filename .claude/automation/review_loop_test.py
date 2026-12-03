@@ -19,10 +19,12 @@ import os
 import re
 import sys
 import unittest
+from unittest import mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import next_step  # noqa: E402
+import review_body  # noqa: E402
 import review_loop  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
@@ -90,13 +92,13 @@ class Synthetic:
     """A pull request whose posts a test adds one at a time, a minute
     apart."""
 
-    def __init__(self, *commits, draft=False):
+    def __init__(self, *commits, draft=False, branch="lookup-inline"):
         self.minute = 0
         self.ids = 1000
         self.data = {
             "pull": {"number": 7, "state": "open", "draft": draft,
                      "merged": False, "merged_at": None,
-                     "head": {"sha": commits[-1]}},
+                     "head": {"sha": commits[-1], "ref": branch}},
             "reviews": [], "review_comments": [], "issue_comments": [],
             "commits": [{"sha": sha} for sha in commits]}
 
@@ -470,6 +472,28 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(table(pull.render())[1],
                          "✅ **LGTM** at bbbbbbb, ready to merge")
 
+    def test_lgtm_on_an_auto_draft_waits_for_the_review_agent(self):
+        # On the automation's own branches the review agent, not the owner,
+        # changes a draft to open (auto-review.md's LGTM, step 3).
+        pull = Synthetic(A, draft=True, branch="auto/2026-12-03-lookup")
+        pull.review("🔍 **Review agent** · LGTM · head aaaaaaa")
+        self.assertEqual(pull.table()[1], "LGTM on aaaaaaa: waiting for the "
+                         "review agent's LGTM comment (draft)")
+        pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{A}")
+        self.assertEqual(pull.table()[1], "LGTM on aaaaaaa: waiting for the "
+                         "review agent to change it from draft")
+        pull.data["pull"]["draft"] = False
+        self.assertEqual(pull.table()[1],
+                         "✅ **LGTM** at aaaaaaa, ready to merge")
+        # A branch merely named like one, or none (a deleted fork), is the
+        # owner's to open.
+        pull.data["pull"]["draft"] = True
+        for ref in ("autoresearch", None):
+            pull.data["pull"]["head"]["ref"] = ref
+            self.assertEqual(pull.table()[1],
+                             "✅ **LGTM** at aaaaaaa, ready to merge once the "
+                             "owner marks it ready (draft)", ref)
+
     def test_final_check_edited_to_lgtm_keeps_its_row(self):
         # #141's way: the final check's must-fix, answered in the body with
         # no commit, then the same review edited in place to the LGTM.
@@ -518,6 +542,98 @@ class SyntheticTest(unittest.TestCase):
                           "final.1 verified", f"[review]({url})"])
         self.assertEqual(len(rows), 3)
 
+    def test_edit_that_keeps_the_verdict_adds_no_row(self):
+        # A reviewer corrects a round's count of rounds (#152's
+        # `of <max_rounds>`) or an LGTM's head in place: the verdict is the
+        # same, so each keeps one row, which reads the new tag.
+        pull = Synthetic(A, B)
+        pull.review("🔍 **Review agent** · round 1 of 3 · head aaaaaaa",
+                    ["nit"])
+        pull.review("🔍 **Review agent** · LGTM · head aaaaaaa")
+        pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{B}")
+        pull.comment(pull.render())
+        round_one, lgtm = pull.data["reviews"]
+        round_one["body"] = round_one["body"].replace("of 3", "of 4")
+        lgtm["body"] = lgtm["body"].replace("aaaaaaa", "bbbbbbb")
+        body = pull.render()
+        rows, now = table(body)
+        self.assertEqual([row[:4] for row in rows], [
+            ["1", link(A), "nits only", "1 nit"],
+            ["push", link(B), "pushed 1 commit", "1.1 no reply"],
+            ["LGTM", link(B), "✅ **LGTM**", "nothing left for the owner"]])
+        self.assertFalse(any("since edited" in row[4] for row in rows))
+        self.assertEqual(now, "✅ **LGTM** at bbbbbbb, ready to merge")
+        versions = next(line for line in body.split("\n")
+                        if line.startswith(review_loop.VERSIONS))
+        stored = json.loads(versions[len(review_loop.VERSIONS):-3])
+        self.assertEqual([[version["tag"] for version in stored[key]]
+                          for key in ("1001", "1003")],
+                         [[{"kind": "round", "head": "aaaaaaa", "round": 1,
+                            "of": 4}],
+                          [{"kind": "lgtm", "head": "bbbbbbb"}]])
+        self.assertEqual(stored["1003"][0]["time"], lgtm["submitted_at"])
+
+    def test_edit_first_seen_after_a_later_review(self):
+        # A not-ready final check is answered and edited to the LGTM; a push
+        # and a second final check come before the next run. The LGTM came
+        # before that final check, so its row does too.
+        pull = Synthetic(A, draft=True)
+        pull.review("🔍 **Review agent** · final check · head aaaaaaa · not "
+                    "ready after 3 rounds", body="### must-fix\n- Stale.")
+        pull.comment("🛠️ **Implementation agent** · final.1 answered\n\n"
+                     "- **Must-fix 1**: fixed in the body.")
+        pull.comment(pull.render())
+        pull.data["reviews"][0]["body"] = ("🔍 **Review agent** · LGTM · "
+                                           "head aaaaaaa")
+        pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{A}")
+        pull.push(B)
+        second = pull.review("🔍 **Review agent** · final check · head "
+                             "bbbbbbb · not ready after 3 rounds",
+                             ["must-fix"])
+        body = pull.render()
+        rows, now = table(body)
+        self.assertEqual([row[:4] for row in rows], [
+            ["final", link(A), "not ready", "1 must-fix"],
+            ["fix", "", "answered, no push", "final.1 fixed"],
+            ["LGTM", link(A), "✅ **LGTM**", "nothing left for the owner"],
+            ["push", link(B), "pushed 1 commit", ""],
+            ["final (2)", link(B), "not ready", "1 must-fix"]])
+        self.assertEqual(now, "left to the owner (draft)")
+        # Its start is stored: a later run, its table read back, agrees.
+        pull.data["issue_comments"][1]["body"] = body
+        pull.reply(second[0], "🛠️ **Implementation agent** · fixed in "
+                              "bbbbbbb")
+        self.assertEqual([row[0] for row in pull.table()[0]],
+                         ["final", "fix", "LGTM", "push", "final (2)", "fix"])
+
+    def test_new_version_never_starts_before_the_last(self):
+        # A run whose clock is behind the stored version still sorts the
+        # edit after the version it replaces.
+        pull = Synthetic(A)
+        pull.review("🔍 **Review agent** · final check · head aaaaaaa · not "
+                    "ready after 1 rounds")
+        pull.comment(pull.render())
+        pull.data["reviews"][0]["body"] = ("🔍 **Review agent** · LGTM · head "
+                                           "aaaaaaa")
+        early = datetime.datetime(2026, 12, 3, 9, 0,
+                                  tzinfo=datetime.timezone.utc)
+        rows, _ = table(review_loop.render(copy.deepcopy(pull.data),
+                                           REPOSITORY, early))
+        self.assertEqual([row[0] for row in rows], ["final", "LGTM"])
+
+    def test_label_check_of_an_inline_point_reads_its_thread(self):
+        # `1.1` names an inline point, which only its thread checks (#150's
+        # bodies label inline points too).
+        pull = Synthetic(A)
+        point, = pull.review("🔍 **Review agent** · round 1 of 3 · head "
+                             "aaaaaaa", ["nit"])
+        pull.push(B)
+        pull.reply(point, "🛠️ **Implementation agent** · fixed in bbbbbbb")
+        pull.reply(point, "🔍 **Review agent** · still wrong: x")
+        pull.review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb",
+                    body="**Round 1, checked**\n- 1.1: verified in bbbbbbb")
+        self.assertEqual(pull.table()[0][2][3], "1.1 still open")
+
     def test_unreadable_versions_line(self):
         pull = Synthetic(A)
         pull.review("🔍 **Review agent** · final check · head aaaaaaa · not "
@@ -533,8 +649,13 @@ class SyntheticTest(unittest.TestCase):
         stored = json.loads(versions[len(review_loop.VERSIONS):-3])
         version, = stored["1001"]
         partial_tag = {"kind": "final", "head": "aaaaaaa"}
-        for broken in ("{not json", "[]", json.dumps(
-                {"1001": [{**version, "time": None}]}), json.dumps(
+        for broken in ("{not json", "[]", *(
+                json.dumps({"1001": [{**version, "time": time}]})
+                for time in (None, "yesterday", "2026-13-45T00:00:00Z",
+                             "2026-12-03T10:01:00")), *(
+                json.dumps({"1001": [{**version, "tag": {
+                    **version["tag"], "kind": kind}}]})
+                for kind in ([], {}, 1, "review")), json.dumps(
                 {"1001": [{**version, "checks": [["x", None, 1, "ok"]]}]}),
                 json.dumps({"1001": [{**version, "tag": partial_tag}]}),
                 json.dumps({"1001": [{**version, "tag": {
@@ -543,6 +664,12 @@ class SyntheticTest(unittest.TestCase):
                 versions, f"{review_loop.VERSIONS}{broken} -->")
             self.assertEqual([row[0] for row in pull.table()[0]], ["LGTM"],
                              broken)
+        # Nested past what the parser's stack holds (a depth that depends
+        # on the platform), the line is unreadable too.
+        pull.data["issue_comments"][0]["body"] = good
+        with mock.patch.object(review_loop.json, "loads",
+                               side_effect=RecursionError):
+            self.assertEqual([row[0] for row in pull.table()[0]], ["LGTM"])
 
     def test_qualified_nit_heading_in_the_lgtm(self):
         # #144's LGTM: one inline nit, and the body's list of both.
@@ -752,9 +879,14 @@ class TagsTest(unittest.TestCase):
         """The form auto-review.md gives a later review's check of a point
         only an earlier body listed."""
         heading, = doc_spans(r"\*\*Round ")
+        final, = doc_spans(r"\*\*Final check, ")
         item, = doc_spans(r"- Nit ")
+        label, = doc_spans(r"- <k>\.")
         self.assertEqual(review_loop.body_checks(f"{heading}\n{item}"),
                          {(2, "nit", 2): "verified"})
+        self.assertEqual(review_loop.body_checks(
+            f"{heading}\n{label}\n\n{final}\n{item}"),
+            {(2, None, 3): "verified", ("final", "nit", 2): "verified"})
         for other, status in (("accepted: <why>", "accepted"),
                               ("still open: <why>", "still open"),
                               ("left for the owner", "left for the owner")):
@@ -806,6 +938,37 @@ class TagsTest(unittest.TestCase):
             self.assertEqual(review_loop.poster(body, OWNER),
                              next_step.poster(body, OWNER), body)
         self.assertIsNone(review_loop.poster("x", "github-actions[bot]"))
+
+
+class SharedBodyTest(unittest.TestCase):
+    """review_body.py is the one reading of how a review body lists and
+    checks points. next_step.py imports it; a copy there (#151 keeps one
+    under these names) fails here once it differs."""
+
+    # The name a copy in next_step.py has: the name in review_body.py.
+    COPIES = {"_QUALIFIER": "QUALIFIER", "_HEADING": "HEADING",
+              "_ITEM": "ITEM", "_TAGGED_ITEM": "TAGGED_ITEM",
+              "_ROUND_HEADING": "CHECKED_HEADING",
+              "_ANY_HEADING": "ANY_HEADING", "_CHECK_ITEM": "CHECK_ITEM",
+              "_CHECK_WORDS": "CHECK_WORDS", "_ITEM_STATUS": "ITEM_STATUS",
+              "_HEADING_STATUS": "HEADING_STATUS"}
+
+    def test_next_step_keeps_no_drifted_copy(self):
+        for copy_name, name in self.COPIES.items():
+            if not hasattr(next_step, copy_name):
+                continue
+            theirs = getattr(next_step, copy_name)
+            mine = getattr(review_body, name)
+            if isinstance(mine, re.Pattern):
+                theirs = (theirs.pattern, theirs.flags)
+                mine = (mine.pattern, mine.flags)
+            self.assertEqual(theirs, mine, f"next_step.{copy_name} differs "
+                             f"from review_body.{name}: import it")
+
+    def test_review_loop_reads_with_it(self):
+        self.assertIs(review_loop.body_points, review_body.body_points)
+        self.assertIs(review_loop.body_checks, review_body.body_checks)
+        self.assertIs(review_loop.CHECKS, review_body.CHECKS)
 
 
 class UpdateTest(unittest.TestCase):

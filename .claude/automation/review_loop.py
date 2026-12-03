@@ -4,8 +4,8 @@ agent's rounds and the implementation agent's fixes, rendered again from
 GitHub on every run and edited in place.
 
 The review agent runs it after posting a round, a final check, or the LGTM,
-and the implementation agent after answering a round. It reads only the
-posts the agents in .claude/agents/ tag:
+or editing one in place, and the implementation agent after answering a
+round. It reads only the posts the agents in .claude/agents/ tag:
 
   pulls/<n>/reviews    a review whose first line is the review agent's
                        round, final check, or LGTM tag is a row; its body
@@ -28,7 +28,8 @@ Point i of round k is `k.i`: the review's inline points in id order, then
 the ones its body alone lists, which it marks by severity (a `**Nits**`
 heading over a list, or `- **nit** ...` items), either one maybe saying more
 after it (`**Nits, left for the owner**`, `- **Nit, in the body:** ...`).
-A fix row says which points
+review_body.py reads those lists and the checks above, and is what
+next_step.py imports to read them too. A fix row says which points
 the implementation agent fixed or declined: in their threads, or in its
 comment on the pull request by name (`nit 2: fixed`) or as numbered items
 under a severity heading.
@@ -39,17 +40,23 @@ review agent has checked so far for its next review. The review agent posts
 from the owner's account, so GitHub shows no approval: an LGTM row's verdict
 is `✅ **LGTM**`, and once the LGTM comment names the head `Now:` reads
 `✅ **LGTM** at <sha7>, ready to merge`, with `once the owner marks it ready
-(draft)` after it while the pull request is a draft.
+(draft)` after it while the pull request is a draft. A draft on an `auto/`
+branch is the review agent's to open after its LGTM, so there `Now:` reads
+`LGTM on <sha7>: waiting for the review agent to change it from draft`.
 
 The review agent may edit a review in place, as when a not-ready final check
 becomes the LGTM. GitHub's REST API keeps neither the earlier body nor the
 time of the edit, so the table's comment keeps them: a hidden line under
 the stamp holds what each tagged review said (its tag, its points by
 severity, its body's checks, and when it started). An edit that keeps the
-tag only updates that; one that changes it keeps the earlier version's row,
-whose review link says `since edited`, and adds a row for the new one, which
-starts when a run first sees it. A review edited before any run saw it
-keeps no earlier row.
+verdict (a corrected head, or `of 3` made `of 4`) only updates that; one
+that changes it keeps the earlier version's row, whose review link says
+`since edited`, and adds a row for the new one. That row starts when a run
+first sees it, but never after the next tagged review, and never before the
+row it follows. A review edited before any run saw it keeps no earlier row,
+and so does one whose comment a run of an older review_loop.py rewrote,
+without the line. Two runs at once both write the comment, and the last
+write wins.
 
 The table is only a summary. next_step.py decides each step from the same
 tags, never from this comment, so a failure here blocks nothing: it exits 1
@@ -73,8 +80,14 @@ import sys
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 from gh_rest import Rest, RestError  # noqa: E402
+from review_body import (CHECKS, HEADING, SEVERITIES,  # noqa: E402
+                         TAGGED_ITEM, body_checks, body_points,
+                         severity_name)
 
 REPOSITORY = "Amadeus-cyf/redis-simple"
+# The automation's own branches (next_step.py's BRANCH_PREFIX): on these the
+# review agent, not the owner, changes a draft to open after its LGTM.
+BRANCH_PREFIX = "auto/"
 # Not the agent kit's `<!-- review-loop -->`: a session's own loop may keep
 # that comment on the same pull request, and neither must edit the other's.
 MARKER = "<!-- auto-research:review-loop -->"
@@ -90,10 +103,9 @@ LGTM_COMMENT = "🔍 **Review agent: LGTM**"
 # The review agent posts as the pull request's author, so GitHub lets it
 # comment but never approve: the table marks its LGTM unmistakably.
 LGTM_VERDICT = "✅ **LGTM**"
-SEVERITIES = ("must-fix", "should-fix", "nit")
-# What the review agent's check says (checked_status), and how an answer
-# begins (answer_status), in the order the table lists them.
-CHECKS = ("verified", "accepted", "left for the owner", "still open")
+# What the review agent's check says (CHECKS: checked_status, body_checks),
+# and how an answer begins (answer_status), in the order the table lists
+# them.
 ANSWERS = ("fixed", "declined", "answered", "no reply")
 WRITE_TIMEOUT_SECONDS = 120
 
@@ -108,18 +120,6 @@ _POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit
                     r"\*\*", re.IGNORECASE)
 _CHECKED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
                       r"|left for the owner)")
-# A review body's own list of points: a severity heading over a list, or
-# list items that start with their severity. Either may say more after the
-# severity (`**Nits, left for the owner**`, `- **Nit, in the body:** ...`).
-_QUALIFIER = r"(?:\s*[,;—–]|\s+-\s)[^*]*?"
-_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)"
-                      r"(must-fix|should-fix|nits?)(?:" + _QUALIFIER + r")?"
-                      r"(?::\*\*|\*\*:?|:)?(?:\s*\([^)]*\))?\s*:?\s*$",
-                      re.IGNORECASE)
-_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+")
-_TAGGED_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+\*\*(must-fix|should-fix"
-                          r"|nits?)(?:" + _QUALIFIER + r")?:?\*\*(.*)",
-                          re.IGNORECASE)
 # How the implementation agent's answer to a point begins.
 _FIXED = re.compile(r"\b(?:fixed|done|dropped|removed)\b", re.IGNORECASE)
 _DECLINED = re.compile(r"\b(?:declin\w*|not fix\w*|won't fix|will not fix"
@@ -130,27 +130,8 @@ _DECLINED = re.compile(r"\b(?:declin\w*|not fix\w*|won't fix|will not fix"
 _MENTION = re.compile(r"\b(must-fix|should-fix|nits?)\s*#?\s*(\d+)\b",
                       re.IGNORECASE)
 _NUMBERED = re.compile(r"^ ?(\d+)[.)]\s+(.*)")
-# A later review's check of the points an earlier round's body alone lists,
-# in its own body: a list under a heading naming that round
-# (`**Round 1, checked**`) or the final check (`**Final check, checked**`),
-# each item naming a point as that review numbered it
-# (`- Nit 2: verified in abc1234`) or by its label in the table
-# (`- **Final.1**: verified`, `- 2.1: accepted`). An item that gives no
-# status takes its heading's (`**Round 1, verified**`). A negated word
-# (`not verified`) is still open, never the word it negates.
-_ROUND_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)"
-                            r"(?:round (\d+)|final check)\b"
-                            r"([^*]*)(?:\*\*.*)?$", re.IGNORECASE)
-_ANY_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*:?$)")
-_CHECK_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+(?:\*\*)?"
-                         r"(?:(must-fix|should-fix|nits?)\s*#?\s*(\d+)"
-                         r"|(final|\d+)\.(\d+))\b(.*)", re.IGNORECASE)
-_CHECK_WORDS = (r"(verified|accepted|left for the owner|still open"
-                r"|still wrong|not fixed|not (?:yet )?(?:verified|accepted)"
-                r"|unverified)")
-_ITEM_STATUS = re.compile(r"^[\s*:·—–-]*(?:\([^)]*\)[\s*:·—–-]*)?" +
-                          _CHECK_WORDS, re.IGNORECASE)
-_HEADING_STATUS = re.compile(r"\b" + _CHECK_WORDS + r"\b", re.IGNORECASE)
+# A time as GitHub gives one, which a stored version's must be.
+_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
 def first_line(body):
@@ -159,11 +140,6 @@ def first_line(body):
 
 def same_commit(short, full):
     return bool(short) and bool(full) and full.startswith(short[:7])
-
-
-def severity_name(word):
-    word = word.lower()
-    return "nit" if word.startswith("nit") else word
 
 
 def parse_tag(body):
@@ -184,28 +160,6 @@ def parse_tag(body):
     return None
 
 
-def body_points(body):
-    """How many points of each severity a review's body lists."""
-    counts = dict.fromkeys(SEVERITIES, 0)
-    section = None
-    after_blank = True
-    for line in (body or "").replace("\r", "").split("\n"):
-        if not line.strip():
-            after_blank = True
-            continue
-        if heading := _HEADING.match(line.strip()):
-            section = severity_name(heading[1])
-        elif _ITEM.match(line):
-            if tagged := _TAGGED_ITEM.match(line):
-                counts[severity_name(tagged[1])] += 1
-            elif section:
-                counts[section] += 1
-        elif after_blank and not line.startswith((" ", "\t")):
-            section = None
-        after_blank = False
-    return counts
-
-
 def named_answers(body):
     """{(severity, number): text} for the points a comment answers by name
     (`**Nit 2**: fixed`), as numbered items under a severity heading, or as
@@ -219,9 +173,9 @@ def named_answers(body):
         if not line.strip():
             after_blank = True
             continue
-        if heading := _HEADING.match(line.strip()):
+        if heading := HEADING.match(line.strip()):
             section = severity_name(heading[1])
-        elif tagged := _TAGGED_ITEM.match(line):
+        elif tagged := TAGGED_ITEM.match(line):
             severity = severity_name(tagged[1])
             tagged_items[severity] += 1
             found.setdefault((severity, tagged_items[severity]), tagged[2])
@@ -262,49 +216,6 @@ def checked_status(body):
         match[1], match[1])
 
 
-def _check_word(word):
-    word = word.lower()
-    if word in ("verified", "accepted", "left for the owner"):
-        return word
-    return "still open"
-
-
-def body_checks(body):
-    """{(review, severity, number): status} for the points of earlier
-    reviews a review's body checks, each status one checked_status() gives.
-    `review` is a round's number or "final"; `severity` is None for an item
-    that names the point by its label (`final.1`), `number` then the point's
-    place in that review's points."""
-    found = {}
-    section = None  # (the round or "final", its heading's status or None)
-    after_blank = True
-    for line in (body or "").replace("\r", "").split("\n"):
-        if not line.strip():
-            after_blank = True
-            continue
-        if heading := _ROUND_HEADING.match(line.strip()):
-            word = _HEADING_STATUS.search(heading[2])
-            section = (int(heading[1]) if heading[1] else "final",
-                       _check_word(word[1]) if word else None)
-        elif _ANY_HEADING.match(line.strip()):
-            section = None
-        elif section and (item := _CHECK_ITEM.match(line)):
-            word = _ITEM_STATUS.match(item[5])
-            status = _check_word(word[1]) if word else section[1]
-            if status and item[1]:
-                found.setdefault((section[0], severity_name(item[1]),
-                                  int(item[2])), status)
-            elif status:
-                review = ("final" if item[3].lower() == "final" else
-                          int(item[3]))
-                found.setdefault((review, None, int(item[4])), status)
-        elif (after_blank and not _ITEM.match(line) and
-              not line.startswith((" ", "\t"))):
-            section = None
-        after_blank = False
-    return found
-
-
 def review_version(tag, body, time):
     """What a review with this tag and body says, as the table keeps it."""
     listed = body_points(body)
@@ -319,12 +230,31 @@ _TAG_FIELDS = {"round": {"round": int, "of": int},
                "final": {"not_ready": bool, "judge": bool}, "lgtm": {}}
 
 
+def _verdict(tag):
+    """A tag but for what a reviewer corrects in place: its head, and the
+    rounds a round says there are (`of 3` to `of 4`)."""
+    return {key: value for key, value in tag.items()
+            if key not in ("head", "of")}
+
+
+def _valid_time(text):
+    if not (isinstance(text, str) and _TIME.fullmatch(text)):
+        return False
+    try:
+        _seconds(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _valid_version(version):
-    """Whether a stored version has the fields and types the table reads."""
+    """Whether a stored version has the fields and types the table reads,
+    so that a hand edit of the hidden line cannot make a run fail."""
     tag = version.get("tag") if isinstance(version, dict) else None
-    if not (isinstance(tag, dict) and tag.get("kind") in _TAG_FIELDS and
+    if not (isinstance(tag, dict) and isinstance(tag.get("kind"), str) and
+            tag["kind"] in _TAG_FIELDS and
             isinstance(tag.get("head"), str) and
-            isinstance(version.get("time"), str)):
+            _valid_time(version.get("time"))):
         return False
     fields = _TAG_FIELDS[tag["kind"]]
     if set(tag) != {"kind", "head", *fields} or not all(
@@ -354,7 +284,7 @@ def stored_versions(comments):
                  if line.startswith(VERSIONS)), "")
     try:
         found = json.loads(line[len(VERSIONS):].removesuffix("-->"))
-    except ValueError:
+    except (ValueError, RecursionError):  # nested too deep for the parser
         return {}
     if not isinstance(found, dict):
         return {}
@@ -442,24 +372,33 @@ class Loop:
     def _events(self, reviews, stored, now):
         """An event for each version of each tagged review: the versions the
         table's comment kept, then what the review says now. An edit that
-        keeps the tag only updates its version. One that changes the tag (a
-        not-ready final check edited to the LGTM) adds a version, which
-        starts at `now`, the first run that sees it: GitHub's REST API gives
-        no edit time."""
+        keeps the verdict (the tag but for its `of` and head) only updates
+        its version. One that changes it (a not-ready final check edited to
+        the LGTM) adds a version. GitHub's REST API gives no edit time, so
+        the new version starts at `now`, the first run that sees it, but
+        never after the next tagged review, which the edit came before, and
+        never before the version it follows."""
+        reviews = sorted((r for r in reviews if r.get("submitted_at")),
+                         key=lambda r: (r["submitted_at"], r["id"]))
+        tagged = [r for r in reviews if parse_tag(r.get("body")) or
+                  str(r["id"]) in stored]
+        following = {r["id"]: after["submitted_at"]
+                     for r, after in zip(tagged, tagged[1:])}
         events = []
-        for review in sorted(reviews, key=lambda r: (r.get("submitted_at") or
-                                                     "", r["id"])):
-            if not review.get("submitted_at"):
-                continue
+        for review in reviews:
             body = review.get("body") or ""
             versions = list(stored.get(str(review["id"]), []))
             tag = parse_tag(body)
-            if tag and versions and versions[-1]["tag"] == tag:
+            if tag and versions and _verdict(versions[-1]["tag"]) == (
+                    _verdict(tag)):
                 versions[-1] = review_version(tag, body, versions[-1]["time"])
-            elif tag:
+            elif tag and versions:
+                start = min(now, following.get(review["id"], now))
                 versions.append(review_version(
-                    tag, body, max(versions[-1]["time"], now) if versions
-                    else review["submitted_at"]))
+                    tag, body, max(versions[-1]["time"], start)))
+            elif tag:
+                versions.append(review_version(tag, body,
+                                               review["submitted_at"]))
             if versions:
                 self.versions[str(review["id"])] = versions
             for i, version in enumerate(versions):
@@ -761,6 +700,10 @@ class Loop:
             if not finished:
                 return (f"LGTM on {short}: waiting for the review agent's "
                         "LGTM comment" + draft)
+            ref = pull["head"].get("ref") or ""
+            if pull.get("draft") and ref.startswith(BRANCH_PREFIX):
+                return (f"LGTM on {short}: waiting for the review agent to "
+                        "change it from draft")
             if pull.get("draft"):
                 return (f"{LGTM_VERDICT} at {short}, ready to merge once the "
                         "owner marks it ready (draft)")

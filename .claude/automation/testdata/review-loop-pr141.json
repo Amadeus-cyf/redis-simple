@@ -5,7 +5,8 @@
   "merged": false,
   "merged_at": null,
   "head": {
-   "sha": "4e9fa9a13c9af027b353081400521c6e7bca8db5"
+   "sha": "4e9fa9a13c9af027b353081400521c6e7bca8db5",
+   "ref": "lookup-inline"
   }
  },
  "repos/Amadeus-cyf/redis-simple/pulls/141/reviews": [
