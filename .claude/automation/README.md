@@ -9,7 +9,13 @@ that checks it.
 
 The auto-research automation is a cloud routine (a scheduled Claude Code
 session) that does one step per run: it opens one `auto/` pull request, answers
-what it needs, or reviews it, with the agents in `.claude/agents/`.
+what it needs, or reviews it, with the agents in `.claude/agents/`. Every pull
+request it opens, CI and flake fixes too, has a title that starts
+`[autoresearch] ` (`[autoresearch] Area: what changes`), so the list tells it
+from the owner's; its commits' subjects have no tag. The repository's squash
+title is `COMMIT_OR_PR_TITLE`, so squashing a pull request of one commit puts
+that commit's subject, untagged, on main, and one of more commits puts the
+title, tag included, unless it is dropped in GitHub's merge box.
 
 It drives the same way any open pull request from this repository's branches
 that the owner labels `auto-loop`, and it fixes CI where it fails: on main, on

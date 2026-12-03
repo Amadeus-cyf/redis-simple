@@ -707,7 +707,8 @@ Before committing, run the relevant build and tests.
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
   with the prompt's steps 0, 2 and 3 and `auto-implement.md`.
 - The auto-research automation (a cloud routine that opens and reviews one
-  `auto/` pull request at a time) starts the agents defined in
+  `auto/` pull request at a time, each titled
+  `[autoresearch] Area: what changes`) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
   at `xhigh` effort and point to this file and the skills instead of
   copying them. `.claude/automation/next_step.py` decides each run's step

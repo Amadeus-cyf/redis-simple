@@ -24,6 +24,11 @@ the benchmark, never poll. The next run picks up their results.
   a CI fix's `fix_branch`, or the branch of the pull request you were given
   when it is labeled `auto-loop` or is a CI fix's target (both below), and
   edit only that pull request. Never touch a fork's. The owner merges.
+- Every pull request you open (an idea, an upgrade, a CI fix, or a flake
+  fix) has a title that starts `[autoresearch] `, so the owner's list shows
+  it is the automation's. Keep the tag when you retitle it, and never add
+  it to a pull request you did not open (the owner's: one labeled
+  `auto-loop`, or a CI fix's `pull-request` target).
 - One idea per pull request, for its whole life: fixes, merges of main, and
   dropped commits happen on it, never in a new one. At most one `auto/` pull
   request is open at a time.
@@ -139,7 +144,8 @@ again, at most twice; then open nothing and report the numbers.
 
 Open the pull request as a draft:
 `gh api repos/Amadeus-cyf/redis-simple/pulls -f title=... -f head=<branch>
--f base=main -f body=... -F draft=true`. Title "Area: what changes". Body:
+-f base=main -f body=... -F draft=true`. Title
+"[autoresearch] Area: what changes". Body:
 `## Summary` (with the headline number), the changes as a numbered list,
 `## Measurements` (base SHA, machine, tools, runs; every workload measured),
 `## Benchmark CI verdict` (filled in by a later fix run), `## Verification`
