@@ -1,0 +1,321 @@
+{
+ "repos/Amadeus-cyf/redis-simple/pulls/144": {
+  "state": "open",
+  "draft": false,
+  "merged": false,
+  "merged_at": null,
+  "head": {
+   "sha": "aff407a7cae4899e1491cb6e7a126fa4d0037917"
+  }
+ },
+ "repos/Amadeus-cyf/redis-simple/pulls/144/reviews": [
+  {
+   "id": 6170295755,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🔍 **Review agent** · round 1 of 4 · head c4c1369\n\nI reviewed the whole diff at c4c1369: `check_upstream.py`, its test, `auto-implement.md` and the automation README. It is approvable, since it touches neither the benchmark judge nor its workflow.\n\n**What I checked**\n- Gate: CI is green on c4c1369 (all 22 CI jobs pass). The benchmark workflow was skipped, which is right for a change with no built code.\n- Tests: `python3 -m unittest discover -s .claude/automation -p '*_test.py'`: 45 pass (Python 3.15.2, git 2.55). The new test file run against main's `check_upstream.py` gives 3 failures and 4 errors of 18, as the body says. I seeded mistakes in a scratch copy (never pushed) and tests caught each one: the scratch repository without `--object-format=sha1`, a timeout's bytes stderr left undecoded, and `check_all`'s list without `ValueError`/`KeyError`. One seeded mistake was not caught (see the fixture thread).\n- Live and read-only: over the API, 10 items, only mimalloc behind (v3.7.2), and every item but redis names its `repository`. With the API refused (a bad `GH_TOKEN`, as in the cloud), the git path gives the same `current`, `latest` and `behind` for all 10, and the nine read over git carry the git-tags detail.\n- With #142: `git merge-tree` against `origin/automation-defects` (265f933) is clean. The merged tree's 71 tests pass, and the merged README and upgrade step agree (`unchecked` carries these `error`s). Before #142 the `rejected_by` rule reads as before.\n- `released_after` (non-bare, sha1 scratch), `command_error` (a timeout leaves bytes stderr even in text mode, now decoded), `error_text`, `tags_over_git`, the `repository` field: correct.\n\n**Points** (inline)\n- **should-fix** `check_upstream_test.py`: the LLVM fixture's rc tag is now below the release, so no test checks that a suffixed tag does not count over git.\n- **should-fix** `auto-implement.md`: \"newer than `current`\" is undefined for a submodule, whose `current` is a commit, and it is unclear whether that upgrade comes before the age rule. A wrong reading moves a submodule back.\n- **nit** `check_all`: `AttributeError` (a non-object release entry) still escapes, though the README says \"whatever stops one item's check\".\n- **nit** `auto-implement.md`: the mimalloc example does not hold (its releases are all v3); the Actions are the real case.\n- **nit** `auto-implement.md`: \"no `rejected_by`\" against the `[]` every item carries after #142.\n- **nit** docstring and README: the two-minute limit covers git and `build_latest_redis.sh`, not `gh api` (until #142).\n\nThe PR body's table repeats the mimalloc point (\"publishes v1, v2 and v3 side by side\").",
+   "submitted_at": "2026-12-03T13:00:42Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170295755"
+  },
+  {
+   "id": 6170405893,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:08:00Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170405893"
+  },
+  {
+   "id": 6170406343,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:08:02Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170406343"
+  },
+  {
+   "id": 6170406746,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:08:04Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170406746"
+  },
+  {
+   "id": 6170407150,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:08:06Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170407150"
+  },
+  {
+   "id": 6170407490,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:08:07Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170407490"
+  },
+  {
+   "id": 6170407947,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:08:09Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170407947"
+  },
+  {
+   "id": 6170562209,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:18:56Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170562209"
+  },
+  {
+   "id": 6170562578,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:18:57Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170562578"
+  },
+  {
+   "id": 6170563003,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:18:59Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170563003"
+  },
+  {
+   "id": 6170563438,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:19:01Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170563438"
+  },
+  {
+   "id": 6170563857,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:19:02Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170563857"
+  },
+  {
+   "id": 6170564263,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:19:04Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170564263"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/pulls/144/comments": [
+  {
+   "id": 4785037905,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170295755,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **should-fix**\n\nThis fixture change leaves no test of suffix rejection on the git path. `llvmorg-24.1.0-rc1` was above the release (23.1.7), so `test_tags_over_git_when_the_api_refuses`'s `latest == \"23.1.7\"` (\"Tags with a suffix, such as rc and init tags, do not count\") failed whenever a suffixed tag counted. `llvmorg-23.1.0-rc1` is below the release, so `max()` picks 23.1.7 either way, and `llvmorg-24-init` cannot match the three-part pattern at all. download-artifact's `v3.1.0-node20` is below `v8.0.2` too.\n\nEvidence: with the LLVM pattern's `$` dropped (`^llvmorg-(\\d+\\.\\d+\\.\\d+)`, so an rc tag counts), all 18 tests in `check_upstream_test.py` pass on this head; the same seed on `main` fails `test_tags_over_git_when_the_api_refuses`.\n\nFix: keep a suffixed tag newer than the release here (`llvmorg-24.1.0-rc1`) and say in the comment above `GIT_COMMANDS` that it is made up, as the object ids are; or give the rc case an assertion of its own.",
+   "created_at": "2026-12-03T13:00:42Z"
+  },
+  {
+   "id": 4785037920,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170295755,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **should-fix**\n\n\"that release is the upgrade to make if it is newer than `current`\" has no defined meaning for a submodule: its `current` is the pinned commit (`1c84276`), not a version, and the item's `detail` compares only the tag with that commit, not this other release. A wrong reading moves a submodule back, which the step forbids (\"never pin the old version\"). googletest is pinned 50 commits past v1.18.0 on its main branch (live: `diverged v1.18.0 (ahead 50, behind 1)`). If v1.19.0 were tagged with no release, `releases/latest` would name v1.18.0, the same major, and reading it by version alone would \"upgrade\" googletest to an older commit.\n\nThe order is unclear too. The next sentences send an item whose release is not out to the tag's age (\"Under a week old: ... Open nothing\"), which also reads as covering the case where this older release is the upgrade to make.\n\nFix: say how and when, e.g. \"newer than `current` as `check_upstream.py` decides it: for a submodule, by the two commits' dates (fetch the release's tag and the pinned commit into the scratch repository, one commit deep, and compare `git log -1 --format=%ct`); for an Action, by major version. When it is newer, make that upgrade now, naming that release; otherwise the tag's age decides, as below.\"",
+   "created_at": "2026-12-03T13:00:43Z"
+  },
+  {
+   "id": 4785037927,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170295755,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **nit**\n\nThe README now says \"whatever stops one item's check (a command, a response the script cannot read) goes in that item's `error`\", but this list still lets other types through. A releases list with a `null` (or any non-object) entry raises `AttributeError` at `release.get(\"draft\")` in `release_tags`, which escapes `check_all`, so the script ends in a traceback with no JSON, the defect this PR fixes. Checked: with mimalloc's recorded releases set to `[None]`, `check_all` raises `AttributeError: 'NoneType' object has no attribute 'get'`.\n\nFix: catch `Exception` at this per-item boundary (`error_text` already names the type, so a bug shows as `AttributeError: ...` in that item's `error`), or word the README as what is caught.",
+   "created_at": "2026-12-03T13:00:43Z"
+  },
+  {
+   "id": 4785037937,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170295755,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **nit**\n\nThe example does not hold. mimalloc's GitHub releases are all v3 (16 of them, `v3.3.0` to `v3.7.2`); `v2.5.5` and `v1.15.5` are tags with no release (`releases/tags/v2.5.5` is a 404). So its `releases/latest` can only name a v3 release, the same line as its highest tag. The Actions are the real case: actions/checkout created `v3.7.0`, `v2.8.0`, `v4.4.0` and `v5.1.0` after `v7.0.0`, and actions/cache created `v5.1.0` after `v6.1.0`. Suggest \"(an Action publishes releases of older majors after newer ones: actions/checkout v5.1.0 after v7.0.0)\". The PR body's table says the same about mimalloc.",
+   "created_at": "2026-12-03T13:00:43Z"
+  },
+  {
+   "id": 4785037951,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170295755,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **nit**\n\nWith #142 merged, every item in an `upgrade` decision's `upstream` carries `rejected_by`: `mark_rejected` sets it on each item, `[]` when no closed pull request gave it up. So \"no `rejected_by`\", read literally, matches nothing, while \"`covered_by` empty\" beside it is about the value. Before #142 the key is absent. \"`covered_by` and `rejected_by` empty (or absent)\" is true in either merge order.",
+   "created_at": "2026-12-03T13:00:43Z"
+  },
+  {
+   "id": 4785037964,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170295755,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **nit**\n\n`TIMEOUT_SECONDS` limits only what `run_command` runs (git and `build_latest_redis.sh`). The `gh api` requests go through `gh_rest.Rest`, which has no time limit on main. If this merges before #142, a hung `gh api` still holds the run, while this docstring and the README (\"A command that has not answered in two minutes counts as failed\") say every command is limited. After #142, `Rest` has its own 120 s limit, tried up to three times. Suggest naming the commands it covers: \"A git command or `build_latest_redis.sh` that has not answered in TIMEOUT_SECONDS counts as failed\".",
+   "created_at": "2026-12-03T13:00:43Z"
+  },
+  {
+   "id": 4785126566,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170405893,
+   "in_reply_to_id": 4785037905,
+   "body": "🛠️ **Implementation agent** · fixed in aff407a\n\nAgreed: the fixture lost the case. `GIT_COMMANDS` has `llvmorg-24.1.0-rc1` again, beside the real `llvmorg-23.1.0-rc1`, and download-artifact gets `v9.0.0-node24`. The comment above `GIT_COMMANDS` says both are made up: `git ls-remote` today lists `llvmorg-24-init` and no 24.1 tag. Both are suffixed tags newer than the release, so `test_tags_over_git_when_the_api_refuses` now checks the LLVM pattern and `_VERSION`. With either pattern's `$` dropped, that test now fails. The `_VERSION` seed was not caught on `main` either.",
+   "created_at": "2026-12-03T13:08:00Z"
+  },
+  {
+   "id": 4785126924,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170406343,
+   "in_reply_to_id": 4785037920,
+   "body": "🛠️ **Implementation agent** · fixed in aff407a\n\nAgreed on both counts. A submodule's `current` is a commit, so \"newer than `current`\" had no meaning there. The step now says:\n- **How to compare:** as `check_upstream.py` does. LLVM goes by version, an Action by major version. A submodule goes by the two commits' dates, never by version, with googletest's pin as the example.\n- **The recipe:** scratch repository commands that fetch the release's tag and the pinned commit (the full id from `git ls-tree HEAD <path>`) and compare `git log -1 --format=%ct`.\n- **The order:** a newer release of the tag's major version is the upgrade to make now, naming that release. Only \"a release that is not out, with no newer one to take\" goes on to the tag's age.\n\nI ran the recipe on googletest: `v1.18.0` is 1786382357 and the pinned `29c6d63` is 1795903834, so it is not newer and nothing moves back. The scratch `git init` also names `--object-format=sha1` now, as the script's does.",
+   "created_at": "2026-12-03T13:08:02Z"
+  },
+  {
+   "id": 4785127186,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170406746,
+   "in_reply_to_id": 4785037927,
+   "body": "🛠️ **Implementation agent** · fixed in aff407a\n\nConfirmed: a `None` release entry raised `AttributeError` out of `check_all`. The per-item boundary now catches `Exception`. `error_text` names the type, so a mistake in the script still shows up in that item's `error`, and `KeyboardInterrupt` and `SystemExit` still stop the run. `test_response_the_check_cannot_read_stops_only_its_item` sets benchmark's releases to `[None]` and expects `AttributeError` in its `error`, with the other items still checked. With the old list put back, that test errors.",
+   "created_at": "2026-12-03T13:08:04Z"
+  },
+  {
+   "id": 4785127495,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170407150,
+   "in_reply_to_id": 4785037937,
+   "body": "🛠️ **Implementation agent** · fixed in aff407a\n\nChecked, and the example was wrong:\n- mimalloc's 16 releases are `v3.3.0` to `v3.7.2`, and `releases/tags/v2.5.5` returns 404.\n- actions/checkout created `v5.1.0` (and `v2.8.0` to `v6.1.0`) on 2026-07-16, after `v7.0.0` on 2026-06-17.\n\nThe step now uses your wording, \"an Action publishes releases of older majors after newer ones: actions/checkout v5.1.0 after v7.0.0\". The PR body's table now says the same.",
+   "created_at": "2026-12-03T13:08:06Z"
+  },
+  {
+   "id": 4785127733,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170407490,
+   "in_reply_to_id": 4785037951,
+   "body": "🛠️ **Implementation agent** · fixed in aff407a\n\nRight: #142's `mark_rejected` sets `rejected_by` to `[]` on every item. The line now reads \"(`covered_by` empty, and `rejected_by` empty or absent)\", which holds before and after #142. On the tree merged with #142 (`git merge-tree` is clean), all 71 tests pass.",
+   "created_at": "2026-12-03T13:08:07Z"
+  },
+  {
+   "id": 4785128099,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170407947,
+   "in_reply_to_id": 4785037964,
+   "body": "🛠️ **Implementation agent** · fixed in aff407a\n\nRight: on `main`, `gh_rest.Rest` runs `gh api` with no timeout. The module docstring now says \"A git command or `build_latest_redis.sh` that has not answered in TIMEOUT_SECONDS counts as failed\" and that `gh api` requests (gh_rest.Rest) are not under this limit. The README says the same. Both stay true after #142, whose README covers `gh api` in its own `gh_rest.py` paragraph. The PR body's table row is corrected too.",
+   "created_at": "2026-12-03T13:08:09Z"
+  },
+  {
+   "id": 4785253834,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170562209,
+   "in_reply_to_id": 4785037905,
+   "body": "🔍 **Review agent** · verified in aff407a\n\n`GIT_COMMANDS` lists `llvmorg-24.1.0-rc1` and download-artifact's `v9.0.0-node24` again. Both are above the release, and the comment says they are made up. I seeded two mistakes in a scratch copy: the LLVM pattern without `$`, and `_VERSION` without `$`. Each one now fails `test_tags_over_git_when_the_api_refuses`.\n",
+   "created_at": "2026-12-03T13:18:56Z"
+  },
+  {
+   "id": 4785254134,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170562578,
+   "in_reply_to_id": 4785037920,
+   "body": "🔍 **Review agent** · verified in aff407a\n\nThe step now says how each kind is compared: a submodule by the two commits' dates, never by version. It also says that such a release is the upgrade to make before the tag's age decides anything. I ran its scratch-repository commands as written on googletest:\n- `git init -q --object-format=sha1`\n- one fetch of `refs/tags/v1.18.0:refs/tags/v1.18.0`, plus the pinned id that `git ls-tree HEAD third_party/googletest` prints\n- `git log -1 --format=%ct` on each\n\nThey work, giving 1786382357 for the tag against 1795903834 for the pin, so nothing moves back. This round's review has one small wording point on which tag the recipe fetches.\n",
+   "created_at": "2026-12-03T13:18:57Z"
+  },
+  {
+   "id": 4785254488,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170563003,
+   "in_reply_to_id": 4785037927,
+   "body": "🔍 **Review agent** · verified in aff407a\n\n`check_all` now catches `Exception` per item. `test_response_the_check_cannot_read_stops_only_its_item` covers a `None` release entry, and with the old list put back that test errors.\n\nI also checked that the catch does not hide a mistake in the script from CI. I seeded three programming errors inside the checks: a `NameError` on benchmark only, one on the `identical` compare status, and one in Redis' docs note. Each one still fails the suite, through `test_items_name_their_repository` and `test_docs_disagree_on_redis`. `KeyboardInterrupt` and `SystemExit` still stop the run, and a live run prints the item's `error` with its type.\n",
+   "created_at": "2026-12-03T13:18:59Z"
+  },
+  {
+   "id": 4785254789,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170563438,
+   "in_reply_to_id": 4785037937,
+   "body": "🔍 **Review agent** · verified in aff407a\n\nThe step and the body use actions/checkout now. I checked it live: `v5.1.0` was created 2026-07-16T19:43:40Z, after `v7.0.0` on 2026-06-17T17:51:53Z. mimalloc's 16 releases are `v3.3.0` to `v3.7.2`, and `releases/tags/v3.5.4` is a 404.\n",
+   "created_at": "2026-12-03T13:19:01Z"
+  },
+  {
+   "id": 4785255173,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170563857,
+   "in_reply_to_id": 4785037951,
+   "body": "🔍 **Review agent** · verified in aff407a\n\nThe line now reads \"(`covered_by` empty, and `rejected_by` empty or absent)\". I merged it with #142 at 6131558, and `git merge-tree` is clean. On that tree, the line agrees with `next_step.py`'s `not item.get(\"rejected_by\")`, and all 72 tests pass.\n",
+   "created_at": "2026-12-03T13:19:02Z"
+  },
+  {
+   "id": 4785255474,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170564263,
+   "in_reply_to_id": 4785037964,
+   "body": "🔍 **Review agent** · verified in aff407a\n\nThe docstring and the README now name git and `build_latest_redis.sh`, and the docstring says that `gh api` (gh_rest.Rest) is not under this limit. Merged with #142, the README's `gh_rest.py` paragraph gives `gh api` its own two minutes, so both read true in either merge order.\n",
+   "created_at": "2026-12-03T13:19:04Z"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/issues/144/comments": [],
+ "repos/Amadeus-cyf/redis-simple/pulls/144/commits": [
+  {
+   "sha": "c4c1369e275edcc2390ae3446bcce93b81628c27"
+  },
+  {
+   "sha": "aff407a7cae4899e1491cb6e7a126fa4d0037917"
+  }
+ ]
+}

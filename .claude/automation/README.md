@@ -79,3 +79,40 @@ Their tests use recorded GitHub responses and a callgrind file in
 ```sh
 python3 -m unittest discover -s .claude/automation -p '*_test.py'
 ```
+
+`review_loop.py <n> [--dry-run]` is the one script that writes. It keeps one
+`🔍 **Review loop**` comment on pull request `<n>`, as the review agent runs it
+after each round and the implementation agent after each answer:
+
+- a table with a row for each round, final check and LGTM (its head, its
+  verdict, its points by severity, the points it verified, and a link to the
+  review), and between them a fix row: the commits pushed and which points,
+  numbered `k.i` (inline points first, then those only the review's body
+  lists), the implementation agent fixed or declined. Inline points are
+  verified in their threads; a point only a body lists, in a later review's
+  body, under `**Round <k>, checked**` (the form `auto-review.md` gives);
+- a `Now:` line saying what the loop waits for, such as the answer to a round,
+  the next round, the owner, or the merge, then the points the review agent
+  has checked so far for its next review. It follows the reviews and answers
+  only: CI, the benchmark, and a conflict, which `next_step.py` checks first,
+  are not in it.
+
+It reads the tags `next_step.py` reads, and creates the comment (found by its
+`<!-- auto-research:review-loop -->` marker) once; later runs edit it only
+when the table changed. `next_step.py` never reads it. The comment starts
+with 🔍, so it never counts as an owner's comment to answer. A pull request
+with no tagged review gets no comment, `--dry-run` prints the table and
+writes nothing, and a failure prints one `error:` line and exits 1, blocking
+nothing. Its tests use responses recorded from #136, #141, #142 and #144
+(only the fields it reads; a bot's body cut to its first line), and check
+that it reads every tag line in `auto-review.md` as `next_step.py` does, and
+the form of a body's checks as `auto-review.md` gives it.
+
+The review agent posts from the owner's account, so GitHub shows its reviews
+as comments, never approvals, and the table marks an LGTM instead: its row's
+verdict is `✅ **LGTM**`, and `Now:` reads `✅ **LGTM** at <sha7>, ready to
+merge` once the LGTM comment names the head and the pull request is open.
+The LGTM review and LGTM comment end with the line
+`**Conclusion: ✅ LGTM, ready to merge**`, and a not-ready final check with
+`**Conclusion: not ready**: <why>`. Only first lines are tags: neither script
+reads the conclusion lines.
