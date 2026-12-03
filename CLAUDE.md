@@ -758,6 +758,14 @@ Before committing, run the relevant build and tests.
   conventions.
 - Keep CI branch pushes limited to `main`; validate feature branches through
   pull requests targeting `main`, and cancel superseded runs for the same ref.
+- CI's Build & Test, Release, and Sanitizers matrices leave out macOS
+  (`macos-latest`) unless the repository variable `CI_MACOS` is `on`
+  (`gh variable set CI_MACOS --body on`): off since 2026-12-03, when GitHub's
+  macOS arm64 queue held every run. Until it is back, check a change to
+  macOS-only code (the `APPLE` branches in `CMakeLists.txt`, the leak check's
+  `leaks` path) on a Mac, and dispatch the benchmark workflow with
+  `-f 'inputs[platforms]=linux'`, whose verdict is `pass-partial` at best
+  (see "CI" and "Benchmarks" in `docs/development.md`).
 - CI runs only its Quality job, and the benchmark workflow measures nothing,
   for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
   `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and

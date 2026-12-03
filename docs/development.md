@@ -79,9 +79,16 @@ meaning nothing is built from them, and everything else as code: scripts,
 workflows, CMake files, sources, tests, and submodules. Before adding a path
 to it, check that no build, test, or CI job but Quality reads it.
 
-GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS arm64 and
-on Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on
-both CPU architectures, are built and tested. macOS also runs Apple `leaks`;
+GitHub Actions runs debug, release, and ASan/UBSan matrices on Ubuntu 26.04
+x86_64 and arm64, so Linux is built and tested on both CPU architectures, and
+on macOS arm64 (`macos-latest`) only when the repository variable `CI_MACOS`
+is `on`. macOS has been off by default since 2026-12-03, when GitHub's
+`macos-latest` queue barely moved and every run waited on its three macOS
+jobs. `gh variable set CI_MACOS --body on` brings them back, for pull
+requests and pushes to `main` alike. Until then the `bsd` job is what builds
+and tests the `kqueue` poller, and nothing in CI builds with Apple Clang and
+Apple's linker or runs Apple `leaks`, so check a change to macOS-only code
+on a Mac. When macOS runs, it also runs Apple `leaks`;
 Ubuntu runs LeakSanitizer on both architectures, and on x86_64
 ThreadSanitizer, clang-format 23,
 clang-tidy 23, and bounded libFuzzer smoke tests built with Clang 23. The last
@@ -132,3 +139,9 @@ applies those rules, and the workflow's `report` job fails unless its verdict
 is `pass`. The scripts that measure and judge come from `main`, not from the
 pull request. A pull request whose paths nothing builds, by the rule CI
 skips its jobs by (see "CI"), is not measured.
+
+The benchmark workflow still measures macOS while CI leaves it out (see
+"CI"). Dispatch it with `platforms` set to `linux` meanwhile
+(`-f 'inputs[platforms]=linux'`), so it does not wait on the same queue; such
+a run's verdict is `pass-partial` at best, which does not let a pull request
+go ahead. `auto/` pull requests' own runs still measure every platform.
