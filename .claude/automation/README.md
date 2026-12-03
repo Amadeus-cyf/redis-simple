@@ -70,3 +70,25 @@ Their tests use recorded GitHub responses and a callgrind file in
 ```sh
 python3 -m unittest discover -s .claude/automation -p '*_test.py'
 ```
+
+`review_loop.py <n> [--dry-run]` is the one script that writes. It keeps one
+`🔍 **Review loop**` comment on pull request `<n>`, as the agents run it after
+each round and each answer:
+
+- a table with a row for each round, final check and LGTM (its head, its
+  verdict, its points by severity, the points it verified, and a link to the
+  review), and between them a fix row: the commits pushed and which points,
+  numbered `k.i` (inline points first, then those only the review's body
+  lists), the implementation agent fixed or declined;
+- a `Now:` line saying what the loop waits for, such as the answer to a round,
+  the next round, the owner, or the merge.
+
+It reads the tags `next_step.py` reads, and creates the comment (found by its
+`<!-- auto-research:review-loop -->` marker) once; later runs edit it only
+when the table changed. `next_step.py` never reads it. The comment starts
+with 🔍, so it never counts as an owner's comment to answer. A pull request
+with no tagged review gets no comment, `--dry-run` prints the table and
+writes nothing, and a failure prints one `error:` line and exits 1, blocking
+nothing. Its tests use responses recorded from #141, #142 and #144, and
+check that it reads every tag line in `auto-review.md` as `next_step.py`
+does.

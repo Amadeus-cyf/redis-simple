@@ -111,6 +111,15 @@ not ready: it changes the benchmark judge, so the owner judges it`.
 A must-fix found on an open pull request: post it, and change the pull
 request back to draft.
 
+## Review loop table
+
+Last, after posting any round, final check, or LGTM (with its comment and
+the change from draft), run `python3 .claude/automation/review_loop.py <n>`.
+It renders the pull request's table of rounds, points, and fixes from the
+tags above and edits its one `🔍 **Review loop**` comment in place. It
+decides nothing: when it fails (exit 1, one `error:` line), say so in the
+report and go on.
+
 ## Report
 
 End with a short report for the coordinator: the review's URL and kind

@@ -1,0 +1,668 @@
+#!/usr/bin/env python3
+"""Keeps one "Review loop" comment on a pull request: a table of the review
+agent's rounds and the implementation agent's fixes, rendered again from
+GitHub on every run and edited in place.
+
+The review agent runs it after posting a round, a final check, or the LGTM,
+and the implementation agent after answering a round. It reads only the
+posts the agents in .claude/agents/ tag:
+
+  pulls/<n>/reviews    a review whose first line is the review agent's
+                       round, final check, or LGTM tag is a row
+  pulls/<n>/comments   an inline comment whose first line is
+                       `🔍 **Review agent** · **<severity>**` is a point of
+                       its review; replies in its thread say how it was
+                       answered (`🛠️ **Implementation agent**`) and checked
+                       (`🔍 **Review agent** · verified in` / `accepted:` /
+                       `left for the owner`)
+  issues/<n>/comments  the implementation agent's answer to a round, the LGTM
+                       comment, and this table's own comment
+  pulls/<n>/commits    what each fix pushed, in the branch's order
+
+Point i of round k is `k.i`: the review's inline points in id order, then
+the ones its body alone lists, which it marks by severity (a `**Nits**`
+heading over a list, or `- **nit** ...` items). A fix row says which points
+the implementation agent fixed or declined: in their threads, or in its
+comment on the pull request by name (`nit 2: fixed`) or as numbered items
+under a severity heading.
+
+The table is only a summary. next_step.py decides each step from the same
+tags, never from this comment, so a failure here blocks nothing: it exits 1
+with one line starting `error:`. The comment starts with 🔍, so next_step.py
+counts it as the review agent's post, never as one of the owner's comments,
+which the implementation agent would have to answer. A pull request with no
+tagged review yet gets no comment. Only REST calls (`gh api`) are made, since
+GraphQL is blocked in the cloud sandbox.
+
+Usage: .claude/automation/review_loop.py <pr-number> [--dry-run]
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+from gh_rest import Rest, RestError  # noqa: E402
+
+REPOSITORY = "Amadeus-cyf/redis-simple"
+# Not the agent kit's `<!-- review-loop -->`: a session's own loop may keep
+# that comment on the same pull request, and neither must edit the other's.
+MARKER = "<!-- auto-research:review-loop -->"
+TITLE = "🔍 **Review loop**"
+STAMP = ("<sub>Edited in place by `.claude/automation/review_loop.py` from "
+         "this pull request's tagged reviews and replies, {time} UTC.</sub>")
+REVIEW_PREFIXES = ("🔍", "[review agent]", "Automated review")
+IMPLEMENTATION_PREFIXES = ("🛠", "[implementation agent]")
+LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+DEFAULT_ROUNDS = 3
+SEVERITIES = ("must-fix", "should-fix", "nit")
+WRITE_TIMEOUT_SECONDS = 120
+
+# The review agent's tags (.claude/agents/auto-review.md). next_step.py reads
+# the first three too; review_loop_test.py checks both accept the same lines.
+_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
+                    r" · head ([0-9a-f]{7,40})")
+_FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
+                    r" · head ([0-9a-f]{7,40})(.*)")
+_LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
+_POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit)"
+                    r"\*\*", re.IGNORECASE)
+_CHECKED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
+                      r"|left for the owner)")
+# A review body's own list of points: a severity heading over a list, or
+# list items that start with their severity.
+_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)"
+                      r"(must-fix|should-fix|nits?)"
+                      r"(?::\*\*|\*\*:?|:)?(?:\s*\([^)]*\))?\s*:?\s*$",
+                      re.IGNORECASE)
+_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+")
+_TAGGED_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+\*\*(must-fix|should-fix"
+                          r"|nits?):?\*\*", re.IGNORECASE)
+# How the implementation agent's answer to a point begins.
+_FIXED = re.compile(r"\b(?:fixed|done)\b", re.IGNORECASE)
+_DECLINED = re.compile(r"\b(?:declin\w*|not fix\w*|won't fix|will not fix"
+                       r"|(?:left|leave) (?:it )?(?:for|to) the owner"
+                       r"|no change)\b", re.IGNORECASE)
+# "Nit 2", "should-fix #1": a point named in the implementation agent's
+# comment on the pull request, or a numbered item under a severity heading.
+_MENTION = re.compile(r"\b(must-fix|should-fix|nits?)\s*#?\s*(\d+)\b",
+                      re.IGNORECASE)
+_NUMBERED = re.compile(r"^ ?(\d+)[.)]\s+(.*)")
+
+
+def first_line(body):
+    return (body or "").strip().split("\n", 1)[0].rstrip("\r")
+
+
+def same_commit(short, full):
+    return bool(short) and bool(full) and full.startswith(short[:7])
+
+
+def severity_name(word):
+    word = word.lower()
+    return "nit" if word.startswith("nit") else word
+
+
+def parse_tag(body):
+    """A review's tag: {"kind": "round", "round", "of", "head"},
+    {"kind": "final", "head", "not_ready", "judge"}, {"kind": "lgtm",
+    "head"}, or None for any other review."""
+    line = first_line(body)
+    if match := _ROUND.match(line):
+        return {"kind": "round", "round": int(match[1]),
+                "of": int(match[2]), "head": match[3]}
+    if match := _FINAL.match(line):
+        rest = match[2]
+        return {"kind": "final", "head": match[1],
+                "not_ready": "not ready" in rest,
+                "judge": "not ready" in rest and "judge" in rest}
+    if match := _LGTM.match(line):
+        return {"kind": "lgtm", "head": match[1]}
+    return None
+
+
+def body_points(body):
+    """How many points of each severity a review's body lists."""
+    counts = dict.fromkeys(SEVERITIES, 0)
+    section = None
+    after_blank = True
+    for line in (body or "").replace("\r", "").split("\n"):
+        if not line.strip():
+            after_blank = True
+            continue
+        if heading := _HEADING.match(line.strip()):
+            section = severity_name(heading[1])
+        elif _ITEM.match(line):
+            if tagged := _TAGGED_ITEM.match(line):
+                counts[severity_name(tagged[1])] += 1
+            elif section:
+                counts[section] += 1
+        elif after_blank and not line.startswith((" ", "\t")):
+            section = None
+        after_blank = False
+    return counts
+
+
+def named_answers(body):
+    """{(severity, number): text} for the points a comment answers by name
+    (`**Nit 2**: fixed`) or as numbered items under a severity heading."""
+    found = {}
+    section = None
+    after_blank = True
+    for line in (body or "").replace("\r", "").split("\n"):
+        if not line.strip():
+            after_blank = True
+            continue
+        if heading := _HEADING.match(line.strip()):
+            section = severity_name(heading[1])
+        elif section and (item := _NUMBERED.match(line)):
+            found.setdefault((section, int(item[1])), item[2])
+        elif after_blank and not line.startswith((" ", "\t")):
+            section = None
+        for match in _MENTION.finditer(line):
+            found.setdefault((severity_name(match[1]), int(match[2])),
+                             line[match.end():])
+        after_blank = False
+    return found
+
+
+def answer_status(text):
+    """fixed, declined, or answered: what an answer's opening says."""
+    fixed, declined = _FIXED.search(text), _DECLINED.search(text)
+    if declined and (not fixed or declined.start() <= fixed.start()):
+        return "declined"
+    return "fixed" if fixed else "answered"
+
+
+def answer_opening(body):
+    """The implementation agent's tag line, without the tag, and the first
+    paragraph after it: where an answer says fixed or declined."""
+    text = (body or "").replace("\r", "").strip()
+    line, _, rest = text.partition("\n")
+    paragraph = rest.strip().split("\n\n", 1)[0]
+    return line.split("**", 2)[-1] + "\n" + paragraph
+
+
+def checked_status(body):
+    """What the review agent's reply in a point's thread says."""
+    match = _CHECKED.match(first_line(body))
+    if not match:
+        return "still open"
+    return {"verified in": "verified", "accepted": "accepted"}.get(
+        match[1], match[1])
+
+
+def poster(body, login):
+    """review, implementation, owner, or None (a bot, an empty review, this
+    table): next_step.py's reading, which decides whose turn it is."""
+    text = (body or "").lstrip()
+    if login.endswith("[bot]") or not text or MARKER in text:
+        return None
+    if text.startswith(REVIEW_PREFIXES):
+        return "review"
+    if text.startswith(IMPLEMENTATION_PREFIXES):
+        return "implementation"
+    return "owner"
+
+
+def label_list(labels):
+    """`1.1–1.4, 2.1`: point labels, with runs of three or more joined."""
+    keys = []
+    for label in labels:
+        prefix, _, number = label.rpartition(".")
+        keys.append((prefix, int(number)))
+    parts = []
+    i = 0
+    while i < len(keys):
+        j = i
+        while (j + 1 < len(keys) and keys[j + 1][0] == keys[i][0] and
+               keys[j + 1][1] == keys[j][1] + 1):
+            j += 1
+        if j - i >= 2:
+            parts.append(f"{labels[i]}–{labels[j]}")
+        else:
+            parts.extend(labels[i:j + 1])
+        i = j + 1
+    return ", ".join(parts)
+
+
+def by_status(statuses, order):
+    """`1.1–1.3 fixed; 1.4 declined` from {label: status}."""
+    groups = []
+    for status in order:
+        labels = [label for label, value in statuses.items()
+                  if value == status]
+        if labels:
+            groups.append(f"{label_list(labels)} {status}")
+    return "; ".join(groups)
+
+
+def severity_counts(points):
+    counts = [(severity, sum(p["severity"] == severity for p in points))
+              for severity in SEVERITIES]
+    return ", ".join(f"{n} {severity}" for severity, n in counts if n)
+
+
+class Loop:
+    """The rows of one pull request's review loop."""
+
+    def __init__(self, data, repository):
+        self.repository = repository
+        self.pull = data["pull"]
+        self.head = self.pull["head"]["sha"]
+        self.commits = [c["sha"] for c in data["commits"]]
+        self.issue_comments = sorted(data["issue_comments"],
+                                     key=lambda c: (c["created_at"], c["id"]))
+        self.review_comments = sorted(data["review_comments"],
+                                      key=lambda c: c["id"])
+        self.events = self._events(data["reviews"])
+        self.points = {}  # inline root comment id -> point
+        if self.events:
+            self._points()
+            self.posts = self._posts(data["reviews"])
+
+    def _events(self, reviews):
+        events = []
+        for review in sorted(reviews, key=lambda r: (r.get("submitted_at") or
+                                                     "", r["id"])):
+            tag = parse_tag(review.get("body"))
+            if tag and review.get("submitted_at"):
+                events.append({**tag, "id": review["id"],
+                               "time": review["submitted_at"],
+                               "url": review.get("html_url"),
+                               "commit": review.get("commit_id") or "",
+                               "body": review.get("body") or "",
+                               "points": [], "checked": {}})
+        seen = {}
+        for event in events:
+            label = {"round": str(event.get("round")), "final": "final",
+                     "lgtm": "LGTM"}[event["kind"]]
+            seen[label] = seen.get(label, 0) + 1
+            event["label"] = label if seen[label] == 1 else (
+                f"{label} ({seen[label]})")
+            event["prefix"] = label if seen[label] == 1 else (
+                f"{label}-{seen[label]}")
+        return events
+
+    def _event_at(self, time):
+        """The index of the last event at or before a time (or the first)."""
+        index = 0
+        for i, event in enumerate(self.events):
+            if event["time"] <= time:
+                index = i
+        return index
+
+    def _points(self):
+        by_id = {event["id"]: i for i, event in enumerate(self.events)}
+        for comment in self.review_comments:
+            match = _POINT.match(first_line(comment.get("body")))
+            if not match or comment.get("in_reply_to_id"):
+                continue
+            index = by_id.get(comment.get("pull_request_review_id"))
+            if index is None:
+                index = self._event_at(comment["created_at"])
+            severity = severity_name(match[1])
+            points = self.events[index]["points"]
+            point = {"event": index, "severity": severity,
+                     "comment": comment["id"],
+                     "number": 1 + sum(p["severity"] == severity
+                                       for p in points)}
+            points.append(point)
+            self.points[comment["id"]] = point
+        for event in self.events:
+            listed = body_points(event["body"])
+            for severity in SEVERITIES:
+                inline = sum(p["severity"] == severity
+                             for p in event["points"])
+                for number in range(inline + 1, listed[severity] + 1):
+                    event["points"].append(
+                        {"event": None, "severity": severity,
+                         "comment": None, "number": number})
+            for i, point in enumerate(event["points"], 1):
+                point["label"] = f"{event['prefix']}.{i}"
+        # The review agent checks earlier points in the run that posts its
+        # next review: a reply belongs to the nearest later event.
+        for comment in self.review_comments:
+            point = self.points.get(comment.get("in_reply_to_id"))
+            if not point or poster(comment.get("body"),
+                                   comment["user"]["login"]) != "review":
+                continue
+            later = range(point["event"] + 1, len(self.events))
+            if not later:
+                continue
+            index = min(later, key=lambda i: abs(
+                _seconds(self.events[i]["time"]) -
+                _seconds(comment["created_at"])))
+            self.events[index]["checked"][point["label"]] = checked_status(
+                comment["body"])
+
+    def _posts(self, reviews):
+        """(time, who, kind, item) for every tagged or owner post."""
+        found = []
+        for review in reviews:
+            who = poster(review.get("body"), review["user"]["login"])
+            if who and review.get("submitted_at"):
+                found.append((review["submitted_at"], who, "review", review))
+        for kind, items in (("issue", self.issue_comments),
+                            ("inline", self.review_comments)):
+            for item in items:
+                who = poster(item.get("body"), item["user"]["login"])
+                if who:
+                    found.append((item["created_at"], who, kind, item))
+        return sorted(found, key=lambda post: (post[0], post[1]))
+
+    def full_sha(self, short):
+        for sha in self.commits:
+            if same_commit(short, sha):
+                return sha
+        return short
+
+    def commit_link(self, sha):
+        full = self.full_sha(sha)
+        return (f"[{full[:7]}](https://github.com/{self.repository}/commit/"
+                f"{full})")
+
+    def _pushed(self, start, until):
+        """The commits after `start` up to and including `until` (or the
+        head), or None when either is no longer on the branch."""
+        index = next((i for i, sha in enumerate(self.commits)
+                      if same_commit(start, sha)), None)
+        end = len(self.commits) - 1
+        if until:
+            end = next((i for i, sha in enumerate(self.commits)
+                        if same_commit(until, sha)), None)
+        if index is None or end is None or end < index:
+            return None
+        return self.commits[index + 1:end + 1]
+
+    def review_row(self, event):
+        points = event["points"]
+        checked = event["checked"]
+        open_severities = {self._point(label)["severity"]
+                           for label, status in checked.items()
+                           if status == "still open"}
+        severities = {p["severity"] for p in points} | open_severities
+        if event["kind"] == "lgtm":
+            verdict = "LGTM"
+        elif event["kind"] == "final":
+            verdict = ("owner judges" if event["judge"] else
+                       "not ready" if event["not_ready"] else "must-fix")
+        elif "must-fix" in severities:
+            verdict = "must-fix"
+        elif "should-fix" in severities or open_severities:
+            verdict = "points to fix"
+        elif points:
+            verdict = "nits only"
+        else:
+            verdict = "no points"
+        parts = []
+        counts = severity_counts(points)
+        if event["kind"] == "lgtm":
+            parts.append(f"{counts} left for the owner" if counts else
+                         "nothing left for the owner")
+        elif counts:
+            parts.append(counts)
+        elif event["kind"] == "round" and not checked:
+            parts.append("none")
+        if checked:
+            parts.append(by_status(checked, ("verified", "accepted",
+                                             "left for the owner",
+                                             "still open")))
+        review = f"[review]({event['url']})" if event.get("url") else ""
+        return [event["label"], self.commit_link(event["head"]), verdict,
+                "; ".join(parts), review]
+
+    def _point(self, label):
+        for event in self.events:
+            for point in event["points"]:
+                if point["label"] == label:
+                    return point
+        return {"severity": "nit"}
+
+    def fix_row(self, index):
+        """The row after event `index`: what was pushed and answered before
+        the next event (or now), or None when nothing was."""
+        event = self.events[index]
+        following = (self.events[index + 1] if index + 1 < len(self.events)
+                     else None)
+        until = following["time"] if following else None
+        in_window = [post for post in self.posts if post[0] > event["time"]
+                     and (until is None or post[0] <= until)]
+        answers = [post for post in in_window if post[1] == "implementation"]
+        pushed = self._pushed(event["head"],
+                              following["head"] if following else None)
+        if not answers and pushed == []:
+            return None
+        statuses = {}
+        for _, _, kind, item in answers:
+            point = self.points.get(item.get("in_reply_to_id"))
+            if kind == "inline" and point:
+                statuses[point["label"]] = answer_status(
+                    answer_opening(item["body"]))
+        # Points without a thread reply: the implementation agent's comment
+        # on the pull request names them by severity and number, inline
+        # points first (as the review numbers them), then the body's own.
+        comments = [item for _, _, kind, item in answers if kind == "issue"]
+        named = {}
+        for comment in comments:
+            for key, text in named_answers(comment["body"]).items():
+                named.setdefault(key, text)
+        for point in event["points"]:
+            if point["label"] in statuses or not comments:
+                continue
+            text = named.get((point["severity"], point["number"]))
+            if text is not None:
+                statuses[point["label"]] = answer_status(text)
+            elif point["comment"] is None:
+                statuses[point["label"]] = "answered"
+        if event["kind"] != "lgtm":
+            for point in event["points"]:
+                statuses.setdefault(point["label"], "no reply")
+        statuses = dict(sorted(statuses.items(), key=lambda item:
+                               self._order(item[0])))
+        if pushed is None:
+            verdict = "rewrote the branch"
+            head = following["head"] if following else self.head
+        elif pushed:
+            verdict = (f"pushed {len(pushed)} commit"
+                       f"{'' if len(pushed) == 1 else 's'}")
+            head = pushed[-1]
+        else:
+            verdict, head = "answered, no push", None
+        return ["fix" if answers else "push",
+                self.commit_link(head) if head else "", verdict,
+                by_status(statuses, ("fixed", "declined", "answered",
+                                     "no reply")), ""]
+
+    def _order(self, label):
+        for i, event in enumerate(self.events):
+            for j, point in enumerate(event["points"]):
+                if point["label"] == label:
+                    return (i, j)
+        return (len(self.events), 0)
+
+    def rows(self):
+        rows = []
+        for index, event in enumerate(self.events):
+            rows.append(self.review_row(event))
+            if row := self.fix_row(index):
+                rows.append(row)
+        return rows
+
+    def now(self):
+        """One line: what the loop waits for."""
+        pull = self.pull
+        if pull.get("merged") or pull.get("merged_at"):
+            return "merged"
+        if pull.get("state") == "closed":
+            return "closed without merging"
+        last = self.events[-1]
+        latest = {}
+        for time, who, _, _ in self.posts:
+            latest[who] = time
+        owner = latest.get("owner", "")
+        draft = " (draft)" if pull.get("draft") else ""
+        if owner > max(latest.get("implementation", ""),
+                       self.events[0]["time"]):
+            return ("waiting for the implementation agent to answer the "
+                    "owner's comment" + draft)
+        current = same_commit(last["head"], self.head)
+        answered = not current or latest.get("implementation", "") > (
+            last["time"])
+        short = last["head"][:7]
+        if last["kind"] == "lgtm":
+            if not current:
+                return (f"commits after the LGTM on {short}: waiting for the "
+                        "final check" + draft)
+            finished = any(c["body"].startswith(LGTM_COMMENT) and
+                           self.head in c["body"]
+                           for c in self.issue_comments)
+            if finished and not pull.get("draft"):
+                return f"LGTM on {short}, ready to merge"
+            return (f"LGTM on {short}: waiting for the review agent to "
+                    "finish it (its LGTM comment, or the change from draft)")
+        if last["kind"] == "final":
+            if answered:
+                return "waiting for the final check" + draft
+            if last["judge"]:
+                return ("left to the owner, who judges a change to the "
+                        "benchmark judge" + draft)
+            if last["not_ready"]:
+                return "left to the owner" + draft
+            return ("waiting for the implementation agent to fix the final "
+                    "check's must-fix" + draft)
+        if not answered:
+            return ("waiting for the implementation agent to answer round "
+                    f"{last['round']}" + draft)
+        if last["round"] < last["of"]:
+            return f"waiting for review round {last['round'] + 1}" + draft
+        return "waiting for the final check" + draft
+
+    def rounds(self):
+        rounds = [e["of"] for e in self.events if e["kind"] == "round"]
+        return rounds[-1] if rounds else DEFAULT_ROUNDS
+
+
+def _seconds(text):
+    return datetime.datetime.fromisoformat(
+        text.replace("Z", "+00:00")).timestamp()
+
+
+def _cell(text):
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def render(data, repository, now):
+    """The comment's body, or None when no tagged review exists yet."""
+    loop = Loop(data, repository)
+    if not loop.events:
+        return None
+    lines = [
+        TITLE, "",
+        "The review agent reviews this pull request, the implementation "
+        "agent answers its points, and the fixes are reviewed again, in "
+        f"rounds 1 to {loop.rounds()} and then a final check; each round is "
+        "one comment-only review with its points inline, which the "
+        "implementation agent answers in their threads; in fix rows, `k.i` "
+        "is point i of round k (its inline points in order, then those only "
+        "the review's body lists).", "",
+        "| Round | Head | Verdict | Points | Review |",
+        "|---|---|---|---|---|"]
+    for row in loop.rows():
+        lines.append("| " + " | ".join(_cell(cell) for cell in row) + " |")
+    lines += ["", f"Now: {loop.now()}", "",
+              STAMP.format(time=now.strftime("%Y-%m-%d %H:%M")), MARKER]
+    return "\n".join(lines) + "\n"
+
+
+def comparable(body):
+    """A body without its time stamp, as GitHub returns it."""
+    lines = (body or "").replace("\r\n", "\n").strip().split("\n")
+    stamp = STAMP.split("{time}")[0]
+    return "\n".join(line.rstrip() for line in lines
+                     if not line.startswith(stamp))
+
+
+class Writer:
+    """POST and PATCH requests to api.github.com, through `gh api`."""
+
+    def send(self, method, path, fields):
+        try:
+            result = subprocess.run(
+                ["gh", "api", "-X", method, "-H",
+                 "Accept: application/vnd.github+json", path, "--input", "-"],
+                input=json.dumps(fields).encode(), capture_output=True,
+                check=False, timeout=WRITE_TIMEOUT_SECONDS)
+        except FileNotFoundError as error:
+            raise RestError("gh is not installed") from error
+        except subprocess.TimeoutExpired as error:
+            raise RestError(f"gh api -X {method} {path}: no answer in "
+                            f"{WRITE_TIMEOUT_SECONDS} s") from error
+        if result.returncode != 0:
+            message = result.stderr.decode(errors="replace").strip()
+            raise RestError(f"gh api -X {method} {path}: "
+                            f"{message.splitlines()[-1:]}")
+        return json.loads(result.stdout)
+
+
+def gather(rest, repository, number):
+    base = f"repos/{repository}"
+    return {
+        "pull": rest.get(f"{base}/pulls/{number}"),
+        "reviews": rest.get_all(f"{base}/pulls/{number}/reviews"),
+        "review_comments": rest.get_all(f"{base}/pulls/{number}/comments"),
+        "issue_comments": rest.get_all(f"{base}/issues/{number}/comments"),
+        "commits": rest.get_all(f"{base}/pulls/{number}/commits"),
+    }
+
+
+def update(rest, writer, repository, number, now, dry_run=False):
+    """Renders the table and creates, edits, or leaves its comment. Returns
+    a line saying which."""
+    data = gather(rest, repository, number)
+    body = render(data, repository, now)
+    existing = sorted((c for c in data["issue_comments"]
+                       if MARKER in (c.get("body") or "")),
+                      key=lambda c: (c["created_at"], c["id"]))
+    old = existing[0] if existing else None
+    if body is None:
+        return f"#{number}: no tagged review yet, so no table"
+    if old and comparable(old["body"]) == comparable(body):
+        return f"#{number}: unchanged {old.get('html_url', old['id'])}"
+    if dry_run:
+        action = f"would edit {old['id']}" if old else "would create"
+        return f"{body}\n#{number}: {action} (dry run, nothing written)"
+    if old:
+        comment = writer.send("PATCH", f"repos/{repository}/issues/comments/"
+                              f"{old['id']}", {"body": body})
+        return f"#{number}: edited {comment.get('html_url', old['id'])}"
+    comment = writer.send("POST", f"repos/{repository}/issues/{number}/"
+                          "comments", {"body": body})
+    return f"#{number}: created {comment.get('html_url', comment.get('id'))}"
+
+
+def main(argv=None, rest=None, writer=None, now=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("number", type=int, help="the pull request")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the table and write nothing")
+    parser.add_argument("--repository", default=REPOSITORY)
+    arguments = parser.parse_args(argv)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    try:
+        print(update(rest or Rest(), writer or Writer(), arguments.repository,
+                     arguments.number, now, arguments.dry_run))
+    except Exception as error:  # noqa: BLE001: a summary never blocks
+        text = " ".join(str(error).split()) or type(error).__name__
+        print(f"error: {text}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
