@@ -27,8 +27,8 @@ the benchmark, never poll. The next run picks up their results.
 - Every pull request you open (an idea, an upgrade, a CI fix, or a flake
   fix) has a title that starts `[autoresearch] `, so the owner's list shows
   it is the automation's. Keep the tag when you retitle it, and never add
-  it to a pull request you did not open (a labeled one, or a CI fix's
-  target).
+  it to a pull request you did not open (the owner's: one labeled
+  `auto-loop`, or a CI fix's `pull-request` target).
 - One idea per pull request, for its whole life: fixes, merges of main, and
   dropped commits happen on it, never in a new one. At most one `auto/` pull
   request is open at a time.
