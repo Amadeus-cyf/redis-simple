@@ -1,0 +1,839 @@
+#!/usr/bin/env python3
+"""Tests of ci_failures.py, and of next_step.py's decisions with it, on
+GitHub responses recorded from this repository's runs: in
+testdata/ci-runs.json, the first attempts of five ci runs that passed when
+rerun, main's latest runs, a run of main cancelled when a job ran out of
+time, a benchmark run whose verdict failed, and the runs, files, and
+benchmark comment routine_fire_test.py's gate cases read; and pull request
+#123's (testdata/pr123.json). Cases change them where they need to. No
+test reaches the network.
+
+Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
+"""
+
+import copy
+import datetime
+import json
+import os
+import re
+import sys
+import unittest
+import urllib.parse
+from unittest import mock
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+import ci_failures  # noqa: E402
+import next_step  # noqa: E402
+from gh_rest import RestError  # noqa: E402
+
+REPOSITORY = "Amadeus-cyf/redis-simple"
+BASE = f"repos/{REPOSITORY}"
+ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+NOW = datetime.datetime(2026, 12, 3, 13, 30, tzinfo=datetime.timezone.utc)
+CI = ci_failures.CI_WORKFLOW
+BENCHMARK = ci_failures.BENCHMARK_WORKFLOW
+OPEN_PULLS = f"{BASE}/pulls?state=open"
+MAIN_RUNS = (f"{BASE}/actions/workflows/ci.yml/runs"
+             "?branch=main&event=push&per_page=10")
+RECENT_RUNS = (f"{BASE}/actions/workflows/ci.yml/runs"
+               "?status=success&created=%3E%3D2026-11-26")
+RECENT_PULLS = (f"{BASE}/pulls?state=all&sort=created&direction=desc"
+                "&per_page=50")
+# main at fb6bf27: both NetBSD jobs failed to install their tools, and no
+# runner took macOS' sanitizer job.
+NETBSD_RUN = 46912265524
+MAIN_RUN = NETBSD_RUN + 1  # red_main's: NETBSD_RUN's first attempt, failed
+MAIN_HEAD = "fb6bf27e8aa1e54a756e5ab999c528772da7eef8"
+# Branch mimalloc-page-meta at b795c10, and lookup-inline: an OpenBSD job's
+# integration tests failed.
+OPENBSD_RUN = 47099341441
+FLAKE_HEAD = "b795c10c9f413603c6ed87381aea1116a1917e02"
+# A run of main: the owner cancelled OpenBSD's job, OWNER_CANCEL_JOB.
+OWNER_CANCEL_RUN = 46904443945
+OWNER_CANCEL_JOB = 143542728990
+# main at 39b977c, attempt 1: OpenBSD's unit tests ran out of time, and the
+# run ended cancelled.
+TIMEOUT_RUN = 47101118072
+TIMEOUT_JOB = 144234915765
+TIMEOUT_HEAD = "39b977c9991f1a5e58c31ca3e602c1c4476d46de"
+# #144 (branch automation-upstream-checks at c4c1369), labeled: ci passed,
+# and benchmark.yml skipped its run, off auto/. It changes only .claude/.
+LABELED_HEAD = "c4c1369e275edcc2390ae3446bcce93b81628c27"
+LABELED_CI = 47101880368
+SKIPPED_BENCHMARK = 47101880652
+# #143 (mimalloc-page-meta at FLAKE_HEAD): main's dispatched benchmark run,
+# named "benchmark", which the comment on #143 names; and #143's ci run.
+DISPATCHED_RUN = 47099396049
+UNACQUIRED_RUN = 46860951351  # no runner took macOS' release job
+VERDICT_RUN = 47099400803  # a dispatched benchmark: the verdict failed
+PR123_HEAD = "5505e7a95b77bf3657d794910ce6a542378b62e9"
+IMPLEMENT = {"action": "implement", "pr": None,
+             "reason": "no auto/ pull request is open"}
+
+
+def testdata(name):
+    with open(os.path.join(DIRECTORY, "testdata", name)) as file:
+        return json.load(file)
+
+
+def at(minutes_ago, now=NOW):
+    return (now - datetime.timedelta(minutes=minutes_ago)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def failing_at(jobs, step):
+    """Jobs with the step each failed at renamed."""
+    jobs = copy.deepcopy(jobs)
+    for job in jobs:
+        for each in job.get("steps") or []:
+            if each.get("conclusion") == "failure":
+                each["name"] = step
+    return jobs
+
+
+def named(jobs, *names):
+    return [copy.deepcopy(job) for job in jobs if job["name"] in names]
+
+
+class FakeRest:
+    """Serves recorded responses by path; get_all ignores pagination, and a
+    RestError among the responses is raised."""
+
+    def __init__(self, responses):
+        self.responses = responses
+
+    def get(self, path):
+        if path not in self.responses:
+            raise RestError(f"no fixture for {path}")
+        value = self.responses[path]
+        if isinstance(value, RestError):
+            raise value
+        return copy.deepcopy(value)
+
+    def get_all(self, path, key=None):
+        data = self.get(path)
+        return data[key] if key else data
+
+    def download(self, path):
+        raise RestError(f"no download for {path}")
+
+
+class CiCase(unittest.TestCase):
+    """The recorded runs, and helpers that add pull requests and runs. It
+    has no tests of its own; routine_fire_test.py builds on it too."""
+
+    def setUp(self):
+        self.responses = testdata("ci-runs.json")
+        self.responses[OPEN_PULLS] = []
+        self.responses[RECENT_PULLS] = []
+        for head in (MAIN_HEAD, FLAKE_HEAD):
+            self.responses[f"{BASE}/commits/{head}/comments"] = []
+        self.next_id = 50000000000
+
+    def recorded(self, run_id):
+        return self.responses[f"{BASE}/actions/runs/{run_id}"]
+
+    def jobs(self, run_id, attempt=1):
+        return self.responses[
+            f"{BASE}/actions/runs/{run_id}/attempts/{attempt}/jobs"]["jobs"]
+
+    def set_jobs(self, run, jobs):
+        self.responses[f"{BASE}/actions/runs/{run['id']}/attempts/"
+                       f"{run['run_attempt']}/jobs"] = {"jobs": jobs}
+
+    def no_flakes(self):
+        self.responses[RECENT_RUNS] = {"workflow_runs": []}
+
+    def red_main(self, minutes_ago=30, attempt=1, jobs=None):
+        """main's head fails as NETBSD_RUN's first attempt did, in a run of
+        its own (MAIN_RUN), so the flakes NETBSD_RUN shows stay."""
+        run = copy.deepcopy(self.recorded(NETBSD_RUN))
+        run.update(id=MAIN_RUN, status="completed", conclusion="failure",
+                   run_attempt=attempt, updated_at=at(minutes_ago))
+        self.responses[f"{BASE}/actions/runs/{run['id']}"] = run
+        self.set_jobs(run, self.jobs(NETBSD_RUN) if jobs is None else jobs)
+        self.responses[MAIN_RUNS] = {"workflow_runs": [run]}
+        self.responses[f"{BASE}/git/ref/heads/main"] = {
+            "object": {"sha": MAIN_HEAD}}
+        return run
+
+    def pull(self, number, branch, head=None, draft=False,
+             repository=REPOSITORY):
+        head = head or f"{number:040x}"
+        pull = {"number": number, "title": f"Change {number}",
+                "draft": draft, "head": {"ref": branch, "sha": head,
+                                         "repo": {"full_name": repository}}}
+        self.responses[OPEN_PULLS].append(pull)
+        self.responses.setdefault(f"{BASE}/actions/runs?head_sha={head}",
+                                  {"workflow_runs": []})
+        self.responses.setdefault(f"{BASE}/issues/{number}/comments", [])
+        self.responses.setdefault(f"{BASE}/pulls/{number}/files", [
+            {"filename": "server/db/db.cpp", "status": "modified"}])
+        ref = urllib.parse.quote(branch, safe="/")
+        self.responses[f"{BASE}/git/ref/heads/{ref}"] = {
+            "object": {"sha": head}}
+        return pull
+
+    def run_on(self, pull, jobs=(), path=CI, conclusion="failure",
+               status="completed", attempt=1, created=60, updated=30,
+               event="pull_request"):
+        """A run on the pull request's head, created and last updated the
+        given minutes before NOW."""
+        self.next_id += 1
+        head = pull["head"]
+        run = {"id": self.next_id, "name": ci_failures.WORKFLOWS[path],
+               "path": path, "event": event, "status": status,
+               "conclusion": conclusion if status == "completed" else None,
+               "run_attempt": attempt, "head_branch": head["ref"],
+               "head_sha": head["sha"],
+               "head_repository": {"full_name": head["repo"]["full_name"]},
+               "html_url": f"https://github.com/{REPOSITORY}/actions/runs/"
+               f"{self.next_id}", "created_at": at(created),
+               "updated_at": at(updated)}
+        self.responses[f"{BASE}/actions/runs?head_sha={head['sha']}"][
+            "workflow_runs"].append(run)
+        self.responses[f"{BASE}/actions/runs/{run['id']}"] = run
+        self.set_jobs(run, list(jobs))
+        return run
+
+    def comment_fix(self, path, minutes_ago):
+        self.responses[path].append(
+            {"body": f"{ci_failures.CI_FIX_POST} looked at it",
+             "created_at": at(minutes_ago)})
+
+    def gather(self, now=NOW, flakes=True):
+        return ci_failures.gather(FakeRest(self.responses), REPOSITORY,
+                                  self.responses[OPEN_PULLS], now=now,
+                                  flakes=flakes)
+
+    def decide(self, step=IMPLEMENT, now=NOW):
+        return ci_failures.decide(self.gather(now), step, now)
+
+
+class ClassifyTest(CiCase):
+    def test_recorded_jobs(self):
+        failed = ci_failures.failures(self.jobs(NETBSD_RUN))
+        self.assertEqual(
+            [(f["job"], f["kind"], f["step"], f["deterministic"])
+             for f in failed],
+            [("Sanitizers / macos-latest", "runner", None, False),
+             ("Build & Test / NetBSD 11.1", "step",
+              "Install CMake and the compiler", False),
+             ("Release / NetBSD 11.1", "step",
+              "Install CMake and the compiler", False)])
+        self.assertTrue(ci_failures.rerun_may_fix(failed))
+        unacquired = ci_failures.failures(self.jobs(UNACQUIRED_RUN))
+        self.assertEqual([f["kind"] for f in unacquired], ["runner"])
+        self.assertFalse(ci_failures.rerun_may_fix(unacquired))
+        # A job cancelled with its run did not fail; one that ran out of
+        # time did, at the step that was running.
+        cancelled = self.jobs(OWNER_CANCEL_RUN)
+        self.assertEqual(ci_failures.failures(cancelled), [])
+        [late] = ci_failures.failures(cancelled,
+                                      timed_out={OWNER_CANCEL_JOB})
+        self.assertEqual((late["kind"], late["step"], late["timed_out"]),
+                         ("step", "Run unit test suites", True))
+        self.assertTrue(ci_failures.rerun_may_fix([late]))
+        built = failing_at(self.jobs(OPENBSD_RUN), "Build release targets")
+        self.assertFalse(ci_failures.rerun_may_fix(
+            ci_failures.failures(built)))
+
+    def test_a_timeout_is_told_from_a_cancel_by_its_annotation(self):
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        run = self.recorded(TIMEOUT_RUN)
+        self.assertEqual(scan.timeouts(self.jobs(TIMEOUT_RUN)),
+                         {TIMEOUT_JOB})
+        self.assertTrue(scan.red(run))
+        [failure] = scan.failed_jobs(run)
+        self.assertEqual((failure["job"], failure["step"],
+                          failure["timed_out"]),
+                         ("Build & Test / OpenBSD 8.0",
+                          "Run unit test suites", True))
+        # The owner's cancel says nothing. Without its annotations, a job
+        # counts as cancelled (the error is listed); without its run's
+        # jobs, the run is not known.
+        owner = {**self.recorded(OWNER_CANCEL_RUN), "run_attempt": 1,
+                 "conclusion": "cancelled"}
+        self.assertFalse(scan.red(owner))
+        self.assertEqual(scan.errors, [])
+        del self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"]
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        self.assertFalse(scan.red(run))
+        self.assertEqual(len(scan.errors), 1)
+        self.responses[f"{BASE}/actions/runs/{TIMEOUT_RUN}/attempts/1/jobs"
+                       ] = RestError("HTTP 502")
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        self.assertIsNone(scan.red(run))
+        self.assertEqual(len(scan.errors), 1)
+
+    def test_benchmark_verdict_or_error(self):
+        run = self.recorded(VERDICT_RUN)
+        failed = ci_failures.run_failures(run, self.jobs(VERDICT_RUN))
+        self.assertEqual([(f["job"], f["kind"]) for f in failed],
+                         [("Report", "verdict")])
+        self.assertEqual(ci_failures.step_failures(failed), [])
+        # In a ci run, a job of that name is a job like any other.
+        self.assertEqual(ci_failures.failures(self.jobs(VERDICT_RUN))[0][
+            "kind"], "step")
+        # A measurement that failed is the workflow's error, whatever the
+        # verdict then says.
+        jobs = self.jobs(VERDICT_RUN)
+        measure = next(j for j in jobs if j["name"].startswith("Measure"))
+        measure.update(conclusion="failure", steps=[
+            {"name": "Build base and head", "conclusion": "failure"}])
+        failed = ci_failures.run_failures(run, jobs)
+        self.assertEqual([(f["job"], f["kind"], f["deterministic"])
+                          for f in ci_failures.step_failures(failed)],
+                         [("Measure (Linux x86_64, cpu)", "step", True)])
+        startup = {**run, "conclusion": "startup_failure"}
+        [failure] = ci_failures.run_failures(startup, [])
+        self.assertEqual((failure["step"], failure["deterministic"]),
+                         ("startup", True))
+
+    def test_deterministic_steps_are_the_workflows(self):
+        names = set()
+        for workflow in ("ci.yml", "benchmark.yml"):
+            path = os.path.join(ROOT, ".github", "workflows", workflow)
+            with open(path) as file:
+                for line in file:
+                    found = re.match(r"\s*- name: (.+?)\s*$", line)
+                    if found:
+                        names |= {found[1].replace("${{ matrix.preset }}",
+                                                   preset)
+                                  for preset in ("debug", "release")}
+        self.assertEqual(ci_failures.DETERMINISTIC_STEPS - names, set())
+        self.assertIn(ci_failures.VERDICT_STEP, names)
+
+
+class MainTest(CiCase):
+    def test_recorded_main_is_running(self):
+        ci = self.gather()
+        self.assertTrue(ci["main"]["pending"])
+        self.assertFalse(ci["main"]["red"])
+        self.assertEqual((ci["main_failed"], ci["main_read"]), ([], True))
+
+    def test_red_main_is_fixed_first(self):
+        self.red_main(minutes_ago=30)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("fix-ci", None))
+        failure = decision["failure"]
+        self.assertEqual((failure["target"], failure["run"],
+                          failure["attempt"], failure["fix_branch"]),
+                         ("main", MAIN_RUN, 1, "auto/fix-ci-fb6bf27"))
+        self.assertEqual(len(failure["failed"]), 3)
+        # Both NetBSD jobs failed at that step before, and passed when
+        # rerun.
+        self.assertEqual(failure["cause"], "flaky")
+        self.assertEqual(decision["step"]["action"], "implement")
+        self.no_flakes()
+        self.assertEqual(self.decide()["failure"]["cause"], "main")
+
+    def test_a_rerun_comes_first(self):
+        self.red_main(minutes_ago=10)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("rerun.yml reruns it once", decision["reason"])
+        self.assertIn("no new pull request starts", decision["reason"])
+        self.assertEqual(decision["ci_waiting"][0]["target"], "main")
+        # A pull request's step stands.
+        review = {"action": "review", "pr": 123, "reason": "round 1"}
+        decision = self.decide(review)
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("review", 123))
+        self.assertEqual(len(decision["ci_waiting"]), 1)
+
+    def test_a_failure_a_rerun_repeats_is_fixed_at_once(self):
+        self.red_main(minutes_ago=5, jobs=failing_at(
+            self.jobs(NETBSD_RUN), "Build release targets"))
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix-ci")
+        self.assertEqual(decision["failure"]["cause"], "main")
+
+    def test_jobs_no_runner_took(self):
+        unacquired = named(self.jobs(NETBSD_RUN), "Sanitizers / macos-latest")
+        self.red_main(minutes_ago=10, jobs=unacquired)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("rerun_unacquired_jobs.sh", decision["reason"])
+        self.red_main(minutes_ago=30, jobs=unacquired)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix-ci")
+        self.assertEqual(decision["failure"]["cause"], "runner")
+        # rerun_unacquired_jobs.sh stops at attempt 4.
+        self.red_main(minutes_ago=10, attempt=4, jobs=unacquired)
+        self.assertEqual(self.decide()["action"], "fix-ci")
+
+    def test_main_running_again_after_failing(self):
+        red = self.red_main(minutes_ago=30)
+        red["created_at"] = at(90)
+        newer = {**red, "id": MAIN_RUN + 1, "head_sha": "e" * 40,
+                 "status": "in_progress", "conclusion": None,
+                 "created_at": at(10)}
+        self.responses[MAIN_RUNS] = {"workflow_runs": [newer, red]}
+        ci = self.gather()
+        self.assertTrue(ci["main"]["pending"])
+        self.assertEqual(ci["main_failed"], ["Build & Test / NetBSD 11.1",
+                                             "Release / NetBSD 11.1"])
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("runs again after failing", decision["reason"])
+        # A pull request that fails only what main fails waits for it.
+        pull = self.pull(140, "lookup-inline")
+        self.run_on(pull, named(self.jobs(NETBSD_RUN),
+                                "Build & Test / NetBSD 11.1"))
+        decision = self.decide({"action": "none", "pr": None})
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("main's fix covers it",
+                      decision["ci_waiting"][0]["why"])
+
+    def test_an_open_fix_waits(self):
+        self.red_main()
+        fix = self.pull(150, "auto/fix-ci-fb6bf27")
+        self.run_on(fix, conclusion="success")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("#150 fixes it", decision["reason"])
+        step = {"action": "review", "pr": 150, "reason": "round 1"}
+        self.assertEqual(self.decide(step)["action"], "review")
+
+    def test_a_rejected_fix_is_left_to_the_owner(self):
+        self.red_main()
+        rejected = {"number": 151, "state": "closed", "merged_at": None,
+                    "created_at": at(300),
+                    "head": {"ref": "auto/fix-ci-fb6bf27"}}
+        self.responses[RECENT_PULLS] = [rejected]
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("#151, its fix, was closed", decision["reason"])
+        rejected["merged_at"] = at(200)
+        self.assertEqual(self.decide()["action"], "fix-ci")
+
+    def test_an_answered_run_waits(self):
+        self.red_main(minutes_ago=30)
+        comments = f"{BASE}/commits/{MAIN_HEAD}/comments"
+        self.comment_fix(comments, minutes_ago=60)
+        self.assertEqual(self.decide()["action"], "fix-ci")
+        self.comment_fix(comments, minutes_ago=20)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("answered this run", decision["reason"])
+
+    def test_a_timeout_on_main_is_a_failure(self):
+        run = self.recorded(TIMEOUT_RUN)
+        self.responses[MAIN_RUNS] = {"workflow_runs": [run]}
+        self.responses[f"{BASE}/commits/{TIMEOUT_HEAD}/comments"] = []
+        finished = ci_failures.parse_time(run["updated_at"])
+        later = finished + datetime.timedelta(minutes=30)
+        decision = self.decide(now=later)
+        self.assertEqual((decision["action"], decision["failure"]["target"],
+                          decision["failure"]["run"]),
+                         ("fix-ci", "main", TIMEOUT_RUN))
+        [failure] = decision["failure"]["failed"]
+        self.assertEqual((failure["step"], failure["timed_out"]),
+                         ("Run unit test suites", True))
+        # rerun.yml reruns it first: a faster runner may finish in time.
+        decision = self.decide(now=finished + datetime.timedelta(minutes=5))
+        self.assertIn("rerun.yml reruns it once", decision["reason"])
+        # The owner's cancel says nothing: main's run is the one before.
+        self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"] = (
+            self.responses[f"{BASE}/check-runs/{OWNER_CANCEL_JOB}/"
+                           "annotations"])
+        older = {**run, "id": TIMEOUT_RUN - 1, "conclusion": "success",
+                 "created_at": "2026-12-03T10:00:00Z"}
+        self.responses[MAIN_RUNS] = {"workflow_runs": [run, older]}
+        ci = self.gather(now=later)
+        self.assertEqual((ci["main"]["run"], ci["main"]["red"]),
+                         (TIMEOUT_RUN - 1, False))
+
+    def test_an_unread_main_is_left_to_next_step(self):
+        run = self.red_main()
+        del self.responses[f"{BASE}/actions/runs/{run['id']}/attempts/1/jobs"]
+        ci = self.gather()
+        self.assertIsNone(ci["main"])
+        self.assertFalse(ci["main_read"])
+        decision = ci_failures.decide(ci, IMPLEMENT, NOW)
+        self.assertEqual(decision["action"], "fix-flake")
+        self.assertIn("could not read 1 thing", decision["reason"])
+        self.assertIn(f"run {MAIN_RUN}'s jobs", decision["ci_errors"][0])
+
+
+class PullRequestTest(CiCase):
+    def setUp(self):
+        super().setUp()
+        self.no_flakes()
+
+    def test_covered_by_main(self):
+        self.red_main()
+        pull = self.pull(140, "lookup-inline")
+        self.run_on(pull, named(self.jobs(NETBSD_RUN),
+                                "Build & Test / NetBSD 11.1"))
+        decision = self.decide()
+        self.assertEqual(decision["failure"]["target"], "main")
+        self.assertEqual(decision["failure"]["covers"], [140])
+        fix = self.pull(150, "auto/fix-ci-fb6bf27")
+        self.run_on(fix, conclusion="success")
+        decision = self.decide({"action": "none", "pr": 150})
+        self.assertEqual(decision["action"], "none")
+        self.assertEqual([(w["target"], w["pr"]) for w in
+                          decision["ci_waiting"]],
+                         [("main", None), ("pull-request", 140)])
+
+    def test_main_fix_comes_first(self):
+        self.red_main()
+        other = self.pull(139, "auto/2026-12-03-lookup")
+        self.run_on(other, self.jobs(OPENBSD_RUN))
+        fix = self.pull(150, "auto/fix-ci-fb6bf27")
+        # Main's own failure on its fix is the fix's to solve.
+        self.run_on(fix, named(self.jobs(NETBSD_RUN),
+                               "Build & Test / NetBSD 11.1"))
+        ci = self.gather()
+        self.assertEqual([t["pr"] for t in ci["pulls"]], [150, 139])
+        self.assertEqual(ci["fix_prs"], [150])
+        decision = ci_failures.decide(ci, IMPLEMENT, NOW)
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("fix-ci", 150))
+        self.assertEqual(decision["failure"]["target"], "auto")
+        self.assertIn("#150 fixes it", decision["ci_waiting"][0]["why"])
+
+    def test_other_pull_requests(self):
+        pull = self.pull(141, "feature", draft=True)
+        run = self.run_on(pull, self.jobs(OPENBSD_RUN), created=45)
+        decision = self.decide({"action": "none", "pr": None})
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("a draft", decision["ci_waiting"][0]["why"])
+        pull["draft"] = False
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("fix-ci", 141))
+        failure = decision["failure"]
+        self.assertEqual((failure["target"], failure["cause"],
+                          failure["head_quiet_minutes"],
+                          failure["ci_fixes_today"]),
+                         ("pull-request", "pull-request", 45, 0))
+        # Its author may still be pushing.
+        run["created_at"] = at(10)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "implement")
+        self.assertIn("under 30 minutes", decision["ci_waiting"][0]["why"])
+        run["created_at"] = at(45)
+        comments = f"{BASE}/issues/141/comments"
+        self.comment_fix(comments, minutes_ago=300)
+        self.assertEqual(self.decide()["action"], "fix-ci")
+        self.comment_fix(comments, minutes_ago=200)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "implement")
+        self.assertIn("left to the owner", decision["ci_waiting"][0]["why"])
+
+    def test_a_forks_pull_request_is_never_a_target(self):
+        pull = self.pull(142, "feature", repository="someone/redis-simple")
+        self.run_on(pull, self.jobs(OPENBSD_RUN))
+        ci = self.gather()
+        self.assertEqual(ci["pulls"], [])
+
+    def test_an_auto_pull_requests_benchmark(self):
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        self.run_on(pull, conclusion="success")
+        jobs = self.jobs(VERDICT_RUN)
+        self.run_on(pull, jobs, path=BENCHMARK)
+        # The verdict is next_step.py's.
+        self.assertEqual(self.gather()["pulls"], [])
+        measure = next(j for j in jobs if j["name"].startswith("Measure"))
+        measure.update(conclusion="failure", steps=[
+            {"name": "Build base and head", "conclusion": "failure"}])
+        self.run_on(pull, jobs, path=BENCHMARK)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("fix-ci", 139))
+        self.assertEqual(decision["failure"]["workflow"], "benchmark")
+        self.assertEqual(decision["failure"]["target"], "auto")
+        # Another pull request's benchmark is left to its author.
+        other = self.pull(141, "feature")
+        self.run_on(other, conclusion="success")
+        self.run_on(other, jobs, path=BENCHMARK)
+        self.assertEqual([t["pr"] for t in self.gather()["pulls"]], [139])
+
+    def test_a_running_ci_waits(self):
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        self.run_on(pull, self.jobs(OPENBSD_RUN), created=120, updated=90)
+        self.run_on(pull, status="in_progress", created=5, updated=1)
+        decision = self.decide({"action": "none", "pr": 139})
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("still going", decision["ci_waiting"][0]["why"])
+
+    def test_a_coming_rerun_holds_the_fix(self):
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        self.run_on(pull, self.jobs(OPENBSD_RUN), updated=5)
+        fix = {"action": "fix", "pr": 139, "reason": "CI fails",
+               "ci": {"state": "failure"}}
+        decision = self.decide(fix)
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("#139: rerun.yml reruns it once", decision["reason"])
+        # A fix for something else stands.
+        stale = {**fix, "ci": {"state": "pending"}}
+        self.assertEqual(self.decide(stale)["action"], "fix")
+
+    def scan_pull(self, pull):
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        target = ci_failures.scan_pull(scan, pull)
+        self.assertEqual(scan.errors, [])
+        return target
+
+    def test_a_timeout_on_a_pull_request_is_a_failure(self):
+        # Main's run 47101118072's jobs on an auto/ pull request: OpenBSD's
+        # unit tests ran out of time, and the run ended "cancelled".
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        run = self.run_on(pull, self.jobs(TIMEOUT_RUN), conclusion="cancelled")
+        target = self.scan_pull(pull)
+        self.assertEqual((target["target"], target["run"], target["attempt"]),
+                         ("auto", run["id"], 1))
+        [failure] = target["failed"]
+        self.assertEqual((failure["job"], failure["id"], failure["kind"],
+                          failure["step"], failure["timed_out"]),
+                         ("Build & Test / OpenBSD 8.0", TIMEOUT_JOB, "step",
+                          "Run unit test suites", True))
+        # rerun.yml reruns it first: a faster runner may finish in time.
+        run["updated_at"] = at(5)
+        decision = self.decide({"action": "none", "pr": 139})
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("rerun.yml reruns it once",
+                      decision["ci_waiting"][0]["why"])
+        # Its rerun ran out of time too: fixed.
+        run["run_attempt"] = 2
+        self.set_jobs(run, self.jobs(TIMEOUT_RUN))
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["pr"],
+                          decision["failure"]["attempt"]), ("fix-ci", 139, 2))
+        self.assertTrue(decision["failure"]["failed"][0]["timed_out"])
+
+    def test_an_owner_cancel_on_a_pull_request_says_nothing(self):
+        # Run 46904443945's jobs on an auto/ pull request: the owner
+        # cancelled OpenBSD's job while it ran its unit tests.
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        self.run_on(pull, self.jobs(OWNER_CANCEL_RUN), conclusion="cancelled")
+        self.assertIsNone(self.scan_pull(pull))
+        self.assertEqual(self.gather()["pulls"], [])
+        # Its job ran out of time instead: a failure.
+        notes = f"{BASE}/check-runs/{OWNER_CANCEL_JOB}/annotations"
+        self.responses[notes] = self.responses[
+            f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"]
+        [failure] = self.scan_pull(pull)["failed"]
+        self.assertEqual((failure["id"], failure["timed_out"]),
+                         (OWNER_CANCEL_JOB, True))
+
+    def test_a_scan_error_never_stops_the_step(self):
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        runs = f"{BASE}/actions/runs?head_sha={pull['head']['sha']}"
+        self.responses[runs] = RestError("HTTP 502")
+        del self.responses[RECENT_RUNS]
+        decision = self.decide()
+        self.assertEqual(decision["action"], "implement")
+        self.assertEqual(len(decision["ci_errors"]), 2)
+        self.assertIn("could not read 2 thing(s)", decision["reason"])
+        self.assertIs(ci_failures.decide(None, IMPLEMENT, NOW), IMPLEMENT)
+
+
+class FlakeTest(CiCase):
+    def test_recorded_flakes(self):
+        ci = self.gather()
+        # The owner's cancel and the jobs no runner took are not flakes; one
+        # run's two NetBSD jobs are one flake.
+        self.assertEqual(
+            [(f["platform"], f["step"], f["count"], f["on_main"],
+              f["branches"], f["jobs"]) for f in ci["flakes"]],
+            [("OpenBSD 8.0", "Run integration test suites", 2, False,
+              ["lookup-inline", "mimalloc-page-meta"],
+              ["Build & Test / OpenBSD 8.0", "Release / OpenBSD 8.0"]),
+             ("NetBSD 11.1", "Install CMake and the compiler", 1, True,
+              ["main"], ["Build & Test / NetBSD 11.1",
+                         "Release / NetBSD 11.1"])])
+        decision = ci_failures.decide(ci, IMPLEMENT, NOW)
+        self.assertEqual((decision["action"], decision["fix_branch"]),
+                         ("fix-flake", "auto/fix-flake-b795c10"))
+        self.assertEqual(decision["flake"]["head"], FLAKE_HEAD)
+        self.assertEqual(decision["flake"]["latest"], "2026-12-03T11:53:22Z")
+        none = {"action": "none", "pr": 123, "reason": "CI is running"}
+        self.assertEqual(ci_failures.decide(ci, none, NOW)["action"],
+                         "fix-flake")
+        review = {"action": "review", "pr": 123, "reason": "round 1"}
+        self.assertEqual(ci_failures.decide(ci, review, NOW), review)
+
+    def test_a_timeout_that_passed_on_a_rerun_is_a_flake(self):
+        run = {**self.recorded(TIMEOUT_RUN), "conclusion": "success",
+               "run_attempt": 2}
+        self.responses[RECENT_RUNS]["workflow_runs"].append(run)
+        # The owner's cancel of the same job and step is not one.
+        [flake] = [f for f in self.gather()["flakes"]
+                   if f["step"] == "Run unit test suites"]
+        self.assertEqual((flake["platform"], flake["count"], flake["on_main"],
+                          flake["jobs"]),
+                         ("OpenBSD 8.0", 1, True,
+                          ["Build & Test / OpenBSD 8.0"]))
+        self.assertEqual(flake["seen"][0]["run"], TIMEOUT_RUN)
+
+    def test_a_newer_fix_flake_pull_request_answers_it(self):
+        fix = {"number": 152, "state": "closed", "merged_at": at(60),
+               "head": {"ref": "auto/fix-flake-0123abc"}}
+        self.responses[RECENT_PULLS] = [{**fix, "created_at":
+                                         "2026-12-03T00:00:00Z"}]
+        self.assertEqual(self.decide()["fix_branch"],
+                         "auto/fix-flake-b795c10")
+        self.responses[RECENT_PULLS] = [{**fix, "created_at":
+                                         "2026-12-03T12:00:00Z"}]
+        self.assertEqual(self.decide()["action"], "implement")
+
+    def test_an_answered_flake_is_skipped(self):
+        comments = f"{BASE}/commits/{FLAKE_HEAD}/comments"
+        self.comment_fix(comments, minutes_ago=60)
+        decision = self.decide()
+        self.assertEqual(decision["fix_branch"], "auto/fix-flake-fb6bf27")
+        self.assertEqual(decision["flake"]["platform"], "NetBSD 11.1")
+
+    def test_one_fix_flake_pull_request_at_a_time(self):
+        self.pull(152, "auto/fix-flake-b795c10")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "implement")
+
+    def test_flakes_expire(self):
+        later = NOW + datetime.timedelta(days=8)
+        self.responses[f"{BASE}/actions/workflows/ci.yml/runs"
+                       "?status=success&created=%3E%3D2026-12-04"] = (
+            self.responses[RECENT_RUNS])
+        self.responses[MAIN_RUNS]["workflow_runs"][0].update(
+            status="completed", conclusion="success")
+        decision = self.decide(now=later)
+        self.assertEqual(decision["action"], "implement")
+
+
+class NextStepTest(CiCase):
+    """next_step.py with the CI scan, on pull request #123's responses."""
+
+    def setUp(self):
+        super().setUp()
+        self.responses.update(testdata("pr123.json"))
+        pull = self.responses[f"{BASE}/pulls/123"]
+        pull["mergeable_state"] = "clean"
+        self.responses[OPEN_PULLS] = [pull]
+        for run in self.runs(PR123_HEAD):
+            run["head_branch"] = pull["head"]["ref"]
+
+    def runs(self, head):
+        return self.responses[f"{BASE}/actions/runs?head_sha={head}"][
+            "workflow_runs"]
+
+    def clone(self, number, ref, head):
+        """Pull request #123's responses as another pull request's."""
+        text = json.dumps({key: value for key, value in self.responses.items()
+                           if "/123" in key or PR123_HEAD in key})
+        text = text.replace(PR123_HEAD, head).replace(
+            "/pulls/123", f"/pulls/{number}").replace(
+            "/issues/123", f"/issues/{number}")
+        copied = json.loads(text)
+        pull = copied[f"{BASE}/pulls/{number}"]
+        pull.update(number=number)
+        pull["head"]["ref"] = ref
+        self.responses.update(copied)
+        for run in self.runs(head):
+            run.update(id=run["id"] + number, head_branch=ref)
+        self.responses[OPEN_PULLS].append(pull)
+        return pull
+
+    def next_step(self):
+        with mock.patch.object(ci_failures, "utc_now", return_value=NOW):
+            state = next_step.gather(FakeRest(self.responses), REPOSITORY)
+        return next_step.decide(state, NOW)
+
+    def test_the_step_stands_before_a_flake(self):
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"]), ("fix", 123))
+        self.assertNotIn("ci_errors", decision)
+        self.responses[OPEN_PULLS] = []
+        decision = self.next_step()
+        self.assertEqual(decision["action"], "fix-flake")
+        self.assertEqual(decision["step"]["action"], "implement")
+
+    def test_red_main_comes_first(self):
+        self.red_main()
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("fix-ci", None))
+        self.assertEqual(decision["step"]["pr"], 123)
+        self.responses[OPEN_PULLS] = []
+        self.red_main(minutes_ago=5)
+        decision = self.next_step()
+        self.assertEqual(decision["action"], "none")
+        self.assertEqual(decision["step"]["action"], "implement")
+
+    def test_a_fix_pull_request_is_not_the_one_auto_pull_request(self):
+        head = "c" * 40
+        self.clone(150, "auto/fix-ci-fb6bf27", head)
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"]), ("fix", 150))
+        self.assertNotIn("others", decision)
+        # With nothing to do on the fix, the other auto/ pull request is
+        # handled.
+        ci = next(r for r in self.runs(head) if r["path"] == CI)
+        ci.update(status="in_progress", conclusion=None,
+                  run_started_at=at(60))
+        self.responses[f"{BASE}/git/commits/{head}"]["committer"][
+            "date"] = at(60)
+        # The recorded owner's reply, as the review agent's.
+        reply = self.responses[f"{BASE}/pulls/150/comments"][-1]
+        reply["body"] = "🔍 **Review agent** · " + reply["body"]
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"]), ("fix", 123))
+        self.assertNotIn("others", decision)
+        self.assertIn("still going", decision["ci_waiting"][0]["why"])
+        # Two of the others are still too many.
+        self.clone(160, "auto/2026-12-03-other", "d" * 40)
+        decision = self.next_step()
+        self.assertEqual(decision["others"], [160])
+
+    def test_a_labeled_pull_request_from_this_repository_is_driven(self):
+        pull = self.clone(170, "lookup-cache", "e" * 40)
+        # Unlabeled, the owner's pull request is not the automation's.
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"]), ("fix", 123))
+        pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
+        decision = self.next_step()
+        self.assertEqual(
+            {key: decision[key] for key in ("action", "pr", "branch",
+                                            "opted_in", "max_rounds")},
+            {"action": "fix", "pr": 170, "branch": "lookup-cache",
+             "opted_in": True, "max_rounds": 3})
+        # It is not an auto/ pull request: #123 is still the only one.
+        self.assertNotIn("others", decision)
+        # A fork's, labeled or not, never is.
+        pull["head"]["repo"] = {"full_name": "someone/redis-simple"}
+        self.assertEqual(self.next_step()["pr"], 123)
+
+    def test_with_no_auto_pull_request_a_waiting_one_lets_work_start(self):
+        self.no_flakes()
+        head = "e" * 40
+        pull = self.clone(170, "lookup-cache", head)
+        pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
+        self.responses[OPEN_PULLS] = [pull]
+        next(r for r in self.runs(head) if r["path"] == CI).update(
+            status="in_progress", conclusion=None, run_started_at=at(60))
+        self.responses[f"{BASE}/git/commits/{head}"]["committer"][
+            "date"] = at(60)
+        reply = self.responses[f"{BASE}/pulls/170/comments"][-1]
+        reply["body"] = "🔍 **Review agent** · " + reply["body"]
+        self.responses[MAIN_RUNS] = {"workflow_runs": []}
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("implement", None))
+        self.assertEqual(decision["prs_waiting"],
+                         [{"pr": 170, "reason": "CI is pending on the head"}])
+
+    def test_a_failing_scan_never_stops_the_step(self):
+        with mock.patch.object(ci_failures, "gather",
+                               side_effect=TypeError("boom")):
+            decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"]), ("fix", 123))
+        self.assertEqual(decision["ci_errors"], ["TypeError: boom"])
+
+
+if __name__ == "__main__":
+    unittest.main()

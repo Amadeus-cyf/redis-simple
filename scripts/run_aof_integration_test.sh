@@ -41,18 +41,20 @@ aof_size() {
 stop_server() {
   kill -TERM "$server_pid"
   wait "$server_pid"
+  stop_status=$?
   server_pid=""
+  report_server_exit "$stop_status"
 }
 
 start_server || exit $?
-"$client" write || exit $?
+run_client "$client" write || exit $?
 stop_server || exit $?
 original_size="$(aof_size)"
 
 sleep 1
 
 start_server || exit $?
-"$client" rewrite || exit $?
+run_client "$client" rewrite || exit $?
 stop_server || exit $?
 rewritten_size="$(aof_size)"
 if [ "$rewritten_size" -ge "$original_size" ]; then
@@ -68,16 +70,16 @@ if [ "$(grep -c ' type b$' "$manifest")" -ne 1 ] ||
 fi
 
 start_server || exit $?
-"$client" read || exit $?
+run_client "$client" read || exit $?
 stop_server || exit $?
 
 aof_dirname="${aof_dir}/automatic"
 start_server --auto-aof-rewrite-min-size 1 \
   --auto-aof-rewrite-percentage 1 || exit $?
-"$client" auto-write || exit $?
+run_client "$client" auto-write || exit $?
 stop_server || exit $?
 
 start_server --auto-aof-rewrite-min-size 1 \
   --auto-aof-rewrite-percentage 1 || exit $?
-"$client" auto-read || exit $?
+run_client "$client" auto-read || exit $?
 stop_server

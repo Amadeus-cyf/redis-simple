@@ -1,8 +1,30 @@
 name: rerun
 
-# Reruns a ci or benchmark run whose only failures are jobs that no hosted
-# runner took; scripts/rerun_unacquired_jobs.sh says when. This workflow and
-# the script always come from main.
+# Reruns what a rerun can fix when a ci or benchmark run fails, and starts
+# the cloud routine (.claude/automation/README.md) for what it cannot, or
+# when a run lets the next step start:
+#   - scripts/rerun_unacquired_jobs.sh reruns a run whose only failures are
+#     jobs that no hosted runner took;
+#   - .claude/automation/routine_fire.py reruns a first attempt's failed
+#     jobs once when no failed step is one a rerun repeats, to see whether
+#     they are a flake. A job that ran out of time is such a failure,
+#     though its run ends "cancelled", so cancelled runs come here too;
+#     only the job's annotation tells a timeout from the owner's cancel or
+#     a newer push's, which end here. For any other failure it starts the
+#     routine, with a "ci-failure" payload, when the automation would fix
+#     it now. For a passing run it starts it with "gate-passed" when the
+#     run completes the gate (ci, and the benchmark) of an open pull
+#     request the automation drives (auto/, or labeled auto-loop), and with
+#     "ci-failure" when main passes again and a pull request it held back
+#     is due a fix. Every other run ends there.
+# A passing run can only start the routine, so it takes a runner only once
+# the owner has set the ROUTINE_FIRE_ENABLED variable to true; the routine
+# starts only with it and the ROUTINE_FIRE_URL and ROUTINE_FIRE_TOKEN
+# secrets set. The reruns need none of them.
+# A workflow_run job has the repository's secrets even for a fork's run, so
+# only runs of this repository's branches get here. This workflow and the
+# scripts always come from main, the run's own code is never checked out,
+# and the routine's token is only in the step that starts it.
 on:
   workflow_run:
     workflows: [ci, benchmark]
@@ -12,20 +34,55 @@ permissions:
   actions: write
   checks: read
   contents: read
+  issues: read
+  pull-requests: read
 
 jobs:
   rerun:
-    name: Rerun jobs no runner took
-    if: github.event.workflow_run.conclusion == 'failure'
+    name: Rerun failed jobs, or start the routine
+    # Job-level conditions need no runner; a secret cannot be read here, a
+    # variable can.
+    if: >-
+      github.event.workflow_run.head_repository.full_name ==
+      github.repository &&
+      (contains(fromJSON('["failure", "timed_out", "startup_failure",
+      "cancelled"]'), github.event.workflow_run.conclusion) ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      vars.ROUTINE_FIRE_ENABLED == 'true'))
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    # The choice can wait up to half an hour for a pull request's head to be
+    # quiet, after the unacquired jobs' five minutes.
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Rerun
+      - name: Rerun jobs no runner took
+        if: github.event.workflow_run.conclusion == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: scripts/rerun_unacquired_jobs.sh "${RUN_ID}"
+      - name: Rerun once, or choose to start the routine
+        id: decide
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          # Only whether the routine can start: without the variable and
+          # both secrets the choice skips its wait, since nothing is started.
+          ROUTINE_FIRE_SET: >-
+            ${{ vars.ROUTINE_FIRE_ENABLED == 'true' &&
+            secrets.ROUTINE_FIRE_URL != '' &&
+            secrets.ROUTINE_FIRE_TOKEN != '' }}
+        run: python3 .claude/automation/routine_fire.py decide "${RUN_ID}"
+      - name: Start the routine
+        if: >-
+          ${{ !cancelled() && steps.decide.outputs.fire == 'true' &&
+          vars.ROUTINE_FIRE_ENABLED == 'true' }}
+        env:
+          ROUTINE_FIRE_URL: ${{ secrets.ROUTINE_FIRE_URL }}
+          ROUTINE_FIRE_TOKEN: ${{ secrets.ROUTINE_FIRE_TOKEN }}
+          TEXT: ${{ steps.decide.outputs.text }}
+        run: python3 .claude/automation/routine_fire.py fire

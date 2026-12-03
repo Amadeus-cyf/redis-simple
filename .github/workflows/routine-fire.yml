@@ -1,0 +1,101 @@
+name: routine-fire
+
+# Starts the cloud routine (.claude/automation/README.md) when a review, a
+# comment, or the auto-loop label lands on an open pull request the
+# automation drives (auto/, or labeled auto-loop), so its next step starts
+# without waiting for the daily run.
+# .claude/automation/routine_fire.py post decides: it fires for the
+# owner's side's untagged posts, for a review agent's round or final check
+# that leaves fixes, and for the label; never for a bot's post, the
+# implementation agent's, the review loop's table, a review agent's LGTM,
+# or a review a routine run posted. It waits two minutes, and only the
+# newest post that fires starts a run, so a review and its inline comments
+# start one.
+# The job's condition, which GitHub checks without a runner, already drops
+# what the script would surely drop: every event until the owner sets the
+# ROUTINE_FIRE_ENABLED variable to true (a secret cannot be read there),
+# a bot's post or another author's, an empty review (each inline reply
+# comes with one), the implementation agent's posts (tagged 🛠), the
+# review agent's comments (tagged 🔍) and LGTM reviews, and a routine
+# run's posts (its marker). These checks ignore case and the script's do
+# not, so each drops only posts the script drops in any casing: the tags
+# are emoji, a 🔍 review that is not a round or final check fires nothing,
+# and only a routine run writes the marker.
+# An issue_comment job runs main's copy of this workflow, with secrets, for
+# any commenter, so only the owner's side's comments get here; the
+# pull_request events run the pull request's merge commit, which has
+# secrets only for this repository's branches, so only those get here (and
+# GitHub runs none for a pull request with conflicts). The scripts always
+# come from main, the pull request's code is never checked out, and the
+# routine's token is only in the step that starts it. Without the
+# ROUTINE_FIRE_URL and ROUTINE_FIRE_TOKEN secrets nothing is started.
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+  pull_request_review_comment:
+    types: [created]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  fire:
+    name: Start the routine for a post or the label
+    if: >-
+      vars.ROUTINE_FIRE_ENABLED == 'true' &&
+      (github.event.review.user.type || github.event.comment.user.type) !=
+      'Bot' &&
+      !startsWith(github.event.review.body || github.event.comment.body,
+      '🛠') &&
+      !startsWith(github.event.comment.body, '🔍') &&
+      !startsWith(github.event.review.body, '🔍 **Review agent** · LGTM') &&
+      !contains(github.event.review.body || github.event.comment.body,
+      '<!-- auto-research:routine -->') &&
+      (github.event_name != 'pull_request_review' ||
+      github.event.review.body != '') &&
+      ((github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+      github.event.comment.author_association)) ||
+      (github.event_name != 'issue_comment' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event_name == 'pull_request' &&
+      github.event.label.name == 'auto-loop') ||
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+      github.event.review.author_association ||
+      github.event.comment.author_association))))
+    runs-on: ubuntu-26.04
+    # The choice waits two minutes for the posts that come with this one.
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      # Until main has the script (before the pull request that adds it
+      # merges), posts there start nothing.
+      - name: Choose to start the routine
+        id: decide
+        if: hashFiles('.claude/automation/routine_fire.py') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Only whether both are set: without them the choice skips its
+          # wait, since nothing is started.
+          ROUTINE_FIRE_SET: >-
+            ${{ secrets.ROUTINE_FIRE_URL != '' &&
+            secrets.ROUTINE_FIRE_TOKEN != '' }}
+        run: python3 .claude/automation/routine_fire.py post
+      - name: Start the routine
+        if: steps.decide.outputs.fire == 'true'
+        env:
+          ROUTINE_FIRE_URL: ${{ secrets.ROUTINE_FIRE_URL }}
+          ROUTINE_FIRE_TOKEN: ${{ secrets.ROUTINE_FIRE_TOKEN }}
+          TEXT: ${{ steps.decide.outputs.text }}
+        run: python3 .claude/automation/routine_fire.py fire

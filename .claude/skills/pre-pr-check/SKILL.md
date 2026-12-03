@@ -103,7 +103,7 @@ caught.
 | Tests that compare times, sleep, or wait for another thread | the suite under the `sanitizer` preset, repeated: `ctest --preset sanitizer -R <Suite> --repeat until-fail:20`. Compare a time with one read of the clock: pin it (`RedisDb::PinCommandTime`) or allow a tolerance |
 | Behavior shared with Redis, when a reference server is available | the `redis-differential-check` skill: `scripts/run_redis_compatibility_check.sh` and ad hoc comparisons |
 | Server performance or memory, or a hot path | the `benchmark-against-baseline` skill: profile against a baseline build and report instruction counts, not throughput |
-| The benchmark judge (`scripts/measure/`) or the automation's scripts (`.claude/automation/`) | their unit tests, as CI's Quality job runs them: `python3 -m unittest discover -s scripts/measure -p '*_test.py'` and the same with `-s .claude/automation` |
+| The benchmark judge (`scripts/measure/`), the automation's scripts (`.claude/automation/`), or the paths CI skips its jobs for (`scripts/only_docs_changed.sh`, tested in `next_step_test.py`) | their unit tests, as CI's Quality job runs them: `python3 -m unittest discover -s scripts/measure -p '*_test.py'` and the same with `-s .claude/automation`. For a change to `.claude/` and Markdown alone, CI runs only Quality, so these tests are all that checks it |
 | Freeing, expiry, forking, connections, the event loop, or snapshot writing | the matching tool from the `benchmark-against-baseline` skill (`measure_pauses.py`, `count_syscalls.py`, `measure_snapshot_io.py`), against the baseline and `redis-server` |
 
 For the `sanitizer` preset on arm64 Linux with GCC 13 (Ubuntu 24.04 in
@@ -144,11 +144,28 @@ the conflicts normally. Neither needs a force push.
   run here, and says which fallback of section 1 ran instead.
 - After pushing, read the pull request's CI when it finishes and fix
   failures (section 6); it is the only place clang-format 23, clang-tidy 23,
-  and the macOS jobs all run.
+  and the BSD jobs all run. It leaves out macOS unless the repository
+  variable `CI_MACOS` is `on` (`docs/development.md`, "CI"), so say in the
+  pull request when a change to macOS-only code was not built on a Mac.
 
 ## 6. When CI fails
 
 Read the failed step's log: `gh run view <run id> --log-failed`.
+
+`rerun.yml` reruns failed jobs by itself first: jobs no hosted runner took,
+and once, a first attempt's jobs when no failed step is one a rerun cannot
+change (formatting, clang-tidy, configuring, compiling). A job that ran out
+of its `timeout-minutes` counts, though GitHub shows its run as cancelled;
+its annotation says "has exceeded the maximum execution time". So a failure at
+attempt 2 or later has been rerun already, and one a rerun cleared was a
+flake. Once the owner has set it up, a failure that stays starts the
+auto-research automation (`.claude/automation/README.md`, "Runs GitHub
+starts"), which fixes it on
+`main` and on the pull requests it drives at once, and on another pull
+request from this repository's branches once it is open, not a draft, and
+its head has been quiet for 30 minutes, with a comment that starts
+`🛠️ **Implementation agent** · CI fix:`. Look for that comment before
+fixing the same failure yourself.
 
 - **A job fails on code this pull request does not touch.** Check the
   latest runs on `main` (`gh run list --branch main --workflow ci
@@ -162,7 +179,8 @@ Read the failed step's log: `gh run view <run id> --log-failed`.
   between two makes building `deps/` at once, which
   `scripts/build_latest_redis.sh` now avoids; the script prints the build
   log's first errors. If such a failure recurs, rerun the failed job once
-  (`gh run rerun <run id> --failed`) before changing anything.
+  before changing anything: `rerun.yml` already does for a first attempt,
+  and `gh run rerun <run id> --failed` does it by hand.
 - **A test fails under one sanitizer or on one OS only.** Repeat it locally
   under that preset (`--repeat until-fail:20`) before suspecting the change.
   The one past case compared two reads of the clock, a millisecond apart
