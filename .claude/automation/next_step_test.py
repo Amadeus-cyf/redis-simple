@@ -1174,6 +1174,41 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(self.decide()["also"],
                          ["review round 1 is not answered"])
 
+    def test_a_draft_after_a_round_with_no_points_is_the_owners(self):
+        # The round left it ready for review, so the owner made the draft:
+        # it is not marked ready, nor reviewed, until they mark it ready.
+        self.no_point_round()
+        self.pull()["draft"] = True
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("none", False))
+        self.assertIn("a draft the owner made", decision["reason"])
+        # A thread the review agent reopened asks for a fix again: the
+        # review agent's draft, which the fix marks ready.
+        self.reply(4755498906, "🔍 **Review agent** · still wrong",
+                   time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", True))
+        self.assertIn("round 1 is not answered", decision["reason"])
+
+    def test_a_post_after_a_round_with_no_points_is_no_fix(self):
+        # The round asked for no fix, so a merge after it (or a CI fix) is
+        # not one of the N fixes.
+        self.no_point_round()
+        self.assertEqual(self.decide()["fixes_used"], 0)
+        self.comment("🛠️ **Implementation agent** · merged origin/main "
+                     "(1234567) in 89abcde")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["fixes_used"]),
+                         ("final-check", 0))
+        # Once a thread is reopened, the answer to it is a fix.
+        self.reply(4755498906, "🔍 **Review agent** · still wrong",
+                   time="2026-12-01T23:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed in 89abcde",
+                     time="2026-12-01T23:30:00Z")
+        self.assertEqual(self.decide()["fixes_used"], 1)
+
     def test_last_round_with_no_points_leaves_the_final_check(self):
         self.no_point_round(k=3)
         decision = self.decide()

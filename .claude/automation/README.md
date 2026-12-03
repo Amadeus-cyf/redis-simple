@@ -424,7 +424,10 @@ GraphQL is blocked in the cloud sandbox:
     implementation agent nothing to answer: the step is `none` while CI or
     the benchmark runs ("round k raised no points; waiting for CI on <sha7>
     before the final check"), then `final-check` on the same head, and a
-    merge's `fix` does not list it in `also`. A gate
+    merge's `fix` does not list it in `also`. It asks for no fix
+    (`asks_fix`), so it leaves the pull request ready: a draft after it is
+    the owner's (`mark_ready` false), and a merge or CI fix after it is not
+    one of the N fixes. A gate
     that fails or has no verdict is still `fix`. An older round without the
     suffix counts when the paragraph after its tag says "no new point".
     The body is read with `review_body.py`, as `review_loop.py`'s table

@@ -326,6 +326,30 @@ class SyntheticTest(unittest.TestCase):
         self.assertIn("\nCaps: 1 of 5 rounds used; 1 of 6 reviews, 1 of 5 "
                       "fixes\n", pull.render())
 
+    def test_caps_after_a_round_with_no_points(self):
+        # As next_step.py counts them: a round that raised no points asks
+        # for no fix, so a merge after it is not one. Its body's check by
+        # label names round 1's inline nit, which holds nothing.
+        pull = Synthetic(A)
+        should_fix, _ = pull.review("🔍 **Review agent** · round 1 of 3 · "
+                                    "head aaaaaaa", ["should-fix", "nit"])
+        pull.push(B)
+        pull.reply(should_fix,
+                   "🛠️ **Implementation agent** · fixed in bbbbbbb")
+        pull.reply(should_fix, "🔍 **Review agent** · verified in bbbbbbb")
+        pull.review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb · no "
+                    "points", body="**Round 1, checked**\n- 1.2: still open")
+        pull.comment("🛠️ **Implementation agent** · merged origin/main "
+                     "(ccccccc) in ddddddd")
+        self.assertIn("\nCaps: 2 of 3 rounds used; 2 of 4 reviews, 1 of 3 "
+                      "fixes\n", pull.render())
+        # A thread the review agent reopened asks for a fix again, and the
+        # answer after it is one.
+        pull.reply(should_fix, "🔍 **Review agent** · still wrong: x")
+        pull.comment("🛠️ **Implementation agent** · fixed in ddddddd")
+        self.assertIn("\nCaps: 2 of 3 rounds used; 2 of 4 reviews, 2 of 3 "
+                      "fixes\n", pull.render())
+
     def test_fixes_then_lgtm(self):
         pull = Synthetic(A)
         should, nit = pull.review(

@@ -756,10 +756,14 @@ def _cell(text):
 
 
 def facts(data):
-    """The pull request as next_step.py reads it: its tagged reviews, its
-    posts, its commits and its changed lines."""
+    """The pull request as next_step.py reads it: its tagged reviews (with
+    their inline points, so a round's no_points is read as next_step.py
+    reads it), its open threads, its posts, its commits and its changed
+    lines."""
     pull = data["pull"]
-    return {"reviews": next_step.review_events(data["reviews"]),
+    return {"reviews": next_step.review_events(data["reviews"],
+                                               data["review_comments"]),
+            "open_threads": next_step.open_threads(data["review_comments"]),
             "posts": next_step.posts(data["reviews"], data["issue_comments"],
                                      data["review_comments"]),
             "commits": next_step.branch_commits(data["commits"]),

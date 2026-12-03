@@ -49,7 +49,10 @@ names no known point counts. A thread is open until the review agent's
 latest reply in it is "verified in", "accepted", or "left for the owner".
 Such a round is not answered by a fix: it waited only for CI and the
 benchmark, so the review agent checks the head again once they are done,
-and a merge's "also" does not list it (idle_round).
+and a merge's "also" does not list it (idle_round). It asks for no fix
+(asks_fix), so it leaves the pull request ready: a draft after it is the
+owner's, and a post after it (a merge's, a CI fix's) is not one of the N
+fixes.
 
 The pull requests the automation drives are its auto/ ones from this
 repository, and any other from this repository that the owner labeled
@@ -879,11 +882,22 @@ def branch_commits(commits):
             for c in commits]
 
 
-def asks_fix(event):
-    """Whether a review asks the implementation agent for fixes: a round,
-    or a final check that did not leave the pull request to the owner."""
-    return event["kind"] == "round" or (event["kind"] == "final" and
-                                        not event["not_ready"])
+def asks_fix(event, open_threads=0):
+    """Whether a review asks the implementation agent for fixes: a round
+    that raised points (not its no_points), or a final check that did not
+    leave the pull request to the owner. A round that raised none asks for
+    one too while one of the review agent's must-fix or should-fix threads
+    is open (open_threads, the pull request's count, given for its last
+    review only), as review_answer() then asks for its answer (idle_round)."""
+    if event["kind"] == "round":
+        return not event.get("no_points") or open_threads > 0
+    return event["kind"] == "final" and not event["not_ready"]
+
+
+def last_asks_fix(pr):
+    """Whether the pull request's last review asks for fixes (asks_fix)."""
+    events = pr["reviews"]
+    return bool(events) and asks_fix(events[-1], pr["open_threads"])
 
 
 def merge_only(commits, since, head):
@@ -928,7 +942,8 @@ def tally(pr, max_rounds):
     review that asked for one (asks_fix) and that the implementation agent
     posted after before the next review, up to N: past them, the
     automation answers no review (fix_capped), so a later post (a merge's,
-    or a CI fix's) answers none."""
+    or a CI fix's) answers none. Nor does one after a round that raised no
+    points, which asked for none."""
     events = pr["reviews"]
     answers = [when for when, who in pr["posts"] if who == "implementation"]
     marks, fixes = [], 0
@@ -937,7 +952,8 @@ def tally(pr, max_rounds):
         after = events[index + 1] if index + 1 < len(events) else None
         review = not rechecks_merge(pr, before, event["head"]) and not (
             event["kind"] == "final" and after and after["kind"] == "round")
-        fix = (asks_fix(event) and fixes < max_rounds and
+        asks = asks_fix(event, 0 if after else pr["open_threads"])
+        fix = (asks and fixes < max_rounds and
                any(event["time"] < when and
                    (not after or when < after["time"]) for when in answers))
         fixes += fix
@@ -954,8 +970,7 @@ def counted(pr, max_rounds):
 def fix_capped(pr, max_rounds):
     """Whether the last review asks for a fix past the N the pull request
     gets: it is then left to the owner, whatever comes after it."""
-    events = pr["reviews"]
-    if not events or not asks_fix(events[-1]):
+    if not last_asks_fix(pr):
         return False
     return sum(f for _, f in tally(pr, max_rounds)[:-1]) >= max_rounds
 
@@ -991,10 +1006,11 @@ def automation_draft(pr, max_rounds):
     """Whether the pull request, as a draft, is one the automation made, so
     the implementation agent marks it ready: an auto/ one before its first
     review (opened as a draft), or one whose last review asked for fixes
-    (the review agent changed it to draft), or ended the rounds of a
-    smaller N (grown_past). Never one the owner made a draft (an opted-in
-    one before its first review, or any after an LGTM), or one a not-ready
-    final check or the fix cap left to the owner. A draft the owner made
+    (asks_fix: the review agent changed it to draft), or ended the rounds
+    of a smaller N (grown_past). Never one the owner made a draft (an
+    opted-in one before its first review, or any after an LGTM or a round
+    that raised no points, which leave it ready), or one a not-ready final
+    check or the fix cap left to the owner. A draft the owner made
     while the last review asks for fixes counts as the automation's, so it
     is marked ready again: the owner pauses a pull request by closing it,
     or by removing the label from an opted-in one."""
@@ -1003,7 +1019,7 @@ def automation_draft(pr, max_rounds):
         return pr["branch"].startswith(BRANCH_PREFIX)
     if grown_past(pr, max_rounds):
         return True
-    return asks_fix(events[-1]) and not fix_capped(pr, max_rounds)
+    return last_asks_fix(pr) and not fix_capped(pr, max_rounds)
 
 
 def review_answer(pr, posts_by):
