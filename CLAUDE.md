@@ -533,8 +533,9 @@ The integration runners stop the server with `SIGTERM` and fail when it exits
 nonzero, so sanitizer reports from the server (ThreadSanitizer races and
 LeakSanitizer leaks, reported at exit) fail the test. Keep graceful shutdown
 exiting 0. The runners say on stderr how a stopped server exited
-(`report_server_exit`) and which client failed (`run_client`), so check those
-lines first when an integration test fails with only the server's log.
+(`report_server_exit`) and which client failed (`run_client`), and a client
+that cannot connect logs why as a warning, so check those lines first when
+an integration test fails with only the server's log.
 
 Build and run the bounded Clang libFuzzer smoke tests after changes to request
 parsing, Redis data types, core containers, buffers, expiration, persistence,
@@ -694,11 +695,13 @@ Before committing, run the relevant build and tests.
   instead of treating every system that is not Linux as macOS. CI's `bsd`
   job builds and tests the debug and release presets on each BSD in a
   virtual machine.
-- Set `SO_REUSEADDR` only on sockets that bind a chosen address: listeners
-  and `TcpBindAndConnect` with a `local` address. On a connecting socket the
-  kernel binds, OpenBSD then picks local ports a connection to the same peer
-  still holds in `TIME_WAIT`, and `connect()` fails with `EADDRINUSE`, which
-  made the integration clients fail on OpenBSD now and then.
+- Set `SO_REUSEADDR` only on listeners and on connecting sockets bound to
+  a chosen local port (`TcpBindAndConnect` with a `local` port other than
+  0). Where the kernel picks a connecting socket's port, at `connect()` or
+  for a bind to port 0, the option lets OpenBSD pick one a connection to the
+  same peer still holds in `TIME_WAIT`, and `connect()` fails with
+  `EADDRINUSE`, which made the integration clients fail on OpenBSD now and
+  then.
 - The `redis_simple` executable links the bundled mimalloc submodule and
   replaces global `operator new`/`delete` through `mimalloc-new-delete.h`. Its
   only include sites are `server/main.cpp` and

@@ -9,9 +9,9 @@ Run every script from the repository root.
   instead of a fixed sleep, and stops a server that never does. Before
   starting a server, the runners call its `require_free_port`, which fails
   when another process, such as a server left from an earlier run, already
-  holds the port. Since a client that cannot connect exits without a word,
-  the runners start clients through its `run_client`, which names a client
-  that failed and its exit status, and pass a stopped server's status to
+  holds the port. So that the log names a client that failed even when it
+  printed nothing, the runners start clients through its `run_client`, which
+  names the client and its exit status, and pass a stopped server's status to
   `report_server_exit`, which names the signal that killed it, or its
   nonzero exit status; `wait_for_server` also says when a server exited
   before it accepted connections.

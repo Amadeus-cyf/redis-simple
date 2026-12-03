@@ -80,8 +80,8 @@ report_server_exit() {
 }
 
 # run_client CLIENT [ARGS...] runs a test client and, when it fails, says so
-# on stderr with its exit status, since a client that cannot connect exits
-# without a word. Returns the client's status.
+# on stderr with its exit status, so the log names the client that failed
+# even when the client itself printed nothing. Returns the client's status.
 run_client() {
   "$@"
   run_status=$?

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cinttypes>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "event_loop/file_event.h"
+#include "event_loop/loop.h"
 #include "logging/logger.h"
 #include "tcp/tcp.h"
 #include "utils/posix.h"
@@ -116,12 +118,25 @@ ConnectionStatus Connection::BindAndBlockingConnect(
     return ConnectionStatus::kError;
   }
   fd_ = fd.Get();
-  if (WaitWrite(timeout_ms) <= 0) {
-    RS_LOG_DEBUG("wait failed\n");
+  // Says why a connection connect() left in progress failed, as
+  // TcpBindAndConnect says for one that fails at once; a client that cannot
+  // connect otherwise exits without a word.
+  const int ready = event_loop::WaitForEvent(
+      fd_, event_loop::EventFlag::kWritable, timeout_ms);
+  if (ready <= 0) {
+    if (ready == 0) {
+      RS_LOG_WARN("connect to %s:%d timed out after %" PRId64 " ms\n",
+                  remote.ip.c_str(), remote.port, timeout_ms);
+    } else {
+      RS_LOG_WARN("connect to %s:%d failed: %s\n", remote.ip.c_str(),
+                  remote.port, std::strerror(errno));
+    }
     fd_ = -1;
     return ConnectionStatus::kError;
   }
-  if (tcp::IsSocketError(fd_)) {
+  if (const int error = tcp::SocketError(fd_); error != 0) {
+    RS_LOG_WARN("connect to %s:%d failed: %s\n", remote.ip.c_str(), remote.port,
+                std::strerror(error));
     fd_ = -1;
     return ConnectionStatus::kError;
   }
