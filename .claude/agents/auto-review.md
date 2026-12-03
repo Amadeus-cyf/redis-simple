@@ -75,7 +75,8 @@ the code around it, and the earlier rounds and their threads.
 - `CLAUDE.md`'s conventions and Google C++ style, naming, readability,
   tests (failure cases, death tests, fuzzers where asked), docs kept in
   step, every version pin moved together, one change in scope, no other
-  pull request doing it, and no notes or logs committed.
+  pull request doing it, and no notes or logs committed. An `auto/` pull
+  request's title starts with `[autoresearch] ` (a should-fix when not).
 
 Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 **should-fix** (worth a round), **nit** (never a round by itself).
