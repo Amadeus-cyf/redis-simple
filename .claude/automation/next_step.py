@@ -31,10 +31,12 @@ The cloud routine runs this first, then starts the one agent it names:
                 round, or changed after an LGTM: the review agent checks the
                 fixes ("round" is the round it posts, or "final" once no
                 round is left)
-  none          nothing to do: CI or the benchmark is still running, or the
-                pull request waits for the owner (an LGTM, a draft the
-                owner made, a final check that left it to them, or the
-                review and fix caps)
+  none          nothing to do: CI or the benchmark is still running, no CI
+                runs on the pull request (one into another branch than
+                main waits for its base branch's pull request to merge),
+                or it waits for the owner (an LGTM, a draft the owner made,
+                a final check that left it to them, or the review and fix
+                caps)
 
 The pull requests the automation drives are its auto/ ones from this
 repository, and any other from this repository that the owner labeled
@@ -960,6 +962,16 @@ def decide_pr(pr, now):
                     "hours: cancel it and rerun it", extra)
         return "none", "CI is pending on the head", extra
     if ci["state"] == "missing":
+        # ci.yml runs on pull requests into main only: on one into another
+        # branch no commit starts CI, and an empty commit would only move
+        # the head, so that the same fix came back 12 hours later. Its
+        # base branch's pull request merging moves it (merge_needed), and
+        # that merge's push starts CI.
+        if pr["base"] != MAIN:
+            return ("none", f"no CI runs on a pull request into "
+                    f"{pr['base']} (ci.yml runs only on pull requests into "
+                    "main): it waits for its base branch's pull request to "
+                    "merge", extra)
         # Nothing to rerun: only a new commit (or reopening) starts CI.
         if hours_since(pr["head_time"], now) > STALE_HOURS:
             return ("fix", f"no CI run on the head {STALE_HOURS}+ hours "

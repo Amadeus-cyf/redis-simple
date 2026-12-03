@@ -414,7 +414,10 @@ GraphQL is blocked in the cloud sandbox:
   own CI failure in `also`, and the others that need one in
   `merges_waiting` (`merges_left` for those left to the owner).
   - A run counts as stuck 12 hours after its latest attempt started (a rerun
-    starts the count again), and the step is then `fix`.
+    starts the count again), and the step is then `fix`. A head with no CI
+    run gets `fix` (an empty commit) 12 hours after its commit, but only on
+    a pull request into main: `ci.yml` runs on no other, so a stacked one
+    gets `none` until its base branch's pull request merges.
   - A dispatched benchmark run is waited for only when it was dispatched
     from `main` and its name says it is for this pull request
     (`benchmark.yml`'s `run-name`, "Benchmark pull request #N"), and it
