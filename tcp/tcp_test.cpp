@@ -9,31 +9,10 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <chrono>
+
+#include "tcp/tcp_test_util.h"
 
 namespace redis_simple::tcp {
-namespace {
-// How long a test waits for a socket before it fails.
-constexpr std::chrono::seconds kTimeout{10};
-// How often a waiting test reads the socket's state again.
-constexpr int kPollMilliseconds = 10;
-
-// Whether `fd` is ready for `events` within kTimeout. It polls in short
-// steps rather than once: poll() reads the socket's state when it starts, so
-// a wakeup the kernel misses, as OpenBSD 8.0's can (see CLAUDE.md's Test
-// Layout), costs one step instead of the test.
-bool BecomesReady(int fd, decltype(pollfd::events) events) {
-  const auto deadline = std::chrono::steady_clock::now() + kTimeout;
-  while (std::chrono::steady_clock::now() < deadline) {
-    pollfd descriptor{.fd = fd, .events = events, .revents = 0};
-    if (poll(&descriptor, 1, kPollMilliseconds) > 0) {
-      return true;
-    }
-  }
-  return false;
-}
-}  // namespace
-
 TEST(TcpTest, CreatedSocketIsNonblockingAndCloseOnExec) {
   const int fd = TcpCreateSocket(AF_INET, true);
   ASSERT_GE(fd, 0);
@@ -51,8 +30,9 @@ TEST(TcpTest, CreatedSocketIsNonblockingAndCloseOnExec) {
 // A connecting socket whose local port the kernel picks gets no
 // SO_REUSEADDR, so the kernel never gives it a port still in TIME_WAIT with
 // the same peer, which OpenBSD's connect() then refuses with EADDRINUSE; a
-// listener and a socket bound to a chosen local port do get it. The clients
-// connect without blocking, since only their sockets are checked.
+// listener and a socket bound to a chosen local port do get it. Only the
+// clients' sockets are checked, so the test does not wait for their
+// connections to finish.
 TEST(TcpTest, OnlyListenersAndSocketsOnAChosenPortReuseAddresses) {
   const auto reuses_address = [](int fd) {
     int value = 0;
@@ -127,7 +107,12 @@ TEST(TcpTest, AcceptedSocketSendsAtOnceAndProbesSilentPeers) {
   const int client = TcpBindAndConnect(
       TcpAddress("127.0.0.1", ntohs(bound.sin_port)), std::nullopt);
   ASSERT_GE(client, 0);
-  ASSERT_TRUE(BecomesReady(listener, POLLIN));
+  // tcp.h promises a nonblocking socket, since a blocking connect() can sleep
+  // forever on OpenBSD 8.0. On loopback a blocking one finishes at once, so
+  // only this check would notice if the socket blocked.
+  EXPECT_NE(fcntl(client, F_GETFL) & O_NONBLOCK, 0);
+  EXPECT_NE(fcntl(client, F_GETFD) & FD_CLOEXEC, 0);
+  ASSERT_TRUE(tcp_test::BecomesReady(listener, POLLIN));
 
   TcpAddress peer;
   const int accepted = TcpAccept(listener, &peer);
