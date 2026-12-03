@@ -19,6 +19,14 @@ Releases that are drafts or prereleases, and tags with a suffix, do not
 count. The Google C++ style guide's C++ version is a web page, so only a
 reminder to read it is printed.
 
+A cloud run's `gh` reaches only the repository the run was given, and
+refuses the others. When it does, the releases are read as the
+repository's tags over git (`git ls-remote`), and a submodule is compared
+with its release by the two commits' dates. Git cannot tell a release from
+a tag: every tag without a suffix counts, including one upstream never
+published as a release (mimalloc's v3.5.4) and a draft's, so each item read
+that way says in its detail that the tag may have no release yet.
+
 Usage: .claude/automation/check_upstream.py [--json]
 Exits 0 whatever it finds; an item it could not check carries "error".
 """
@@ -30,6 +38,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
@@ -37,6 +46,8 @@ from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 STYLE_GUIDE = "https://google.github.io/styleguide/cppguide.html"
+# The detail of every item whose release was read as a git tag.
+FROM_GIT = "from git tags: the tag may have no published release yet"
 _VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 # Words that name each item in a pull request's title or branch, so
 # next_step.py can tell an upgrade some open pull request already does.
@@ -51,26 +62,74 @@ def version_key(text):
     return tuple(int(part) for part in text.split("."))
 
 
-def latest_release(rest, repository, pattern=_VERSION):
-    """The highest released version of a repository: (tag, version). The
-    newest 100 releases are enough: LLVM has thousands of tags."""
-    releases = rest.get(f"repos/{repository}/releases?per_page=100")
-    found = []
-    for release in releases:
-        if release.get("draft") or release.get("prerelease"):
-            continue
-        if match := pattern.match(release["tag_name"]):
-            found.append((version_key(match[1]), release["tag_name"],
-                          match[1]))
+def git_url(repository):
+    return f"https://github.com/{repository}.git"
+
+
+def command_error(error):
+    """A failed command's message, with what it printed on stderr (git's
+    reason: DNS, a proxy, a repository not found) on the same line."""
+    stderr = " ".join((getattr(error, "stderr", None) or "").split())
+    return f"{error} {stderr}" if stderr else str(error)
+
+
+def release_tags(rest, run, root, repository):
+    """The tags of a repository's releases, and whether they came from git.
+    From the API, the newest 100 releases are enough: LLVM has thousands of
+    tags. When the API refuses, every tag is read over git, and the version
+    patterns reject only tags with a suffix (rc, init, node20): a tag
+    upstream never published as a release, or a draft's, still counts."""
+    try:
+        releases = rest.get(f"repos/{repository}/releases?per_page=100")
+    except RestError as api_error:
+        try:
+            output = run(["git", "ls-remote", "--tags", "--refs",
+                          git_url(repository)], root)
+        except (subprocess.CalledProcessError, OSError) as git_error:
+            raise RestError(f"{api_error}; git ls-remote failed: "
+                            f"{command_error(git_error)}") from git_error
+        return [line.split("refs/tags/", 1)[1]
+                for line in output.splitlines() if "refs/tags/" in line], True
+    return [release["tag_name"] for release in releases
+            if not release.get("draft") and not release.get("prerelease")], \
+        False
+
+
+def latest_release(rest, run, root, repository, pattern=_VERSION):
+    """The highest released version of a repository: (tag, version, whether
+    it came from git)."""
+    tags, from_git = release_tags(rest, run, root, repository)
+    found = [(version_key(match[1]), tag, match[1]) for tag in tags
+             if (match := pattern.match(tag))]
     if not found:
         raise RestError(f"{repository} has no release")
     _, tag, version = max(found)
-    return tag, version
+    return tag, version, from_git
+
+
+def released_after(run, repository, tag, commit):
+    """Whether a release is newer than a commit, by their commit dates, for
+    when GitHub's compare API refuses. Both are fetched, one commit deep,
+    into a scratch repository. A release in the commit's history is older
+    than it, and one on a side branch is behind only when newer, so the
+    dates decide what the compare does."""
+    with tempfile.TemporaryDirectory() as scratch:
+        run(["git", "init", "--quiet", "--bare"], scratch)
+        run(["git", "fetch", "--quiet", "--depth=1", git_url(repository),
+             f"refs/tags/{tag}:refs/tags/{tag}", commit], scratch)
+        released, committed = (
+            int(run(["git", "log", "-1", "--format=%ct", ref], scratch))
+            for ref in (f"refs/tags/{tag}", commit))
+    return released > committed
 
 
 def run_command(arguments, root):
+    """A command's output. Git never prompts for credentials, so a renamed
+    or private repository fails instead of waiting for an answer."""
     return subprocess.run(arguments, cwd=root, capture_output=True,
-                          text=True, check=True).stdout.strip()
+                          text=True, check=True,
+                          env=os.environ | {"GIT_TERMINAL_PROMPT": "0"}
+                          ).stdout.strip()
 
 
 def read(root, path):
@@ -102,13 +161,18 @@ def check_llvm(rest, root, run):
     match = re.search(r"^readonly version=(\S+)$",
                       read(root, "scripts/install_llvm.sh"), re.MULTILINE)
     current = match[1]
-    tag, latest = latest_release(rest, "llvm/llvm-project",
-                                 re.compile(r"^llvmorg-(\d+\.\d+\.\d+)$"))
-    return {"name": "llvm", "current": current, "latest": latest,
+    tag, latest, from_git = latest_release(
+        rest, run, root, "llvm/llvm-project",
+        re.compile(r"^llvmorg-(\d+\.\d+\.\d+)$"))
+    item = {"name": "llvm", "current": current, "latest": latest,
             "behind": version_key(latest) > version_key(current),
             "keywords": ["llvm", f"clang {latest.split('.')[0]}"],
             "how": f"bump scripts/install_llvm.sh to {tag}, with both "
                    "archives' SHA-256 from the release's build attestations"}
+    if from_git:
+        item["detail"] = (f"{FROM_GIT}, and LLVM tags a release before its "
+                          "archives are out")
+    return item
 
 
 def submodules(root):
@@ -124,21 +188,35 @@ def submodules(root):
 
 def check_submodule(rest, root, run, name, path, repository):
     commit = run(["git", "ls-tree", "HEAD", path], root).split()[2]
-    tag, _ = latest_release(rest, repository)
-    compare = rest.get(f"repos/{repository}/compare/{tag}...{commit}")
-    status = compare["status"]
-    behind = status in ("behind", "diverged")
-    if status == "diverged" and compare.get("commits"):
-        # A release tagged on a side branch: the commit is up to date when
-        # it is newer than the release.
-        released = compare["base_commit"]["commit"]["committer"]["date"]
-        head = compare["commits"][-1]["commit"]["committer"]["date"]
-        behind = head < released
-    return {"name": name, "current": commit[:7], "latest": tag,
-            "behind": behind, "keywords": KEYWORDS.get(name, [name]),
-            "detail": f"{status} {tag} (ahead {compare.get('ahead_by')}, "
-                      f"behind {compare.get('behind_by')})",
+    tag, _, from_git = latest_release(rest, run, root, repository)
+    item = {"name": name, "current": commit[:7], "latest": tag,
+            "keywords": KEYWORDS.get(name, [name]),
             "how": f"move {path} to {tag}"}
+    try:
+        compare = rest.get(f"repos/{repository}/compare/{tag}...{commit}")
+    except RestError as api_error:
+        try:
+            behind = released_after(run, repository, tag, commit)
+        except (subprocess.CalledProcessError, OSError,
+                ValueError) as git_error:
+            raise RestError(f"{api_error}; comparing over git failed: "
+                            f"{command_error(git_error)}") from git_error
+        newer = "newer" if behind else "no newer"
+        detail = f"{tag} is {newer} than {commit[:7]} by commit date, over git"
+    else:
+        status = compare["status"]
+        behind = status in ("behind", "diverged")
+        if status == "diverged" and compare.get("commits"):
+            # A release tagged on a side branch: the commit is up to date
+            # when it is newer than the release.
+            released = compare["base_commit"]["commit"]["committer"]["date"]
+            head = compare["commits"][-1]["commit"]["committer"]["date"]
+            behind = head < released
+        detail = (f"{status} {tag} (ahead {compare.get('ahead_by')}, behind "
+                  f"{compare.get('behind_by')})")
+    if from_git:
+        detail = f"{FROM_GIT}; {detail}"
+    return item | {"behind": behind, "detail": detail}
 
 
 def actions_used(root):
@@ -153,12 +231,15 @@ def actions_used(root):
     return used
 
 
-def check_action(rest, repository, major):
-    tag, latest = latest_release(rest, repository)
-    return {"name": repository, "current": f"v{major}", "latest": tag,
+def check_action(rest, root, run, repository, major):
+    tag, latest, from_git = latest_release(rest, run, root, repository)
+    item = {"name": repository, "current": f"v{major}", "latest": tag,
             "behind": version_key(latest)[0] > major,
             "keywords": [repository],
             "how": f"move every {repository}@v{major} in .github/workflows"}
+    if from_git:
+        item["detail"] = FROM_GIT
+    return item
 
 
 def check_all(rest, root=ROOT, run=run_command):
@@ -169,7 +250,7 @@ def check_all(rest, root=ROOT, run=run_command):
                        check_submodule(rest, root, run, n, p, r)))
     for repository, major in actions_used(root).items():
         checks.append((repository, lambda r=repository, m=major:
-                       check_action(rest, r, m)))
+                       check_action(rest, root, run, r, m)))
     items = []
     for name, check in checks:
         try:
