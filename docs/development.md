@@ -24,7 +24,10 @@ Project management files are checked in:
   only once the owner sets the `ROUTINE_FIRE_ENABLED` variable).
 - `.github/workflows/routine-fire.yml`, which starts the same routine for a
   review, a comment, or the `auto-loop` label on a pull request the
-  automation drives.
+  automation drives, and, when main moves, for the first such pull request
+  that now needs a merge (it conflicts with its base, or its base branch's
+  pull request merged), whose implementation agent merges its base; the
+  others follow as each merge's CI run ends (`rerun.yml`).
 - `.github/workflows/benchmark.yml` for performance and memory measurements
   on Linux and macOS.
 - `CLAUDE.md` for AI coding-agent project guidance; `AGENTS.md` points to it
