@@ -4,7 +4,7 @@
     "instructions/key-expiry": 1.25,
     "instructions/held-out": 0.43,
     "cpu": 13.4,
-    "bytes-per-key": 1.1,
+    "bytes-per-key": 0.11,
     "memory": 2.3,
     "memory/idle": 0.3
   },
@@ -13,7 +13,7 @@
     "instructions/key-expiry": 0.94,
     "instructions/held-out": 0.36,
     "cpu": 7.0,
-    "bytes-per-key": 0.0,
+    "bytes-per-key": 0.05,
     "memory": 1.4,
     "memory/idle": 0.3
   },

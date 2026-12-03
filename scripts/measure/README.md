@@ -262,12 +262,17 @@ The workflow's own pull request (#122) changed no built code, so in its
 first eight runs (November and December 2026) base and head built the same
 code, and every change was noise. The largest change or A/A change in any row of
 each table gives each platform's noise band (for Linux idle connections,
-from the two runs with transparent huge pages off):
+from the two runs with transparent huge pages off). Linux bytes per key come
+from three later no-change runs of `measure_server_memory.sh` once it waited
+for memory to settle and turned huge pages off (47159379159, 47159393599,
+and 47159406598, December 2026). Their largest change is one printed step,
+0.1 byte per key; the 1.1% (x86_64) and 0.0% (arm64) before them came from
+the script that read memory as soon as loading ended, with huge pages on:
 
 | Platform | Instructions | key-expiry | Server CPU s | Throughput | Bytes per key | Memory after loading | Idle connections |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x86_64 | 0.43% | 1.25% | 13.4% | 11.9% | 1.1% | 2.3% | 0.3% |
-| Linux arm64 | 0.36% | 0.94% | 7.0% | 15.4% | 0.0% | 1.4% | 0.3% |
+| Linux x86_64 | 0.43% | 1.25% | 13.4% | 11.9% | 0.11% | 2.3% | 0.3% |
+| Linux arm64 | 0.36% | 0.94% | 7.0% | 15.4% | 0.05% | 1.4% | 0.3% |
 | macOS arm64 | n/a | n/a | 37.3% | 62.7% | n/a | 7.7% | 2.6% |
 | macOS x86_64 | n/a | n/a | 34.7% | 35.8% | n/a | 6.0% | 4.8% |
 
