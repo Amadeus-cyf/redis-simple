@@ -88,9 +88,13 @@ after each round and the implementation agent after each answer:
   verdict, its points by severity, the points it verified, and a link to the
   review), and between them a fix row: the commits pushed and which points,
   numbered `k.i` (inline points first, then those only the review's body
-  lists), the implementation agent fixed or declined. Inline points are
-  verified in their threads; a point only a body lists, in a later review's
-  body, under `**Round <k>, checked**` (the form `auto-review.md` gives);
+  lists, under a severity heading that may say more, like `**Nits, left for
+  the owner**`, or as items like `- **Nit, in the body:** ...`), the
+  implementation agent fixed or declined. Inline points are verified in
+  their threads; a point only a body lists, in a later review's body, under
+  `**Round <k>, checked**` (the form `auto-review.md` gives) or `**Final
+  check, checked**`, each item naming it by severity (`- Nit 2: verified`)
+  or label (`- **Final.1**: verified`);
 - a `Now:` line saying what the loop waits for, such as the answer to a round,
   the next round, the owner, or the merge, then the points the review agent
   has checked so far for its next review. It follows the reviews and answers
@@ -99,19 +103,28 @@ after each round and the implementation agent after each answer:
 
 It reads the tags `next_step.py` reads, and creates the comment (found by its
 `<!-- auto-research:review-loop -->` marker) once; later runs edit it only
-when the table changed. `next_step.py` never reads it. The comment starts
+when the table changed. A review edited in place to another tag, such as a
+not-ready final check edited to the LGTM, keeps its earlier row, whose
+review link says `since edited`: GitHub's REST API keeps neither the
+earlier body nor the edit's time, so the comment's hidden
+`<!-- auto-research:review-loop-versions ... -->` line keeps what each
+tagged review said, and the new tag's row starts at the first run that sees
+it. A review edited before any run saw it keeps no earlier row.
+`next_step.py` never reads the comment. The comment starts
 with 🔍, so it never counts as an owner's comment to answer. A pull request
 with no tagged review gets no comment, `--dry-run` prints the table and
 writes nothing, and a failure prints one `error:` line and exits 1, blocking
 nothing. Its tests use responses recorded from #136, #141, #142 and #144
-(only the fields it reads; a bot's body cut to its first line), and check
+(only the fields it reads; a bot's body cut to its first line), #141's
+final check edited to the LGTM among them, and check
 that it reads every tag line in `auto-review.md` as `next_step.py` does, and
 the form of a body's checks as `auto-review.md` gives it.
 
 The review agent posts from the owner's account, so GitHub shows its reviews
 as comments, never approvals, and the table marks an LGTM instead: its row's
-verdict is `✅ **LGTM**`, and `Now:` reads `✅ **LGTM** at <sha7>, ready to
-merge` once the LGTM comment names the head and the pull request is open.
+verdict is `✅ **LGTM**`, and once the LGTM comment names the head `Now:`
+reads `✅ **LGTM** at <sha7>, ready to merge`, or on a draft `✅ **LGTM** at
+<sha7>, ready to merge once the owner marks it ready (draft)`.
 The LGTM review and LGTM comment end with the line
 `**Conclusion: ✅ LGTM, ready to merge**`, and a not-ready final check with
 `**Conclusion: not ready**: <why>`. Only first lines are tags: neither script
