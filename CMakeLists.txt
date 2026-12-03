@@ -162,6 +162,37 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
   set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
   set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  # mimalloc 3 keeps each page's 128-byte header in an array at the start of
+  # the page's 256 MiB area, and never returns the array to the OS. Two
+  # defaults of that layout cost memory here and are set back (measured on
+  # Linux arm64 with mimalloc 3.7.1):
+  # - MI_PAGE_META_IDX_MUL=5 spreads neighbouring pages' headers over the
+  #   array, so 3,000 clients' first read buffers touched all 512 KiB of it:
+  #   idle, the clients held 3,304 KiB where mimalloc 2 held 2,960. 1 keeps
+  #   the headers in page order: 2,992 KiB.
+  # - MI_PAGE_META_SMALL_IS_ALIGNED=1 also puts the header of a page of small
+  #   blocks (up to 10 KiB) in front of its blocks, where a sized delete of
+  #   up to 1 KiB finds it without the array. A 64 KiB page of 4 KiB blocks
+  #   then holds 15, not 16: a key with a 4,095-byte value took 4,477 bytes
+  #   where mimalloc 2 took 4,198. 0 takes 4,202.
+  # mimalloc documents neither name (its MI_OPT_FREE_SMALL option, which sets
+  # the second, is marked deprecated), so a version that renames one must
+  # fail here instead of dropping the setting unnoticed.
+  set(REDIS_SIMPLE_MIMALLOC_LAYOUT
+      "MI_PAGE_META_IDX_MUL=1;MI_PAGE_META_SMALL_IS_ALIGNED=0")
+  file(READ "third_party/mimalloc/include/mimalloc/config.h"
+       REDIS_SIMPLE_MIMALLOC_CONFIG)
+  foreach(definition IN LISTS REDIS_SIMPLE_MIMALLOC_LAYOUT)
+    string(REGEX REPLACE "=.*" "" name "${definition}")
+    string(FIND "${REDIS_SIMPLE_MIMALLOC_CONFIG}" "#if !defined(${name})"
+           REDIS_SIMPLE_MIMALLOC_READS_NAME)
+    if(REDIS_SIMPLE_MIMALLOC_READS_NAME EQUAL -1)
+      message(FATAL_ERROR
+              "third_party/mimalloc no longer reads ${name}: find what "
+              "replaced it, and measure idle clients and 4 KiB values again")
+    endif()
+  endforeach()
+  set(MI_EXTRA_CPPDEFS "${REDIS_SIMPLE_MIMALLOC_LAYOUT}" CACHE STRING "" FORCE)
   # mimalloc 3 defaults to FULL on Linux, which purges nothing smaller than a
   # 2 MiB transparent huge page: 3,000 idle clients' freed buffers stayed
   # resident, 2.7 MiB grew to 6.7 MiB. ON still lets the kernel back large

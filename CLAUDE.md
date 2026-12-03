@@ -705,6 +705,16 @@ Before committing, run the relevant build and tests.
   default allocator, and keep `REDIS_SIMPLE_USE_MIMALLOC=OFF` building. Allocate
   with `new` (containers, `std::make_unique`), never `malloc`, so allocations go
   through mimalloc.
+  `CMakeLists.txt` sets two of mimalloc 3's page-header layout definitions
+  back through `MI_EXTRA_CPPDEFS`: with `MI_PAGE_META_IDX_MUL=5`, 3,000 idle
+  clients kept 0.3 MiB more than under mimalloc 2, and with
+  `MI_PAGE_META_SMALL_IS_ALIGNED=1` every page of 1, 2, 4, or 8 KiB blocks
+  held one block fewer (a 4 KiB value took 6.6% more memory). Keep
+  `MI_PAGE_LARGE_CACHE_OFFSET` at its default: 0 saves another 0.1 to 0.3%
+  of a loaded server's memory, but doubled the first-level cache misses of
+  the `list-edits` workload in callgrind's cache simulation. When updating
+  mimalloc, measure idle clients and values of 4 KiB as well as the
+  benchmark's rows, whose values stop at 100 bytes.
   mimalloc keeps its default purge delay, so a busy server reuses freed
   pages instead of returning each one with a system call (with a delay of
   0, a 64 KiB `SET` cost 3.5 times the CPU). mimalloc returns a page only
