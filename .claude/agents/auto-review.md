@@ -116,9 +116,10 @@ request back to draft.
 Last, after posting any round, final check, or LGTM (with its comment and
 the change from draft), run `python3 .claude/automation/review_loop.py <n>`.
 It renders the pull request's table of rounds, points, and fixes from the
-tags above and edits its one `🔍 **Review loop**` comment in place. It
-decides nothing: when it fails (exit 1, one `error:` line), say so in the
-report and go on.
+tags above and edits its one `🔍 **Review loop**` comment in place. That
+comment is the script's, not the owner's, and needs no answer. It decides
+nothing: when it fails (exit 1, one `error:` line), say so in the report
+and go on.
 
 ## Report
 
