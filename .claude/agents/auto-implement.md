@@ -75,6 +75,15 @@ never approved by the automation; avoid mixing that into another change.
 
 Move what `upgrade` names to its latest release, and fix every
 incompatibility it brings; never pin the old version.
+- When its `detail` says it came from git tags, the tag may have no
+  published release: confirm one first. `curl -sI
+  https://github.com/<owner>/<repo>/releases/latest` names the latest
+  published release in its `location`; for LLVM, both Linux archives and
+  their `.jsonl` attestations must exist under
+  `releases/download/llvmorg-<version>/`. If the release is not out, open
+  nothing and report it, with what the next run does: the item stays
+  `behind` and no pull request covers it, so `next_step.py` picks
+  `upgrade` again on every run until the release is out.
 - Redis: the `track-redis-release` skill.
 - LLVM: bump `scripts/install_llvm.sh` and both archives' SHA-256, taken
   from the release's build attestations, and every version mention
