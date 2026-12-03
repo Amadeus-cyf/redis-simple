@@ -686,7 +686,8 @@ Before committing, run the relevant build and tests.
   run that fails (a job that ran out of time included, though its run ends
   "cancelled"), or that completes the gate of a pull request the
   automation drives, and `.github/workflows/routine-fire.yml` for a review,
-  a comment, or the `auto-loop` label on one, or for a push to main that
+  a comment, the `auto-loop` label, or a change to ready for review on one,
+  or for a push to main that
   leaves one needing a merge (its `main-moved` job, which fires once per
   push; `rerun.yml` fires for the next one as each merge's CI run ends),
   once the owner sets the `ROUTINE_FIRE_ENABLED` variable.
@@ -714,6 +715,15 @@ Before committing, run the relevant build and tests.
   copying them. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
   `auto-review.md`) and its judge-changed paths (benchmark.yml's) in step.
+  The draft state is the turn: the implementation agent opens a draft and
+  marks it ready for review when its work or fix is done (`ready`,
+  `mark_ready`), the review agent reviews only ready pull requests and
+  changes one back to draft after a review with points, and an LGTM leaves
+  it ready; a draft the owner made is never reviewed. Every pull request it
+  drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7), never fewer
+  than the largest N a round was tagged with, with at most N+1 counted
+  reviews and N counted fixes; keep `auto-review.md`, `auto-implement.md`,
+  and the README's counting rules in step with `next_step.py`'s.
   `.claude/automation/routine-prompt.md` is the routine's prompt, and the
   routine keeps its own copy: change the file by pull request, then replace
   the routine's text with the merged file's. Keep the file in step with

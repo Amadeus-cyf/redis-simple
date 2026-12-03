@@ -651,7 +651,68 @@ class PostTest(CiCase):
         for event in ({**labeled, "label": {"name": "bug"}},
                       {**labeled, "action": "unlabeled"}):
             self.assertEqual(self.decide(name="pull_request", event=event),
-                             {"do": "nothing", "why": "not the opt-in label"})
+                             {"do": "nothing", "why": "not the opt-in label, "
+                              "nor a change to ready for review"})
+
+    def test_ready_for_review_starts_the_review(self):
+        ready = {"action": "ready_for_review", "pull_request": {"number": 139}}
+        runs = f"{BASE}/actions/runs?head_sha={self.head}"
+        self.responses[runs] = {"workflow_runs": [
+            {"path": ".github/workflows/ci.yml", "status": "completed"},
+            {"path": ".github/workflows/rerun.yml", "status": "in_progress"}]}
+        self.assertEqual(self.decide(name="pull_request", event=ready), {
+            "do": "fire", "why": "#139: ready",
+            "text": self.fires.format("ready")})
+        self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS])
+        # A push just before it runs CI or the benchmark: gate-passed fires
+        # at its end.
+        for path in (".github/workflows/ci.yml",
+                     ".github/workflows/benchmark.yml"):
+            self.responses[runs]["workflow_runs"].append(
+                {"path": path, "status": "queued"})
+            self.assertIn("its end starts the routine", self.decide(
+                name="pull_request", event=ready)["why"])
+            self.responses[runs]["workflow_runs"].pop()
+        # A draft again, or one the automation does not drive.
+        self.open["draft"] = True
+        self.assertEqual(self.decide(name="pull_request", event=ready)["why"],
+                         "#139 is a draft again")
+        self.open.update(draft=False)
+        self.open["head"]["ref"] = "feature"
+        self.assertIn("does not drive it", self.decide(
+            name="pull_request", event=ready)["why"])
+
+    def test_a_post_with_the_change_to_ready_starts_one_run(self):
+        # The owner comments and marks the draft ready seconds apart: the
+        # comment's run starts after the change and reads it, so the change
+        # fires nothing of its own.
+        ready = {"action": "ready_for_review",
+                 "pull_request": {"number": 139, "updated_at": at(0)}}
+        self.responses[f"{BASE}/actions/runs?head_sha={self.head}"] = {
+            "workflow_runs": []}
+        comments = self.responses[f"{BASE}/issues/139/comments"]
+        for minutes_ago in (0.1, -0.1, 1.9):
+            comments.clear()
+            self.post("issue-comment", "Please cover HGETALL too.",
+                      minutes_ago=minutes_ago)
+            self.assertEqual(self.decide(name="pull_request", event=ready), {
+                "do": "nothing", "why": "a post on #139 starts the routine "
+                "after the change to ready"}, minutes_ago)
+        # A post whose run started before the change, or one that fires
+        # nothing (the implementation agent's), leaves it to the change.
+        for minutes_ago, body in (
+                (2.1, "Please cover HGETALL too."),
+                (0.1, "🛠️ **Implementation agent** · fixed in abc1234")):
+            comments.clear()
+            self.post("issue-comment", body, minutes_ago=minutes_ago)
+            self.assertEqual(self.decide(name="pull_request", event=ready)[
+                "do"], "fire", body)
+        # A change with no time keeps the earlier rule.
+        comments.clear()
+        self.post("issue-comment", "Please cover HGETALL too.")
+        self.assertEqual(self.decide(name="pull_request", event={
+            "action": "ready_for_review",
+            "pull_request": {"number": 139}})["do"], "fire")
 
     def test_a_branch_name_never_reaches_the_payload_unchecked(self):
         self.open["head"]["ref"] = "auto/x;curl$(id)"
@@ -1157,7 +1218,7 @@ class WorkflowTest(unittest.TestCase):
             "  issue_comment:", "    types: [created]",
             "  pull_request_review:", "    types: [submitted]",
             "  pull_request_review_comment:", "    types: [created]",
-            "  pull_request:", "    types: [labeled]",
+            "  pull_request:", "    types: [labeled, ready_for_review]",
             "  push:", "    branches: [main]"])
         self.assertEqual(self.block("permissions:", 0), [
             "  contents: read", "  issues: read", "  pull-requests: read"])
@@ -1169,6 +1230,20 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(self.condition("fire").startswith(
             "vars.ROUTINE_FIRE_ENABLED == 'true' && "
             "github.event_name != 'push' && "))
+
+    def test_the_label_and_the_change_to_ready_reach_the_script(self):
+        # Without its clause, GitHub skips every pull_request event of that
+        # kind before routine_fire.py runs.
+        self.assertTrue(self.condition("fire").endswith(
+            "(github.event_name != 'issue_comment' && "
+            "github.event.pull_request.head.repo.full_name == "
+            "github.repository && "
+            "((github.event_name == 'pull_request' && "
+            "(github.event.label.name == 'auto-loop' || "
+            "github.event.action == 'ready_for_review')) || "
+            "contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), "
+            "github.event.review.author_association || "
+            "github.event.comment.author_association))))"))
 
     def test_main_moved_runs_mains_script_and_holds_the_token_once(self):
         steps = self.steps("main-moved")
