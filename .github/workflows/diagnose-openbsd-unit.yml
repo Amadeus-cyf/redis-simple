@@ -1,8 +1,11 @@
 name: diagnose-openbsd-unit
 
 # TEMPORARY: repeats ServerTest, which stalled CI's OpenBSD debug job on
-# main, prints the output of each failed run, and takes the threads'
-# backtraces of a run still going after 90 seconds before killing it.
+# main, and prints the output of each failed run. A run still going after
+# 30 seconds has the state of its TCP sockets printed, then gets until 240
+# seconds to end by itself before its threads' backtraces are taken and it
+# is killed. The `fixed` jobs test this branch's test client; the `blocking`
+# job puts back main's, whose connect() can wait forever, to show why.
 # Removed before this pull request merges.
 on:
   pull_request:
@@ -12,12 +15,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: diagnose-openbsd-unit-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CMAKE_BUILD_PARALLEL_LEVEL: 4
 
 jobs:
   diagnose:
-    name: Diagnose ServerTest / OpenBSD 8.0 / debug / ${{ matrix.shard }}
+    name: Diagnose ServerTest / OpenBSD 8.0 / debug / ${{ matrix.variant }} ${{ matrix.shard }}
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     defaults:
@@ -26,7 +33,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        include:
+          - variant: fixed
+            shard: 1
+          - variant: fixed
+            shard: 2
+          - variant: blocking
+            shard: 1
     env:
       CC: cc
       CXX: c++
@@ -34,6 +47,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      - name: Put back main's test client
+        if: matrix.variant == 'blocking'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --depth=1 origin "$BASE_SHA"
+          git checkout FETCH_HEAD -- server/server_test.cpp
+          grep -n 'connect(fd_' server/server_test.cpp
       - name: Start OpenBSD 8.0
         uses: cross-platform-actions/action@v1.8.0
         with:
@@ -53,9 +75,16 @@ jobs:
         run: |
           echo "open files: soft $(ulimit -n), hard $(ulimit -Hn)"
           sysctl kern.maxfiles kern.somaxconn net.inet.ip.portfirst \
-            net.inet.ip.portlast || true
+            net.inet.ip.portlast net.inet.ip.porthifirst \
+            net.inet.ip.porthilast || true
+          sysctl net.inet.tcp | grep -iE 'syn|keep|msl|rst|ack' || true
+          tcp_counters() {
+            netstat -s -p tcp | grep -iE 'syn|cache|drop|reset|listen|overflow|time.?wait|persist|keep' || true
+          }
+          tcp_counters
           log="$HOME/server_test.log"
-          runs=150
+          net="$HOME/netstat.txt"
+          runs=200
           fails=0
           hangs=0
           for i in $(jot "$runs"); do
@@ -63,20 +92,34 @@ jobs:
               > "$log" 2>&1 &
             pid=$!
             waited=0
-            while [ "$waited" -lt 90 ]; do
+            while [ "$waited" -lt 240 ]; do
               case "$(ps -o stat= -p "$pid" 2>/dev/null)" in
                 '' | Z*) break ;;
               esac
+              if [ "$waited" -eq 30 ]; then
+                hangs=$((hangs + 1))
+                echo "=== run $i: still running after ${waited} s"
+                grep -v '\[INFO\]' "$log" | tail -40
+                ps -H -o pid,tid,stat,wchan,command -p "$pid" || true
+                sudo fstat -p "$pid" | grep -i -e internet -e tcp || true
+                netstat -n -a -f inet -p tcp > "$net" || true
+                echo "TCP sockets: $(wc -l < "$net"), TIME_WAIT: $(grep -c TIME_WAIT "$net")"
+                grep -e SYN_SENT -e SYN_RCVD -e LISTEN "$net" || true
+                for port in $(awk '/SYN_SENT/ {n = split($4, l, "."); m = split($5, f, "."); print l[n], f[m]}' "$net" | tr ' ' '\n' | sort -u); do
+                  echo "--- sockets with port $port"
+                  grep -E "\.${port}( |$)" "$net" | head -20
+                done
+                tcp_counters
+              fi
               sleep 1
               waited=$((waited + 1))
             done
-            if [ "$waited" -ge 90 ]; then
-              hangs=$((hangs + 1))
+            if [ "$waited" -ge 240 ]; then
               echo "=== run $i: still running after ${waited} s"
-              grep -v '\[INFO\]' "$log" | tail -80
               ps -H -o pid,tid,stat,wchan,command -p "$pid" || true
-              sudo egdb -batch -p "$pid" -ex 'info threads' \
-                -ex 'thread apply all bt' 2>&1 | tail -300
+              netstat -n -a -f inet -p tcp | grep -e SYN_SENT -e SYN_RCVD || true
+              sudo egdb -batch -ex 'info threads' -ex 'thread apply all bt' \
+                build/debug/redis_simple_tests "$pid" 2>&1 | tail -300
               kill -9 "$pid"
               wait "$pid" || true
               continue
@@ -84,11 +127,12 @@ jobs:
             if ! wait "$pid"; then
               fails=$((fails + 1))
               echo "=== run $i: failed after ${waited} s"
-              grep -v '\[INFO\]' "$log" | tail -80
+              grep -v '\[INFO\]' "$log" | tail -60
             elif [ "$waited" -gt 15 ]; then
               echo "=== run $i: passed after ${waited} s"
               grep -E '^\[ +(OK|FAILED) +\]' "$log"
             fi
           done
-          echo "runs: $runs, failures: $fails, still running at 90 s: $hangs"
+          tcp_counters
+          echo "runs: $runs, failures: $fails, past 30 s: $hangs"
           [ "$fails" -eq 0 ] && [ "$hangs" -eq 0 ]

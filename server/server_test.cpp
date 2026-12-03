@@ -1,6 +1,7 @@
 #include "server/server.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -36,6 +38,11 @@
 namespace redis_simple {
 namespace {
 constexpr std::chrono::seconds kTimeout{10};
+// How long one attempt to connect may take before the client gives up on it
+// and tries again with a new socket.
+constexpr std::chrono::seconds kConnectAttemptTime{1};
+// How often a connecting socket's state is read.
+constexpr int kConnectPollMilliseconds = 10;
 // Long enough for requests sent to reach the server, and for replies it
 // sends to arrive.
 constexpr std::chrono::milliseconds kArrivalTime{300};
@@ -187,18 +194,14 @@ void AllowOpenFiles(rlim_t count) {
 // A blocking client socket whose reads give up after kTimeout.
 class TestClient {
  public:
-  // Retries while the server is still starting.
+  // Retries while the server is still starting, and after an attempt that
+  // has not connected in kConnectAttemptTime.
   explicit TestClient(int port) {
     const sockaddr_in address = LoopbackAddress(port);
     const auto deadline = std::chrono::steady_clock::now() + kTimeout;
     while (fd_ < 0 && std::chrono::steady_clock::now() < deadline) {
-      fd_ = socket(AF_INET, SOCK_STREAM, 0);
-      RS_CHECK(fd_ >= 0);
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-      if (connect(fd_, reinterpret_cast<const sockaddr*>(&address),
-                  sizeof(address)) != 0) {
-        close(fd_);
-        fd_ = -1;
+      fd_ = Connect(address);
+      if (fd_ < 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
       }
     }
@@ -243,6 +246,52 @@ class TestClient {
   }
 
  private:
+  // A blocking socket connected to `address`, or -1 if the attempt failed or
+  // has not connected in kConnectAttemptTime. A blocking connect() to the
+  // server can wait forever on OpenBSD 8.0: CI saw some still waiting after
+  // more than 80 seconds, past the kernel's 75-second limit on a handshake,
+  // while the server's threads waited for events. So the socket connects
+  // without blocking, and its state is read every kConnectPollMilliseconds
+  // rather than left to a wakeup.
+  static int Connect(const sockaddr_in& address) {
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    RS_CHECK(fd >= 0);
+    const int flags = fcntl(fd, F_GETFL);
+    RS_CHECK(flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
+    const bool started =
+        connect(fd, reinterpret_cast<const sockaddr*>(&address),
+                sizeof(address)) == 0 ||
+        errno == EINPROGRESS;
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
+    const auto deadline =
+        std::chrono::steady_clock::now() + kConnectAttemptTime;
+    bool connected = false;
+    while (started && std::chrono::steady_clock::now() < deadline) {
+      int error = 0;
+      socklen_t size = sizeof(error);
+      RS_CHECK(getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0);
+      if (error != 0) {
+        break;
+      }
+      sockaddr_in peer{};
+      size = sizeof(peer);
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+      if (getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &size) == 0) {
+        connected = true;
+        break;
+      }
+      pollfd descriptor{.fd = fd, .events = POLLOUT, .revents = 0};
+      poll(&descriptor, 1, kConnectPollMilliseconds);
+    }
+    if (!connected) {
+      close(fd);
+      return -1;
+    }
+    RS_CHECK(fcntl(fd, F_SETFL, flags) == 0);
+    return fd;
+  }
+
   int fd_{-1};
 };
 
