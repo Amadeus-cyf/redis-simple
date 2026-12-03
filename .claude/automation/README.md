@@ -17,8 +17,8 @@ the pull requests it drives, and, CI only, on the owner's other pull requests
 from this repository's branches. Besides its schedule, GitHub starts it when CI
 fails, when a pull request it drives passes its gate, when a review, a
 comment, or the label lands on one, when one changes from draft to ready for
-review, and when main moves and one now conflicts ("Runs GitHub starts"). Until the owner's setup below is done,
-GitHub starts nothing.
+review, and when main moves and one now conflicts ("Runs GitHub starts").
+Until the owner's setup below is done, GitHub starts nothing.
 
 - **Schedule:** Sunday, Tuesday, and Thursday at 01:07 Asia/Tokyo, and again at
   06:07 and 14:07 the same days (`CRON_TZ=Asia/Tokyo 7 1,6,14 * * 0,2,4`). The
@@ -51,11 +51,11 @@ GitHub starts nothing.
   `<kind> <time> started: <hint>` first, `<kind> <time> agent <action> #<n>`
   before its first agent, and a `<kind> <time> finished` or `stopped` line at
   its end. It starts an agent only for `fix-ci`, or for `fix`, `ready`,
-  `review`, or `final-check` on an open pull request; for any other step it writes
-  `<kind> <time> finished: no agent: <action>: <reason>` and ends, and a new
-  pull request waits for a scheduled run. Once today's entry has 12 `agent`
-  lines, the next event run adds `capped <time>`, notifies once, and ends; the
-  scheduled runs are not capped ("Cost and limits").
+  `review`, or `final-check` on an open pull request; for any other step it
+  writes `<kind> <time> finished: no agent: <action>: <reason>` and ends,
+  and a new pull request waits for a scheduled run. Once today's entry has
+  12 `agent` lines, the next event run adds `capped <time>`, notifies once,
+  and ends; the scheduled runs are not capped ("Cost and limits").
 - **Prompt:** `routine-prompt.md` is the routine's prompt. The routine keeps its
   own copy, and nothing compares the two, so change them together: edit the
   file in a pull request, then replace the routine's whole text with the merged
@@ -113,17 +113,21 @@ both workflows' logic, and `ci_failures.py` finds the failures to fix:
   starts once the implementation agent marks its work ready. After its two
   minutes the change to ready fires only when the pull request is still
   ready and no CI or benchmark run is going on its head (that run's end
-  fires `gate-passed`). `converted_to_draft` starts nothing: the review
-  agent makes that change right after it posts, and its review fires
-  already. Never for a bot's post, the implementation agent's, the review loop's
-  table, a review agent's LGTM, or a review whose body has `<!-- auto-research:routine -->`
-  (a routine run posted it and takes the next step itself). It waits two
-  minutes, and only the newest post that fires starts a run, so a review and
-  its inline comments start one. The job's condition, which GitHub checks
-  without a runner, drops what the script surely would: every event until
-  `ROUTINE_FIRE_ENABLED` is `true`, bots' and other authors' posts, empty
-  reviews (each inline reply comes with one), posts tagged 🛠, comments tagged
-  🔍, the review agent's LGTM reviews, and posts with the routine's marker.
+  fires `gate-passed`), and when no post that fires came less than two
+  minutes before the change, or after it: that post's run starts after the
+  change and reads it, so an owner's comment and a change to ready start
+  one run. `converted_to_draft` starts nothing: the review agent makes that
+  change right after it posts, and its review fires already. Never for a
+  bot's post, the implementation agent's, the review loop's table, a review
+  agent's LGTM, or a review whose body has
+  `<!-- auto-research:routine -->` (a routine run posted it and takes the
+  next step itself). It waits two minutes, and only the newest post that
+  fires starts a run, so a review and its inline comments start one. The
+  job's condition, which GitHub checks without a runner, drops what the
+  script surely would: every event until `ROUTINE_FIRE_ENABLED` is `true`,
+  bots' and other authors' posts, empty reviews (each inline reply comes
+  with one), posts tagged 🛠, comments tagged 🔍, the review agent's LGTM
+  reviews, and posts with the routine's marker.
 - `routine-fire.yml`'s `main-moved` job, on a push to main, which is how a
   pull request merges (`routine_fire.py main-moved SHA`): it waits two
   minutes, ends if main has moved on meanwhile (the newer push's job
@@ -227,20 +231,26 @@ one.
   that is ready, and checks again just before it posts: after a round with
   points, or a not-ready final check, it changes the pull request back to
   draft; an LGTM leaves it ready. A draft gets only `fix` (and merges) or
-  `ready`, never a review.
+  `ready`, never a review. A CI fix leaves the draft state as it is (a
+  `fix-ci` decision has no `mark_ready`), and a later `ready` step answers
+  the review's points first. After a not-ready final check, the owner's
+  change to ready alone starts no review: they comment (or push) too, and
+  past N+1 reviews it stays theirs. Making a draft does not pause a pull
+  request whose last review asks for fixes (the next `fix` or `ready`
+  marks it ready): close it, or remove the label from an opted-in one.
 - **Review rounds by size:** every pull request the automation drives gets
   3 review rounds up to 300 changed lines (added plus deleted), 5 up to
   1,000, and 7 above (`next_step.ROUNDS_BY_SIZE`, `next_step.MAX_ROUNDS`).
-  N is the larger of round 1's tag ("round 1 of N") and the size's count,
-  capped at 7: it never shrinks once round 1 is posted, and it grows when
-  fixes grow the pull request past a size, so a loop left to the owner at an
-  old N goes on with the new rounds. A loop of N rounds has at most N+1
-  reviews (N rounds and the final check) and N fixes: `next_step.py` counts
-  them (`reviews_used`, `fixes_used` against `max_reviews`, `max_fixes`) and
-  leaves the pull request to the owner at either cap. A final check that only
-  re-checks a merge after an LGTM is not counted, and neither are merges,
-  CI and benchmark fixes, or answers to the owner's comments. An LGTM on the
-  head ends the loop.
+  N is the larger of the largest N a round was tagged with ("round k of N")
+  and the size's count, capped at 7: it never shrinks once a round is
+  posted, and it grows when fixes grow the pull request past a size, so a
+  loop left to the owner at an old N goes on with the new rounds. A loop of
+  N rounds has at most N+1 reviews (N rounds and the final check) and N
+  fixes: `next_step.py` counts them (`reviews_used`, `fixes_used` against
+  `max_reviews`, `max_fixes`) and leaves the pull request to the owner at
+  either cap. A final check that only re-checks a merge after an LGTM is
+  not counted, and neither are merges, CI and benchmark fixes, or answers
+  to the owner's comments. An LGTM on the head ends the loop.
 - **CI fixes:** main's failure gets an `auto/fix-ci-<sha7>` pull request, and
   a flake seen on main, or on two branches or more, in the last week gets an
   `auto/fix-flake-<sha7>` one when the agent finds its cause. A failure on a pull request the automation
@@ -275,9 +285,11 @@ below those, so usage is what binds, and the prompt caps event runs at 12 a
 day that start an agent. A loop of 7 review rounds, the most, takes at most
 15 agents (7 rounds, 7 fixes, and the final check) in about 8 event runs,
 since a run starts the fix right after its review, so the cap covers about
-one such loop a day, or two of 3 rounds. A fire that starts no agent is not counted: a `gate-passed` that comes
-before the benchmark is in, or a fire while a run is still going (whose
-`deferred` line the running run may still turn into an agent, which counts).
+one such loop a day, or three of 3 rounds (7 agents in about 4 event runs
+each), which leave no run for a CI fix. A fire that starts no agent is not
+counted: a `gate-passed` that comes before the benchmark is in, or a fire
+while a run is still going (whose `deferred` line the running run may still
+turn into an agent, which counts).
 On GitHub's side, `rerun.yml` takes a runner for a moment for every cancelled
 run, a newer push's included, since only a job's annotations tell a timeout;
 a newer push's cancel ends at the first check, that the branch moved on.

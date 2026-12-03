@@ -720,9 +720,9 @@ Before committing, run the relevant build and tests.
   changes one back to draft after a review with points, and an LGTM leaves
   it ready; a draft the owner made is never reviewed. Every pull request it
   drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7), never fewer
-  than round 1's tag gave, with at most N+1 counted reviews and N counted
-  fixes; keep `auto-review.md`, `auto-implement.md`, and the README's
-  counting rules in step with `next_step.py`'s.
+  than the largest N a round was tagged with, with at most N+1 counted
+  reviews and N counted fixes; keep `auto-review.md`, `auto-implement.md`,
+  and the README's counting rules in step with `next_step.py`'s.
   `.claude/automation/routine-prompt.md` is the routine's prompt, and the
   routine keeps its own copy: change the file by pull request, then replace
   the routine's text with the merged file's. Keep the file in step with

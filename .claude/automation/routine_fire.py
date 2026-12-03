@@ -43,11 +43,14 @@ for rerun.yml and routine-fire.yml.
                  if no newer post on the pull request fires, so a review and
                  its inline comments start one run. The change to ready
                  waits as long, so the runs of a push just before it start,
-                 and fires only if the pull request is still ready and no
-                 ci or benchmark run is running on its head: when one is,
-                 decide's gate-passed fires at its end. The change back to
-                 draft fires nothing: the review agent makes it in a run
-                 that already took its step.
+                 and fires only if the pull request is still ready, no post
+                 that fires came less than POST_WAIT_SECONDS before it or
+                 after it (that post's run starts after the change, and
+                 reads it from GitHub: ready_post), and no ci or benchmark
+                 run is running on its head: when one is, decide's
+                 gate-passed fires at its end. The change back to draft
+                 fires nothing: the review agent makes it in a run that
+                 already took its step.
   main-moved SHA routine-fire.yml, for a push to main: waits
                  POST_WAIT_SECONDS, so a burst of merges starts one run and
                  GitHub has time to work out the pull requests'
@@ -87,6 +90,7 @@ Usage: routine_fire.py decide RUN_ID | routine_fire.py post |
 routine_fire.py main-moved SHA | routine_fire.py fire
 """
 
+import datetime
 import json
 import os
 import re
@@ -107,7 +111,8 @@ REPOSITORY = "Amadeus-cyf/redis-simple"
 BRANCH = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}"
 PAYLOAD = re.compile(r"((ci-failure|gate-passed) run \d{1,20} attempt "
                      r"\d{1,3} workflow (ci|benchmark)|pr-event pr \d{1,10} "
-                     r"event (review|comment|labeled|ready)|conflict pr \d{1,10})"
+                     r"event (review|comment|labeled|ready)|"
+                     r"conflict pr \d{1,10})"
                      rf" head [0-9a-f]{{40}}( branch {BRANCH})?")
 SHA = re.compile(r"[0-9a-f]{40}")
 FIRE_URL = re.compile(r"https://api\.anthropic\.com/v1/claude_code/routines/"
@@ -432,6 +437,19 @@ def not_driven(pull, repository):
     return None
 
 
+def ready_post(rest, base, number, changed):
+    """Whether a post that fires (newest_post) starts its run after the
+    change to ready at changed (a GitHub time): it came less than
+    POST_WAIT_SECONDS before the change, or after it. Its run reads the
+    change from GitHub, so the change fires nothing of its own."""
+    newest = newest_post(rest, base, number)
+    if not newest or not changed:
+        return False
+    waited = datetime.timedelta(seconds=POST_WAIT_SECONDS)
+    return (next_step.parse_time(newest[0]) + waited >
+            next_step.parse_time(changed))
+
+
 def gate_running(rest, base, head):
     """Whether a ci or benchmark run is running on head."""
     runs = rest.get_all(f"{base}/actions/runs?head_sha={head}",
@@ -491,6 +509,10 @@ def decide_post(rest, repository, event_name, event, sleep=time.sleep):
     if word == "ready":
         if pull.get("draft"):
             return outcome("nothing", f"#{number} is a draft again")
+        if ready_post(rest, base, number,
+                      event["pull_request"].get("updated_at")):
+            return outcome("nothing", f"a post on #{number} starts the "
+                           "routine after the change to ready")
         if gate_running(rest, base, pull["head"]["sha"]):
             return outcome("nothing", f"CI or the benchmark runs on #{number}"
                            "'s head: its end starts the routine")

@@ -377,6 +377,14 @@ class SyntheticTest(unittest.TestCase):
         pull.data["pull"].update(additions=500, deletions=100)
         self.assertEqual(pull.table()[1], "waiting for the implementation "
                          "agent to mark it ready for review round 4")
+        # Answered or not: an answer to the final check does not make it
+        # the owner's, or another final check (next_step.py's grown_past
+        # comes first).
+        pull.comment("🛠️ **Implementation agent** · fixed in bbbbbbb")
+        self.assertEqual(pull.table()[1], "waiting for the implementation "
+                         "agent to mark it ready for review round 4")
+        pull.data["pull"]["draft"] = False
+        self.assertEqual(pull.table()[1], "waiting for review round 4")
 
     def test_judge_change_left_to_the_owner(self):
         pull = Synthetic(A)

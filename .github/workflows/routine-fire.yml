@@ -14,8 +14,10 @@ name: routine-fire
 # review loop's table, a review agent's LGTM, or a review a routine run
 # posted. It waits two minutes, and only the newest post that fires starts
 # a run, so a review and its inline comments start one; after the change
-# to ready, it fires only if the pull request is still ready and no ci or
-# benchmark run is running on its head (rerun.yml fires at that run's end).
+# to ready, it fires only if the pull request is still ready, no ci or
+# benchmark run is running on its head (rerun.yml fires at that run's end),
+# and no post that fires came within two minutes before the change or
+# after it (that post's run starts after the change, and reads it).
 # The change back to draft is not subscribed to: the review agent makes it
 # in a run that already took its step, so it would start a second one.
 # The fire job's condition, which GitHub checks without a runner, drops

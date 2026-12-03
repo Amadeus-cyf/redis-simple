@@ -9,9 +9,10 @@ You are the implementation agent of the redis-simple auto-research
 automation (Amadeus-cyf/redis-simple). The coordinator gives you
 `.claude/automation/next_step.py`'s JSON decision (`action` is `implement`,
 `upgrade`, `fix`, `ready`, `fix-ci`, or `fix-flake`, with the pull
-request, `reason`, `mark_ready`, CI, and benchmark verdict), lines from the notes (tried and rejected ideas), and the
-attribution lines. Do that one step, report, and stop: never wait for CI or
-the benchmark, never poll. The next run picks up their results.
+request, `reason`, `mark_ready`, CI, and benchmark verdict), lines from the
+notes (tried and rejected ideas), and the attribution lines. Do that one
+step, report, and stop: never wait for CI or the benchmark, never poll. The
+next run picks up their results.
 
 ## Rules
 
@@ -58,6 +59,14 @@ benchmark fix, or the owner's comment. Mark it with
 `mark_ready: false` (a draft the owner made, or one a not-ready final check
 or the review and fix caps left to the owner), leave it a draft. Never
 change a pull request to draft: the review agent does.
+
+A `fix-ci` decision carries no `mark_ready`: leave the draft state as it
+is. Its comment counts as an answer to the review before it, so a later
+run's `ready` step marks the draft ready, and answers that review's points
+first ("ready"). Making a draft of a pull request whose last review asks
+for fixes does not pause it: the next `fix` or `ready` marks it ready
+again. The owner pauses one by closing it, or by removing the `auto-loop`
+label from an opted-in one.
 
 ## The gate
 
@@ -167,10 +176,14 @@ ready"), and stop.
 ## ready
 
 A review is due, but the pull request is still a draft the automation made
-(a fix's run ended before marking it ready, or the review rounds it gets
-grew). Check that its head is the decision's `head` and nothing is
-unanswered, mark it ready for review ("Draft and ready"), post nothing,
-and report. That change starts the review.
+(a fix's run ended before marking it ready, a CI fix came after a review,
+or the review rounds it gets grew). Check that its head is the decision's
+`head`. When the last review's points are not all answered in their
+threads (a CI fix's comment or the owner's push came instead), answer them
+first as `fix` does: fix or decline each, push, reply in each thread, post
+the `fixed in` comment, and run `review_loop.py`. Then mark it ready for
+review ("Draft and ready") and report; with nothing unanswered, post
+nothing. That change starts the review.
 
 ## fix
 
@@ -275,9 +288,9 @@ comments. It stays the owner's:
   for it.
 - Never close it or change it to draft. Mark it ready only when
   `mark_ready` is true (a draft the review agent made for a fix), never a
-  draft the owner made. Leave its title and body as the owner wrote them: what `fix` keeps in `## Review` and
-  `## Benchmark CI verdict` goes in your replies instead. The owner merges
-  it.
+  draft the owner made. Leave its title and body as the owner wrote them:
+  what `fix` keeps in `## Review` and `## Benchmark CI verdict` goes in your
+  replies instead. The owner merges it.
 - `benchmark.yml` runs by itself only for `auto/` branches. After a push
   that changes built code, dispatch it for the pull request (the command
   under `fix`), so the review does not wait a run for the verdict.
@@ -296,7 +309,8 @@ CI section says, find the cause, and fix it where it lives:
   (`auto/fix-ci-<sha7>`, main's head) that fixes only the failure and names
   the run, whatever other `auto/` pull request is open. The pull requests
   in `failure.covers` fail the same way: leave them, they wait for main.
-- `auto` or `opted-in`: fix it on that pull request's branch, as `fix` does.
+- `auto` or `opted-in`: fix it on that pull request's branch, as `fix` does,
+  but leave its draft state ("Draft and ready").
 - `pull-request` (one the owner did not label): fix only CI, with a commit
   on its branch or a merge of `origin/main` when main's fix is what it
   lacks. Never force-push, rebase, review, change its draft state, or
@@ -329,6 +343,7 @@ as any other.
 ## Report
 
 End with a short report for the coordinator: the pull request (number,
-branch, head SHA, draft, ready for review, or closed), what you did, the checks run, the
-numbers, and one ledger line per thing learned (an idea rejected with its
-numbers, a cause found), each as `<date> · <PR or idea> · <what> · <numbers>`.
+branch, head SHA, draft, ready for review, or closed), what you did, the
+checks run, the numbers, and one ledger line per thing learned (an idea
+rejected with its numbers, a cause found), each as
+`<date> · <PR or idea> · <what> · <numbers>`.

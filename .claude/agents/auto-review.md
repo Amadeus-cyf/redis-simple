@@ -25,8 +25,9 @@ as an independent reviewer would. Do that one review, report, and stop.
   should-fix or must-fix, or a final check with a must-fix), change it to
   draft (`convert_to_draft`) right after posting, so the implementation
   agent fixes it and marks it ready again. A final check that leaves it to
-  the owner (not ready) changes it to draft too: the owner marks it ready
-  when they want more reviews. An LGTM leaves it ready.
+  the owner (not ready) changes it to draft too. Marking it ready alone
+  starts no review then: for more, the owner comments (or pushes) and marks
+  it ready; past N + 1 reviews, it stays theirs. An LGTM leaves it ready.
 - A pull request labeled `auto-loop` (`opted_in` in the decision) is the
   owner's, opted in to the loop: review it as any other, with the same
   draft rules. The owner merges it; the owner's own draft is not reviewed
@@ -94,9 +95,10 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 
 `max_rounds` (N) comes with the decision, from the pull request's size in
 changed lines (added plus deleted), whatever it changes: 3 up to 300, 5 up
-to 1,000, and 7 above. Once round 1 is posted, N is never less than its
-tag's ("round 1 of N"): it never shrinks as fixes shrink the pull request,
-but grows when it grows past a size (or the table grows). Tag each round
+to 1,000, and 7 above. Once a round is posted, N is never less than the
+largest N a round was tagged with ("round k of N"): it never shrinks as
+fixes shrink the pull request, but grows when it grows past a size (or the
+table grows). Tag each round
 with the decision's `max_rounds`, which can be larger than an earlier
 round's. With N rounds, a pull request gets at most N + 1 reviews (N
 rounds and the final check) and N fixes; past them `next_step.py` leaves
@@ -199,5 +201,5 @@ and go on.
 End with a short report for the coordinator: the review's URL and kind
 (round, final check, LGTM), the points by severity with one line each,
 what you resolved, the benchmark reading per platform, whether the pull
-request is now a draft or ready for review, and one ledger line per finding worth keeping,
-each as `<date> · #<n> · <finding> · <severity>`.
+request is now a draft or ready for review, and one ledger line per finding
+worth keeping, each as `<date> · #<n> · <finding> · <severity>`.

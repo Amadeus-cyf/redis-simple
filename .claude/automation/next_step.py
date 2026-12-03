@@ -55,18 +55,25 @@ review leaves points to fix, and leaves it ready with an LGTM. A draft the
 automation did not make (mark_ready false: an opted-in one before its
 first review or after an LGTM, which the owner made a draft, or one a
 not-ready final check or the caps left to the owner) waits until the
-owner marks it ready.
+owner marks it ready. Making a draft does not pause one whose last review
+asks for fixes: the next fix or ready step marks it ready again, so the
+owner pauses it by closing it, or by removing the label from an opted-in
+one. A fix-ci decision (ci_failures.py) carries no mark_ready: its fix
+leaves the draft state, and since its comment answers the review before
+it, the next run's ready step marks the draft ready (the implementation
+agent answers that review's points first).
 
 A pull request gets review rounds N by its size (ROUNDS_BY_SIZE: its added
-and deleted lines), whatever it changes; once round 1 is posted, N is never
-less than its tag's ("round 1 of N"), so it never shrinks, but grows with
-the size or a larger table (rounds_for), and a loop the rounds of a smaller
-N ended goes on (grown_past). With N rounds, it gets at most N + 1 reviews
-(N rounds and the final check) and N fixes of what reviews asked for
-(counted); past them, it is left to the owner. A review that only
-re-checks merges of the base after an LGTM (merge_only) does not count,
-nor does a fix that only merges the base, fixes CI or the benchmark, or
-answers the owner's comment. An LGTM on the head ends the loop.
+and deleted lines), whatever it changes; once a round is posted, N is
+never less than the largest its rounds were tagged with ("round k of N"),
+so it never shrinks, but grows with the size or a larger table
+(rounds_for), and a loop the rounds of a smaller N ended goes on
+(grown_past). With N rounds, it gets at most N + 1 reviews (N rounds and
+the final check) and N fixes of what reviews asked for (counted); past
+them, it is left to the owner. A review that only re-checks merges of the
+base after an LGTM (merge_only) does not count, nor does a fix that only
+merges the base, fixes CI or the benchmark, or answers the owner's
+comment. An LGTM on the head ends the loop.
 
 A merge comes before every other step, on any pull request: the first one
 in that order that needs a merge (merge_fix) is handled before the others'
@@ -703,7 +710,10 @@ def automation_draft(pr, max_rounds):
     (the review agent changed it to draft), or ended the rounds of a
     smaller N (grown_past). Never one the owner made a draft (an opted-in
     one before its first review, or any after an LGTM), or one a not-ready
-    final check or the fix cap left to the owner."""
+    final check or the fix cap left to the owner. A draft the owner made
+    while the last review asks for fixes counts as the automation's, so it
+    is marked ready again: the owner pauses a pull request by closing it,
+    or by removing the label from an opted-in one."""
     events = pr["reviews"]
     if not events:
         return pr["branch"].startswith(BRANCH_PREFIX)
@@ -934,14 +944,15 @@ def decide(state, now):
 
 def rounds_for(pr):
     """Review rounds, by changed lines (ROUNDS_BY_SIZE, MAX_ROUNDS), for
-    every pull request; once round 1 is posted, never fewer than the N of
-    its tag ("round 1 of N"): N never shrinks as fixes change the pull
-    request, but grows with it, or with a larger table."""
+    every pull request; once a round is posted, never fewer than the
+    largest N a round was tagged with ("round k of N"): N never shrinks as
+    fixes change the pull request, but grows with it, or with a larger
+    table."""
     size = next((rounds for most, rounds in ROUNDS_BY_SIZE
                  if pr["changed"] <= most), MAX_ROUNDS)
-    first = next((e["of"] for e in pr["reviews"] if e["kind"] == "round"
-                  and e["round"] == 1 and e.get("of")), 0)
-    return min(max(first, size), MAX_ROUNDS)
+    tagged = max((e["of"] for e in pr["reviews"]
+                  if e["kind"] == "round" and e.get("of")), default=0)
+    return min(max(tagged, size), MAX_ROUNDS)
 
 
 def decide_step(state, now):

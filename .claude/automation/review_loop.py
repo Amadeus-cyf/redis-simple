@@ -366,7 +366,9 @@ class Loop:
         # The review agent's thread replies after its last review: checks
         # for the review it has not posted yet.
         self.pending = {}
-        # N, which grows past a tag's `of` with the size (rounds_for).
+        # The pull request as next_step.py reads it, and N, which grows past
+        # a tag's `of` with the size (rounds_for).
+        self.pr = facts(data)
         self.rounds = (counts(data) or (0, 0))[1]
         if self.events:
             self._points()
@@ -719,6 +721,12 @@ class Loop:
                         "owner marks it ready (draft)")
             return f"{LGTM_VERDICT} at {short}, ready to merge"
         if last["kind"] == "final":
+            if next_step.grown_past(self.pr, self.rounds):
+                # N grew since the final check ended the rounds: the next
+                # round comes, answered or not (as next_step.py decides).
+                used = max(e["round"] for e in self.pr["reviews"]
+                           if e["kind"] == "round")
+                return due(f"review round {used + 1}")
             if answered and last["not_ready"] and draft:
                 return "left to the owner, who marks it ready" + draft
             if answered:
@@ -726,12 +734,6 @@ class Loop:
             if last["judge"]:
                 return ("left to the owner, who judges a change to the "
                         "benchmark judge" + draft)
-            tagged = [e for e in self.events if e["kind"] == "round"]
-            if (last["not_ready"] and not last["judge"] and tagged and
-                    tagged[-1]["of"] <= tagged[-1]["round"] < self.rounds):
-                # N grew since the final check ended the rounds
-                # (next_step.py's grown_past).
-                return due(f"review round {tagged[-1]['round'] + 1}")
             if last["not_ready"]:
                 return "left to the owner" + draft
             return ("waiting for the implementation agent to fix the final "
@@ -753,16 +755,22 @@ def _cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
+def facts(data):
+    """The pull request as next_step.py reads it: its tagged reviews, its
+    posts, its commits and its changed lines."""
+    pull = data["pull"]
+    return {"reviews": next_step.review_events(data["reviews"]),
+            "posts": next_step.posts(data["reviews"], data["issue_comments"],
+                                     data["review_comments"]),
+            "commits": next_step.branch_commits(data["commits"]),
+            "changed": (pull.get("additions") or 0) + (
+                pull.get("deletions") or 0)}
+
+
 def counts(data):
     """The caps next_step.py counts (rounds_for, counted), as (rounds used,
     N, reviews used, fixes used), or None with no tagged review."""
-    pull = data["pull"]
-    pr = {"reviews": next_step.review_events(data["reviews"]),
-          "posts": next_step.posts(data["reviews"], data["issue_comments"],
-                                   data["review_comments"]),
-          "commits": next_step.branch_commits(data["commits"]),
-          "changed": (pull.get("additions") or 0) + (
-              pull.get("deletions") or 0)}
+    pr = facts(data)
     if not pr["reviews"]:
         return None
     rounds = next_step.rounds_for(pr)

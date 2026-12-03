@@ -260,6 +260,18 @@ class NextStepTest(unittest.TestCase):
         self.tagged_rounds(2, 9)
         self.assertEqual(self.decide()["max_rounds"], 7)
 
+    def test_a_grown_count_never_shrinks(self):
+        # Round 1 said 3, the pull request grew past 300 lines, so rounds 2
+        # and 3 said 5; fixes then shrank it to 250 lines: the largest tag
+        # holds.
+        self.pull().update(additions=230, deletions=20)
+        self.tagged_rounds(3, 5)
+        self.reviews()[0]["body"] = self.reviews()[0]["body"].replace(
+            "round 1 of 5", "round 1 of 3")
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["action"],
+                          decision["round"]), (5, "final-check", 4))
+
     def test_an_old_tag_grows_with_the_size(self):
         # Round 1 said 3 (an older table, or fewer lines then); the pull
         # request now has 600 lines, so it gets 5.
@@ -393,6 +405,68 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual((decision["reviews_used"], decision["fixes_used"]),
                          (2, 1))
+
+    def test_a_fix_counts_for_the_review_it_answers(self):
+        # Round 1 asked for fixes and the owner pushed instead, so round 2
+        # came on the new head with no answer between: the one answer after
+        # round 2 is its fix, not round 1's too.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 46ca30a",
+                    time="2026-12-01T15:00:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 5505e7a",
+                    time="2026-12-01T16:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed 2",
+                     time="2026-12-01T16:30:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["reviews_used"], decision["fixes_used"],
+                          decision["action"], decision["round"]),
+                         (2, 1, "final-check", 3))
+
+    def test_a_draft_at_a_cap_stays_the_owners(self):
+        # At either cap, a fix that is still made (a merge, here) leaves the
+        # draft as it is: no review comes after it.
+        self.pull().update(draft=True, mergeable_state="dirty",
+                           mergeable=False)
+        self.reviews().clear()
+        answered = [("round 1 of 3 · head 46ca30a", "15"),
+                    ("round 2 of 3 · head 46ca30a", "16")]
+        # The fix cap alone: three fixes were made, one for a final check a
+        # round followed (it does not count as a review), and round 3 asks
+        # for a fourth.
+        for tag, hour in answered + [("final check · head 46ca30a", "17")]:
+            self.review(f"🔍 **Review agent** · {tag}",
+                        time=f"2026-12-01T{hour}:00:00Z")
+            self.comment("🛠️ **Implementation agent** · fixed",
+                         time=f"2026-12-01T{hour}:30:00Z")
+        self.review("🔍 **Review agent** · round 3 of 3 · head 5505e7a",
+                    time="2026-12-01T18:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"],
+                          decision["fixes_used"], decision["mark_ready"]),
+                         ("fix", 3, 3, False))
+        self.assertIn("merge", decision)
+        # The review cap alone: the owner pushed instead of answering round
+        # 2, so the final check's must-fix is only the third fix, and gets
+        # made, but the four reviews are used.
+        self.reviews().clear()
+        del self.responses[f"{BASE}/issues/123/comments"][-3:]
+        self.review("🔍 **Review agent** · round 1 of 3 · head 545095a",
+                    time="2026-12-01T15:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed",
+                     time="2026-12-01T15:30:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 545095a",
+                    time="2026-12-01T16:00:00Z")
+        self.review("🔍 **Review agent** · round 3 of 3 · head 46ca30a",
+                    time="2026-12-01T17:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed",
+                     time="2026-12-01T17:30:00Z")
+        self.review("🔍 **Review agent** · final check · head 5505e7a",
+                    time="2026-12-01T18:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"],
+                          decision["fixes_used"], decision["mark_ready"]),
+                         ("fix", 4, 2, False))
+        self.assertIn("the final check left a must-fix", decision["reason"])
 
     def test_a_merge_only_recheck_is_not_counted(self):
         # Three rounds and an LGTM used the four reviews; the head only
