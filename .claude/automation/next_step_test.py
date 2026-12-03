@@ -158,6 +158,28 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "final-check")
         self.assertEqual(decision["round"], 3)
 
+    def opt_in(self):
+        """#123 as the owner's pull request, labeled to opt it in."""
+        self.pull()["head"]["ref"] = "docs-match-tree"
+        self.pull()["labels"] = [{"name": "auto-loop"}]
+        # With no auto/ pull request open, main's CI is read too.
+        self.responses[f"{BASE}/actions/workflows/ci.yml/runs?branch=main"
+                       "&event=push&per_page=10"] = {"workflow_runs": []}
+
+    def test_rounds_grow_with_the_size(self):
+        # Two rounds are used, so a third is left at every size.
+        self.build_code()
+        for changed, rounds in ((300, 3), (301, 4), (1000, 4), (1001, 5)):
+            self.pull().update(additions=changed - 20, deletions=20)
+            decision = self.decide()
+            self.assertEqual((decision["changed"], decision["max_rounds"],
+                              decision["round"]), (changed, rounds, 3))
+        # Without built code, only an opted-in pull request gets them.
+        self.files().pop()
+        self.assertEqual(self.decide()["max_rounds"], 1)
+        self.opt_in()
+        self.assertEqual(self.decide()["max_rounds"], 5)
+
     def test_verdict_other_than_pass_needs_a_fix(self):
         self.build_code()
         for status in ("pass-partial", "no-gain", "regression", "incomplete",
@@ -277,6 +299,16 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "none")
         self.assertIn("merge", decision["reason"])
+        # An auto/ pull request still a draft is not finished; the
+        # automation leaves an opted-in pull request's draft to the owner,
+        # and with no auto/ pull request open, work starts.
+        self.pull()["draft"] = True
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.opt_in()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["prs_waiting"]), (
+            "implement", [{"pr": 123, "reason": "LGTM on the head: waits "
+                           "for the owner to merge"}]))
 
     def test_commit_after_lgtm_needs_a_final_check(self):
         self.review("🔍 **Review agent** · LGTM · head 46ca30a")

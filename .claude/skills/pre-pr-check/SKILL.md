@@ -150,6 +150,19 @@ the conflicts normally. Neither needs a force push.
 
 Read the failed step's log: `gh run view <run id> --log-failed`.
 
+`rerun.yml` reruns failed jobs by itself first: jobs no hosted runner took,
+and once, a first attempt's jobs when no failed step is one a rerun cannot
+change (formatting, clang-tidy, configuring, compiling). So a failure at
+attempt 2 or later has been rerun already, and one a rerun cleared was a
+flake. Once the owner has set it up, a failure that stays starts the
+auto-research automation (`.claude/automation/README.md`, "Runs GitHub
+starts"), which fixes it on
+`main` and on the pull requests it drives at once, and on another pull
+request from this repository's branches once it is open, not a draft, and
+its head has been quiet for 30 minutes, with a comment that starts
+`🛠️ **Implementation agent** · CI fix:`. Look for that comment before
+fixing the same failure yourself.
+
 - **A job fails on code this pull request does not touch.** Check the
   latest runs on `main` (`gh run list --branch main --workflow ci
   --limit 3`). If `main` fails the same way, the cause is outside this pull
@@ -162,7 +175,8 @@ Read the failed step's log: `gh run view <run id> --log-failed`.
   between two makes building `deps/` at once, which
   `scripts/build_latest_redis.sh` now avoids; the script prints the build
   log's first errors. If such a failure recurs, rerun the failed job once
-  (`gh run rerun <run id> --failed`) before changing anything.
+  before changing anything: `rerun.yml` already does for a first attempt,
+  and `gh run rerun <run id> --failed` does it by hand.
 - **A test fails under one sanitizer or on one OS only.** Repeat it locally
   under that preset (`--repeat until-fail:20`) before suspecting the change.
   The one past case compared two reads of the clock, a millisecond apart

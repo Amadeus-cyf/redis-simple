@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""Starts the cloud routine (README.md) when something it answers happens,
+for rerun.yml and routine-fire.yml.
+
+  decide RUN_ID  rerun.yml, for a finished ci or benchmark run: reads it
+                 and, when the routine should start for it, writes
+                 fire=true and text=<payload> to GITHUB_OUTPUT:
+    - a run that failed at attempt 1 with no failure a rerun repeats
+      (ci_failures.DETERMINISTIC_STEPS) has its failed jobs rerun once
+      instead, to see whether they are a flake;
+    - jobs no runner took are rerun_unacquired_jobs.sh's, and the
+      benchmark's verdict is next_step.py's: neither fires;
+    - any other failure fires "ci-failure" when ci_failures.py would fix it
+      now: the run is the latest of main's head, or of an open pull
+      request's from this repository. A pull request the automation does
+      not drive is left alone as a draft, and first waits here until its
+      head has been quiet for ci_failures.QUIET_MINUTES;
+    - a passing run fires "gate-passed" when it completes the gate of an
+      open pull request the automation drives (ci_failures.driven) on its
+      head: its ci run and its latest benchmark run (one dispatched from
+      main for it included) have both passed, so the review or the final
+      check starts without waiting for the schedule;
+    - a passing ci run of main after a failing one fires "ci-failure" for
+      the first pull request that main's failure held back and that is now
+      due a fix.
+  post           routine-fire.yml, for a review, a comment, or a label on a
+                 pull request the automation drives (GITHUB_EVENT_NAME and
+                 GITHUB_EVENT_PATH): fires "pr-event" for the owner's side's
+                 untagged post, for a review agent's round or final check
+                 that leaves fixes, and for the OPT_IN_LABEL label. A post
+                 waits POST_WAIT_SECONDS first, and fires only if no newer
+                 post on the pull request fires, so a review and its inline
+                 comments start one run.
+  fire           posts TEXT to the routine at ROUTINE_FIRE_URL with
+                 ROUTINE_FIRE_TOKEN; without them it only says so.
+
+The payload is built only from numbers, a commit SHA, fixed words, and a
+branch name that matches BRANCH, and fire checks it against PAYLOAD again:
+the routine reads it as untrusted input, and only as a hint. Nothing here
+prints the token, the URL, or the session the routine starts, and a
+redirect is never followed, so the token goes nowhere else.
+
+Environment: GITHUB_REPOSITORY, GH_TOKEN (for gh), GITHUB_OUTPUT. With
+DRY_RUN=1, decide and post say what they would do and do it not: no rerun,
+no wait, no outputs. With ROUTINE_FIRE_SET=false (the workflows' secrets are
+not set, so fire starts nothing), they skip their waits.
+
+Usage: routine_fire.py decide RUN_ID | routine_fire.py post |
+routine_fire.py fire
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+import ci_failures  # noqa: E402
+import next_step  # noqa: E402
+from gh_rest import Rest, RestError  # noqa: E402
+
+REPOSITORY = "Amadeus-cyf/redis-simple"
+BRANCH = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}"
+PAYLOAD = re.compile(r"((ci-failure|gate-passed) run \d{1,20} attempt "
+                     r"\d{1,3} workflow (ci|benchmark)|pr-event pr \d{1,10} "
+                     r"event (review|comment|labeled)) head [0-9a-f]{40}"
+                     rf"( branch {BRANCH})?")
+FIRE_URL = re.compile(r"https://api\.anthropic\.com/v1/claude_code/routines/"
+                      r"[A-Za-z0-9_-]{1,100}/fire")
+FIRE_HEADERS = {"anthropic-version": "2023-06-01",
+                "anthropic-beta": "experimental-cc-routine-2026-04-01",
+                "Content-Type": "application/json"}
+MAX_RETRY_WAIT = 120
+# benchmark.yml's name for a run dispatched for a pull request.
+DISPATCH_TITLE = re.compile(r"Benchmark pull request #(\d{1,10})")
+# Who may start the routine with a post: the owner, and collaborators.
+OWNER_SIDE = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+# In a review a routine run posts: that run takes the next step itself.
+ROUTINE_MARKER = "<!-- auto-research:routine -->"
+# The review loop's table comment, which says nothing new.
+TABLE_MARKER = "<!-- auto-research:review-loop -->"
+POST_WAIT_SECONDS = 120
+POST_EVENTS = {"issue_comment": "issue-comment",
+               "pull_request_review": "review",
+               "pull_request_review_comment": "review-comment"}
+
+
+def safe_branch(branch):
+    return bool(branch and re.fullmatch(BRANCH, branch)) and (
+        ".." not in branch)
+
+
+def payload(kind, run_id, attempt, workflow, head, branch):
+    text = (f"{kind} run {int(run_id)} attempt {int(attempt or 1)} workflow "
+            f"{workflow} head {head}")
+    return checked(text, branch, f"run {run_id}")
+
+
+def checked(text, branch, what):
+    if safe_branch(branch):
+        text += f" branch {branch}"
+    if not PAYLOAD.fullmatch(text):
+        raise RestError(f"{what} has an unexpected head SHA")
+    return text
+
+
+def target_payload(target):
+    """A ci-failure payload for one of ci_failures.py's targets."""
+    return payload("ci-failure", target["run"], target["attempt"],
+                   target["workflow"], target["head"], target["branch"])
+
+
+def outcome(do, why, text=None):
+    return {"do": do, "why": why, **({"text": text} if text else {})}
+
+
+def head_is_current(rest, base, run):
+    """Whether the run's branch still points at its head. A rerun of an
+    older head would cancel the branch's newer run in its concurrency
+    group, and a fix for it is out of date."""
+    branch = run.get("head_branch")
+    if not branch:
+        return False
+    try:
+        ref = rest.get(f"{base}/git/ref/heads/"
+                       f"{urllib.parse.quote(branch, safe='/')}")
+    except RestError:
+        return False
+    return isinstance(ref, dict) and (ref.get("object") or {}).get(
+        "sha") == run["head_sha"]
+
+
+def find_target(ci, run_id):
+    main = ci["main"]
+    targets = ([main] if main and main["red"] else []) + ci["pulls"]
+    return next((t for t in targets if t["run"] == run_id), None)
+
+
+def fire_when_due(rest, repository, run, clock, sleep):
+    """The run's failure as ci_failures.py sees it, after a wait for a
+    pull request's head to be quiet."""
+    base = f"repos/{repository}"
+    for look in (1, 2):
+        pulls = rest.get_all(f"{base}/pulls?state=open")
+        ci = ci_failures.gather(rest, repository, pulls, now=clock(),
+                                flakes=False)
+        target = find_target(ci, run["id"])
+        if ci["errors"] and not target:
+            raise RestError("; ".join(ci["errors"]))
+        if not target:
+            return outcome("nothing", "it is not the latest failing run of "
+                           "main or of an open pull request from this "
+                           "repository")
+        left = ci_failures.quiet_left(target, clock())
+        if look == 1 and left > 0 and not target.get("draft"):
+            sleep(int(left * 60) + 30)
+            continue
+        why = ci_failures.wait_reason(target, ci, clock())
+        if why:
+            return outcome("nothing", why)
+        where = "main" if target["pr"] is None else f"#{target['pr']}"
+        return outcome("fire", f"CI fails on {where}",
+                       target_payload(target))
+    raise AssertionError("unreachable")
+
+
+def passed(rest, repository, run, clock):
+    """What a passing run fires, if anything."""
+    if run.get("event") == "push":
+        return recovered(rest, repository, run, clock)
+    return gate(rest, repository, run)
+
+
+def gate_pull(rest, repository, run):
+    """The open pull request the automation drives whose head the run
+    measured, or why there is none. A pull request's own run is on its
+    head; a dispatched benchmark run is on main's commit, and only its name
+    says which pull request it measures."""
+    base = f"repos/{repository}"
+    if run.get("event") == "pull_request":
+        branch = run.get("head_branch") or ""
+        owner = repository.split("/")[0]
+        pulls = rest.get_all(f"{base}/pulls?state=open&head={owner}:"
+                             f"{urllib.parse.quote(branch, safe='/')}")
+        pull = next((p for p in pulls if p["head"]["ref"] == branch), None)
+    else:
+        named = DISPATCH_TITLE.fullmatch(run.get("display_title") or "")
+        if (run.get("event") != "workflow_dispatch" or not named or
+                run.get("head_branch") != "main"):
+            return "it passed"
+        pull = rest.get(f"{base}/pulls/{int(named[1])}")
+        if pull.get("state") != "open":
+            return "its pull request is not open"
+    if not pull:
+        return "no open pull request has its branch"
+    if (pull["head"].get("repo") or {}).get("full_name") != repository:
+        return "a fork's pull request"
+    if not ci_failures.driven(pull, repository):
+        return "it passed"
+    if (run.get("event") == "pull_request" and
+            pull["head"]["sha"] != run["head_sha"]):
+        return "the branch has moved on"
+    return pull
+
+
+def gate(rest, repository, run):
+    """A passing run fires once it completes the gate of an open pull
+    request the automation drives, on its head: the latest ci run there
+    passed, and so did the latest benchmark run, the one the benchmark
+    comment names for the head when it names one (a dispatched run
+    included). The one of the two that finished last fires."""
+    base = f"repos/{repository}"
+    pull = gate_pull(rest, repository, run)
+    if isinstance(pull, str):
+        return outcome("nothing", pull)
+    head, branch = pull["head"]["sha"], pull["head"]["ref"]
+    runs = rest.get_all(f"{base}/actions/runs?head_sha={head}",
+                        key="workflow_runs")
+    ci = ci_failures.latest(runs, ci_failures.CI_WORKFLOW, "pull_request",
+                            branch)
+    benchmark = ci_failures.latest(runs, ci_failures.BENCHMARK_WORKFLOW,
+                                   "pull_request", branch)
+    comment = next_step.benchmark_comment(
+        rest.get_all(f"{base}/issues/{pull['number']}/comments"))
+    if comment and comment["run"] and next_step.same_commit(
+            comment["head"], head):
+        if comment["run"] == run["id"]:
+            benchmark = run
+        elif comment["run"] != (benchmark or {}).get("id"):
+            benchmark = rest.get(f"{base}/actions/runs/{comment['run']}")
+            if benchmark.get("path") != ci_failures.BENCHMARK_WORKFLOW:
+                return outcome("nothing", "the benchmark comment names a "
+                               "run of another workflow")
+    elif run.get("event") == "workflow_dispatch":
+        return outcome("nothing", "the benchmark comment does not name it "
+                       "for the pull request's head")
+    if not ci:
+        return outcome("nothing", "no ci run on the head")
+    if run["id"] not in (ci["id"], (benchmark or {}).get("id")):
+        return outcome("nothing", "a newer run of its workflow judges the "
+                       "head")
+    for each in (r for r in (ci, benchmark) if r):
+        if each["status"] != "completed" or each["conclusion"] != "success":
+            return outcome("nothing", f"{ci_failures.WORKFLOWS[each['path']]}"
+                           " has not passed on the head")
+    last = max((r for r in (ci, benchmark) if r),
+               key=lambda r: (r.get("updated_at") or "", r["id"]))
+    if last["id"] != run["id"]:
+        return outcome("nothing", "the other workflow's run fires")
+    return outcome("fire", f"#{pull['number']} passes its gate", payload(
+        "gate-passed", run["id"], run.get("run_attempt"),
+        ci_failures.WORKFLOWS[run["path"]], head, branch))
+
+
+def recovered(rest, repository, run, clock):
+    """A passing ci run of main, after a failing one, fires for the first
+    pull request that main's failure held back (ci_failures.covered) and
+    is now due a fix: its own run still fails, and only a merge of main
+    brings the fix in."""
+    base = f"repos/{repository}"
+    if run["path"] != ci_failures.CI_WORKFLOW or run.get(
+            "head_branch") != "main":
+        return outcome("nothing", "it passed")
+    runs = rest.get(f"{base}/actions/workflows/ci.yml/runs?branch=main"
+                    "&event=push&per_page=10")["workflow_runs"]
+    before = [r for r in runs if ci_failures.newest(r) <
+              ci_failures.newest(run) and r.get("status") == "completed" and
+              r.get("conclusion") != "cancelled"]
+    previous = max(before, key=ci_failures.newest) if before else None
+    if (run.get("run_attempt") or 1) == 1 and not (
+            previous and previous.get("conclusion") in
+            ci_failures.FAILED_RUN):
+        return outcome("nothing", "it passed")
+    if not head_is_current(rest, base, run):
+        return outcome("nothing", "main has moved on")
+    pulls = rest.get_all(f"{base}/pulls?state=open")
+    ci = ci_failures.gather(rest, repository, pulls, now=clock(),
+                            flakes=False)
+    if ci["errors"]:
+        raise RestError("; ".join(ci["errors"]))
+    for target in ci["pulls"]:
+        if not ci_failures.wait_reason(target, ci, clock()):
+            return outcome("fire", f"main passes again, and CI fails on "
+                           f"#{target['pr']}", target_payload(target))
+    return outcome("nothing", "main passes again, and no pull request's "
+                   "failure is due a fix")
+
+
+def post_fires(post, review=False):
+    """Whether a post starts the routine: an untagged one, which is the
+    owner's side's, or a review agent's round or final check that leaves
+    fixes, unless a routine run posted it (ROUTINE_MARKER). Never a bot's,
+    the implementation agent's, the review loop's table, or a review agent's
+    LGTM or "not ready", which leave the pull request to the owner. An
+    empty review (a reply, or inline comments) fires through its
+    comments."""
+    user = post.get("user") or {}
+    login = user.get("login") or ""
+    body = post.get("body") or ""
+    if (user.get("type") == "Bot" or login.endswith("[bot]") or
+            post.get("author_association") not in OWNER_SIDE or
+            ROUTINE_MARKER in body or TABLE_MARKER in body):
+        return False
+    who = next_step.poster(body, login)
+    if who == "owner":
+        return True
+    if who != "review" or not review:
+        return False
+    events = next_step.review_events(
+        [{**post, "commit_id": post.get("commit_id") or ""}])
+    return bool(events) and (events[0]["kind"] == "round" or (
+        events[0]["kind"] == "final" and not events[0]["not_ready"]))
+
+
+def newest_post(rest, base, number):
+    """The newest post on the pull request that starts the routine, as
+    (time, kind, id), or None."""
+    found = [(review["submitted_at"], "review", review["id"])
+             for review in rest.get_all(f"{base}/pulls/{number}/reviews")
+             if review.get("submitted_at") and post_fires(review, True)]
+    for kind, path in (("issue-comment", f"issues/{number}/comments"),
+                       ("review-comment", f"pulls/{number}/comments")):
+        found += [(comment["created_at"], kind, comment["id"])
+                  for comment in rest.get_all(f"{base}/{path}")
+                  if post_fires(comment)]
+    return max(found, default=None)
+
+
+def not_driven(pull, repository):
+    """Why the automation does not drive the pull request, or None."""
+    if pull.get("state") != "open":
+        return "the pull request is not open"
+    if (pull["head"].get("repo") or {}).get("full_name") != repository:
+        return "a fork's pull request"
+    if not ci_failures.driven(pull, repository):
+        return ("the automation does not drive it (not auto/, no "
+                f"{ci_failures.OPT_IN_LABEL} label)")
+    return None
+
+
+def decide_post(rest, repository, event_name, event, sleep=time.sleep):
+    """What routine-fire.yml does for a review, a comment, or a label."""
+    base = f"repos/{repository}"
+    mine = None
+    if event_name == "pull_request":
+        if (event.get("action") != "labeled" or (event.get("label") or {}
+                                                  ).get("name") !=
+                ci_failures.OPT_IN_LABEL):
+            return outcome("nothing", "not the opt-in label")
+        number, word = event["pull_request"]["number"], "labeled"
+    elif event_name in POST_EVENTS:
+        kind = POST_EVENTS[event_name]
+        post = event.get("review" if kind == "review" else "comment") or {}
+        if kind == "issue-comment":
+            if not (event.get("issue") or {}).get("pull_request"):
+                return outcome("nothing", "a comment on an issue")
+            number = event["issue"]["number"]
+        else:
+            number = event["pull_request"]["number"]
+        if not post_fires(post, kind == "review"):
+            return outcome("nothing", "a post that does not start the "
+                           "routine")
+        mine = (post.get("submitted_at") or post.get("created_at") or "",
+                kind, post["id"])
+        word = "review" if kind == "review" else "comment"
+    else:
+        return outcome("nothing", f"a {event_name} event")
+    number = int(number)
+    why = not_driven(rest.get(f"{base}/pulls/{number}"), repository)
+    if why:
+        return outcome("nothing", why)
+    if mine:
+        sleep(POST_WAIT_SECONDS)
+        newest = newest_post(rest, base, number)
+        if newest and newest[1:] != mine[1:] and newest > mine:
+            return outcome("nothing", f"a newer post on #{number} starts "
+                           "the routine")
+    pull = rest.get(f"{base}/pulls/{number}")
+    why = not_driven(pull, repository)
+    if why:
+        return outcome("nothing", why)
+    text = f"pr-event pr {number} event {word} head {pull['head']['sha']}"
+    return outcome("fire", f"#{number}: {word}", checked(
+        text, pull["head"]["ref"], f"#{number}"))
+
+
+def decide(rest, repository, run_id, clock=None, sleep=time.sleep):
+    """What rerun.yml does for a finished run: nothing, rerun, or fire."""
+    clock = clock or ci_failures.utc_now
+    base = f"repos/{repository}"
+    run = rest.get(f"{base}/actions/runs/{int(run_id)}")
+    if run.get("path") not in ci_failures.WORKFLOWS:
+        return outcome("nothing", "not a ci or benchmark run")
+    if (run.get("head_repository") or {}).get("full_name") != repository:
+        return outcome("nothing", "a fork's run")
+    if run.get("status") != "completed":
+        return outcome("nothing", "it is running again")
+    if run.get("conclusion") == "success":
+        return passed(rest, repository, run, clock)
+    if run.get("conclusion") not in ci_failures.FAILED_RUN:
+        return outcome("nothing", f"it ended {run.get('conclusion')}")
+    if not head_is_current(rest, base, run):
+        return outcome("nothing", "the branch has moved on")
+    attempt = run.get("run_attempt") or 1
+    jobs = rest.get_all(f"{base}/actions/runs/{run['id']}/attempts/{attempt}"
+                        "/jobs", key="jobs")
+    failed = ci_failures.run_failures(run, jobs)
+    if not ci_failures.step_failures(failed):
+        return outcome("nothing", "only jobs no runner took, or the "
+                       "benchmark's verdict, failed")
+    if attempt == 1 and ci_failures.rerun_may_fix(failed):
+        return outcome("rerun", "no failed step is one a rerun repeats: "
+                       "rerunning the failed jobs once")
+    if run.get("event") not in ("push", "pull_request"):
+        return outcome("nothing", f"a {run.get('event')} run: next_step.py "
+                       "handles it")
+    return fire_when_due(rest, repository, run, clock, sleep)
+
+
+def rerun(repository, run_id, runner=subprocess.run):
+    runner(["gh", "api", "-X", "POST", f"repos/{repository}/actions/runs/"
+            f"{int(run_id)}/rerun-failed-jobs", "--silent"], check=True)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would send the Authorization header on to where a redirect
+    points; this makes a redirect an HTTPError instead."""
+
+    def redirect_request(self, *arguments, **keywords):
+        return None
+
+
+def retry_wait(error):
+    try:
+        seconds = int(error.headers.get("Retry-After"))
+    except (AttributeError, TypeError, ValueError):
+        seconds = 60 if error.code == 429 else 30
+    return max(1, min(seconds, MAX_RETRY_WAIT))
+
+
+def fire(text, url, token, opener=None, sleep=time.sleep, say=print):
+    """Starts the routine once, retrying once on 429 or a 5xx: the API has
+    no idempotency key, so a request that may have arrived is not sent
+    again. Returns the exit status."""
+    if not url or not token:
+        say("::notice::ROUTINE_FIRE_URL or ROUTINE_FIRE_TOKEN is not set: "
+            "the routine is not started (see .claude/automation/README.md, "
+            "\"Owner setup\")")
+        return 0
+    if not FIRE_URL.fullmatch(url):
+        say("::error::ROUTINE_FIRE_URL is not a routine's fire URL")
+        return 1
+    if not PAYLOAD.fullmatch(text or ""):
+        say("::error::The payload is not one decide or post builds")
+        return 1
+    opener = opener or urllib.request.build_opener(NoRedirect).open
+    body = json.dumps({"text": text}).encode()
+    for attempt in (1, 2):
+        request = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Authorization": f"Bearer {token}", **FIRE_HEADERS})
+        try:
+            with opener(request, timeout=30) as response:
+                response.read()  # names the session: never printed
+            say(f"Started the routine: {text}")
+            return 0
+        except urllib.error.HTTPError as error:
+            status = error.code
+            error.close()
+            if status == 400:
+                say("::warning::The routine refused the run (HTTP 400): it "
+                    "may be paused")
+                return 0
+            if attempt == 1 and (status == 429 or status >= 500):
+                wait = retry_wait(error)
+                say(f"The routine's API answered HTTP {status}; trying "
+                    f"again in {wait} s")
+                sleep(wait)
+                continue
+            say(f"::error::The routine's API answered HTTP {status}")
+            return 1
+        except (urllib.error.URLError, OSError) as error:
+            say("::error::Could not reach the routine's API "
+                f"({type(error).__name__})")
+            return 1
+    return 1
+
+
+def write_outputs(path, values):
+    with open(path, "a") as file:
+        for key, value in values.items():
+            file.write(f"{key}={value}\n")
+
+
+def main(argv=None, environ=None, rest=None, runner=subprocess.run,
+         sleep=time.sleep, opener=None):
+    argv = sys.argv[1:] if argv is None else argv
+    environ = os.environ if environ is None else environ
+    if argv == ["fire"]:
+        return fire(environ.get("TEXT", ""), environ.get("ROUTINE_FIRE_URL"),
+                    environ.get("ROUTINE_FIRE_TOKEN"), opener, sleep)
+    if argv != ["post"] and (argv[:1] != ["decide"] or len(argv) != 2 or
+                             not argv[1].isdigit()):
+        print(" ".join(__doc__.strip().splitlines()[-2:]), file=sys.stderr)
+        return 2
+    repository = environ.get("GITHUB_REPOSITORY", REPOSITORY)
+    dry = environ.get("DRY_RUN") == "1"
+    if dry:
+        def sleep(seconds):  # noqa: F811
+            print(f"Would wait {seconds} s")
+    elif environ.get("ROUTINE_FIRE_SET") == "false":
+        # Nothing can start the routine, so a wait would only hold a
+        # runner.
+        def sleep(seconds):  # noqa: F811
+            print(f"Skipped a {seconds} s wait: the routine's secrets are "
+                  "not set")
+    what = "the event" if argv == ["post"] else f"run {argv[1]}"
+    try:
+        if argv == ["post"]:
+            with open(environ.get("GITHUB_EVENT_PATH") or "") as file:
+                event = json.load(file)
+            result = decide_post(rest or Rest(), repository,
+                                 environ.get("GITHUB_EVENT_NAME", ""), event,
+                                 sleep=sleep)
+        else:
+            result = decide(rest or Rest(), repository, int(argv[1]),
+                            sleep=sleep)
+        print(f"{what[0].upper()}{what[1:]}: {result['do']}: {result['why']}")
+        if dry:
+            if result.get("text"):
+                print(f"Would fire: {result['text']}")
+            return 0
+        if result["do"] == "rerun":
+            rerun(repository, argv[1], runner)
+        if result["do"] == "fire" and environ.get("GITHUB_OUTPUT"):
+            write_outputs(environ["GITHUB_OUTPUT"],
+                          {"fire": "true", "text": result["text"]})
+    except (RestError, subprocess.CalledProcessError, KeyError, TypeError,
+            ValueError, OSError) as error:
+        print(f"::error::Could not decide for {what}: {error}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

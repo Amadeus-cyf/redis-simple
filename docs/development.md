@@ -15,8 +15,14 @@ Project management files are checked in:
 - `.github/workflows/ci.yml` for CI on push and pull request.
 - `.github/workflows/rerun.yml`, which reruns a `ci` or `benchmark` run whose
   only failures are jobs that no hosted runner took, up to three times
-  (`scripts/rerun_unacquired_jobs.sh`). GitHub gives up on such a job after
-  about 15 minutes; any other failure is left alone.
+  (`scripts/rerun_unacquired_jobs.sh`; GitHub gives up on such a job after
+  about 15 minutes), reruns a first attempt's other failed jobs once to tell
+  a flake, unless a failed step is one a rerun cannot change, and starts the
+  auto-research routine for a failure that stays or for a pull request the
+  automation drives that passed its gate (`.claude/automation/README.md`).
+- `.github/workflows/routine-fire.yml`, which starts the same routine for a
+  review, a comment, or the `auto-loop` label on a pull request the
+  automation drives.
 - `.github/workflows/benchmark.yml` for performance and memory measurements
   on Linux and macOS.
 - `CLAUDE.md` for AI coding-agent project guidance; `AGENTS.md` points to it
