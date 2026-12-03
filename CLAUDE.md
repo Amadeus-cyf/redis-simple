@@ -532,7 +532,9 @@ ctest --preset thread-sanitizer --output-on-failure
 The integration runners stop the server with `SIGTERM` and fail when it exits
 nonzero, so sanitizer reports from the server (ThreadSanitizer races and
 LeakSanitizer leaks, reported at exit) fail the test. Keep graceful shutdown
-exiting 0.
+exiting 0. The runners say on stderr how a stopped server exited
+(`report_server_exit`) and which client failed (`run_client`), so check those
+lines first when an integration test fails with only the server's log.
 
 Build and run the bounded Clang libFuzzer smoke tests after changes to request
 parsing, Redis data types, core containers, buffers, expiration, persistence,
