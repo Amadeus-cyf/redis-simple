@@ -187,6 +187,15 @@ size_t ReservableElements(std::string_view input, size_t count) {
   return std::min(count, (input.size() / kMinimumBulkStringBytes) + 1);
 }
 
+// Makes room for `count` arguments. Kept out of line, since `args` keeps its
+// capacity between requests: GCC 15 inlined the reallocation once mimalloc's
+// sized delete became a jump to mi_free, and every request then cost four
+// more instructions on x86_64.
+[[gnu::cold, gnu::noinline]] void ReserveArgs(
+    size_t count, commands::CommandArgs* const args) {
+  args->reserve(count);
+}
+
 // Records a partly received request in `state`, as offsets: its element
 // count, where parsing stopped, and the elements parsed so far, which are
 // `command` and `args` when `has_elements` is set.
@@ -239,7 +248,7 @@ size_t ReservableElements(std::string_view input, size_t count) {
   }
   const auto count = static_cast<size_t>(header.value);
   if (count - 1 > args->capacity()) {
-    args->reserve(ReservableElements(input, count - 1));
+    ReserveArgs(ReservableElements(input, count - 1), args);
   }
   size_t offset = header.end;
   for (size_t index = 0; index < count; ++index) {
@@ -411,7 +420,7 @@ ParseResult Parse(std::string_view input, ParseState* const state,
   if (result.status == ParseStatus::kComplete) {
     const std::vector<std::pair<size_t, size_t>>& elements = state->elements;
     *command = input.substr(elements.front().first, elements.front().second);
-    args->reserve(elements.size() - 1);
+    ReserveArgs(elements.size() - 1, args);
     for (size_t index = 1; index < elements.size(); ++index) {
       args->push_back(
           input.substr(elements[index].first, elements[index].second));

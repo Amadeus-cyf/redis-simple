@@ -4,20 +4,103 @@
 The cloud routine runs this first, then starts the one agent it names:
 
   action        what the run does
+  fix-ci        before any other step: CI fails on main's head or an open
+                pull request's from this repository (never a fork's), and
+                no rerun or earlier answer is due: the implementation agent
+                fixes it ("failure" says where, and a hint at the cause)
+  fix-flake     instead of none or implement: a ci job failed and then
+                passed on a rerun, on main or on two branches, in the last
+                week: the implementation agent looks for its cause
   upgrade       no auto/ pull request is open, and a tracked dependency
                 (check_upstream.py's --json, given with --upstream) is
                 behind: the implementation agent moves to it
   implement     no auto/ pull request is open: the implementation agent
                 opens one (fixes main first when its CI is red)
   fix           the open pull request needs its implementation agent: CI
-                fails, the benchmark verdict is not "pass", main conflicts,
-                a review round or the owner's comment is unanswered
-  review        the open pull request is ready for its first review
-  final-check   the open pull request answered a review round, or changed
-                after an LGTM: the review agent checks the fixes ("round" is
-                the round it posts, or "final" once no round is left)
+                fails, the benchmark verdict is not "pass", it needs a
+                merge (it conflicts with its base, or its base branch's
+                pull request merged), a review round or the owner's comment
+                is unanswered ("mark_ready": it marks the draft ready once
+                done)
+  ready         a review is due, but the pull request is a draft the
+                automation made (mark_ready): the implementation agent
+                marks it ready for review
+  review        the open pull request, ready for review (not a draft), is
+                ready for its first review
+  final-check   the open pull request, ready for review, answered a review
+                round, or changed after an LGTM: the review agent checks the
+                fixes ("round" is the round it posts, or "final" once no
+                round is left)
   none          nothing to do: CI or the benchmark is still running, or the
-                pull request waits for the owner
+                pull request waits for the owner (an LGTM, a draft the
+                owner made, a final check that left it to them, or the
+                review and fix caps)
+
+The pull requests the automation drives are its auto/ ones from this
+repository, and any other from this repository that the owner labeled
+ci_failures.OPT_IN_LABEL ("opted_in": the owner's side alone can label).
+An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py) and an
+opted-in one do not count toward the one auto/ pull request below. They
+are handled first (fixes, then opted-in pull requests, oldest first),
+then the auto/ pull request, each when the ones before it have nothing to
+do; with no auto/ pull request open and nothing to do on them, the step
+is upgrade or implement.
+
+A draft is the implementation agent's turn, and a pull request ready for
+review the review agent's: review and final-check are only for one that
+is not a draft, and a draft gets fix and ready steps only. The
+implementation agent opens its pull request as a draft and marks it ready
+once its step is done; the review agent changes it back to draft when a
+review leaves points to fix, and leaves it ready with an LGTM. A draft the
+automation did not make (mark_ready false: an opted-in one before its
+first review or after an LGTM, which the owner made a draft, or one a
+not-ready final check or the caps left to the owner) waits until the
+owner marks it ready. Making a draft does not pause one whose last review
+asks for fixes: the next fix or ready step marks it ready again, so the
+owner pauses it by closing it, or by removing the label from an opted-in
+one. A fix-ci decision (ci_failures.py) carries no mark_ready: its fix
+leaves the draft state, and since its comment answers the review before
+it, the next run's ready step marks the draft ready (the implementation
+agent answers that review's points first).
+
+A pull request gets review rounds N by its size (ROUNDS_BY_SIZE: its added
+and deleted lines), whatever it changes; once a round is posted, N is
+never less than the largest its rounds were tagged with ("round k of N"),
+so it never shrinks, but grows with the size or a larger table
+(rounds_for), and a loop the rounds of a smaller N ended goes on
+(grown_past). With N rounds, it gets at most N + 1 reviews (N rounds and
+the final check) and N fixes of what reviews asked for (counted); past
+them, it is left to the owner. A review that only re-checks merges of the
+base after an LGTM (merge_only) does not count, nor does a fix that only
+merges the base, fixes CI or the benchmark, or answers the owner's
+comment. An LGTM on the head ends the loop.
+
+A merge comes before every other step, on any pull request: the first one
+in that order that needs a merge (merge_fix) is handled before the others'
+steps, and before ci_failures.py's fix-ci for any pull request, its own
+failure included, which the merge's fix lists; only main's fix-ci comes
+first, since a merge would bring main's failure in. A pull request needs
+one when it conflicts with its base, a draft too (its mergeable_state may
+say "draft", so mergeable is read as well), since no CI runs on a
+conflicted pull request. It needs one too when its base branch's pull
+request merged: with the branch kept it moves to that pull request's base
+(base_merged), and when GitHub deleted the branch and moved it there
+itself, it merges that base until it has (retargeted), since a squash
+merge leaves the base's commits in its diff. The reason also lists the
+answers the pull request owes its posts ("also"), so one run merges and
+answers. GitHub works out mergeability only when asked, so while it has
+not ("mergeable" null, or "unknown") it is asked again a few times
+(MERGEABLE_TRIES). When the implementation agent cannot make a merge, it
+says so in a comment (MERGE_LEFT) and pushes nothing; until the head
+moves or the owner posts after it, that merge is left to the owner
+(merge_left): the pull request gets "none", it is listed in
+"merges_left", and the next pull request's merge or step comes first (the
+routine's run asks again and starts it as its second agent, since no push
+follows). That comment answers nothing (posts), so what the pull request
+owes still waits for the run that makes the merge. routine_fire.py starts
+the routine for a pull request that needs a merge when main moves, and
+again when CI ends on a pull request it drives, so the merges a push to
+main calls for follow each other.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
 handled and the others are listed. Pull request state always comes from
@@ -40,23 +123,30 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.parse
 import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import ci_failures  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 REPOSITORY = "Amadeus-cyf/redis-simple"
 BRANCH_PREFIX = "auto/"
-MAX_ROUNDS = 3
+# Review rounds by changed lines (additions plus deletions): 3 up to 300,
+# 5 up to 1000, and MAX_ROUNDS above. With N rounds, a pull request gets at
+# most N + 1 reviews and N fixes (counted()).
+ROUNDS_BY_SIZE = ((300, 3), (1000, 5))
+MAX_ROUNDS = 7
 # The files benchmark.yml's setup job treats as editing the judge.
 JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
                          r"|\.github/workflows/benchmark\.yml$)")
-# What the compilers build: a pull request without it gets one review round.
-# Narrower than the code that only_docs() asks about, which also counts
-# what CI runs or reads (scripts/, .github/): a pull request that changes
-# only scripts gets one round, but still CI's whole matrix and a benchmark.
+# What the compilers build ("built_code" in the decision). Narrower than
+# the code that only_docs() asks about, which also counts what CI runs or
+# reads (scripts/, .github/): a pull request that changes only scripts
+# builds nothing, but still gets CI's whole matrix and a benchmark.
 # Outside .claude/, every path this matches is code to only_docs() too
 # (next_step_test.py). Nothing builds what is under .claude/, so the script
 # counts all of it as docs, even a .claude/tools/probe.cpp this matches.
@@ -68,11 +158,23 @@ BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
 # A run still pending this long after its commit is stuck, not running.
 STALE_HOURS = 12
+# GitHub works out whether a pull request conflicts with its base only when
+# it is asked, so the first answer after the base moves is "unknown": ask
+# again.
+MERGEABLE_TRIES = 5
+MERGEABLE_WAIT_SECONDS = 3
+MAIN = "main"
+# The issue event GitHub records when it moves a pull request to another
+# base itself, after deleting its base branch.
+RETARGETED = "automatic_base_change_succeeded"
+# How the implementation agent's comment starts when it cannot make a merge
+# keeping both sides' intent: the merge is then the owner's.
+MERGE_LEFT = "🛠️ **Implementation agent** · cannot merge"
 FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
 
-_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of \d+"
+_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
                     r" · head ([0-9a-f]{7,40})")
 _FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
@@ -119,10 +221,12 @@ def review_events(reviews):
             continue
         if match := _ROUND.match(line):
             events.append({"kind": "round", "round": int(match[1]),
-                           "head": match[2], "time": time})
+                           "of": int(match[2]), "head": match[3],
+                           "time": time})
         elif match := _FINAL.match(line):
             events.append({"kind": "final", "head": match[1], "time": time,
-                           "not_ready": "not ready" in match[2]})
+                           "not_ready": "not ready" in match[2],
+                           "out_of_rounds": "not ready after" in match[2]})
         elif match := _LGTM.match(line):
             events.append({"kind": "lgtm", "head": match[1], "time": time})
         elif line.startswith(_LEGACY):
@@ -142,13 +246,19 @@ def review_events(reviews):
 
 
 def posts(reviews, issue_comments, review_comments):
-    """(time, who) for every post on the pull request, oldest first."""
+    """(time, who) for every post on the pull request, oldest first, but
+    the implementation agent's word that it cannot make a merge
+    (MERGE_LEFT): that answers nothing it owes, so a review round or the
+    owner's comment still waits for the run that makes the merge once the
+    owner hands it back (merge_left reads it on its own)."""
     found = []
     for review in reviews:
         who = poster(review.get("body"), review["user"]["login"])
         if who and review.get("submitted_at"):
             found.append((review["submitted_at"], who))
     for comment in issue_comments + review_comments:
+        if (comment.get("body") or "").startswith(MERGE_LEFT):
+            continue
         who = poster(comment.get("body"), comment["user"]["login"])
         if who:
             found.append((comment["created_at"], who))
@@ -254,9 +364,107 @@ def only_docs(names, root):
     return result.returncode == 0
 
 
-def pr_state(rest, repository, number, root):
+def mergeable_unknown(pull):
+    """Whether GitHub has not worked out yet if the pull request conflicts
+    with its base."""
+    return (pull.get("mergeable") is None or
+            pull.get("mergeable_state") == "unknown")
+
+
+def conflicts(pull):
+    """Whether the pull request conflicts with its base. A draft's
+    mergeable_state may say "draft", not "dirty", so GitHub's "cannot be
+    merged" counts too."""
+    return (pull.get("mergeable_state") == "dirty" or
+            pull.get("mergeable") is False)
+
+
+def read_mergeable(rest, path, sleep=time.sleep):
+    """The pull request at path, read again while its mergeability is
+    unknown, MERGEABLE_TRIES times at most."""
+    pull = rest.get(path)
+    for _ in range(MERGEABLE_TRIES - 1):
+        if not mergeable_unknown(pull):
+            break
+        sleep(MERGEABLE_WAIT_SECONDS)
+        pull = rest.get(path)
+    return pull
+
+
+def contains(rest, repository, head, sha):
+    """Whether sha is in head's history."""
+    compare = rest.get(f"repos/{repository}/compare/{sha}...{head}"
+                       "?per_page=1")
+    return compare.get("status") in ("ahead", "identical")
+
+
+def base_merged(rest, repository, pull):
+    """The merged pull request whose branch is this pull request's base,
+    when the branch is still there, as {"number", "into": its base}, else
+    None. A base whose pull request merged is usually gone, and GitHub then
+    moves its pull requests on itself (delete_branch_on_merge; retargeted
+    below). Only the one whose head the branch still points at counts, so
+    an older pull request from a branch of the same name, or one before
+    the branch was used again (its new commits move it), is not taken for
+    it, while commits the base's pull request got after this branch last
+    merged it do not hide it."""
+    branch = pull["base"]["ref"]
+    if branch == MAIN:
+        return None
     base = f"repos/{repository}"
-    pull = rest.get(f"{base}/pulls/{number}")
+    quoted = urllib.parse.quote(branch, safe="/")
+    owner = repository.split("/")[0]
+    merged = [p for p in rest.get_all(
+        f"{base}/pulls?state=closed&head={owner}:{quoted}")
+        if p.get("merged_at") and p["head"]["ref"] == branch]
+    if not merged:
+        return None
+    tip = next((ref["object"]["sha"] for ref in rest.get_all(
+        f"{base}/git/matching-refs/heads/{quoted}")
+        if ref.get("ref") == f"refs/heads/{branch}"), None)
+    found = next((p for p in merged if p["head"]["sha"] == tip), None)
+    return found and {"number": found["number"],
+                      "into": found["base"]["ref"]}
+
+
+def retargeted(rest, repository, pull):
+    """The commit of its base the branch still has to merge, when GitHub
+    moved the pull request to that base itself (RETARGETED, after deleting
+    the base branch whose pull request merged), else None: the base's
+    newest commit at that time, which the branch's history lacks. This
+    repository merges by squash, so the merged pull request's commits are
+    still in the branch and not in the base, and until a merge of the base
+    the diff against it shows them, and with them this pull request's
+    files and size, and whether it builds code or changes the judge."""
+    base = f"repos/{repository}"
+    moved = [e["created_at"] for e in rest.get_all(
+        f"{base}/issues/{pull['number']}/events")
+        if e.get("event") == RETARGETED]
+    if not moved:
+        return None
+    branch = urllib.parse.quote(pull["base"]["ref"], safe="/")
+    then = rest.get(f"{base}/commits?sha={branch}&until={max(moved)}"
+                    "&per_page=1")
+    if not then or contains(rest, repository, pull["head"]["sha"],
+                            then[0]["sha"]):
+        return None
+    return then[0]["sha"]
+
+
+def merge_state(rest, repository, pull):
+    """What merge_needed reads of the pull request: whether it conflicts
+    with its base, and whether its base branch's pull request merged."""
+    return {"base": pull["base"]["ref"],
+            "mergeable_state": pull.get("mergeable_state"),
+            "mergeable_unknown": mergeable_unknown(pull),
+            "conflict": conflicts(pull),
+            "base_merged": base_merged(rest, repository, pull),
+            "retargeted": retargeted(rest, repository, pull)}
+
+
+def pr_state(rest, repository, number, root, sleep=time.sleep):
+    base = f"repos/{repository}"
+    pull = read_mergeable(rest, f"{base}/pulls/{number}", sleep)
     head = pull["head"]["sha"]
     files = rest.get_all(f"{base}/pulls/{number}/files")
     names = [f["filename"] for f in files] + [
@@ -278,19 +486,30 @@ def pr_state(rest, repository, number, root):
                         re.MULTILINE)
     lgtm_comments = [c for c in issue_comments
                      if (c.get("body") or "").startswith(LGTM_COMMENT)]
+    commits = rest.get_all(f"{base}/pulls/{number}/commits")
+    branch = pull["head"]["ref"]
     return {
         "number": number,
         "title": pull["title"],
         "url": pull["html_url"],
+        "branch": branch,
+        "opted_in": (not branch.startswith(BRANCH_PREFIX) and
+                     ci_failures.opted_in(pull)),
+        "changed": (pull.get("additions") or 0) + (pull.get("deletions") or 0),
         "draft": pull["draft"],
         "head": head,
         "head_time": commit["committer"]["date"],
-        "mergeable_state": pull.get("mergeable_state"),
+        **merge_state(rest, repository, pull),
+        "merge_left": max((c["created_at"] for c in issue_comments
+                           if (c.get("body") or "").startswith(MERGE_LEFT)),
+                          default=None),
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
         "targets": targets[1].strip() if targets else "",
         "reviews": review_events(reviews),
+        # Its commits that its base lacks, for merge_only.
+        "commits": branch_commits(commits),
         "posts": posts(reviews, issue_comments, review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
@@ -327,23 +546,265 @@ def mark_covered(upstream, pulls):
     return items
 
 
-def gather(rest, repository, upstream=None, root=ROOT):
+def handled(pulls, repository):
+    """The open pull requests the automation drives, as (the order they are
+    handled in, the auto/ ones that count toward the one auto/ pull
+    request). Only the oldest auto/ one is handled."""
+    driven = sorted((p for p in pulls if ci_failures.driven(p, repository)),
+                    key=lambda p: p["number"])
+    fixes = [p for p in driven if ci_failures.is_fix(p["head"]["ref"])]
+    auto = [p for p in driven if p["head"]["ref"].startswith(BRANCH_PREFIX)
+            and p not in fixes]
+    opted = [p for p in driven if p not in fixes and p not in auto]
+    return fixes + opted + auto[:1], auto
+
+
+def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep):
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
-    auto = sorted((p for p in pulls
-                   if p["head"]["ref"].startswith(BRANCH_PREFIX) and
-                   ((p["head"].get("repo") or {}).get("full_name") ==
-                    repository)), key=lambda p: p["number"])
+    order, auto = handled(pulls, repository)
+    # "auto" counts toward the one auto/ pull request; "prs" is the order
+    # the pull requests are handled in.
     state = {"auto": [p["number"] for p in auto],
-             "upstream": mark_covered(upstream, pulls)}
-    if auto:
-        state["pr"] = pr_state(rest, repository, auto[0]["number"], root)
-    else:
+             "upstream": mark_covered(upstream, pulls),
+             "prs": [pr_state(rest, repository, p["number"], root, sleep)
+                     for p in order]}
+    if not auto:
         state["main_ci"] = main_ci(rest, repository)
+    add_ci(state, rest, repository, pulls)
     return state
+
+
+def add_ci(state, rest, repository, pulls):
+    """The CI scan. A failing scan never stops the step."""
+    try:
+        state["ci"] = ci_failures.gather(rest, repository, pulls)
+    except Exception as error:  # listed in the decision, below
+        state["ci"] = None
+        state["ci_error"] = f"{type(error).__name__}: {error}"
 
 
 def hours_since(text, now):
     return (now - parse_time(text)).total_seconds() / 3600
+
+
+def branch_commits(commits):
+    """pulls/<n>/commits as merge_only reads them: each one's sha and its
+    parents' shas."""
+    return [{"sha": c["sha"],
+             "parents": [p["sha"] for p in c.get("parents") or []]}
+            for c in commits]
+
+
+def asks_fix(event):
+    """Whether a review asks the implementation agent for fixes: a round,
+    or a final check that did not leave the pull request to the owner."""
+    return event["kind"] == "round" or (event["kind"] == "final" and
+                                        not event["not_ready"])
+
+
+def merge_only(commits, since, head):
+    """Whether head adds only merge commits (two parents or more) to since,
+    or nothing, among the pull request's commits that its base lacks
+    (pr_state's "commits"): the ones head reaches and since does not. A
+    commit missing from them (a force-push dropped it, or GitHub lists
+    only 250) adds more than merges."""
+    parents = {c["sha"]: c["parents"] for c in commits}
+
+    def reached(short):
+        start = next((sha for sha in parents if same_commit(short, sha)),
+                     None)
+        seen, stack = set(), [start] if start else []
+        while stack:
+            sha = stack.pop()
+            if sha in parents and sha not in seen:
+                seen.add(sha)
+                stack.extend(parents[sha])
+        return seen if start else None
+
+    old, new = reached(since), reached(head)
+    if old is None or new is None:
+        return False
+    return all(len(parents[sha]) > 1 for sha in new - old)
+
+
+def rechecks_merge(pr, before, head):
+    """Whether a review of head after the review before it only re-checks
+    merges of the base after an LGTM (merge_only), or finishes an LGTM on
+    its head: such a review does not count toward the cap."""
+    return bool(before) and before["kind"] == "lgtm" and merge_only(
+        pr["commits"], before["head"], head)
+
+
+def tally(pr, max_rounds):
+    """For each review, whether it counts toward the N + 1 reviews, and
+    whether the fix it asked for counts toward the N fixes (N: max_rounds).
+    A review counts unless it re-checks only merges after an LGTM
+    (rechecks_merge), or it is a final check a later round follows (the
+    end of the rounds of a smaller N: grown_past). A fix counts for a
+    review that asked for one (asks_fix) and that the implementation agent
+    posted after before the next review, up to N: past them, the
+    automation answers no review (fix_capped), so a later post (a merge's,
+    or a CI fix's) answers none."""
+    events = pr["reviews"]
+    answers = [when for when, who in pr["posts"] if who == "implementation"]
+    marks, fixes = [], 0
+    for index, event in enumerate(events):
+        before = events[index - 1] if index else None
+        after = events[index + 1] if index + 1 < len(events) else None
+        review = not rechecks_merge(pr, before, event["head"]) and not (
+            event["kind"] == "final" and after and after["kind"] == "round")
+        fix = (asks_fix(event) and fixes < max_rounds and
+               any(event["time"] < when and
+                   (not after or when < after["time"]) for when in answers))
+        fixes += fix
+        marks.append((review, fix))
+    return marks
+
+
+def counted(pr, max_rounds):
+    """(reviews, fixes) the pull request has used of its caps (tally)."""
+    marks = tally(pr, max_rounds)
+    return sum(r for r, _ in marks), sum(f for _, f in marks)
+
+
+def fix_capped(pr, max_rounds):
+    """Whether the last review asks for a fix past the N the pull request
+    gets: it is then left to the owner, whatever comes after it."""
+    events = pr["reviews"]
+    if not events or not asks_fix(events[-1]):
+        return False
+    return sum(f for _, f in tally(pr, max_rounds)[:-1]) >= max_rounds
+
+
+def grown_past(pr, max_rounds):
+    """Whether the last review is a not-ready final check that ended the
+    rounds of a smaller N ("not ready after <k> rounds", once round k of k
+    was posted), and N has grown since (rounds_for): the loop then goes on
+    with round k + 1, which raises what that check left."""
+    events = pr["reviews"]
+    if not events or not events[-1].get("out_of_rounds"):
+        return False
+    rounds = [e for e in events if e["kind"] == "round"]
+    if not rounds or not rounds[-1].get("of"):
+        return False
+    used = max(e["round"] for e in rounds)
+    return rounds[-1]["of"] <= used < max_rounds
+
+
+def review_capped(pr, max_rounds):
+    """Whether the pull request had the N + 1 reviews it gets (counted), and
+    the next one would count (it does not only re-check merges after an
+    LGTM: rechecks_merge)."""
+    events = pr["reviews"]
+    if not events:
+        return False
+    reviews, _ = counted(pr, max_rounds)
+    return reviews >= max_rounds + 1 and not rechecks_merge(
+        pr, events[-1], pr["head"])
+
+
+def automation_draft(pr, max_rounds):
+    """Whether the pull request, as a draft, is one the automation made, so
+    the implementation agent marks it ready: an auto/ one before its first
+    review (opened as a draft), or one whose last review asked for fixes
+    (the review agent changed it to draft), or ended the rounds of a
+    smaller N (grown_past). Never one the owner made a draft (an opted-in
+    one before its first review, or any after an LGTM), or one a not-ready
+    final check or the fix cap left to the owner. A draft the owner made
+    while the last review asks for fixes counts as the automation's, so it
+    is marked ready again: the owner pauses a pull request by closing it,
+    or by removing the label from an opted-in one."""
+    events = pr["reviews"]
+    if not events:
+        return pr["branch"].startswith(BRANCH_PREFIX)
+    if grown_past(pr, max_rounds):
+        return True
+    return asks_fix(events[-1]) and not fix_capped(pr, max_rounds)
+
+
+def review_answer(pr, posts_by):
+    """The fix the review agent's last post on the head asks for, while the
+    implementation agent has not answered it, else None. A final check that
+    left the pull request to the owner asks for none, nor does a review
+    past the fix cap (fix_capped)."""
+    events = pr["reviews"]
+    last = events[-1] if events else None
+    if (not last or last["kind"] == "lgtm" or fix_capped(pr, rounds_for(pr))
+            or
+            not same_commit(last["head"], pr["head"]) or
+            posts_by.get("implementation", "") > last["time"]):
+        return None
+    if last["kind"] == "final":
+        return None if last["not_ready"] else "the final check left a must-fix"
+    rounds = max(e.get("round", 0) for e in events)
+    return f"review round {rounds} is not answered"
+
+
+def owner_answer(posts_by):
+    if posts_by.get("owner", "") > posts_by.get("implementation", ""):
+        return "the owner commented after the last answer"
+    return None
+
+
+def base_name(pr):
+    return MAIN if pr["base"] == MAIN else f"its base {pr['base']}"
+
+
+def merge_needed(pr):
+    """What a pull request needs merged, from merge_state: (reason, what
+    it merges: {"branch", and "retarget" when it moves to that branch
+    first}), or None."""
+    merged = pr["base_merged"]
+    if merged:
+        into = merged["into"]
+        return (f"the base branch's PR #{merged['number']} merged into "
+                f"{into}: retarget to {into}, then merge origin/{into}",
+                {"branch": into, "retarget": True})
+    if pr["conflict"]:
+        return (f"the branch conflicts with {base_name(pr)}: merge "
+                f"origin/{pr['base']}", {"branch": pr["base"]})
+    if pr["retargeted"]:
+        return (f"GitHub moved the pull request to {pr['base']} when its "
+                "base branch's pull request merged, and the branch has not "
+                f"merged {pr['retargeted'][:7]} since, so its diff still "
+                "shows that pull request's commits: merge "
+                f"origin/{pr['base']}", {"branch": pr["base"]})
+    return None
+
+
+def merge_fix(pr, posts_by):
+    """The fix for a pull request that needs a merge (merge_needed), as
+    (reason, the answers it owes its posts ("also"), what it merges), so
+    that one run does them all: CI cannot run on a conflicted pull request,
+    and the merge's push runs CI and the benchmark again. None when no
+    merge is needed."""
+    needed = merge_needed(pr)
+    if not needed:
+        return None
+    reason, merge = needed
+    also = [a for a in (owner_answer(posts_by), review_answer(pr, posts_by))
+            if a]
+    if also:
+        reason += "; also: " + ", and ".join(also)
+    return reason, also, merge
+
+
+def last_posts(pr):
+    """The time of each side's last post on the pull request."""
+    posts_by = {}
+    for when, who in pr["posts"]:
+        posts_by[who] = when
+    return posts_by
+
+
+def merge_left(pr, posts_by):
+    """Whether the implementation agent said it cannot make the merge
+    (MERGE_LEFT) after the head's commit and the owner's last post: the
+    merge is then the owner's, and a push or a comment of theirs hands it
+    back."""
+    left = pr["merge_left"]
+    return bool(left and left > pr["head_time"] and
+                left >= posts_by.get("owner", ""))
 
 
 def decide_pr(pr, now):
@@ -351,17 +812,26 @@ def decide_pr(pr, now):
     ci, benchmark = pr["ci"], pr["benchmark"]
     approvable = not pr["judge_changed"] and benchmark["status"] != (
         "judge-changed")
-    max_rounds = MAX_ROUNDS if pr["built_code"] else 1
-    extra = {"approvable": approvable, "max_rounds": max_rounds}
-    posts_by = {}
-    for time, who in pr["posts"]:
-        posts_by[who] = time
+    max_rounds = rounds_for(pr)
+    reviews, fixes = counted(pr, max_rounds)
+    extra = {"approvable": approvable, "max_rounds": max_rounds,
+             "max_reviews": max_rounds + 1, "max_fixes": max_rounds,
+             "reviews_used": reviews, "fixes_used": fixes,
+             "mark_ready": (pr["draft"] and automation_draft(pr, max_rounds)
+                            and not review_capped(pr, max_rounds))}
+    posts_by = last_posts(pr)
     stale = hours_since(pr["head_time"], now) > STALE_HOURS
 
-    if pr["mergeable_state"] == "dirty":
-        return "fix", "the branch conflicts with main: merge origin/main", extra
-    if posts_by.get("owner", "") > posts_by.get("implementation", ""):
-        return "fix", "the owner commented after the last answer", extra
+    if fix := merge_fix(pr, posts_by):
+        reason, also, merge = fix
+        if merge_left(pr, posts_by):
+            return "none", (f"{reason.split('; also: ')[0]}: the "
+                            "implementation agent could not, so it is left "
+                            "to the owner"), extra
+        return "fix", reason, {**extra, "merge": merge,
+                               **({"also": also} if also else {})}
+    if answer := owner_answer(posts_by):
+        return "fix", answer, extra
     if ci["state"] == "failure":
         return ("fix", "CI fails on the head: " +
                 (", ".join(ci["failed"]) or ci["conclusion"]), extra)
@@ -388,36 +858,106 @@ def decide_pr(pr, now):
 
     events = pr["reviews"]
     if not events:
-        return "review", "ready for its first review", {**extra, "round": 1}
-    last = events[-1]
-    current = same_commit(last["head"], pr["head"])
-    answered = not current or posts_by.get("implementation", "") > (
-        last["time"])
-    if last["kind"] == "lgtm":
-        if current and pr["lgtm_comment"] and not pr["draft"]:
-            return "none", "LGTM on the head: waits for the owner to merge", \
-                extra
-        if current:
-            return ("final-check", "the LGTM on the head is not finished "
-                    "(its comment, or the change from draft)",
-                    {**extra, "round": "final"})
-        return ("final-check", "new commits since the LGTM",
-                {**extra, "round": "final"})
-    rounds = max((e.get("round", 0) for e in events), default=0)
-    if last["kind"] == "final" and not answered:
-        if last["not_ready"]:
+        due = "review", "ready for its first review", 1
+    else:
+        last = events[-1]
+        current = same_commit(last["head"], pr["head"])
+        answered = not current or posts_by.get("implementation", "") > (
+            last["time"])
+        rounds = max((e.get("round", 0) for e in events), default=0)
+        if last["kind"] == "lgtm":
+            if current and pr["lgtm_comment"]:
+                return ("none", "LGTM on the head: waits for the owner to "
+                        "merge", extra)
+            due = ("final-check", "the LGTM on the head is not finished (its "
+                   "comment)" if current else "new commits since the LGTM",
+                   "final")
+        elif fix_capped(pr, max_rounds):
+            return ("none", f"left to the owner: the last review asks for "
+                    f"more fixes than the {max_rounds} it gets", extra)
+        elif grown_past(pr, max_rounds):
+            due = ("final-check", f"the final check ended its {rounds} "
+                   f"rounds, and it now gets {max_rounds}", rounds + 1)
+        elif last["kind"] == "final" and not answered and last["not_ready"]:
             return "none", "the final check left it to the owner", extra
-        return "fix", "the final check left a must-fix", extra
-    if not answered:
-        return "fix", f"review round {rounds} is not answered", extra
-    if last["kind"] == "round" and rounds < max_rounds:
-        return ("final-check", f"round {rounds} was answered",
-                {**extra, "round": rounds + 1})
-    return ("final-check", f"round {rounds} of {max_rounds} was answered: "
-            "only the final check is left", {**extra, "round": "final"})
+        elif answer := review_answer(pr, posts_by):
+            return "fix", answer, extra
+        elif last["kind"] == "round" and rounds < max_rounds:
+            due = "final-check", f"round {rounds} was answered", rounds + 1
+        else:
+            due = ("final-check", f"round {rounds} of {max_rounds} was "
+                   "answered: only the final check is left", "final")
+    action, reason, round_ = due
+    if review_capped(pr, max_rounds):
+        return ("none", f"left to the owner: it had the {max_rounds + 1} "
+                "reviews it gets", extra)
+    if pr["draft"]:
+        if extra["mark_ready"]:
+            return ("ready", f"{reason}, but it is a draft: mark it ready for "
+                    "review", {**extra, "round": round_})
+        return ("none", "a draft the owner made, or one left to them: "
+                "reviewed once they mark it ready", extra)
+    return action, reason, {**extra, "round": round_}
+
+
+def needs_merge(pr):
+    """Whether the pull request needs a merge, and whose it is: "agent",
+    "owner" (merge_left), or None."""
+    posts_by = last_posts(pr)
+    if not merge_fix(pr, posts_by):
+        return None
+    return "owner" if merge_left(pr, posts_by) else "agent"
 
 
 def decide(state, now):
+    """The merge for the first pull request in state["prs"] that needs one
+    (merge_fix), with the others that do listed ("merges_waiting", and
+    "merges_left" for the owner's); else the step for the first one that
+    has one, else the last one's none, or with no auto/ pull request open
+    the upgrade or implement step; then ci_failures.py's fix-ci and
+    fix-flake, where a merge comes before a pull request's fix-ci."""
+    ci = state.get("ci")
+    if ci and ci["main_read"]:
+        state = {**state, "main_ci": None}
+    merges = {pr["number"]: needs_merge(pr) for pr in state["prs"]}
+    merging = [pr for pr in state["prs"] if merges[pr["number"]] == "agent"]
+    step, waiting = None, []
+    for pr in merging[:1] or state["prs"]:
+        step = decide_step({**state, "pr": pr}, now)
+        if step["action"] != "none":
+            break
+        waiting.append({"pr": pr["number"], "reason": step["reason"]})
+    if merging[1:]:
+        step["merges_waiting"] = [pr["number"] for pr in merging[1:]]
+    if step is None or (step["action"] == "none" and not state["auto"]):
+        step = decide_step(state, now)
+        if waiting:
+            step["prs_waiting"] = waiting
+    left = [number for number, whose in merges.items() if whose == "owner"]
+    if left:
+        step["merges_left"] = left
+    decision = ci_failures.decide(ci, step, now)
+    if state.get("ci_error"):
+        decision["ci_errors"] = [state["ci_error"]]
+    return decision
+
+
+def rounds_for(pr):
+    """Review rounds, by changed lines (ROUNDS_BY_SIZE, MAX_ROUNDS), for
+    every pull request; once a round is posted, never fewer than the
+    largest N a round was tagged with ("round k of N"): N never shrinks as
+    fixes change the pull request, but grows with it, or with a larger
+    table."""
+    size = next((rounds for most, rounds in ROUNDS_BY_SIZE
+                 if pr["changed"] <= most), MAX_ROUNDS)
+    tagged = max((e["of"] for e in pr["reviews"]
+                  if e["kind"] == "round" and e.get("of")), default=0)
+    return min(max(tagged, size), MAX_ROUNDS)
+
+
+def decide_step(state, now):
+    """The step for state["pr"], or with none the upgrade or implement
+    step."""
     if "pr" not in state:
         if state.get("main_ci") and state["main_ci"]["conclusion"] in FAILED:
             return {"action": "implement", "pr": None,
@@ -436,12 +976,19 @@ def decide(state, now):
     action, reason, extra = decide_pr(pr, now)
     decision = {"action": action, "pr": pr["number"], "reason": reason,
                 **extra, "url": pr["url"], "title": pr["title"],
+                "branch": pr["branch"], "opted_in": pr["opted_in"],
+                "changed": pr["changed"],
                 "head": pr["head"], "draft": pr["draft"],
+                "mergeable_state": pr["mergeable_state"],
+                "base": pr["base"],
                 "judge_changed": not extra["approvable"],
                 "docs_only": pr["docs_only"], "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),
                                    default=0)}
+    if pr["mergeable_unknown"]:
+        decision["reason"] += ("; GitHub has not said yet whether the "
+                               f"branch conflicts with {base_name(pr)}")
     if len(state["auto"]) > 1:
         decision["others"] = state["auto"][1:]
         decision["reason"] += (f"; {len(state['auto']) - 1} more auto/ pull "

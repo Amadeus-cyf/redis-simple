@@ -15,8 +15,20 @@ Project management files are checked in:
 - `.github/workflows/ci.yml` for CI on push and pull request.
 - `.github/workflows/rerun.yml`, which reruns a `ci` or `benchmark` run whose
   only failures are jobs that no hosted runner took, up to three times
-  (`scripts/rerun_unacquired_jobs.sh`). GitHub gives up on such a job after
-  about 15 minutes; any other failure is left alone.
+  (`scripts/rerun_unacquired_jobs.sh`; GitHub gives up on such a job after
+  about 15 minutes), reruns a first attempt's other failed jobs once to tell
+  a flake (a job that ran out of time included, whose run ends
+  "cancelled"), unless a failed step is one a rerun cannot change, and starts
+  the auto-research routine for a failure that stays or for a pull request
+  the automation drives that passed its gate (`.claude/automation/README.md`;
+  only once the owner sets the `ROUTINE_FIRE_ENABLED` variable).
+- `.github/workflows/routine-fire.yml`, which starts the same routine for a
+  review, a comment, the `auto-loop` label, or a change from draft to ready
+  for review on a pull request the automation drives, and, when main moves,
+  for the first such pull request that now needs a merge (it conflicts with
+  its base, or its base branch's pull request merged), whose implementation
+  agent merges its base; the others follow as each merge's CI run ends
+  (`rerun.yml`).
 - `.github/workflows/benchmark.yml` for performance and memory measurements
   on Linux and macOS.
 - `CLAUDE.md` for AI coding-agent project guidance; `AGENTS.md` points to it
@@ -27,7 +39,8 @@ Project management files are checked in:
 - `.claude/agents/` for the auto-research automation's agents,
   `auto-implement` and `auto-review`, and `.claude/automation/` for the
   routine's prompt (`routine-prompt.md`), its schedule, and the scripts that
-  choose each run's step (its `README.md`).
+  choose each run's step and sum up a pull request's review rounds (its
+  `README.md`).
 
 The root `CMakeLists.txt` is target-based. Production, test, and benchmark
 sources are discovered from scoped project directories with

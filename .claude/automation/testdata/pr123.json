@@ -27,6 +27,9 @@
     "html_url": "https://github.com/Amadeus-cyf"
    }
   },
+  "base": {
+   "ref": "main"
+  },
   "draft": false,
   "mergeable_state": "unknown"
  },

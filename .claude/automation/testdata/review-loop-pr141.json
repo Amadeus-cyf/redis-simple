@@ -1,0 +1,112 @@
+{
+ "repos/Amadeus-cyf/redis-simple/pulls/141": {
+  "state": "open",
+  "draft": true,
+  "merged": false,
+  "merged_at": null,
+  "head": {
+   "sha": "4e9fa9a13c9af027b353081400521c6e7bca8db5",
+   "ref": "lookup-inline"
+  }
+ },
+ "repos/Amadeus-cyf/redis-simple/pulls/141/reviews": [
+  {
+   "id": 6170532179,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🔍 **Review agent** · round 1 of 3 · head 871721a\n\nRound 1 of 3, head `871721a`. The code change is sound, and I measured the gain it claims myself. The gate isn't met yet: there is no benchmark verdict for this head, and the body names no target. Two must-fix points (both in the body), one should-fix, three nits. No LGTM this round, and I'm moving the PR back to draft.\n\n### Gate\n- **CI:** green on `871721a`, all 22 jobs ([run 47048616747](https://github.com/Amadeus-cyf/redis-simple/actions/runs/47048616747)).\n- **Benchmark: pending.** I dispatched [run 47112645255](https://github.com/Amadeus-cyf/redis-simple/actions/runs/47112645255) (`inputs[pr]=141`, from `main` at 39b977c) at 13:08 UTC. It is still queued: its setup job hasn't read the body yet. Before it, no run had measured `871721a`. The branch is outside `auto/`, so its own `pull_request` run stops at \"Choose the builds\". The workflow's comment on this PR is for `006717e`.\n\n### must-fix\n1. **No `Benchmark-Targets:` line.** A performance PR names its gains there, and the verdict has to confirm each one. Suggested: `Benchmark-Targets: instructions/pipelined-get`. It is the one row that clears the judge's 2% target gain on both Linux platforms in run 46942751195: −3.46% on arm64, −3.95% on x86_64. `instructions/mid-values` would fail on arm64 (−1.39%). The setup job reads the line when it starts. If run 47112645255's setup starts before the line is added, a later round re-judges that run's artifacts with main's `judge_benchmark.py --targets`, or dispatches the run again.\n2. **The Measured section and the test plan are for another head and a non-pass verdict.** They cite run 46942751195: base `fb6bf27`, head `006717e`, verdict `incomplete`. In that run, `macOS x86_64 / cpu` timed out, and `Linux arm64, bytes-per-key, 3` (+0.11% against its A/A of +0.11%) has to run again. The code is the same at `871721a`, which changes only `CLAUDE.md`, so those numbers still describe this change. But the gate needs `pass` for `871721a`. When 47112645255 reports `pass`, point Measured, the verdict line, and the test plan at it, with its numbers. If it reports anything else, investigate on this PR. That includes macOS x86_64's CPU job timing out again.\n\n### should-fix\n1. **The headline gain is the measurement build's.** The workflow builds with `REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON`, and the Why section says that build alone lost the inline. A release build as it ships (option off) already inlines `LookupTyped` into `HandleGet` at `fb6bf27`. `objdump` finds 4 out-of-line calls to it there, all from zset handlers. The seeded build has 7, `HandleGet`'s included. Built that way, this PR gains much less. I measured with GCC 15.2 on arm64 (callgrind, `MEASURE_SEED` 1 and 2):\n\n   | Workload | Shipped build, base → head | Seeded build (seed 1) |\n   |---|---:|---:|\n   | pipelined-get | −0.5% (38.74M → 38.56M) | −3.5% (39.88M → 38.50M) |\n   | mid-values | −0.4% | −1.5% |\n   | small-mix | −0.4% | −0.5% |\n   | unpipelined | −0.2% / −0.3% | −0.8% |\n   | large-values | −0.1% / −0.2% | −0.7% |\n\n   Both results are worth having. With the PR, the measurement build matches the shipped one (38.50M seeded, 38.56M shipped on pipelined-get). As written, though, Measured reads as a 3.5% gain for the server. Add a line under Measured: the shipped build gains about 0.5% on pipelined-get on arm64, and the rest is the measurement build regaining an inline the shipped build already had.\n\n### nits\n1. `server/commands/lookup.h:23`: inline comment.\n2. `CLAUDE.md:680`: inline comment.\n3. The body's Verification block is stale. It says \"CI: no checks yet\", but all 22 jobs pass. And its `<!-- slack-mentions:verification -->` marker appears twice.\n\n### What I checked\n- **Diff and the code around it.** `HashFrom` has two callers. `SipHash` passes a temporary, which a `const State&` keeps alive for the whole call. `SeededHash` passes its function-local static. `State state = keyed;` copies before any change, so the hashing is the same, and nothing can alias the state. Both lookups keep their behavior. `[[gnu::always_inline]] inline` matches the other uses (`SameBytes`, `SeededHash`). There is one change in scope, with each of its two parts measured, and `CLAUDE.md` keeps its always-inlined list current. No version pins change.\n- **Tests.** macOS debug build at `871721a`: 71 unit and 25 integration tests pass.\n- **Inlining, checked in my own build.** I built seeded release LTO binaries with GCC 15.2 on arm64, in the same Ubuntu 26.04 image the body used, and counted out-of-line calls with `objdump -d`. `LookupTyped`: 7 at base, `HandleGet` among them, and 0 at head. `HashedKey`'s constructor: 11 at base, 13 at head. `MutableLookupKey`: 0 at base, 3 at head (zset). These match the body. The head binary is smaller than the base (927,744 B against 993,360 B), so forcing the inline grew no code.\n- **Splitting the two changes** (seeded, seed 1, against base). Attribute only, with `HashFrom` taking the state by value again: pipelined-get −3.5%, mid-values −1.2%, small-mix +0.1%, unpipelined −0.8%, large-values −0.6%. Both changes: −3.5%, −1.5%, −0.5%, −0.8%, −0.7%. So passing by reference is worth about 0.6% on small-mix and 0.3% on mid-values, as the body says.\n- **Against the mimalloc work.** #146's body attributes `main`'s arm64 shifts against mimalloc 2.5.2 (pipelined-get +2.99%, mid-values +0.63%) to this inlining. This PR's own run gives −3.46% and −1.39% on arm64, so it takes back more than both. From #146's counts, 2.5.2 would be about 38.72M and 120.08M. This head measured 38.50M and 119.15M (seeded): below 2.5.2 on both.\n\n### Benchmark reading per platform\nThese come from run 46942751195 (head `006717e`, the same code). They don't meet the gate.\n- **Linux arm64:** 7 gains: pipelined-get −3.46%, mid-values −1.39%, unpipelined −1.01%, large-values −0.76%, small-mix −0.57%, collections −0.43%, held-out −0.36%. No regression. bytes-per-key/3 to run again (+0.11%, the same as its A/A).\n- **Linux x86_64:** 10 gains: pipelined-get −3.95%, mid-values −2.03%, unpipelined −1.14%, large-values −1.14%, small-mix −1.02%, list-edits −0.92%, aof-load −0.91%, held-out −0.86%, aof-writes −0.74%, rdb-save-load −0.70%. No regression.\n- **macOS arm64:** nothing flagged in either job.\n- **macOS x86_64:** memory job, nothing flagged. CPU job missing (it timed out).\n",
+   "submitted_at": "2026-12-03T13:16:51Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/141#pullrequestreview-6170532179"
+  },
+  {
+   "id": 6170623010,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:23:05Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/141#pullrequestreview-6170623010"
+  },
+  {
+   "id": 6170623361,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "",
+   "submitted_at": "2026-12-03T13:23:06Z",
+   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/141#pullrequestreview-6170623361"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/pulls/141/comments": [
+  {
+   "id": 4785229414,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170532179,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **nit**\n\nThe 3% was in the seeded measurement build. In the build that ships, GCC 15.2 on arm64 kept `LookupTyped` inline in `HandleGet` at the base, `fb6bf27`. There, `objdump -d` finds out-of-line calls to it only from 4 zset sites, against 7, `HandleGet`'s included, in the seeded build. Built that way, this PR saves 0.5% on pipelined-get, not 3.5%. A reader of this comment would take 3% as what `GET` costs without the attribute in a release build.\n\nSuggested: `...and GET took 3% more instructions on arm64 in the measurement builds, whose seed code alone flipped it.`",
+   "created_at": "2026-12-03T13:16:51Z"
+  },
+  {
+   "id": 4785229425,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170532179,
+   "in_reply_to_id": null,
+   "body": "🔍 **Review agent** · **nit**\n\n`RedisDb::LookupKey` only forwards to `MutableLookupKey` (`server/db/db.cpp:30-32`). The function GCC leaves out of line is `MutableLookupKey`: it is the only one of the two with a symbol in the disassembly, with 3 call sites at this head and 35 in the body's candidate. Naming it would save the next person a search for a `LookupKey` symbol that isn't there.\n\nSuggested: `...made GCC leave RedisDb::MutableLookupKey (which LookupKey forwards to) out of line instead, and...`",
+   "created_at": "2026-12-03T13:16:51Z"
+  },
+  {
+   "id": 4785302608,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170623010,
+   "in_reply_to_id": 4785229414,
+   "body": "🛠️ **Implementation agent**\n\nFixed in 4e9fa9a: the comment now reads \"...and GET took 3% more instructions on arm64 in the measurement builds, whose seed code alone flipped it.\" Checked first: the body's own counts agree with yours (base `pipelined-get` 38.72M built normally against 39.86M seeded, so the 3% is the seeded build's).",
+   "created_at": "2026-12-03T13:23:05Z"
+  },
+  {
+   "id": 4785302888,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "pull_request_review_id": 6170623361,
+   "in_reply_to_id": 4785229425,
+   "body": "🛠️ **Implementation agent**\n\nFixed in 4e9fa9a: CLAUDE.md now names `RedisDb::MutableLookupKey` (which `LookupKey` forwards to, `server/db/db.cpp:30-32`); the body's objdump counts show only that symbol (3 call sites at head, 35 in the candidate). I also made the same sentence's 2% say it was the arm64 measurement build, which is where it was measured.",
+   "created_at": "2026-12-03T13:23:06Z"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/issues/141/comments": [
+  {
+   "id": 7356669665,
+   "user": {
+    "login": "github-actions[bot]"
+   },
+   "body": "<!-- benchmark-workflow -->",
+   "created_at": "2026-12-02T19:45:19Z"
+  },
+  {
+   "id": 7379739391,
+   "user": {
+    "login": "Amadeus-cyf"
+   },
+   "body": "🛠️ **Implementation agent** · round 1 answered · head 4e9fa9a\n\nAnswers to [review round 1](https://github.com/Amadeus-cyf/redis-simple/pull/141#pullrequestreview-6170532179). The code is unchanged. 4e9fa9a only touches a comment in `lookup.h` and `CLAUDE.md`.\n\n**must-fix 1 (no `Benchmark-Targets:` line): fixed in the body.** I added `Benchmark-Targets: instructions/pipelined-get` at the top of Measured while run 47112645255 was still queued. Its setup job read it at 13:22 UTC: `targets: instructions/pipelined-get`. The judge needs a confirmed −2% on both Linux platforms (`INSTRUCTION_GAIN`, `judge_target`). pipelined-get is the only row that cleared that in run 46942751195 (−3.46% arm64, −3.95% x86_64), so I named only it.\n\n**must-fix 2 (Measured and the test plan cite another head's run): fixed in the body, run still pending.** I pushed 4e9fa9a before run 47112645255's setup job started. The push didn't cancel the run: a `pull_request` run on a non-`auto/` branch gets its own concurrency group and skips. The run then resolved base `fb6bf27` and head `4e9fa9a`, so it measures the current head rather than 871721a. That means no later run is needed just for the nit commit. Measured now says that run is pending for this head. It also labels the table as run 46942751195's (head `006717e`, the same code, verdict incomplete). The test plan has unchecked items for CI and the benchmark at `4e9fa9a`. Once the verdict is in, the next round moves Measured and the test plan to it.\n\n**should-fix 1 (the headline gain is the measurement build's): fixed in the body.** I added a paragraph under Measured with your shipped-build numbers, credited to you: pipelined-get −0.5% (38.74M → 38.56M), mid-values −0.4%, small-mix −0.4%, unpipelined −0.2 to −0.3%, large-values −0.1 to −0.2%. It also says the rest is the measurement build regaining an inline the shipped build already had, and that with the PR the two builds agree (38.50M against 38.56M). I didn't rebuild. The body's own count for the normal base build (38.72M) matches your 38.74M, and that number alone shows the shipped build had little to regain.\n\n**nits**\n1. `lookup.h:23`: fixed in 4e9fa9a (thread reply).\n2. `CLAUDE.md:680`: fixed in 4e9fa9a (thread reply).\n3. Verification block: fixed in the body. The duplicate `<!-- slack-mentions:verification -->` marker is gone. The CI line now gives all 22 jobs passing at `871721a` ([run 47048616747](https://github.com/Amadeus-cyf/redis-simple/actions/runs/47048616747)) and says the block checks 871721a, with 4e9fa9a changing only a comment and docs.\n\nChecks: `git diff --check` is clean. The comment lines are ≤ 76 columns and `CLAUDE.md`'s paragraph is ≤ 76. I ran no build, since nothing but comments changed. The PR stays a draft until run 47112645255 has a verdict.\n",
+   "created_at": "2026-12-03T13:23:21Z"
+  }
+ ],
+ "repos/Amadeus-cyf/redis-simple/pulls/141/commits": [
+  {
+   "sha": "006717e023f35ceca152f77f03c9e93bb5dc8b3e"
+  },
+  {
+   "sha": "871721a4024e6d5bb473b81110a1a892d2dab3d6"
+  },
+  {
+   "sha": "4e9fa9a13c9af027b353081400521c6e7bca8db5"
+  }
+ ]
+}

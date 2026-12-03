@@ -49,10 +49,30 @@ class SlowFileOps final : public FileOps {
     return unlink(path);
   }
 
-  // Closes and deletions block from now until Release().
-  void Hold() {
+  // Releases the hold when it is destroyed.
+  class [[nodiscard]] HoldGuard final {
+   public:
+    explicit HoldGuard(SlowFileOps* file_ops) : file_ops_(file_ops) {}
+    HoldGuard(const HoldGuard&) = delete;
+    HoldGuard& operator=(const HoldGuard&) = delete;
+    HoldGuard(HoldGuard&&) = delete;
+    HoldGuard& operator=(HoldGuard&&) = delete;
+    ~HoldGuard() { file_ops_->Release(); }
+
+   private:
+    SlowFileOps* file_ops_;
+  };
+
+  // Closes and deletions block from now until Release(), or until the
+  // returned guard is destroyed. Declare the guard after the BackgroundJobs
+  // it holds up: a failed ASSERT_* returns before the test calls Release(),
+  // and ~BackgroundJobs waits for the held job, so the guard, destroyed
+  // first, has to release it. TearDown runs too late, after the test's
+  // locals are gone.
+  HoldGuard Hold() {
     const std::scoped_lock lock(mutex_);
     held_ = true;
+    return HoldGuard(this);
   }
   void Release() {
     {
@@ -160,7 +180,7 @@ TEST_F(BackgroundJobsTest, SlowCloseDoesNotDelayALaterSync) {
 
   // What switching to a new AOF file queues: sync and close the old one,
   // then the every-second sync of the new one.
-  FileOps()->Hold();
+  const auto hold = FileOps()->Hold();
   jobs.QueueFsync(old_file, true);
   ASSERT_TRUE(FileOps()->WaitForBlockedJob());
   const auto queued = std::chrono::steady_clock::now();
@@ -194,7 +214,7 @@ TEST_F(BackgroundJobsTest, SlowDeletionDoesNotDelayASync) {
   ASSERT_GE(file, 0);
   std::ofstream(Path("history")) << "old";
 
-  FileOps()->Hold();
+  const auto hold = FileOps()->Hold();
   jobs.QueueDeletion(Path("history"));
   ASSERT_TRUE(FileOps()->WaitForBlockedJob());
   jobs.QueueFsync(file, false);
@@ -221,7 +241,7 @@ TEST_F(BackgroundJobsTest, ClosesEveryFileHandedOverWhileOneCloseIsStuck) {
     ASSERT_GE(files.back(), 0);
   }
 
-  FileOps()->Hold();
+  const auto hold = FileOps()->Hold();
   for (const int fd : files) {
     jobs.QueueFsync(fd, true);
   }

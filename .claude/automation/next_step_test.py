@@ -24,6 +24,9 @@ from gh_rest import RestError  # noqa: E402
 REPOSITORY = "Amadeus-cyf/redis-simple"
 BASE = f"repos/{REPOSITORY}"
 HEAD = "5505e7a95b77bf3657d794910ce6a542378b62e9"
+# The commits the recorded reviews are on, before HEAD.
+ROUND_1 = "545095aba8b33fe214a9b6f00d300beb380dc0e3"
+ROUND_2 = "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
 BENCHMARK_RUN = 46666557301
 VERDICT_ARTIFACT = 99
 NOW = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
@@ -43,15 +46,24 @@ def verdict_zip(**files):
 
 
 class FakeRest:
-    """Serves recorded responses by path; get_all ignores pagination."""
+    """Serves recorded responses by path; get_all ignores pagination. A path
+    in `changing` serves its list's responses in turn, then the last one; a
+    response that is a RestError is raised."""
 
-    def __init__(self, responses, downloads=None):
+    def __init__(self, responses, downloads=None, changing=None):
         self.responses = responses
         self.downloads = downloads or {}
+        self.changing = changing or {}
 
     def get(self, path):
+        if path in self.changing:
+            answers = self.changing[path]
+            return copy.deepcopy(answers.pop(0) if len(answers) > 1
+                                 else answers[0])
         if path not in self.responses:
             raise RestError(f"no fixture for {path}")
+        if isinstance(self.responses[path], RestError):
+            raise self.responses[path]
         return copy.deepcopy(self.responses[path])
 
     def get_all(self, path, key=None):
@@ -68,8 +80,14 @@ class NextStepTest(unittest.TestCase):
     def setUp(self):
         self.responses = json.loads(testdata("pr123.json"))
         pull = self.responses[f"{BASE}/pulls/123"]
-        pull["mergeable_state"] = "clean"
+        pull.update(mergeable_state="clean", mergeable=True)
         self.responses[f"{BASE}/pulls?state=open"] = [pull]
+        self.responses[f"{BASE}/issues/123/events"] = []
+        # The branch's commits that main lacks, oldest first.
+        self.responses[f"{BASE}/pulls/123/commits"] = [
+            {"sha": ROUND_1, "parents": [{"sha": "0" * 40}]},
+            {"sha": ROUND_2, "parents": [{"sha": ROUND_1}]},
+            {"sha": HEAD, "parents": [{"sha": ROUND_2}]}]
         self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"] = {
             "artifacts": [{"id": VERDICT_ARTIFACT, "name": "verdict",
                            "expired": False}]}
@@ -113,13 +131,17 @@ class NextStepTest(unittest.TestCase):
             {"user": {"login": "Amadeus-cyf"}, "body": body,
              "created_at": time})
 
-    def decide(self, upstream=None, verdict_md=None):
+    def rest(self, verdict_md=None, changing=None):
         files = ({"verdict_md": verdict_md} if verdict_md else
                  {"verdict_json": json.dumps(self.verdict)})
-        rest = FakeRest(self.responses, {
+        return FakeRest(self.responses, {
             f"{BASE}/actions/artifacts/{VERDICT_ARTIFACT}/zip":
-                verdict_zip(**files)})
-        state = next_step.gather(rest, REPOSITORY, upstream)
+                verdict_zip(**files)}, changing)
+
+    def decide(self, upstream=None, verdict_md=None, changing=None,
+               sleep=None):
+        state = next_step.gather(self.rest(verdict_md, changing), REPOSITORY,
+                                 upstream, sleep=sleep or self.fail)
         return next_step.decide(state, NOW)
 
     def test_recorded_pull_request(self):
@@ -132,15 +154,19 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertIn("owner", decision["reason"])
         # Docs only: no benchmark; the review agent's round 2 (on 46ca30a)
-        # was answered by later commits, and a pull request without built
-        # code gets one round, so only the final check is left.
+        # was answered by later commits, and every pull request gets rounds
+        # by its size (three up to 300 lines), so round 3 is next.
         self.comment("🛠️ **Implementation agent** · answered",
                      time="2026-12-01T22:00:00Z")
         decision = self.decide()
         self.assertEqual(decision["action"], "final-check")
-        self.assertEqual(decision["round"], "final")
-        self.assertEqual(decision["max_rounds"], 1)
+        self.assertEqual(decision["round"], 3)
+        self.assertEqual(decision["max_rounds"], 3)
         self.assertEqual(decision["rounds_used"], 2)
+        self.assertEqual((decision["reviews_used"], decision["max_reviews"],
+                          decision["fixes_used"], decision["max_fixes"]),
+                         (2, 4, 2, 3))
+        self.assertFalse(decision["mark_ready"])
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
         self.assertEqual(decision["ci"]["state"], "success")
         self.assertTrue(decision["docs_only"])
@@ -151,13 +177,13 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertTrue(decision["docs_only"])
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
-        self.assertEqual(decision["max_rounds"], 1)
+        self.assertEqual(decision["max_rounds"], 3)
         # A script CI runs is measured, though no compiler builds it.
         self.files().append({"filename": "scripts/format.sh"})
         decision = self.decide()
         self.assertFalse(decision["docs_only"])
         self.assertEqual(decision["benchmark"]["status"], "pass")
-        self.assertEqual(decision["max_rounds"], 1)
+        self.assertEqual(decision["max_rounds"], 3)
 
     def test_a_rename_counts_its_old_path(self):
         # A script moved from scripts/ into .claude/ takes a path CI runs
@@ -181,6 +207,291 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["benchmark"]["source"], "artifact")
         self.assertEqual(decision["action"], "final-check")
         self.assertEqual(decision["round"], 3)
+
+    def opt_in(self):
+        """#123 as the owner's pull request, labeled to opt it in."""
+        self.pull()["head"]["ref"] = "docs-match-tree"
+        self.pull()["labels"] = [{"name": "auto-loop"}]
+        # With no auto/ pull request open, main's CI is read too.
+        self.responses[f"{BASE}/actions/workflows/ci.yml/runs?branch=main"
+                       "&event=push&per_page=10"] = {"workflow_runs": []}
+
+    def test_rounds_grow_with_the_size(self):
+        # Two rounds are used, so a third is left at every size.
+        self.build_code()
+        for changed, rounds in ((300, 3), (301, 5), (1000, 5), (1001, 7)):
+            self.pull().update(additions=changed - 20, deletions=20)
+            decision = self.decide()
+            self.assertEqual((decision["changed"], decision["max_rounds"],
+                              decision["round"]), (changed, rounds, 3))
+        self.opt_in()
+        self.assertEqual(self.decide()["max_rounds"], 7)
+
+    def test_every_pull_request_gets_rounds_by_size(self):
+        # No built code (docs only here) gets them as well, not one round.
+        for changed, rounds in ((200, 3), (600, 5), (1200, 7)):
+            self.pull().update(additions=changed, deletions=0)
+            decision = self.decide()
+            self.assertTrue(decision["docs_only"])
+            self.assertEqual((decision["max_rounds"], decision["max_reviews"],
+                              decision["max_fixes"]),
+                             (rounds, rounds + 1, rounds))
+
+    def tagged_rounds(self, rounds, of, head="46ca30a"):
+        """Only rounds 1 to `rounds`, tagged "of `of`" on head, an hour
+        apart from 2026-12-01T10:00, each answered by the implementation
+        agent half an hour later."""
+        self.reviews().clear()
+        for k in range(1, rounds + 1):
+            self.review(f"🔍 **Review agent** · round {k} of {of} · head "
+                        f"{head}", time=f"2026-12-01T{9 + k:02d}:00:00Z")
+            self.comment(f"🛠️ **Implementation agent** · fixed {k}",
+                         time=f"2026-12-01T{9 + k:02d}:30:00Z")
+
+    def test_round_1_never_shrinks_the_count(self):
+        # Fixes shrank the pull request below 300 lines after round 1 said
+        # 5: it keeps 5.
+        self.pull().update(additions=180, deletions=20)
+        self.tagged_rounds(2, 5)
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["action"],
+                          decision["round"]), (5, "final-check", 3))
+        # A tag past MAX_ROUNDS counts as MAX_ROUNDS.
+        self.tagged_rounds(2, 9)
+        self.assertEqual(self.decide()["max_rounds"], 7)
+
+    def test_a_grown_count_never_shrinks(self):
+        # Round 1 said 3, the pull request grew past 300 lines, so rounds 2
+        # and 3 said 5; fixes then shrank it to 250 lines: the largest tag
+        # holds.
+        self.pull().update(additions=230, deletions=20)
+        self.tagged_rounds(3, 5)
+        self.reviews()[0]["body"] = self.reviews()[0]["body"].replace(
+            "round 1 of 5", "round 1 of 3")
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["action"],
+                          decision["round"]), (5, "final-check", 4))
+
+    def test_an_old_tag_grows_with_the_size(self):
+        # Round 1 said 3 (an older table, or fewer lines then); the pull
+        # request now has 600 lines, so it gets 5.
+        self.pull().update(additions=580, deletions=20)
+        self.tagged_rounds(3, 3)
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["max_reviews"],
+                          decision["max_fixes"], decision["action"],
+                          decision["round"]), (5, 6, 5, "final-check", 4))
+
+    def test_a_loop_left_at_an_old_cap_goes_on(self):
+        # Round 3 of 3, answered, then a final check that left it to the
+        # owner: with N = 3 it waits for them.
+        self.tagged_rounds(3, 3)
+        self.review("🔍 **Review agent** · final check · head 5505e7a · not "
+                    "ready after 3 rounds", time="2026-12-01T15:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertTrue(decision["reason"].startswith(
+            "the final check left it to the owner"))
+        # At 600 lines N is 5: the review agent posts round 4, and the
+        # final check that round 4 replaces does not count.
+        self.pull().update(additions=580, deletions=20)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["max_rounds"], decision["reviews_used"]),
+                         ("final-check", 4, 5, 4))
+        # The final check made it a draft: the implementation agent marks
+        # it ready for round 4.
+        self.pull()["draft"] = True
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["mark_ready"]), ("ready", 4, True))
+        self.pull()["draft"] = False
+        self.review("🔍 **Review agent** · round 4 of 5 · head 5505e7a",
+                    time="2026-12-01T16:00:00Z")
+        self.assertEqual(self.decide()["reviews_used"], 4)
+
+    def test_a_draft_is_never_reviewed(self):
+        # The implementation agent opened it as a draft: once CI and the
+        # benchmark pass, it marks it ready; the review agent waits.
+        self.pull()["draft"] = True
+        self.reviews().clear()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["mark_ready"]), ("ready", 1, True))
+        self.assertIn("mark it ready", decision["reason"])
+        # A round asked for fixes and changed it to draft: the fix marks it
+        # ready, and so does a ready step once the fix is in.
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
+                    time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", True))
+        self.comment("🛠️ **Implementation agent** · fixed 1",
+                     time="2026-12-01T22:30:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("ready", 2))
+        # A draft the owner made (an opted-in one before its first review,
+        # or any after an LGTM) waits for them, and so does one a not-ready
+        # final check left to them.
+        for line in ("🔍 **Review agent** · LGTM · head 46ca30a",
+                     "🔍 **Review agent** · final check · head 5505e7a · "
+                     "not ready after 3 rounds"):
+            self.tagged_rounds(3, 3)
+            self.review(line, time="2026-12-01T15:00:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["mark_ready"]),
+                             ("none", False))
+        self.reviews().clear()
+        self.opt_in()
+        decision = self.decide()
+        self.assertEqual(decision["action"], "implement")
+        self.assertIn("reviewed once they mark it ready",
+                      decision["prs_waiting"][0]["reason"])
+        # The owner's comment on it is answered, but it stays a draft.
+        self.comment("Please rename it.", time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", False))
+
+    def test_the_caps_follow_the_rounds(self):
+        for changed, x in ((200, 3), (600, 5), (1200, 7)):
+            self.pull().update(additions=changed, deletions=0)
+            # All x rounds answered: the final check is the last review.
+            self.tagged_rounds(x, x)
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["round"],
+                              decision["reviews_used"],
+                              decision["fixes_used"]),
+                             ("final-check", "final", x, x))
+            # It asks for more fixes: past the x it gets, the owner's.
+            self.review("🔍 **Review agent** · final check · head 5505e7a",
+                        time="2026-12-01T23:00:00Z")
+            decision = self.decide()
+            self.assertEqual(decision["action"], "none")
+            self.assertIn(f"than the {x} it gets", decision["reason"])
+            self.comment("🛠️ **Implementation agent** · fixed",
+                         time="2026-12-01T23:30:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["fixes_used"]),
+                             ("none", x))
+            # An LGTM instead, then a commit: x + 1 reviews are used.
+            self.tagged_rounds(x, x)
+            self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                        time="2026-12-01T23:00:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["reviews_used"]),
+                             ("none", x + 1))
+            self.assertIn(f"the {x + 1} reviews it gets", decision["reason"])
+            # An early LGTM leaves reviews for a later change.
+            self.tagged_rounds(1, x)
+            self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                        time="2026-12-01T12:00:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["round"],
+                              decision["reviews_used"]),
+                             ("final-check", "final", 2))
+
+    def test_only_fixes_of_reviews_count(self):
+        # Two answers to one round count once, and posts after an LGTM
+        # (a merge, a CI fix, the owner's comment) count none.
+        self.tagged_rounds(1, 3)
+        self.comment("🛠️ **Implementation agent** · CI fixed",
+                     time="2026-12-01T10:45:00Z")
+        self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                    time="2026-12-01T12:00:00Z")
+        self.comment("🛠️ **Implementation agent** · merged main",
+                     time="2026-12-01T12:30:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["reviews_used"], decision["fixes_used"]),
+                         (2, 1))
+
+    def test_a_fix_counts_for_the_review_it_answers(self):
+        # Round 1 asked for fixes and the owner pushed instead, so round 2
+        # came on the new head with no answer between: the one answer after
+        # round 2 is its fix, not round 1's too.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 46ca30a",
+                    time="2026-12-01T15:00:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 5505e7a",
+                    time="2026-12-01T16:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed 2",
+                     time="2026-12-01T16:30:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["reviews_used"], decision["fixes_used"],
+                          decision["action"], decision["round"]),
+                         (2, 1, "final-check", 3))
+
+    def test_a_draft_at_a_cap_stays_the_owners(self):
+        # At either cap, a fix that is still made (a merge, here) leaves the
+        # draft as it is: no review comes after it.
+        self.pull().update(draft=True, mergeable_state="dirty",
+                           mergeable=False)
+        self.reviews().clear()
+        answered = [("round 1 of 3 · head 46ca30a", "15"),
+                    ("round 2 of 3 · head 46ca30a", "16")]
+        # The fix cap alone: three fixes were made, one for a final check a
+        # round followed (it does not count as a review), and round 3 asks
+        # for a fourth.
+        for tag, hour in answered + [("final check · head 46ca30a", "17")]:
+            self.review(f"🔍 **Review agent** · {tag}",
+                        time=f"2026-12-01T{hour}:00:00Z")
+            self.comment("🛠️ **Implementation agent** · fixed",
+                         time=f"2026-12-01T{hour}:30:00Z")
+        self.review("🔍 **Review agent** · round 3 of 3 · head 5505e7a",
+                    time="2026-12-01T18:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"],
+                          decision["fixes_used"], decision["mark_ready"]),
+                         ("fix", 3, 3, False))
+        self.assertIn("merge", decision)
+        # The review cap alone: the owner pushed instead of answering round
+        # 2, so the final check's must-fix is only the third fix, and gets
+        # made, but the four reviews are used.
+        self.reviews().clear()
+        del self.responses[f"{BASE}/issues/123/comments"][-3:]
+        self.review("🔍 **Review agent** · round 1 of 3 · head 545095a",
+                    time="2026-12-01T15:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed",
+                     time="2026-12-01T15:30:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 545095a",
+                    time="2026-12-01T16:00:00Z")
+        self.review("🔍 **Review agent** · round 3 of 3 · head 46ca30a",
+                    time="2026-12-01T17:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed",
+                     time="2026-12-01T17:30:00Z")
+        self.review("🔍 **Review agent** · final check · head 5505e7a",
+                    time="2026-12-01T18:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"],
+                          decision["fixes_used"], decision["mark_ready"]),
+                         ("fix", 4, 2, False))
+        self.assertIn("the final check left a must-fix", decision["reason"])
+
+    def test_a_merge_only_recheck_is_not_counted(self):
+        # Three rounds and an LGTM used the four reviews; the head only
+        # merges the base since, so its re-check is still due.
+        self.tagged_rounds(3, 3)
+        self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                    time="2026-12-01T15:00:00Z")
+        commits = self.responses[f"{BASE}/pulls/123/commits"]
+        commits[-1]["parents"].append({"sha": "1" * 40})
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["reviews_used"]),
+                         ("final-check", "final", 4))
+        # Its LGTM does not count either, nor would the next re-check's.
+        self.review("🔍 **Review agent** · LGTM · head 5505e7a",
+                    time="2026-12-01T16:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"]),
+                         ("final-check", 4))
+        # A commit of its own is a change to review: past the cap.
+        commits[-1]["parents"].pop()
+        self.reviews().pop()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"]),
+                         ("none", 4))
 
     def test_verdict_other_than_pass_needs_a_fix(self):
         self.build_code()
@@ -253,6 +564,211 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "fix")
         self.assertIn("conflicts", decision["reason"])
+        self.assertEqual(decision["mergeable_state"], "dirty")
+        # Whatever the state says (a draft's may say "draft"), GitHub's
+        # "cannot be merged" is a conflict.
+        self.pull().update(mergeable_state="draft", mergeable=False)
+        self.assertIn("conflicts", self.decide()["reason"])
+        self.pull().update(mergeable_state="draft", mergeable=True)
+        self.assertNotIn("conflicts", self.decide()["reason"])
+
+    def test_unknown_mergeable_state_is_asked_again(self):
+        # GitHub works it out only when asked: the first answer after main
+        # moves is "unknown".
+        unknown, dirty = copy.deepcopy(self.pull()), copy.deepcopy(self.pull())
+        unknown.update(mergeable_state="unknown", mergeable=None)
+        dirty.update(mergeable_state="dirty", mergeable=False)
+        waits = []
+        decision = self.decide(
+            changing={f"{BASE}/pulls/123": [unknown, unknown, dirty]},
+            sleep=waits.append)
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("conflicts", decision["reason"])
+        self.assertEqual(len(waits), 2)
+        # A null mergeable is no answer either, whatever the state says.
+        waits.clear()
+        draft = {**unknown, "mergeable_state": "draft"}
+        decision = self.decide(
+            changing={f"{BASE}/pulls/123": [draft, dirty]},
+            sleep=waits.append)
+        self.assertEqual(len(waits), 1)
+        self.assertIn("conflicts", decision["reason"])
+        # Still unknown: the step is decided without it, and says so.
+        waits.clear()
+        decision = self.decide(changing={f"{BASE}/pulls/123": [unknown]},
+                               sleep=waits.append)
+        self.assertEqual(len(waits), next_step.MERGEABLE_TRIES - 1)
+        self.assertEqual(decision["action"], "final-check")
+        self.assertEqual(decision["mergeable_state"], "unknown")
+        self.assertIn("has not said yet", decision["reason"])
+
+    @staticmethod
+    def step_reason(decision):
+        """The step's reason, without what the CI scan adds."""
+        return decision["reason"].split("; the CI scan")[0]
+
+    def test_a_merge_answers_the_posts_in_the_same_run(self):
+        # CI cannot run on a conflicted pull request, so the merge comes
+        # first, with what the posts are owed, as if there were no conflict.
+        self.build_code()
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.comment("Please also cover FLUSHALL.")
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertEqual(self.step_reason(decision), (
+            "the branch conflicts with main: merge origin/main; also: the "
+            "owner commented after the last answer, and review round 1 is "
+            "not answered"))
+        self.assertEqual(decision["also"], [
+            "the owner commented after the last answer",
+            "review round 1 is not answered"])
+        # The answered ones drop out, and with none the reason is the merge.
+        self.comment("🛠️ **Implementation agent** · done in abc1234",
+                     time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual(self.step_reason(decision),
+                         "the branch conflicts with main: merge origin/main")
+        self.assertNotIn("also", decision)
+        # A final check that left fixes is owed too; one that left the pull
+        # request to the owner is not.
+        self.review("🔍 **Review agent** · final check · head 5505e7a",
+                    time="2026-12-01T23:00:00Z")
+        self.assertEqual(self.decide()["also"],
+                         ["the final check left a must-fix"])
+        self.reviews()[-1]["body"] = ("🔍 **Review agent** · final check · "
+                                      "head 5505e7a · not ready after 3 "
+                                      "rounds")
+        self.assertNotIn("also", self.decide())
+        # Without the conflict, the steps are as before.
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        self.assertEqual(self.decide()["action"], "none")
+
+    def test_a_stacked_pull_request(self):
+        closed = (f"{BASE}/pulls?state=closed&head=Amadeus-cyf:ci-autofix")
+        self.pull()["base"] = {"ref": "ci-autofix"}
+        self.responses[closed] = [{"number": 150, "merged_at": None,
+                                   "head": {"ref": "ci-autofix",
+                                            "sha": "a" * 40},
+                                   "base": {"ref": "main"}}]
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["base"]), (
+            "fix", "ci-autofix"))
+        self.assertEqual(self.step_reason(decision), (
+            "the branch conflicts with its base ci-autofix: merge "
+            "origin/ci-autofix"))
+        self.assertEqual(decision["merge"], {"branch": "ci-autofix"})
+        # Its base branch's pull request merged, and the branch was kept:
+        # the step moves the pull request to that pull request's base,
+        # conflict or not, before it merges anything. The branch need not
+        # have that pull request's last commits.
+        self.responses[closed].append({"number": 152,
+                                       "merged_at": "2026-12-04T00:00:00Z",
+                                       "head": {"ref": "ci-autofix",
+                                                "sha": "b" * 40},
+                                       "base": {"ref": "ci-macos"}})
+        refs = f"{BASE}/git/matching-refs/heads/ci-autofix"
+        self.responses[refs] = [
+            {"ref": "refs/heads/ci-autofix-old", "object": {"sha": "e" * 40}},
+            {"ref": "refs/heads/ci-autofix", "object": {"sha": "b" * 40}}]
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.step_reason(decision)), (
+            "fix", "the base branch's PR #152 merged into ci-macos: retarget "
+            "to ci-macos, then merge origin/ci-macos"))
+        self.assertEqual(decision["merge"],
+                         {"branch": "ci-macos", "retarget": True})
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        self.assertIn("PR #152", self.decide()["reason"])
+        # A pull request from a branch of the same name that merged
+        # earlier is not its base: the one the branch points at is.
+        self.responses[closed].insert(0, {
+            "number": 140, "merged_at": "2026-12-03T00:00:00Z",
+            "head": {"ref": "ci-autofix", "sha": "c" * 40},
+            "base": {"ref": "main"}})
+        self.assertIn("PR #152", self.decide()["reason"])
+        # The branch used again since (its new commits moved it), or gone:
+        # no pull request of its merged, and the steps are as before.
+        self.responses[refs][1]["object"]["sha"] = "f" * 40
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.responses[refs].pop()
+        self.assertEqual(self.decide()["action"], "final-check")
+        # Asked while GitHub works it out, it names the base.
+        self.pull().update(mergeable_state="unknown", mergeable=None)
+        decision = self.decide(sleep=lambda seconds: None)
+        self.assertIn("has not said yet whether the branch conflicts with "
+                      "its base ci-autofix", decision["reason"])
+
+    def test_a_pull_request_github_moved(self):
+        # Its base branch's pull request merged by squash and GitHub deleted
+        # the branch, moving this pull request to main: until it merges
+        # main, its diff still shows that pull request's commits. Moved
+        # twice, the latest move is the one to merge (main as it was then).
+        self.responses[f"{BASE}/issues/123/events"] = [
+            {"event": "labeled", "created_at": "2026-12-01T18:00:00Z"},
+            {"event": next_step.RETARGETED,
+             "created_at": "2026-12-01T19:00:00Z"},
+            {"event": next_step.RETARGETED,
+             "created_at": "2026-12-01T17:00:00Z"}]
+        self.responses[f"{BASE}/commits?sha=main&until=2026-12-01T19:00:00Z"
+                       "&per_page=1"] = [{"sha": "d" * 40}]
+        compare = f"{BASE}/compare/{'d' * 40}...{HEAD}?per_page=1"
+        self.responses[compare] = {"status": "diverged"}
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.step_reason(decision)), (
+            "fix", "GitHub moved the pull request to main when its base "
+            "branch's pull request merged, and the branch has not merged "
+            "ddddddd since, so its diff still shows that pull request's "
+            "commits: merge origin/main"))
+        self.assertEqual(decision["merge"], {"branch": "main"})
+        # Once it has, the steps are as before.
+        self.responses[compare] = {"status": "ahead"}
+        self.assertEqual(self.decide()["action"], "final-check")
+
+    def test_a_merge_the_agent_could_not_make(self):
+        # It said so after the head's commit: the merge is the owner's, and
+        # nothing else happens on the pull request until it is made.
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        self.comment(next_step.MERGE_LEFT + " origin/main: both rewrote "
+                     "dispatch()", time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["merges_left"]),
+                         ("none", [123]))
+        self.assertIn("could not, so it is left to the owner",
+                      decision["reason"])
+        self.assertNotIn("merge", decision)
+        # A push after it hands it back.
+        commit = self.responses[f"{BASE}/git/commits/{HEAD}"]["committer"]
+        pushed, commit["date"] = commit["date"], "2026-12-01T22:30:00Z"
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertNotIn("merges_left", decision)
+        commit["date"] = pushed
+        self.assertEqual(self.decide()["action"], "none")
+        # So does the owner's comment.
+        self.comment("Keep main's dispatch().", time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertNotIn("merges_left", decision)
+        self.assertIn("also: the owner commented", decision["reason"])
+
+    def test_a_merge_left_to_the_owner_answers_nothing(self):
+        # The agent's word that it cannot merge is not an answer: once the
+        # owner hands the merge back, the review round it owed is still
+        # owed, so the run that merges answers it too.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        owed = "review round 1 is not answered"
+        self.assertEqual(self.decide()["also"], [owed])
+        self.comment(next_step.MERGE_LEFT + " origin/main: both rewrote "
+                     "dispatch()", time="2026-12-01T22:00:00Z")
+        self.assertEqual(self.decide()["action"], "none")
+        self.comment("Keep main's dispatch().", time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn(owed, decision["also"])
 
     def test_owner_comment_needs_an_answer(self):
         self.comment("Please also cover FLUSHALL.")
@@ -301,6 +817,16 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "none")
         self.assertIn("merge", decision["reason"])
+        # An LGTM leaves it ready: one the owner made a draft since waits
+        # for them too, and with no auto/ pull request open, work starts.
+        self.pull()["draft"] = True
+        self.assertTrue(self.decide()["reason"].startswith(
+            "LGTM on the head: waits for the owner to merge"))
+        self.opt_in()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["prs_waiting"]), (
+            "implement", [{"pr": 123, "reason": "LGTM on the head: waits "
+                           "for the owner to merge"}]))
 
     def test_commit_after_lgtm_needs_a_final_check(self):
         self.review("🔍 **Review agent** · LGTM · head 46ca30a")
