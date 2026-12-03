@@ -60,8 +60,8 @@ Guidance for AI coding agents working in this repository.
   inlined: inner helpers return small structs by value (status, error, and
   values together) instead of filling out-parameters, so their fields stay in
   registers; length lines of one or two digits skip the digit loop; and rare
-  cases (slow length lines, inline requests, resuming a split request) stay
-  in out-of-line functions.
+  cases (slow length lines, inline requests, resuming a split request,
+  growing the argument vector) stay in out-of-line functions.
 - Parse numbers as Redis does: integer arguments with `utils::ToInt64`
   (`string2ll`), floats with `utils::ToDouble` (`string2d`), and score range
   bounds with `utils::ToRangeDouble` (`zslParseRange`). Format doubles with
@@ -532,7 +532,10 @@ ctest --preset thread-sanitizer --output-on-failure
 The integration runners stop the server with `SIGTERM` and fail when it exits
 nonzero, so sanitizer reports from the server (ThreadSanitizer races and
 LeakSanitizer leaks, reported at exit) fail the test. Keep graceful shutdown
-exiting 0.
+exiting 0. The runners say on stderr how a stopped server exited
+(`report_server_exit`) and which client failed (`run_client`), and a client
+that cannot connect logs why as a warning, so check those lines first when
+an integration test fails with only the server's log.
 
 Build and run the bounded Clang libFuzzer smoke tests after changes to request
 parsing, Redis data types, core containers, buffers, expiration, persistence,
@@ -581,6 +584,33 @@ Before committing, run the relevant build and tests.
   `redis_simple_add_gtest_suite`, so failures identify the affected suite while
   preserving same-suite fixture behavior. ctest and CI skip a suite that is
   not registered; the `pre-pr-check` skill has a command that lists them.
+- Every CTest entry times out after 300 s unless it sets its own `TIMEOUT`
+  (the end of `CMakeLists.txt`), so a hang fails as the test that hung
+  instead of holding its CI job until the job's limit.
+- A test that holds the server in an injected write or sync must release
+  every hold in `TearDown`, including one armed for the next call, as
+  `ServerTest`'s `GatedFileOps::ReleaseAll` does. A failed `ASSERT_*` returns
+  before the test releases it, and the server's next write or sync, such as
+  the AOF's at shutdown, would then wait forever, and the test with it.
+  When the held object is a local of the test, `TearDown` runs too late:
+  the local's destructor, which waits for the held job, runs first. Release
+  through a guard declared after the object instead, as
+  `BackgroundJobsTest`'s `SlowFileOps::Hold` returns one.
+- A test never calls a blocking `connect()`: one can sleep forever on
+  OpenBSD 8.0 after its handshake has ended, refused or connected.
+  `tcp::TcpBindAndConnect` always connects without blocking (`TcpTest`
+  checks that its socket is nonblocking), and a test then waits with
+  `poll()`, which reads the socket's state when it starts. `TcpTest` and
+  both sides of `integration/tcp/` wait in short `poll()` steps
+  (`tcp/tcp_test_util.h`'s `BecomesReady`) to connect, accept, and read, so
+  a missed wakeup costs one step. `ServerTest`'s `TestClient`, against a
+  server that may not be listening yet, reads its connecting socket's state
+  in short steps, gives up on an attempt that has not connected in a
+  second, and tries again; its reads then wait once, for up to 10 s,
+  through `SO_RCVTIMEO`. `cli::RedisCli`, which the other integration
+  clients use, polls once, for at most a second, to connect and whenever a
+  read or write must wait. A missed wakeup in those last two fails the test
+  rather than hanging it.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.
@@ -641,8 +671,8 @@ Before committing, run the relevant build and tests.
   `fuzz/README.md`, `benchmarks/README.md`, `scripts/README.md` (test
   runners and checks), `scripts/measure/README.md` (measurement scripts,
   which CTest and `ci.yml` do not use), `.claude/automation/README.md`
-  (the auto-research automation's scripts), and `docs/development.md` (tooling,
-  style, CI). `AGENTS.md` only
+  (the auto-research automation's schedule, prompt, and scripts), and
+  `docs/development.md` (tooling, style, CI). `AGENTS.md` only
   points here, so keep the guidance in this file.
 - Agent skills live in `.claude/skills/<name>/SKILL.md`, and `.agents/skills`
   is a symlink to that folder, so keep one copy. Use the `pre-pr-check` skill
@@ -651,13 +681,64 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
+- GitHub starts the auto-research routine (next point) between its
+  scheduled runs: `.github/workflows/rerun.yml` for a `ci` or `benchmark`
+  run that fails (a job that ran out of time included, though its run ends
+  "cancelled"), or that completes the gate of a pull request the
+  automation drives, and `.github/workflows/routine-fire.yml` for a review,
+  a comment, the `auto-loop` label, or a change to ready for review on one,
+  or for a push to main that
+  leaves one needing a merge (its `main-moved` job, which fires once per
+  push; `rerun.yml` fires for the next one as each merge's CI run ends),
+  once the owner sets the `ROUTINE_FIRE_ENABLED` variable.
+  Keep each job's `if:` dropping only what `routine_fire.py` drops too: it
+  needs no runner. Both run main's
+  `.claude/automation/routine_fire.py`, never the run's or the pull
+  request's code, with `persist-credentials: false`, read permissions
+  (`rerun.yml` may also rerun jobs), a guard against forks' runs and other
+  people's comments, and the routine's token only in the step that starts
+  it; keep them that way. The automation drives its `auto/` pull requests
+  and open ones from this repository's branches labeled `auto-loop`, which
+  it answers on their own branch, never force-pushing, rebasing, or
+  merging. Merges are found by `next_step.py` from GitHub (a conflict from
+  `mergeable`, drafts too, or a base branch whose pull request merged) and
+  come before every other pull request's step, made by the implementation
+  agent, and only the resolution is reviewed; keep `auto-implement.md`'s
+  and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
+  `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
+  with the prompt's steps 0, 2 and 3 and `auto-implement.md`.
 - The auto-research automation (a cloud routine that opens and reviews one
-  `auto/` pull request at a time) starts the agents defined in
+  `auto/` pull request at a time, each titled
+  `[autoresearch] Area: what changes`) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
   at `xhigh` effort and point to this file and the skills instead of
   copying them. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
   `auto-review.md`) and its judge-changed paths (benchmark.yml's) in step.
+  The draft state is the turn: the implementation agent opens a draft and
+  marks it ready for review when its work or fix is done (`ready`,
+  `mark_ready`), the review agent reviews only ready pull requests and
+  changes one back to draft after a review with points, and an LGTM leaves
+  it ready; a draft the owner made is never reviewed. Every pull request it
+  drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7), never fewer
+  than the largest N a round was tagged with, with at most N+1 counted
+  reviews and N counted fixes; keep `auto-review.md`, `auto-implement.md`,
+  and the README's counting rules in step with `next_step.py`'s.
+  `.claude/automation/routine-prompt.md` is the routine's prompt, and the
+  routine keeps its own copy: change the file by pull request, then replace
+  the routine's text with the merged file's. Keep the file in step with
+  `next_step.py`'s actions and how it reports a failure, the agents' names,
+  model, and effort, and the schedule and run-log lines
+  `.claude/automation/README.md` describes.
+  `.claude/automation/review_loop.py`, which the review agent runs after
+  each round and the implementation agent after each answer, keeps a pull
+  request's review loop table from the same tags; its tests check that it
+  reads them as `next_step.py` does. How a review body lists and checks
+  points is `.claude/automation/review_body.py`'s, which `next_step.py`
+  imports rather than copies. The tags are first lines: the review
+  agent's LGTM review and comment, and a not-ready final check, also end with
+  a `**Conclusion: …**` line, since its posts from the owner's account can
+  comment but never approve.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
@@ -679,6 +760,13 @@ Before committing, run the relevant build and tests.
   attribute for a statement, so there the code avoids the call: string-keyed
   Dicts compare keys with `dict_internal::SameBytes`, not `==`, whose
   `std::string_view::compare` call GCC left out of line in every lookup.
+  The opposite also happens: GCC inlines a rare growth path (a vector's
+  `reserve`, a string's reallocation) into a function that runs for every
+  request, which then saves more registers or a larger frame on each call.
+  Moving mimalloc's sized `delete` to a plain jump to `mi_free` did that on
+  x86_64 and cost every request eight instructions, so such paths sit in
+  `[[gnu::cold, gnu::noinline]]` or `[[gnu::noinline]]` functions
+  (`request_parser`'s `ReserveArgs`, `Client::QueueCommand`).
 - Keep event-loop pollers platform-selected in `CMakeLists.txt`: `epoll` for
   Linux, and `kqueue` for macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD,
   as Redis' `ae.c` chooses. Code that differs by platform names each system
@@ -686,6 +774,13 @@ Before committing, run the relevant build and tests.
   instead of treating every system that is not Linux as macOS. CI's `bsd`
   job builds and tests the debug and release presets on each BSD in a
   virtual machine.
+- Set `SO_REUSEADDR` only on listeners and on connecting sockets bound to
+  a chosen local port (`TcpBindAndConnect` with a `local` port other than
+  0). Where the kernel picks a connecting socket's port, at `connect()` or
+  for a bind to port 0, the option lets OpenBSD pick one a connection to the
+  same peer still holds in `TIME_WAIT`, and `connect()` fails with
+  `EADDRINUSE`, which made the integration clients fail on OpenBSD now and
+  then.
 - The `redis_simple` executable links the bundled mimalloc submodule and
   replaces global `operator new`/`delete` through `mimalloc-new-delete.h`. Its
   only include sites are `server/main.cpp` and
@@ -699,6 +794,16 @@ Before committing, run the relevant build and tests.
   default allocator, and keep `REDIS_SIMPLE_USE_MIMALLOC=OFF` building. Allocate
   with `new` (containers, `std::make_unique`), never `malloc`, so allocations go
   through mimalloc.
+  `CMakeLists.txt` sets two of mimalloc 3's page-header layout definitions
+  back through `MI_EXTRA_CPPDEFS`: with `MI_PAGE_META_IDX_MUL=5`, 3,000 idle
+  clients kept 0.3 MiB more than under mimalloc 2, and with
+  `MI_PAGE_META_SMALL_IS_ALIGNED=1` every page of 1, 2, 4, or 8 KiB blocks
+  held one block fewer (a 4 KiB value took 6.6% more memory). Keep
+  `MI_PAGE_LARGE_CACHE_OFFSET` at its default: 0 saves another 0.1 to 0.3%
+  of a loaded server's memory, but doubled the first-level cache misses of
+  the `list-edits` workload in callgrind's cache simulation. When updating
+  mimalloc, measure idle clients and values of 4 KiB as well as the
+  benchmark's rows, whose values stop at 100 bytes.
   mimalloc keeps its default purge delay, so a busy server reuses freed
   pages instead of returning each one with a system call (with a delay of
   0, a 64 KiB `SET` cost 3.5 times the CPU). mimalloc returns a page only
@@ -752,6 +857,27 @@ Before committing, run the relevant build and tests.
   conventions.
 - Keep CI branch pushes limited to `main`; validate feature branches through
   pull requests targeting `main`, and cancel superseded runs for the same ref.
+- CI's Build & Test, Release, and Sanitizers matrices leave out macOS
+  (`macos-latest`) unless the repository variable `CI_MACOS` is `on`
+  (`gh variable set CI_MACOS --body on`): off since 2026-12-03, when GitHub's
+  macOS arm64 queue held every run. Until it is back, check a change to
+  macOS-only code (the `APPLE` branches in `CMakeLists.txt`, the leak check's
+  `leaks` path) on a Mac. The benchmark workflow still measures macOS. For
+  a pull request outside the automation, whose run is only for its numbers,
+  `gh workflow run benchmark.yml -f pr=<n> -f platforms=linux` measures
+  Linux alone (verdict `pass-partial` at best). Never dispatch that for an
+  `auto/` pull request, or while another benchmark run for the same pull
+  request is queued or running: it shares that run's concurrency group
+  (`benchmark-<n>`, `cancel-in-progress`) and cancels it, and the gate needs
+  the full run (see "CI" and "Benchmarks" in `docs/development.md`).
+- CI runs only its Quality job, and the benchmark workflow measures nothing,
+  for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
+  `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
+  `next_step.py`'s `docs_only`. Quality runs for every change and runs the
+  automation's unit tests, so those tests are all that checks a change to
+  `.claude/automation/`. Keep anything a build, test, or other CI job reads
+  out of `.claude/`, and keep every path outside `.claude/` that
+  `next_step.py`'s `BUILT_CODE` matches counted as code by the script.
 - Avoid unrelated refactors while making focused changes.
 - Do not reintroduce stale mock targets that are not part of CTest or normal
   project workflows.
