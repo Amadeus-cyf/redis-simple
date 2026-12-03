@@ -60,8 +60,8 @@ Guidance for AI coding agents working in this repository.
   inlined: inner helpers return small structs by value (status, error, and
   values together) instead of filling out-parameters, so their fields stay in
   registers; length lines of one or two digits skip the digit loop; and rare
-  cases (slow length lines, inline requests, resuming a split request) stay
-  in out-of-line functions.
+  cases (slow length lines, inline requests, resuming a split request,
+  growing the argument vector) stay in out-of-line functions.
 - Parse numbers as Redis does: integer arguments with `utils::ToInt64`
   (`string2ll`), floats with `utils::ToDouble` (`string2d`), and score range
   bounds with `utils::ToRangeDouble` (`zslParseRange`). Format doubles with
@@ -685,6 +685,13 @@ Before committing, run the relevant build and tests.
   attribute for a statement, so there the code avoids the call: string-keyed
   Dicts compare keys with `dict_internal::SameBytes`, not `==`, whose
   `std::string_view::compare` call GCC left out of line in every lookup.
+  The opposite also happens: GCC inlines a rare growth path (a vector's
+  `reserve`, a string's reallocation) into a function that runs for every
+  request, which then saves more registers or a larger frame on each call.
+  Moving mimalloc's sized `delete` to a plain jump to `mi_free` did that on
+  x86_64 and cost every request eight instructions, so such paths sit in
+  `[[gnu::cold, gnu::noinline]]` or `[[gnu::noinline]]` functions
+  (`request_parser`'s `ReserveArgs`, `Client::QueueCommand`).
 - Keep event-loop pollers platform-selected in `CMakeLists.txt`: `epoll` for
   Linux, and `kqueue` for macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD,
   as Redis' `ae.c` chooses. Code that differs by platform names each system

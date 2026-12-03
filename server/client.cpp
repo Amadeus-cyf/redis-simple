@@ -503,7 +503,11 @@ ClientStatus Client::ProcessCommand() {
   return ClientStatus::kOk;
 }
 
-void Client::QueueCommand() {
+// Kept out of ProcessCommand, which runs for every command: GCC 15 inlined
+// the queue's string growth into it once mimalloc's sized delete became a
+// jump to mi_free, and every command then saved and restored two more
+// registers on x86_64.
+[[gnu::noinline]] void Client::QueueCommand() {
   // After a rejected command EXEC aborts anyway, so stop copying arguments.
   if (!multi_.Failed() && !multi_.Queue(command_, args_)) {
     AddReply(reply::FromError("ERR MULTI queue limit exceeded"));
