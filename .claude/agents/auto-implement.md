@@ -123,6 +123,11 @@ opened it, and the footer. Push, and stop.
 
 Do what `reason` says, on the same pull request:
 - CI fails: read the failed jobs' logs (`actions/jobs/<id>/logs`) and fix.
+  A failure the change cannot have caused (a test that fails now and then,
+  in code the change does not reach) is not fixed here: rerun the failed
+  jobs once (`POST actions/runs/<ci.run>/rerun-failed-jobs`) and name the
+  test in the report, for the ledger. A run whose `run_attempt` is already
+  above 1 failed again: treat the failure as the change's.
 - CI has not finished in 12 hours: cancel the run the decision names
   (`POST actions/runs/<ci.run>/cancel`) and, once it shows `completed`,
   rerun it (`POST actions/runs/<ci.run>/rerun`). No CI run on the head:
