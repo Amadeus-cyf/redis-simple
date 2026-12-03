@@ -79,16 +79,20 @@ meaning nothing is built from them, and everything else as code: scripts,
 workflows, CMake files, sources, tests, and submodules. Before adding a path
 to it, check that no build, test, or CI job but Quality reads it.
 
-GitHub Actions runs debug, release, and ASan/UBSan matrices on Ubuntu 26.04
-x86_64 and arm64, so Linux is built and tested on both CPU architectures, and
-on macOS arm64 (`macos-latest`) only when the repository variable `CI_MACOS`
-is `on`. macOS has been off by default since 2026-12-03, when GitHub's
-`macos-latest` queue barely moved and every run waited on its three macOS
-jobs. `gh variable set CI_MACOS --body on` brings them back, for pull
-requests and pushes to `main` alike. Until then the `bsd` job is what builds
-and tests the `kqueue` poller, and nothing in CI builds with Apple Clang and
-Apple's linker or runs Apple `leaks`, so check a change to macOS-only code
-on a Mac. When macOS runs, it also runs Apple `leaks`;
+GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS and on
+Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on both
+CPU architectures, are built and tested. macOS runs on Intel
+(`macos-26-intel`) by default since 2026-12-03, when GitHub ran short of
+arm64 macOS runners: `macos-latest` jobs waited hours for one, Intel jobs
+minutes. The repository variable `CI_MACOS` picks another: `arm64` (or `on`)
+for `macos-latest`, `off` for none (`gh variable set CI_MACOS --body arm64`;
+`gh variable delete CI_MACOS` goes back to Intel). The account runs at most
+five macOS jobs at once, two of them the benchmark's, so a pull request runs
+only the debug build and its tests on macOS, and a push to `main` runs all
+three. The `changes` job picks these runners. While `CI_MACOS` is `off`,
+nothing in CI builds with Apple Clang and Apple's linker or runs Apple
+`leaks` (the `bsd` job still tests the `kqueue` poller), so check a change
+to macOS-only code on a Mac. macOS also runs Apple `leaks`;
 Ubuntu runs LeakSanitizer on both architectures, and on x86_64
 ThreadSanitizer, clang-format 23,
 clang-tidy 23, and bounded libFuzzer smoke tests built with Clang 23. The last
@@ -140,11 +144,11 @@ is `pass`. The scripts that measure and judge come from `main`, not from the
 pull request. A pull request whose paths nothing builds, by the rule CI
 skips its jobs by (see "CI"), is not measured.
 
-The benchmark workflow still measures macOS while CI leaves it out (see
-"CI"), so an `auto/` pull request's run, which the gate needs, still waits
-on the macOS queue. For a pull request outside the automation, whose run is
-only for its numbers, a dispatch can measure Linux alone and skip that
-queue:
+The benchmark workflow measures macOS arm64 whatever CI's `CI_MACOS` says
+(see "CI"), so while GitHub is short of arm64 macOS runners an `auto/` pull
+request's run, which the gate needs, still waits on that queue. For a pull
+request outside the automation, whose run is only for its numbers, a
+dispatch can measure Linux alone and skip it:
 
 ```sh
 gh workflow run benchmark.yml -f pr=<number> -f platforms=linux

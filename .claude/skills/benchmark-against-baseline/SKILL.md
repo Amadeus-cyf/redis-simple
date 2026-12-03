@@ -122,9 +122,9 @@ gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/di
   -f ref=main -f 'inputs[pr]=<number>'
 ```
 
-While CI leaves out macOS (`CI_MACOS`, see "CI" in `docs/development.md`),
-add `-f 'inputs[platforms]=linux'` so the run does not wait on the same
-queue; its verdict is then `pass-partial` at best, which does not let a pull
+While GitHub is short of arm64 macOS runners (CI runs macOS on Intel then;
+see "CI" in `docs/development.md`), add `-f 'inputs[platforms]=linux'` so
+the run does not wait on that queue; its verdict is then `pass-partial` at best, which does not let a pull
 request go ahead. Never do that for an `auto/` pull request, or while another
 benchmark run for the same pull request is queued or running: the dispatch
 shares that run's concurrency group and cancels it.

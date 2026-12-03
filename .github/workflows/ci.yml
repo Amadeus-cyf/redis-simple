@@ -24,7 +24,8 @@ jobs:
   # A pull request whose paths nothing builds (Markdown, LICENSE, and
   # .claude/, all "docs" to scripts/only_docs_changed.sh) runs the Quality job
   # alone, which runs for every change and tests the automation's scripts. A
-  # push to main runs everything.
+  # push to main runs everything. This job also picks the runners of the
+  # Build & Test, Release, and Sanitizers matrices.
   changes:
     name: Find what changed
     runs-on: ubuntu-26.04
@@ -33,8 +34,36 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.files.outputs.code }}
+      build-os: ${{ steps.runners.outputs.build-os }}
+      extra-os: ${{ steps.runners.outputs.extra-os }}
 
     steps:
+      # macOS runs on Intel (macos-26-intel) by default: since 2026-12-03
+      # GitHub has been short of arm64 macOS runners, and macos-latest jobs
+      # waited hours for one while Intel ones started in minutes. The
+      # repository variable CI_MACOS picks another: `arm64` (or `on`) is
+      # macos-latest, `off` leaves macOS out (`gh variable set CI_MACOS
+      # --body arm64`, `gh variable delete CI_MACOS` for Intel again). The
+      # account runs at most 5 macOS jobs at once, which the benchmark's two
+      # share, so a pull request runs only Build & Test on macOS; Release and
+      # Sanitizers add it on pushes to main.
+      - id: runners
+        env:
+          CI_MACOS: ${{ vars.CI_MACOS }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          case "${CI_MACOS}" in
+            off) macos='' ;;
+            on | arm64) macos='"macos-latest", ' ;;
+            *) macos='"macos-26-intel", ' ;;
+          esac
+          linux='"ubuntu-26.04", "ubuntu-26.04-arm"'
+          echo "build-os=[${macos}${linux}]" >> "$GITHUB_OUTPUT"
+          if [[ "${EVENT}" == push ]]; then
+            echo "extra-os=[${macos}${linux}]" >> "$GITHUB_OUTPUT"
+          else
+            echo "extra-os=[${linux}]" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -93,11 +122,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS is off since 2026-12-03: GitHub's macos-latest queue barely
-        # moved, and every run waited on its three macOS jobs. They come back,
-        # for pull requests and pushes to main alike, once the repository
-        # variable CI_MACOS is `on` (`gh variable set CI_MACOS --body on`).
-        os: ${{ fromJSON(vars.CI_MACOS == 'on' && '["macos-latest", "ubuntu-26.04", "ubuntu-26.04-arm"]' || '["ubuntu-26.04", "ubuntu-26.04-arm"]') }}
+        # macOS (Intel unless CI_MACOS says otherwise) and Linux on both
+        # CPU architectures; see the changes job.
+        os: ${{ fromJSON(needs.changes.outputs.build-os) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -123,8 +150,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS only while CI_MACOS is `on`; see build-and-test.
-        os: ${{ fromJSON(vars.CI_MACOS == 'on' && '["macos-latest", "ubuntu-26.04", "ubuntu-26.04-arm"]' || '["ubuntu-26.04", "ubuntu-26.04-arm"]') }}
+        # Linux, and macOS on pushes to main; see the changes job.
+        os: ${{ fromJSON(needs.changes.outputs.extra-os) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -145,8 +172,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS only while CI_MACOS is `on`; see build-and-test.
-        os: ${{ fromJSON(vars.CI_MACOS == 'on' && '["macos-latest", "ubuntu-26.04", "ubuntu-26.04-arm"]' || '["ubuntu-26.04", "ubuntu-26.04-arm"]') }}
+        # Linux, and macOS on pushes to main; see the changes job.
+        os: ${{ fromJSON(needs.changes.outputs.extra-os) }}
 
     steps:
       - uses: actions/checkout@v7
