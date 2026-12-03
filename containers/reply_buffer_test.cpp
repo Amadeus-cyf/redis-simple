@@ -324,7 +324,7 @@ TEST(ReplyBufferTest, ReusesSentChunksForTheNextOverflow) {
   EXPECT_EQ(buffer.ReplyBytes(), 0);
   // Both chunks are kept, and count as buffer capacity until they hold a
   // reply again.
-  EXPECT_EQ(buffer.BufferCapacity(), 4096 + 2 * 1024);
+  EXPECT_EQ(buffer.BufferCapacity(), 4096 + (2 * 1024));
 
   const std::string second(512, 'b');
   for (int i = 0; i < 11; ++i) {
@@ -354,7 +354,7 @@ TEST(ReplyBufferTest, KeepsAtMostTwoSentChunks) {
   buffer.Consume(buffer.PendingBytes());
   ASSERT_TRUE(buffer.Empty());
   EXPECT_EQ(buffer.BufferCapacity(),
-            4096 + ReplyBuffer::kMaxSpareChunks * 1024);
+            4096 + (ReplyBuffer::kMaxSpareChunks * 1024));
 }
 
 TEST(ReplyBufferTest, KeepsOnlyDefaultSizedWritableChunks) {
