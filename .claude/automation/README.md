@@ -1,8 +1,8 @@
 # Auto-research automation
 
-The scripts the auto-research routine runs to choose each run's step. The
-agents they start are defined in `.claude/agents/`. Run them from the
-repository root.
+The auto-research routine's prompt and schedule, and the scripts it runs to
+choose each run's step. The agents they start are defined in
+`.claude/agents/`. Run the scripts from the repository root.
 
 The auto-research automation is a cloud routine (a scheduled Claude Code
 session) that does one step per run: it opens one `auto/` pull request, answers
@@ -10,14 +10,31 @@ what it needs, or reviews it, with the agents in `.claude/agents/`.
 
 - **Schedule:** Sunday, Tuesday, and Thursday at 01:07 Asia/Tokyo, and again at
   06:07 and 14:07 the same days (`CRON_TZ=Asia/Tokyo 7 1,6,14 * * 0,2,4`). The
-  later fires only retry a run a usage limit stopped: a fire the limit rejects
-  costs nothing. Each run first writes `started <time>` as today's entry in the
-  Project's `claude/daily-automation-log.md` and completes the entry when it
-  ends; a later fire stops at once when today's entry is complete, or when its
-  run started less than 4 hours ago and may still be going.
+  later fires only retry a run that a usage limit or an error stopped: a fire
+  the limit rejects costs nothing.
+- **One run a day:** each run keeps today's entry in the Project's
+  `claude/daily-automation-log.md`, with dates and times in Asia/Tokyo, read
+  with `TZ=JST-9 date` whatever the sandbox's clock is (the prompt's step 0).
+  It adds `started <time>` first. At its end it adds `finished <time>` and its
+  result or, when it could not do its step (a usage limit or an error stopped
+  its agent, or `next_step.py` failed), a last line `stopped <time>: <why>`.
+  A later fire ends at once when the entry has a `finished` line, or when its
+  last line is a start less than 4 hours old, whose run may still be going.
+  Otherwise it retries: after a `stopped` line, or after a start 4 hours old
+  or more, taken for a run a usage limit cut off before it could write
+  anything. So an error that repeats is retried at most twice a day.
+- **The 4 hours are an assumption:** no documented limit caps a run's length.
+  A run still going at the next fire, 5 hours later at the soonest, is taken
+  for a cut-off run, and a second run starts beside it. Nothing on GitHub
+  shows an agent that is still building, so the prompt cannot rule that out;
+  in the worst case both open an `auto/` pull request, which `next_step.py`
+  reports in its reason while both are open.
 - **Prompt:** `routine-prompt.md` is the routine's prompt. The routine keeps its
-  own copy, so change both together: edit the file in a pull request, then put
-  the same text into the routine.
+  own copy, and nothing compares the two, so change them together: edit the
+  file in a pull request, then replace the routine's whole text with the merged
+  file's. Keep the file in step with what it names: `next_step.py`'s actions
+  and how it reports a failure, the agents in `.claude/agents/` with their
+  model and effort, and the log lines above.
 
 These scripts only read; they call GitHub's REST API through `gh api`, since
 GraphQL is blocked in the cloud sandbox:
@@ -28,7 +45,9 @@ GraphQL is blocked in the cloud sandbox:
   CI and the benchmark verdict (the `verdict` artifact) for the head, waits
   while either still runs, and keeps one `auto/` pull request open at a time. It
   checks the changed files itself for edits to the benchmark judge, since a pull
-  request's benchmark run uses its own copy of the workflow.
+  request's benchmark run uses its own copy of the workflow. When it cannot
+  read GitHub it prints `none` with a `reason` that starts with `error:` and
+  exits 1; the prompt's step 2 reads both, so the run stops and is retried.
 - `check_upstream.py [--json]` lists what is behind its latest release: the
   Redis release `CLAUDE.md` follows, CI's LLVM pin, the submodules, and the
   GitHub Actions. Its `--json` output is `next_step.py`'s `--upstream`, which
