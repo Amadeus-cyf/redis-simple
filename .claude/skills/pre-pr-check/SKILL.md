@@ -144,7 +144,9 @@ the conflicts normally. Neither needs a force push.
   run here, and says which fallback of section 1 ran instead.
 - After pushing, read the pull request's CI when it finishes and fix
   failures (section 6); it is the only place clang-format 23, clang-tidy 23,
-  and the macOS jobs all run.
+  and the BSD jobs all run. It leaves out macOS unless the repository
+  variable `CI_MACOS` is `on` (`docs/development.md`, "CI"), so say in the
+  pull request when a change to macOS-only code was not built on a Mac.
 
 ## 6. When CI fails
 
