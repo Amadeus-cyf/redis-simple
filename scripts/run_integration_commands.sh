@@ -47,4 +47,4 @@ kill -TERM "$server_pid"
 wait "$server_pid"
 server_status=$?
 server_pid=""
-exit "$server_status"
+report_server_exit "$server_status"

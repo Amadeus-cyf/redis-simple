@@ -1,0 +1,85 @@
+name: diagnose-openbsd
+
+# TEMPORARY: repeats the integration tests that fail intermittently on
+# OpenBSD, keeps the servers' core files, and prints their backtraces.
+# Removed before this pull request merges.
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+
+jobs:
+  diagnose:
+    name: Diagnose / OpenBSD 8.0 / ${{ matrix.preset }} / ${{ matrix.shard }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: cpa.sh {0} --sync-files none
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [debug, release]
+        shard: [1, 2]
+    env:
+      CC: cc
+      CXX: c++
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Start OpenBSD 8.0
+        uses: cross-platform-actions/action@v1.8.0
+        with:
+          operating_system: openbsd
+          version: '8.0'
+          cpu_count: 4
+          memory: 12G
+          sync_files: runner-to-vm
+          environment_variables: CC CXX CMAKE_BUILD_PARALLEL_LEVEL
+      - name: Install CMake and gdb
+        run: sudo pkg_add -I cmake-core && (sudo pkg_add -I gdb || true)
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Repeat the intermittent tests
+        run: |
+          # Keep each run's directory, where the server dumps core.
+          for f in scripts/run_integration_commands.sh scripts/run_aof_integration_test.sh; do
+            sed 's/^  rm -rf "\$work_dir"$/  :/; s/^  rm -rf "\$aof_dir"$/  :/' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+          done
+          mkdir -p "$HOME/runs"
+          export TMPDIR="$HOME/runs"
+          ulimit -c unlimited 2>/dev/null || ulimit -c "$(ulimit -H -c)" || true
+          echo "core limit: $(ulimit -c)"
+          sysctl kern.nosuidcoredump || true
+          fails=0
+          for i in $(jot 150); do
+            for t in concurrent_clients_io_threads concurrent_clients_plain aof_command_base; do
+              if [ "$t" = aof_command_base ] && [ $((i % 2)) -eq 0 ]; then
+                continue
+              fi
+              if ! ctest --preset ${{ matrix.preset }} -R "^redis_simple_integration_${t}\$" --output-on-failure > "$HOME/runs/ctest.log" 2>&1; then
+                fails=$((fails + 1))
+                echo "=== run $i: $t FAILED"
+                grep -v '\[INFO\]' "$HOME/runs/ctest.log" | tail -25
+              fi
+            done
+          done
+          echo "failures: $fails"
+      - name: Backtraces
+        if: always()
+        run: |
+          find "$HOME/runs" /var/crash -name '*.core' 2>/dev/null | while read -r core; do
+            echo "===== $core"
+            egdb -batch -ex 'info threads' -ex 'thread apply all bt' \
+              build/${{ matrix.preset }}/redis_simple "$core" 2>&1 | tail -150
+          done
+          echo "cores: $(find "$HOME/runs" /var/crash -name '*.core' 2>/dev/null | wc -l)"

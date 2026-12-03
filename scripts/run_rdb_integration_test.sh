@@ -42,7 +42,7 @@ stop_server() {
   wait "$server_pid"
   status=$?
   server_pid=""
-  return "$status"
+  report_server_exit "$status"
 }
 
 # SAVE alone, with save points off, so nothing is saved at shutdown. No

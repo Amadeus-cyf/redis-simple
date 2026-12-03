@@ -41,7 +41,9 @@ aof_size() {
 stop_server() {
   kill -TERM "$server_pid"
   wait "$server_pid"
+  stop_status=$?
   server_pid=""
+  report_server_exit "$stop_status"
 }
 
 start_server || exit $?

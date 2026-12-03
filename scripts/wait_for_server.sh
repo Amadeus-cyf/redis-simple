@@ -63,3 +63,16 @@ wait_for_server_can_probe() {
   command -v nc >/dev/null 2>&1 || return 1
   nc -h 2>&1 | grep -q -e '-z'
 }
+
+# report_server_exit STATUS says on stderr how a server the runner stopped
+# exited, when STATUS (from wait) is not 0: the shell reports a server a
+# signal killed as 128 plus the signal's number. Returns STATUS.
+report_server_exit() {
+  if [ "$1" -gt 128 ]; then
+    echo "the server was killed by signal $(($1 - 128))" \
+      "($(kill -l $(($1 - 128)) 2>/dev/null || echo unknown)) after SIGTERM" >&2
+  elif [ "$1" -ne 0 ]; then
+    echo "the server exited with status $1 after SIGTERM" >&2
+  fi
+  return "$1"
+}
