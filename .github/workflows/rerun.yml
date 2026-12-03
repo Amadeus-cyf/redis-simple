@@ -16,7 +16,10 @@ name: rerun
 #     run completes the gate (ci, and the benchmark) of an open pull
 #     request the automation drives (auto/, or labeled auto-loop), and with
 #     "ci-failure" when main passes again and a pull request it held back
-#     is due a fix. Every other run ends there.
+#     is due a fix. A run on the head of a pull request the automation
+#     drives that starts none of these starts it with "conflict" when one
+#     of them needs a merge, so the merges a push to main calls for follow
+#     each other as each merge's CI run ends. Every other run ends there.
 # A passing run can only start the routine, so it takes a runner only once
 # the owner has set the ROUTINE_FIRE_ENABLED variable to true; the routine
 # starts only with it and the ROUTINE_FIRE_URL and ROUTINE_FIRE_TOKEN

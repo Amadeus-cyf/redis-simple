@@ -80,9 +80,10 @@ class NextStepTest(unittest.TestCase):
     def setUp(self):
         self.responses = json.loads(testdata("pr123.json"))
         pull = self.responses[f"{BASE}/pulls/123"]
-        pull["mergeable_state"] = "clean"
+        pull.update(mergeable_state="clean", mergeable=True)
         self.responses[f"{BASE}/pulls?state=open"] = [pull]
         self.responses[f"{BASE}/pulls?state=closed"] = []
+        self.responses[f"{BASE}/issues/123/events"] = []
         self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"] = {
             "artifacts": [{"id": VERDICT_ARTIFACT, "name": "verdict",
                            "expired": False}]}
@@ -571,6 +572,14 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertIn("conflicts", decision["reason"])
         self.assertEqual(len(waits), 2)
+        # A null mergeable is no answer either, whatever the state says.
+        waits.clear()
+        draft = {**unknown, "mergeable_state": "draft"}
+        decision = self.decide(
+            changing={f"{BASE}/pulls/123": [draft, dirty]},
+            sleep=waits.append)
+        self.assertEqual(len(waits), 1)
+        self.assertIn("conflicts", decision["reason"])
         # Still unknown: the step is decided without it, and says so.
         waits.clear()
         decision = self.decide(changing={f"{BASE}/pulls/123": [unknown]},
@@ -579,6 +588,174 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "final-check")
         self.assertEqual(decision["mergeable_state"], "unknown")
         self.assertIn("has not said yet", decision["reason"])
+
+    @staticmethod
+    def step_reason(decision):
+        """The step's reason, without what the CI scan adds."""
+        return decision["reason"].split("; the CI scan")[0]
+
+    def test_a_merge_answers_the_posts_in_the_same_run(self):
+        # CI cannot run on a conflicted pull request, so the merge comes
+        # first, with what the posts are owed, as if there were no conflict.
+        self.build_code()
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.comment("Please also cover FLUSHALL.")
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertEqual(self.step_reason(decision), (
+            "the branch conflicts with main: merge origin/main; also: the "
+            "owner commented after the last answer, and review round 1 is "
+            "not answered"))
+        self.assertEqual(decision["also"], [
+            "the owner commented after the last answer",
+            "review round 1 is not answered"])
+        # The answered ones drop out, and with none the reason is the merge.
+        self.comment("🛠️ **Implementation agent** · done in abc1234",
+                     time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual(self.step_reason(decision),
+                         "the branch conflicts with main: merge origin/main")
+        self.assertNotIn("also", decision)
+        # A final check that left fixes is owed too; one that left the pull
+        # request to the owner is not.
+        self.review("🔍 **Review agent** · final check · head 5505e7a",
+                    time="2026-12-01T23:00:00Z")
+        self.assertEqual(self.decide()["also"],
+                         ["the final check left a must-fix"])
+        self.reviews()[-1]["body"] = ("🔍 **Review agent** · final check · "
+                                      "head 5505e7a · not ready after 3 "
+                                      "rounds")
+        self.assertNotIn("also", self.decide())
+        # Without the conflict, the steps are as before.
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        self.assertEqual(self.decide()["action"], "none")
+
+    def test_a_stacked_pull_request(self):
+        closed = (f"{BASE}/pulls?state=closed&head=Amadeus-cyf:ci-autofix")
+        self.pull()["base"] = {"ref": "ci-autofix"}
+        self.responses[closed] = [{"number": 150, "merged_at": None,
+                                   "head": {"ref": "ci-autofix",
+                                            "sha": "a" * 40},
+                                   "base": {"ref": "main"}}]
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["base"]), (
+            "fix", "ci-autofix"))
+        self.assertEqual(self.step_reason(decision), (
+            "the branch conflicts with its base ci-autofix: merge "
+            "origin/ci-autofix"))
+        self.assertEqual(decision["merge"], {"branch": "ci-autofix"})
+        # Its base branch's pull request merged, and the branch was kept:
+        # the step moves the pull request to that pull request's base,
+        # conflict or not, before it merges anything. The branch need not
+        # have that pull request's last commits.
+        self.responses[closed].append({"number": 152,
+                                       "merged_at": "2026-12-04T00:00:00Z",
+                                       "head": {"ref": "ci-autofix",
+                                                "sha": "b" * 40},
+                                       "base": {"ref": "ci-macos"}})
+        refs = f"{BASE}/git/matching-refs/heads/ci-autofix"
+        self.responses[refs] = [
+            {"ref": "refs/heads/ci-autofix-old", "object": {"sha": "e" * 40}},
+            {"ref": "refs/heads/ci-autofix", "object": {"sha": "b" * 40}}]
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.step_reason(decision)), (
+            "fix", "the base branch's PR #152 merged into ci-macos: retarget "
+            "to ci-macos, then merge origin/ci-macos"))
+        self.assertEqual(decision["merge"],
+                         {"branch": "ci-macos", "retarget": True})
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        self.assertIn("PR #152", self.decide()["reason"])
+        # A pull request from a branch of the same name that merged
+        # earlier is not its base: the one the branch points at is.
+        self.responses[closed].insert(0, {
+            "number": 140, "merged_at": "2026-12-03T00:00:00Z",
+            "head": {"ref": "ci-autofix", "sha": "c" * 40},
+            "base": {"ref": "main"}})
+        self.assertIn("PR #152", self.decide()["reason"])
+        # The branch used again since (its new commits moved it), or gone:
+        # no pull request of its merged, and the steps are as before.
+        self.responses[refs][1]["object"]["sha"] = "f" * 40
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.responses[refs].pop()
+        self.assertEqual(self.decide()["action"], "final-check")
+        # Asked while GitHub works it out, it names the base.
+        self.pull().update(mergeable_state="unknown", mergeable=None)
+        decision = self.decide(sleep=lambda seconds: None)
+        self.assertIn("has not said yet whether the branch conflicts with "
+                      "its base ci-autofix", decision["reason"])
+
+    def test_a_pull_request_github_moved(self):
+        # Its base branch's pull request merged by squash and GitHub deleted
+        # the branch, moving this pull request to main: until it merges
+        # main, its diff still shows that pull request's commits. Moved
+        # twice, the latest move is the one to merge (main as it was then).
+        self.responses[f"{BASE}/issues/123/events"] = [
+            {"event": "labeled", "created_at": "2026-12-01T18:00:00Z"},
+            {"event": next_step.RETARGETED,
+             "created_at": "2026-12-01T19:00:00Z"},
+            {"event": next_step.RETARGETED,
+             "created_at": "2026-12-01T17:00:00Z"}]
+        self.responses[f"{BASE}/commits?sha=main&until=2026-12-01T19:00:00Z"
+                       "&per_page=1"] = [{"sha": "d" * 40}]
+        compare = f"{BASE}/compare/{'d' * 40}...{HEAD}?per_page=1"
+        self.responses[compare] = {"status": "diverged"}
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.step_reason(decision)), (
+            "fix", "GitHub moved the pull request to main when its base "
+            "branch's pull request merged, and the branch has not merged "
+            "ddddddd since, so its diff still shows that pull request's "
+            "commits: merge origin/main"))
+        self.assertEqual(decision["merge"], {"branch": "main"})
+        # Once it has, the steps are as before.
+        self.responses[compare] = {"status": "ahead"}
+        self.assertEqual(self.decide()["action"], "final-check")
+
+    def test_a_merge_the_agent_could_not_make(self):
+        # It said so after the head's commit: the merge is the owner's, and
+        # nothing else happens on the pull request until it is made.
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        self.comment(next_step.MERGE_LEFT + " origin/main: both rewrote "
+                     "dispatch()", time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["merges_left"]),
+                         ("none", [123]))
+        self.assertIn("could not, so it is left to the owner",
+                      decision["reason"])
+        self.assertNotIn("merge", decision)
+        # A push after it hands it back.
+        commit = self.responses[f"{BASE}/git/commits/{HEAD}"]["committer"]
+        pushed, commit["date"] = commit["date"], "2026-12-01T22:30:00Z"
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertNotIn("merges_left", decision)
+        commit["date"] = pushed
+        self.assertEqual(self.decide()["action"], "none")
+        # So does the owner's comment.
+        self.comment("Keep main's dispatch().", time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertNotIn("merges_left", decision)
+        self.assertIn("also: the owner commented", decision["reason"])
+
+    def test_a_merge_left_to_the_owner_answers_nothing(self):
+        # The agent's word that it cannot merge is not an answer: once the
+        # owner hands the merge back, the review round it owed is still
+        # owed, so the run that merges answers it too.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        owed = "review round 1 is not answered"
+        self.assertEqual(self.decide()["also"], [owed])
+        self.comment(next_step.MERGE_LEFT + " origin/main: both rewrote "
+                     "dispatch()", time="2026-12-01T22:00:00Z")
+        self.assertEqual(self.decide()["action"], "none")
+        self.comment("Keep main's dispatch().", time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn(owed, decision["also"])
 
     def test_owner_comment_needs_an_answer(self):
         self.comment("Please also cover FLUSHALL.")

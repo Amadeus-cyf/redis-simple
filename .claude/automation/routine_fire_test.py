@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import urllib.response
 from contextlib import redirect_stdout
@@ -60,7 +61,23 @@ class Clock:
             self.then()
 
 
-class DecideTest(CiCase):
+class ScanCase(CiCase):
+    """CiCase, with pull requests the merge scan reads too."""
+
+    def pull(self, number, branch, **keywords):
+        """A pull request on main, open and mergeable, listed under its
+        branch."""
+        pull = super().pull(number, branch, **keywords)
+        pull.update(state="open", base={"ref": "main"}, mergeable=True,
+                    mergeable_state="clean")
+        self.responses[f"{BASE}/pulls/{number}"] = pull
+        self.responses[f"{BASE}/issues/{number}/events"] = []
+        self.responses[f"{BASE}/pulls?state=open&head=Amadeus-cyf:"
+                       f"{urllib.parse.quote(branch, safe='/')}"] = [pull]
+        return pull
+
+
+class DecideTest(ScanCase):
     def setUp(self):
         super().setUp()
         self.no_flakes()
@@ -411,6 +428,43 @@ class DecideTest(CiCase):
         dispatched["head_branch"] = branch
         self.assertEqual(self.decide(DISPATCHED_RUN)["why"], "it passed")
 
+    def test_a_driven_pull_requests_run_fires_the_next_merge(self):
+        # A merge's push runs CI on its pull request: when the run fires
+        # nothing else, the next pull request that needs a merge starts.
+        branch = "auto/2026-12-03-lookup"
+        pull = self.pull(139, branch)
+        ci = self.run_on(pull, conclusion="success", updated=5)
+        self.run_on(pull, path=BENCHMARK, status="in_progress")
+        waiting = "a benchmark run is still going on the head"
+        self.assertEqual(self.decide(ci["id"]),
+                         {"do": "nothing", "why": waiting})
+        other = self.pull(144, "automation-upstream-checks", draft=True)
+        other.update(labels=[{"name": ci_failures.OPT_IN_LABEL}],
+                     mergeable=False, mergeable_state="dirty")
+        self.assertEqual(self.decide(ci["id"]), {
+            "do": "fire", "why": f"{waiting}; needing a merge: #144",
+            "text": f"conflict pr 144 head {other['head']['sha']} branch "
+            "automation-upstream-checks"})
+        # A run on a pull request it does not drive, or on an older head,
+        # starts none.
+        feature = self.pull(141, "feature")
+        passed = self.run_on(feature, conclusion="success")
+        self.assertEqual(self.decide(passed["id"]),
+                         {"do": "nothing", "why": "it passed"})
+        pull["head"]["sha"] = "f" * 40
+        self.assertEqual(self.decide(ci["id"]),
+                         {"do": "nothing", "why": "the branch has moved on"})
+
+    def test_a_rerun_waits_for_its_end_before_the_next_merge(self):
+        # A run it reruns is decided again when the rerun ends, so the next
+        # merge does not take its place.
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        failed = self.run_on(pull, self.jobs(NETBSD_RUN))
+        other = self.pull(144, "automation-upstream-checks")
+        other.update(labels=[{"name": ci_failures.OPT_IN_LABEL}],
+                     mergeable=False, mergeable_state="dirty")
+        self.assertEqual(self.decide(failed["id"])["do"], "rerun")
+
     def test_main_passing_again_fires_for_a_pull_request_it_held_back(self):
         red = self.red_main(minutes_ago=90, attempt=2)
         pull = self.pull(139, "auto/2026-12-03-lookup")
@@ -609,6 +663,168 @@ class PostTest(CiCase):
             self.decide(posted)
 
 
+class MainMovedTest(CiCase):
+    """routine-fire.yml's choice for a push to main, with #139 (auto/), #144
+    (labeled, a draft), and #141 (neither) open."""
+
+    SHA = f"{0xabc:040x}"
+    NEWER = f"{0xdef:040x}"
+
+    def setUp(self):
+        super().setUp()
+        self.slept = []
+        self.then = {}
+        self.responses[f"{BASE}/git/ref/heads/main"] = {
+            "object": {"sha": self.SHA}}
+        self.pulls = {}
+        for number, branch, labels, draft in (
+                (139, "auto/2026-12-03-lookup", [], False),
+                (141, "feature", [], False),
+                (144, "automation-upstream-checks",
+                 [{"name": ci_failures.OPT_IN_LABEL}], True)):
+            listed = self.pull(number, branch, draft=draft)
+            listed["labels"] = labels
+            self.pulls[number] = {**listed, "state": "open",
+                                  "base": {"ref": "main"},
+                                  "mergeable": True,
+                                  "mergeable_state": "clean"}
+            self.responses[f"{BASE}/pulls/{number}"] = self.pulls[number]
+            self.responses[f"{BASE}/issues/{number}/events"] = []
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        for path, value in self.then.pop(len(self.slept), {}).items():
+            self.responses[path] = value
+
+    def decide(self):
+        return routine_fire.decide_main(FakeRest(self.responses), REPOSITORY,
+                                        self.SHA, sleep=self.sleep)
+
+    def conflict(self, number, **state):
+        self.pulls[number].update(state or {"mergeable": False,
+                                            "mergeable_state": "dirty"})
+
+    def text(self, number, branch):
+        head = self.pulls[number]["head"]["sha"]
+        return f"conflict pr {number} head {head} branch {branch}"
+
+    def test_nothing_conflicts(self):
+        self.assertEqual(self.decide(), {
+            "do": "nothing",
+            "why": "no pull request the automation drives needs a "
+            "merge"})
+        self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS])
+
+    def test_one_fire_for_the_first_conflict_it_would_handle(self):
+        # next_step.py handles an opted-in pull request before the auto/
+        # one, so the payload names #144; the reason lists both.
+        self.conflict(139)
+        self.assertEqual(self.decide()["text"], self.text(
+            139, "auto/2026-12-03-lookup"))
+        # A draft's mergeable_state says "draft", not "dirty".
+        self.conflict(144, mergeable=False, mergeable_state="draft")
+        self.assertEqual(self.decide(), {
+            "do": "fire", "why": "needing a merge: #144, #139",
+            "text": self.text(144, "automation-upstream-checks")})
+        self.assertTrue(routine_fire.PAYLOAD.fullmatch(self.decide()["text"]))
+
+    def test_main_moved_on(self):
+        self.conflict(139)
+        self.then = {1: {f"{BASE}/git/ref/heads/main": {
+            "object": {"sha": self.NEWER}}}}
+        self.assertEqual(self.decide(), {
+            "do": "nothing",
+            "why": "main has moved on: the newer push's job decides"})
+
+    def test_it_asks_again_while_github_works_it_out(self):
+        unknown = {**self.pulls[139], "mergeable": None,
+                   "mergeable_state": "unknown"}
+        dirty = {**unknown, "mergeable": False, "mergeable_state": "dirty"}
+        path = f"{BASE}/pulls/139"
+        self.responses[path] = unknown
+        # The wait for the burst, then two waits on #139 before it knows.
+        self.then = {2: {path: unknown}, 3: {path: dirty}}
+        self.assertEqual(self.decide()["text"], self.text(
+            139, "auto/2026-12-03-lookup"))
+        wait = next_step.MERGEABLE_WAIT_SECONDS
+        self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS, wait,
+                                      wait])
+        # It gives up after MERGEABLE_TRIES reads, and says so.
+        self.slept, self.then = [], {}
+        self.responses[path] = unknown
+        self.assertEqual(self.decide(), {
+            "do": "nothing", "why": "no pull request the automation drives "
+            "needs a merge; still unknown, for a later run: #139"})
+        self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS] + [
+            wait] * (next_step.MERGEABLE_TRIES - 1))
+
+    def test_a_pull_request_whose_base_branch_merged(self):
+        # GitHub moved #139 to main when its base branch's pull request
+        # merged by squash: GitHub finds it clean, but until it merges main
+        # its diff shows that pull request's commits.
+        head = self.pulls[139]["head"]["sha"]
+        self.responses[f"{BASE}/issues/139/events"] = [
+            {"event": next_step.RETARGETED, "created_at": at(30)}]
+        self.responses[f"{BASE}/commits?sha=main&until={at(30)}"
+                       "&per_page=1"] = [{"sha": "d" * 40}]
+        compare = f"{BASE}/compare/{'d' * 40}...{head}?per_page=1"
+        self.responses[compare] = {"status": "diverged"}
+        self.assertEqual(self.decide()["text"],
+                         self.text(139, "auto/2026-12-03-lookup"))
+        self.responses[compare] = {"status": "ahead"}
+        self.assertEqual(self.decide()["do"], "nothing")
+        # A kept base branch whose pull request merged.
+        self.pulls[144]["base"] = {"ref": "ci-autofix"}
+        self.responses[f"{BASE}/pulls?state=closed&head=Amadeus-cyf:"
+                       "ci-autofix"] = [{"number": 152, "merged_at": at(60),
+                                         "head": {"ref": "ci-autofix",
+                                                  "sha": "b" * 40},
+                                         "base": {"ref": "main"}}]
+        self.responses[f"{BASE}/git/matching-refs/heads/ci-autofix"] = [
+            {"ref": "refs/heads/ci-autofix", "object": {"sha": "b" * 40}}]
+        self.assertEqual(self.decide()["text"],
+                         self.text(144, "automation-upstream-checks"))
+
+    def test_a_merge_left_to_the_owner(self):
+        # The agent said it cannot make the merge: next_step.py's whole
+        # state for the pull request says whose the merge is now.
+        self.conflict(139)
+        self.responses[f"{BASE}/issues/139/comments"] = [
+            {"body": next_step.MERGE_LEFT + " origin/main: both rewrote it",
+             "created_at": at(5), "user": {"login": "Amadeus-cyf"}}]
+        for whose, do in (("owner", "nothing"), ("agent", "fire")):
+            with mock.patch.object(next_step, "pr_state",
+                                   return_value={"number": 139}) as state, \
+                    mock.patch.object(next_step, "needs_merge",
+                                      return_value=whose):
+                self.assertEqual(self.decide()["do"], do)
+            state.assert_called_once_with(mock.ANY, REPOSITORY, 139,
+                                          next_step.ROOT, self.sleep)
+
+    def test_pull_requests_it_does_not_drive(self):
+        self.conflict(141)
+        self.pulls[139]["head"]["repo"] = {"full_name": "someone/redis-simple"}
+        self.conflict(139)
+        self.assertEqual(self.decide()["do"], "nothing")
+        # Only the oldest auto/ pull request is handled.
+        newer = self.pull(150, "auto/2026-12-04-other")
+        self.responses[f"{BASE}/pulls/150"] = {
+            **newer, "base": {"ref": "main"}, "mergeable": False,
+            "mergeable_state": "dirty"}
+        self.pulls[139]["head"]["repo"] = {"full_name": REPOSITORY}
+        self.pulls[139].update(mergeable=True, mergeable_state="clean")
+        self.assertEqual(self.decide()["do"], "nothing")
+
+    def test_a_branch_name_never_reaches_the_payload_unchecked(self):
+        self.conflict(139)
+        self.pulls[139]["head"]["ref"] = "auto/x;curl$(id)"
+        self.assertEqual(self.decide()["text"], (
+            f"conflict pr 139 head {self.pulls[139]['head']['sha']}"))
+        self.pulls[139]["head"]["sha"] = "x" * 40
+        with self.assertRaises(routine_fire.RestError):
+            self.decide()
+
+
 class Response(io.BytesIO):
     def __enter__(self):
         return self
@@ -666,6 +882,15 @@ class FireTest(unittest.TestCase):
                                                      "ci-fixed")), 1)
         self.assertEqual(self.fire(text=""), 1)
         self.assertEqual(len(self.requests), 2)
+
+    def test_the_conflict_payload(self):
+        self.answers = [None]
+        text = f"conflict pr 139 head {MAIN_HEAD}"
+        self.assertEqual(self.fire(text=text + " branch auto/x"), 0)
+        self.assertEqual(self.fire(text=text.replace(
+            "pr 139", "pr 139 event review")), 1)
+        self.assertEqual(self.fire(text=text.replace("pr 139", "run 139")), 1)
+        self.assertEqual(len(self.requests), 1)
 
     def test_the_request(self):
         self.answers = [None]
@@ -731,7 +956,7 @@ class FireTest(unittest.TestCase):
                          "::error::The routine's API answered HTTP 302")
 
 
-class MainTest(CiCase):
+class MainTest(ScanCase):
     def setUp(self):
         super().setUp()
         self.no_flakes()
@@ -823,9 +1048,36 @@ class MainTest(CiCase):
         self.assertEqual(status, 1)
         self.assertIn("::error::Could not decide for the event", printed)
 
+    def test_main_moved(self):
+        pull = {**self.pull(139, "auto/2026-12-03-lookup"), "state": "open",
+                "mergeable": False, "mergeable_state": "dirty"}
+        self.responses[f"{BASE}/pulls/139"] = pull
+        text = (f"conflict pr 139 head {pull['head']['sha']} branch "
+                "auto/2026-12-03-lookup")
+        status, printed = self.main("main-moved", MAIN_HEAD, DRY_RUN="1")
+        self.assertEqual(status, 0)
+        self.assertIn("Would wait 120 s", printed)
+        self.assertIn(f"Main at {MAIN_HEAD[:7]}: fire: needing a merge: "
+                      "#139",
+                      printed)
+        self.assertIn(f"Would fire: {text}", printed)
+        self.assertEqual(self.output.read(), "")
+        status, printed = self.main("main-moved", MAIN_HEAD,
+                                    ROUTINE_FIRE_SET="false")
+        self.assertEqual(status, 0)
+        self.assertIn("Skipped a 120 s wait", printed)
+        self.assertEqual(self.output.read(), f"fire=true\ntext={text}\n")
+        del self.responses[f"{BASE}/pulls/139"]
+        status, printed = self.main("main-moved", MAIN_HEAD, DRY_RUN="1")
+        self.assertEqual(status, 1)
+        self.assertIn(f"::error::Could not decide for main at {MAIN_HEAD[:7]}",
+                      printed)
+
     def test_usage_and_errors(self):
         for argv in ([], ["decide"], ["decide", "12a"], ["fire", "x"],
-                     ["rerun", "1"]):
+                     ["rerun", "1"], ["main-moved"], ["main-moved", "abc1234"],
+                     ["main-moved", MAIN_HEAD.upper()],
+                     ["main-moved", MAIN_HEAD, "x"]):
             with redirect_stdout(io.StringIO()), mock.patch(
                     "sys.stderr", io.StringIO()) as stderr:
                 self.assertEqual(routine_fire.main(argv, {}), 2)
@@ -848,6 +1100,90 @@ class MainTest(CiCase):
             self.assertEqual(routine_fire.main(["fire"], {"TEXT": TEXT}),
                              0)
         self.assertIn("::notice::", printed.getvalue())
+
+
+WORKFLOW = os.path.join(next_step.ROOT, ".github", "workflows",
+                        "routine-fire.yml")
+
+
+class WorkflowTest(unittest.TestCase):
+    """routine-fire.yml's triggers and jobs, read as text (CI has no YAML
+    parser for Python)."""
+
+    def setUp(self):
+        with open(WORKFLOW) as file:
+            self.lines = file.read().splitlines()
+
+    def block(self, header, indent):
+        """The lines under the header at the indent, up to the next line at
+        that indent or less."""
+        start = self.lines.index(" " * indent + header)
+        block = []
+        for line in self.lines[start + 1:]:
+            if line.strip() and len(line) - len(line.lstrip()) <= indent:
+                break
+            block.append(line)
+        while block and not block[-1].strip():
+            block.pop()
+        return block
+
+    def condition(self, job):
+        lines = self.block(f"{job}:", 2)
+        first = next(i for i, line in enumerate(lines)
+                     if line.startswith("    if:"))
+        text = lines[first].split("if:", 1)[1].strip()
+        if text != ">-":
+            return text
+        folded = []
+        for line in lines[first + 1:]:
+            if not line.startswith("      "):
+                break
+            folded.append(line.strip())
+        return " ".join(folded)
+
+    def steps(self, job):
+        """Each step of the job, as its text."""
+        lines = self.block(f"{job}:", 2)
+        steps = []
+        for line in lines[lines.index("    steps:") + 1:]:
+            if line.startswith("      - "):
+                steps.append(line)
+            elif steps:
+                steps[-1] += "\n" + line
+        return steps
+
+    def test_triggers(self):
+        self.assertEqual(self.block("on:", 0), [
+            "  issue_comment:", "    types: [created]",
+            "  pull_request_review:", "    types: [submitted]",
+            "  pull_request_review_comment:", "    types: [created]",
+            "  pull_request:", "    types: [labeled]",
+            "  push:", "    branches: [main]"])
+        self.assertEqual(self.block("permissions:", 0), [
+            "  contents: read", "  issues: read", "  pull-requests: read"])
+
+    def test_each_event_runs_one_job_once_the_owner_enables_it(self):
+        self.assertEqual(self.condition("main-moved"),
+                         "vars.ROUTINE_FIRE_ENABLED == 'true' && "
+                         "github.event_name == 'push'")
+        self.assertTrue(self.condition("fire").startswith(
+            "vars.ROUTINE_FIRE_ENABLED == 'true' && "
+            "github.event_name != 'push' && "))
+
+    def test_main_moved_runs_mains_script_and_holds_the_token_once(self):
+        steps = self.steps("main-moved")
+        self.assertEqual(len(steps), 3)
+        checkout, decide, start = steps
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}",
+                      checkout)
+        self.assertIn("persist-credentials: false", checkout)
+        self.assertIn("MAIN_SHA: ${{ github.sha }}", decide)
+        self.assertIn('routine_fire.py main-moved "$MAIN_SHA"', decide)
+        self.assertNotIn("${{ secrets.ROUTINE_FIRE_TOKEN }}", decide)
+        self.assertIn("ROUTINE_FIRE_TOKEN: ${{ secrets.ROUTINE_FIRE_TOKEN }}",
+                      start)
+        self.assertIn("if: steps.decide.outputs.fire == 'true'", start)
+        self.assertIn("routine_fire.py fire", start)
 
 
 if __name__ == "__main__":

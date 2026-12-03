@@ -15,9 +15,10 @@ It drives the same way any open pull request from this repository's branches
 that the owner labels `auto-loop`, and it fixes CI where it fails: on main, on
 the pull requests it drives, and, CI only, on the owner's other pull requests
 from this repository's branches. Besides its schedule, GitHub starts it when CI
-fails, when a pull request it drives passes its gate, and when a review, a
-comment, or the label lands on one ("Runs GitHub starts"). Until the owner's
-setup below is done, GitHub starts nothing.
+fails, when a pull request it drives passes its gate, when a review, a
+comment, or the label lands on one, and when main moves and one now
+conflicts ("Runs GitHub starts"). Until the owner's setup below is done,
+GitHub starts nothing.
 
 - **Schedule:** Sunday, Tuesday, and Thursday at 01:07 Asia/Tokyo, and again at
   06:07 and 14:07 the same days (`CRON_TZ=Asia/Tokyo 7 1,6,14 * * 0,2,4`). The
@@ -46,7 +47,7 @@ setup below is done, GitHub starts nothing.
   entry again before it completes it and, when a `deferred` line came after
   its start, takes one more look at `next_step.py` and may start the step
   (within its two agents and the cap). Its lines start with its kind, `ci`,
-  `gate`, or `pr`:
+  `gate`, `pr`, or `conflict`:
   `<kind> <time> started: <hint>` first, `<kind> <time> agent <action> #<n>`
   before its first agent, and a `<kind> <time> finished` or `stopped` line at
   its end. It starts an agent only for `fix-ci`, or for `fix`, `review`, or
@@ -117,12 +118,93 @@ both workflows' logic, and `ci_failures.py` finds the failures to fix:
   `ROUTINE_FIRE_ENABLED` is `true`, bots' and other authors' posts, empty
   reviews (each inline reply comes with one), posts tagged 🛠, comments tagged
   🔍, the review agent's LGTM reviews, and posts with the routine's marker.
+- `routine-fire.yml`'s `main-moved` job, on a push to main, which is how a
+  pull request merges (`routine_fire.py main-moved SHA`): it waits two
+  minutes, ends if main has moved on meanwhile (the newer push's job
+  decides), and asks GitHub whether each pull request the automation drives
+  needs a merge, as `next_step.py` does, drafts included: it conflicts with
+  its base, or its base branch's pull request merged (stacked pull
+  requests, below). GitHub works mergeability out only when asked, so an
+  answer of `null` or `unknown` is asked again a few times
+  (`next_step.MERGEABLE_TRIES`); one still unknown is left for a later run.
+  It fires `conflict` once, for the first one in `next_step.py`'s order,
+  and names the rest in its log; a merge the implementation agent left to
+  the owner is skipped. One fire, not one per pull request: the routine
+  takes its step from `next_step.py`, not the payload, so a second fire
+  seconds later would only race the first run's log (it has no lock) and
+  could start a second agent on the same branch, a `deferred` line is
+  looked at once, and each fire that starts an agent counts toward the cap.
+  The rest follow one at a time: the merge's push runs CI on that pull
+  request, and when the run ends, `rerun.yml` (`routine_fire.py decide`)
+  fires `conflict` for the next pull request that needs a merge, when the
+  run itself fires nothing (and when it fires, `next_step.py` still puts
+  the next merge first). So a push to main that leaves three pull requests
+  conflicted starts three runs, one after another, each after the one
+  before has pushed.
 
 The routine takes its step from `next_step.py`, never from the payload. That
-handles the CI fixes first (`fix-ci`; `fix-flake` takes the place of `none`
-or `implement`), then the `auto/fix-ci-` and `auto/fix-flake-` pull requests,
-then the labeled ones, oldest first, then the one `auto/` pull request. The CI
-fixes and the labeled pull requests do not count toward that one.
+handles the first merge a pull request needs first (`fix`, below), then the
+CI fixes (`fix-ci`, main's before that merge; `fix-flake` takes the place of
+`none` or `implement`), then the `auto/fix-ci-` and `auto/fix-flake-` pull
+requests, then the labeled ones, oldest first, then the one `auto/` pull
+request. The CI fixes and the labeled pull requests do not count toward that
+one.
+
+- **Conflicts:** scripts find them, the implementation agent fixes them, and
+  the review agent checks only the resolution. A merge comes before every
+  other step, on any pull request the automation drives: the first one that
+  needs a merge, in `next_step.py`'s order, gets `fix` before any other pull
+  request's step, and before `fix-ci` for any pull request, its own failure
+  included, which the merge's `fix` lists (no CI runs on a conflicted pull
+  request, and a fix pushed onto one runs none either); only main's `fix-ci`
+  comes first. The others that need one are listed (`merges_waiting`) and
+  follow (`main-moved`, above). `next_step.py` finds a conflict from GitHub's
+  `mergeable` field, exact and free, where a review costs an Opus run and runs
+  only when a round is due, while a conflict appears whenever main moves;
+  `main-moved` starts the run then. A draft's `mergeable_state` may say
+  `draft` or `unstable`, not `dirty`, so `mergeable` false counts too. The
+  `fix` reason (`the branch conflicts with main: merge origin/main`, or `with
+  its base <branch>` for a stacked one) and its `merge` field (`branch`, the
+  base to merge) also list what the pull request owes besides (`also`: an
+  unanswered review round, the owner's comment, a CI failure), so one run
+  merges `origin/<branch>` (never a rebase or force-push), runs the checks for
+  the files it touched, answers those, pushes once, and posts a comment with
+  one line per conflicted file. When the commits since the head the review
+  agent last read are only merges of the base, it checks only the resolution
+  (`git show --remerge-diff`) and the gate, and gives an LGTM that held there
+  again for the new head. Its LGTM comment names the other open pull requests
+  the automation drives that this one conflicts with (`git merge-tree`), and a
+  merge order.
+- **A merge the agent cannot make:** when it cannot merge keeping both
+  sides' intent, the implementation agent pushes nothing and posts a
+  comment starting `🛠️ **Implementation agent** · cannot merge`. Until the
+  head moves or the owner posts after it, that merge is the owner's: the
+  pull request gets `none` (`merges_left`), `main-moved` and the chain skip
+  it, its `fix-ci` waits, and the next pull request's merge or step comes
+  first. The comment answers nothing the pull request owes, so once the
+  owner hands the merge back (a push, or a comment), the run that makes it
+  still answers an open review round. With no push, no CI run ends to start
+  the next merge, and `routine-fire.yml` drops 🛠 comments, so the run
+  that started the agent runs `next_step.py` again and starts the next
+  merge as its second agent (the prompt's step 3). When the agent was
+  already the run's second, the next merge waits for the next fire or
+  scheduled run.
+- **Stacked pull requests:** one whose base is another pull request's
+  branch is checked against that base. When the base's pull request merged
+  and its branch was kept, `fix` says so, with `merge.retarget`: retarget
+  to the base that pull request merged into, then merge it. It is the
+  merged pull request whose head the kept branch still points at, so an
+  older one from a branch of the same name, or a branch used again since
+  (its new commits move it), is not mistaken for it, and commits that pull
+  request got after this branch last merged it do not hide it.
+  When the branch was deleted (this repository squash-merges and deletes
+  merged branches), GitHub retargets the pull request itself (the
+  `automatic_base_change_succeeded` issue event), but a squash merge leaves
+  the old base's commits in its diff, so the review agent would read them
+  and `next_step.py` would count them (`changed`, `built_code`,
+  `docs_only`, approval). Until the branch contains the new base's commit
+  at the time of the latest such event, `fix` says `GitHub moved the pull
+  request to <base>`: merge `origin/<base>`.
 
 - **Labeled pull requests:** the owner's label opts an open pull request from
   this repository's branches in, never a fork's. The agents push only to its
@@ -176,6 +258,11 @@ before the benchmark is in, or a fire while a run is still going (whose
 On GitHub's side, `rerun.yml` takes a runner for a moment for every cancelled
 run, a newer push's included, since only a job's annotations tell a timeout;
 a newer push's cancel ends at the first check, that the branch moved on.
+`main-moved` takes a runner for about two minutes per push to main, and
+starts at most one run, only when a pull request the automation drives
+needs a merge; each merge it starts leads to at most one more, when that
+merge's CI ends and another pull request needs one, so a push to main costs
+one run per pull request it leaves needing a merge, one after another.
 
 **Limits of this design.** A fire that comes while a run is still going
 leaves only its `deferred` line, which the running run reads once, just
@@ -188,7 +275,23 @@ GitHub, not the log, holds the state the next run acts on; at worst an event
 run goes uncounted toward the cap, or two runs overlap for one step. GitHub
 runs no `pull_request` workflows for a pull
 request with conflicts, so reviews there start nothing until the conflict is
-resolved. A pull request from this repository's branches can change its own
+resolved; `main-moved` starts the merge when main moves, and the scheduled
+run (Sunday, Tuesday and Thursday) finds a merge it missed (a push to main
+while the variable was off, or an answer still unknown). Its other merges
+follow through their CI runs, so the chain stops where no CI runs: `ci.yml`
+runs on `pull_request` only for pull requests into main, so a stacked pull
+request's merge push starts nothing, and the next merge waits for the next
+fire or scheduled run; so does one after a CI run that `rerun.yml` reruns
+until the rerun ends. A step a merge held back (another pull request's
+review, or its `fix-ci`) waits for a later fire or the scheduled run too,
+since the chain fires only while a merge is left. Two fires close together
+(a push to main and a CI run ending) can each start a run for the same
+merge; the second run sees the first one's start line and defers, or
+reads the merge already pushed from GitHub, unless the log race above
+loses that line. A merge the implementation agent leaves to the owner
+waits for the owner, and the next one starts in the same run only when
+that agent was the run's first.
+A pull request from this repository's branches can change its own
 copy of `routine-fire.yml`, which its review events then run with the secrets;
 only accounts with write access can push such a branch, and they can read the
 secrets through any workflow anyway. The agents post from the owner's
@@ -262,6 +365,12 @@ GraphQL is blocked in the cloud sandbox:
   while either still runs, and keeps one `auto/` pull request open at a time. It
   checks the changed files itself for edits to the benchmark judge, since a pull
   request's benchmark run uses its own copy of the workflow.
+  A merge comes before every other step, on any pull request, and before
+  any `fix-ci` but main's: the first pull request that conflicts with its
+  base (a draft too) or whose base branch's pull request merged gets `fix`,
+  with the base to merge in `merge`, the answers it owes besides and its
+  own CI failure in `also`, and the others that need one in
+  `merges_waiting` (`merges_left` for those left to the owner).
   - A run counts as stuck 12 hours after its latest attempt started (a rerun
     starts the count again), and the step is then `fix`.
   - A dispatched benchmark run is waited for only when it was dispatched

@@ -27,7 +27,10 @@ for rerun.yml and routine-fire.yml.
       final check starts without waiting for the schedule;
     - a passing ci run of main after a failing one fires "ci-failure" for
       the first pull request that main's failure held back and that is now
-      due a fix.
+      due a fix;
+    - a run on the head of a pull request the automation drives that fires
+      none of these fires "conflict", as main-moved does, when one of them
+      needs a merge.
   post           routine-fire.yml, for a review, a comment, or a label on a
                  pull request the automation drives (GITHUB_EVENT_NAME and
                  GITHUB_EVENT_PATH): fires "pr-event" for the owner's side's
@@ -36,6 +39,24 @@ for rerun.yml and routine-fire.yml.
                  waits POST_WAIT_SECONDS first, and fires only if no newer
                  post on the pull request fires, so a review and its inline
                  comments start one run.
+  main-moved SHA routine-fire.yml, for a push to main: waits
+                 POST_WAIT_SECONDS, so a burst of merges starts one run and
+                 GitHub has time to work out the pull requests'
+                 mergeability, and does nothing if main has moved on from
+                 SHA (the newer push's job decides). Then it reads each open
+                 pull request next_step.py handles (ci_failures.driven),
+                 asking again while GitHub has not said whether it
+                 conflicts (next_step.MERGEABLE_TRIES), and fires "conflict"
+                 once, for the first that needs a merge the agent makes: it
+                 conflicts with its base, drafts included, or its base
+                 branch's pull request merged. One fire, not one per pull
+                 request: the routine takes its step from next_step.py,
+                 which puts a merge before every other step, and fires
+                 seconds apart would race the routine's log, which has no
+                 lock, and could start two agents on one branch. The others
+                 follow one at a time: the merge's push runs CI on its pull
+                 request, and when that run ends with nothing else to fire,
+                 decide fires "conflict" for the next one.
   fire           posts TEXT to the routine at ROUTINE_FIRE_URL with
                  ROUTINE_FIRE_TOKEN; without them it only says so.
 
@@ -46,14 +67,15 @@ prints the token, the URL, or the session the routine starts, and a
 redirect is never followed, so the token goes nowhere else.
 
 Environment: GITHUB_REPOSITORY, GH_TOKEN (for gh), GITHUB_OUTPUT. With
-DRY_RUN=1, decide and post say what they would do and do it not: no rerun,
-no wait, no outputs. With ROUTINE_FIRE_SET=false (the workflows' secrets, or
-their ROUTINE_FIRE_ENABLED variable, are not set, so fire starts nothing),
-they skip their waits. Until the owner sets that variable to true,
-routine-fire.yml's job does not run, and rerun.yml's runs only to rerun.
+DRY_RUN=1, decide, post, and main-moved say what they would do and do it
+not: no rerun, no wait, no outputs. With ROUTINE_FIRE_SET=false (the
+workflows' secrets, or their ROUTINE_FIRE_ENABLED variable, are not set, so
+fire starts nothing), they skip their waits. Until the owner sets that
+variable to true, routine-fire.yml's jobs do not run, and rerun.yml's runs
+only to rerun.
 
 Usage: routine_fire.py decide RUN_ID | routine_fire.py post |
-routine_fire.py fire
+routine_fire.py main-moved SHA | routine_fire.py fire
 """
 
 import json
@@ -76,8 +98,9 @@ REPOSITORY = "Amadeus-cyf/redis-simple"
 BRANCH = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}"
 PAYLOAD = re.compile(r"((ci-failure|gate-passed) run \d{1,20} attempt "
                      r"\d{1,3} workflow (ci|benchmark)|pr-event pr \d{1,10} "
-                     r"event (review|comment|labeled)) head [0-9a-f]{40}"
-                     rf"( branch {BRANCH})?")
+                     r"event (review|comment|labeled)|conflict pr \d{1,10})"
+                     rf" head [0-9a-f]{{40}}( branch {BRANCH})?")
+SHA = re.compile(r"[0-9a-f]{40}")
 FIRE_URL = re.compile(r"https://api\.anthropic\.com/v1/claude_code/routines/"
                       r"[A-Za-z0-9_-]{1,100}/fire")
 FIRE_HEADERS = {"anthropic-version": "2023-06-01",
@@ -446,11 +469,105 @@ def decide_post(rest, repository, event_name, event, sleep=time.sleep):
         text, pull["head"]["ref"], f"#{number}"))
 
 
-def decide(rest, repository, run_id, clock=None, sleep=time.sleep):
-    """What rerun.yml does for a finished run: nothing, rerun, or fire."""
-    clock = clock or ci_failures.utc_now
+def merge_scan(rest, repository, sleep):
+    """The open pull requests next_step.py handles that need a merge its
+    implementation agent makes, in next_step.py's order, as next_step.py
+    checks them: one that conflicts with its base, drafts included, or
+    whose base branch's pull request merged (next_step.merge_needed), and
+    not one whose merge the agent left to the owner (next_step.MERGE_LEFT:
+    then next_step.py's whole state for it decides). Also the pull requests
+    GitHub has not said yet whether they conflict."""
     base = f"repos/{repository}"
-    run = rest.get(f"{base}/actions/runs/{int(run_id)}")
+    order, _ = next_step.handled(rest.get_all(f"{base}/pulls?state=open"),
+                                 repository)
+    merges, unknown = [], []
+    for listed in order:
+        number = int(listed["number"])
+        pull = next_step.read_mergeable(rest, f"{base}/pulls/{number}", sleep)
+        if not next_step.merge_needed(
+                next_step.merge_state(rest, repository, pull)):
+            if next_step.mergeable_unknown(pull):
+                unknown.append(f"#{number}")
+            continue
+        comments = rest.get_all(f"{base}/issues/{number}/comments")
+        if any((c.get("body") or "").startswith(next_step.MERGE_LEFT)
+               for c in comments) and next_step.needs_merge(
+                   next_step.pr_state(rest, repository, number,
+                                      next_step.ROOT, sleep)) != "agent":
+            continue
+        merges.append(pull)
+    return merges, unknown
+
+
+def fire_merge(rest, repository, sleep):
+    """Fires "conflict" for the first pull request merge_scan finds, and
+    names the others."""
+    merges, unknown = merge_scan(rest, repository, sleep)
+    later = (f"; still unknown, for a later run: {', '.join(unknown)}"
+             if unknown else "")
+    if not merges:
+        return outcome("nothing", "no pull request the automation drives "
+                       f"needs a merge{later}")
+    first = merges[0]
+    number = int(first["number"])
+    names = ", ".join(f"#{p['number']}" for p in merges)
+    text = f"conflict pr {number} head {first['head']['sha']}"
+    return outcome("fire", f"needing a merge: {names}{later}",
+                   checked(text, first["head"]["ref"], f"#{number}"))
+
+
+def decide_main(rest, repository, sha, sleep=time.sleep):
+    """What routine-fire.yml does when main moves to sha: fire "conflict"
+    for the first pull request that needs a merge (fire_merge), unless main
+    has moved on."""
+    base = f"repos/{repository}"
+    sleep(POST_WAIT_SECONDS)
+    ref = rest.get(f"{base}/git/ref/heads/{next_step.MAIN}")
+    if (ref.get("object") or {}).get("sha") != sha:
+        return outcome("nothing", "main has moved on: the newer push's job "
+                       "decides")
+    return fire_merge(rest, repository, sleep)
+
+
+def driven_run(rest, repository, run):
+    """Whether the run is a finished ci or benchmark run of a pull request
+    the automation drives, one its agents push to, on its current head."""
+    if (run.get("path") not in ci_failures.WORKFLOWS or
+            run.get("status") != "completed" or
+            run.get("event") != "pull_request" or
+            (run.get("head_repository") or {}).get("full_name") !=
+            repository or not run.get("head_branch")):
+        return False
+    base = f"repos/{repository}"
+    branch = run["head_branch"]
+    owner = repository.split("/")[0]
+    pulls = rest.get_all(f"{base}/pulls?state=open&head={owner}:"
+                         f"{urllib.parse.quote(branch, safe='/')}")
+    return any(p["head"]["ref"] == branch and
+               p["head"]["sha"] == run["head_sha"] and
+               not not_driven(p, repository) for p in pulls)
+
+
+def decide(rest, repository, run_id, clock=None, sleep=time.sleep):
+    """What rerun.yml does for a finished run: nothing, rerun, or fire.
+    When a run on a pull request the automation drives (driven_run) fires
+    nothing, it fires "conflict" for the first one that needs a merge
+    (fire_merge): a merge's push runs CI, so the merges a push to main
+    calls for follow each other."""
+    clock = clock or ci_failures.utc_now
+    run = rest.get(f"repos/{repository}/actions/runs/{int(run_id)}")
+    result = decide_run(rest, repository, run, clock, sleep)
+    if result["do"] != "nothing" or not driven_run(rest, repository, run):
+        return result
+    merge = fire_merge(rest, repository, sleep)
+    if merge["do"] != "fire":
+        return result
+    return outcome("fire", f"{result['why']}; {merge['why']}", merge["text"])
+
+
+def decide_run(rest, repository, run, clock, sleep):
+    """What decide does for the run itself."""
+    base = f"repos/{repository}"
     if run.get("path") not in ci_failures.WORKFLOWS:
         return outcome("nothing", "not a ci or benchmark run")
     if (run.get("head_repository") or {}).get("full_name") != repository:
@@ -520,7 +637,8 @@ def fire(text, url, token, opener=None, sleep=time.sleep, say=print):
         say("::error::ROUTINE_FIRE_URL is not a routine's fire URL")
         return 1
     if not PAYLOAD.fullmatch(text or ""):
-        say("::error::The payload is not one decide or post builds")
+        say("::error::The payload is not one decide, post, or main-moved "
+            "builds")
         return 1
     opener = opener or urllib.request.build_opener(NoRedirect).open
     body = json.dumps({"text": text}).encode()
@@ -568,8 +686,9 @@ def main(argv=None, environ=None, rest=None, runner=subprocess.run,
     if argv == ["fire"]:
         return fire(environ.get("TEXT", ""), environ.get("ROUTINE_FIRE_URL"),
                     environ.get("ROUTINE_FIRE_TOKEN"), opener, sleep)
-    if argv != ["post"] and (argv[:1] != ["decide"] or len(argv) != 2 or
-                             not argv[1].isdigit()):
+    if argv != ["post"] and not (len(argv) == 2 and (
+            (argv[0] == "decide" and argv[1].isdigit()) or
+            (argv[0] == "main-moved" and SHA.fullmatch(argv[1])))):
         print(" ".join(__doc__.strip().splitlines()[-2:]), file=sys.stderr)
         return 2
     repository = environ.get("GITHUB_REPOSITORY", REPOSITORY)
@@ -583,13 +702,17 @@ def main(argv=None, environ=None, rest=None, runner=subprocess.run,
         def sleep(seconds):  # noqa: F811
             print(f"Skipped a {seconds} s wait: the routine's secrets are "
                   "not set")
-    what = "the event" if argv == ["post"] else f"run {argv[1]}"
+    what = {"post": "the event", "decide": f"run {argv[-1]}",
+            "main-moved": f"main at {argv[-1][:7]}"}[argv[0]]
     try:
         if argv == ["post"]:
             with open(environ.get("GITHUB_EVENT_PATH") or "") as file:
                 event = json.load(file)
             result = decide_post(rest or Rest(), repository,
                                  environ.get("GITHUB_EVENT_NAME", ""), event,
+                                 sleep=sleep)
+        elif argv[0] == "main-moved":
+            result = decide_main(rest or Rest(), repository, argv[1],
                                  sleep=sleep)
         else:
             result = decide(rest or Rest(), repository, int(argv[1]),
