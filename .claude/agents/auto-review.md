@@ -73,6 +73,15 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 
 `max_rounds` is 3, or 1 for a pull request that changes no built code.
 
+A round that raises no point and leaves none open, but cannot conclude
+because CI or the benchmark is still running, ends its tag with
+` · no points`: `🔍 **Review agent** · round <k> of 3 · head <sha7> · no points`.
+`next_step.py` then waits for the gate instead of sending the implementation
+agent, and sends you back to the same head once it is known. It reads a
+round so only when each of your threads ends in your `verified in`,
+`accepted`, or `left for the owner` reply and the body lists no must-fix or
+should-fix point still open; any other round waits for its answer.
+
 - Round 1 (`action: review`): raise everything you find in one review. If
   nothing but nits, give the LGTM at once and list the nits.
 - Later rounds (`action: final-check` with a number): check only the fixes.

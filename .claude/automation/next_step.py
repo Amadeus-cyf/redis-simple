@@ -11,18 +11,31 @@ The cloud routine runs this first, then starts the one agent it names:
                 opens one (fixes main first when its CI is red)
   fix           the open pull request needs its implementation agent: CI
                 fails, the benchmark verdict is not "pass", main conflicts,
-                a review round or the owner's comment is unanswered
+                a review round with points or the owner's comment is
+                unanswered
   review        the open pull request is ready for its first review
-  final-check   the open pull request answered a review round, or changed
-                after an LGTM: the review agent checks the fixes ("round" is
-                the round it posts, or "final" once no round is left)
-  none          nothing to do: CI or the benchmark is still running, or the
-                pull request waits for the owner
+  final-check   the open pull request answered a review round, its round
+                raised no points and the gate is known, or it changed after
+                an LGTM: the review agent checks the fixes ("round" is the
+                round it posts, or "final" once no round is left)
+  none          nothing to do: CI or the benchmark is still running (after a
+                round that raised no points too), or the pull request waits
+                for the owner
+
+A round raised no points when it left the implementation agent nothing to
+answer: its tag ends " · no points" (a round posted before that suffix
+existed: its body says "no new point"), its body lists no must-fix or
+should-fix point and none still open, and none of the review agent's inline
+threads is open. A thread is open until the review agent's latest reply in
+it is "verified in", "accepted", or "left for the owner". Such a round is not
+answered by a fix: it waited only for CI and the benchmark, so the review
+agent checks the head again once they are done.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
-handled and the others are listed. Pull request state always comes from
-GitHub, never from notes. Only REST calls (`gh api`) are made, since
-GraphQL is blocked in the cloud sandbox. The script only reads.
+handled and the others are listed; --pr decides for one given pull request,
+on any branch, instead. Pull request state always comes from GitHub, never
+from notes. Only REST calls (`gh api`) are made, since GraphQL is blocked in
+the cloud sandbox. The script only reads.
 
 JSON is always printed. When the step cannot be decided (GitHub refuses, a
 response has an unexpected shape), the action is "none", the reason starts
@@ -47,6 +60,7 @@ closes one whose regression it cannot fix) marks that release rejected, and
 the dependency is named again when upstream releases a newer one.
 
 Usage: .claude/automation/next_step.py [--upstream FILE] [--repository R]
+                                       [--pr N]
 """
 
 import argparse
@@ -96,10 +110,40 @@ FAILED = {"failure", "timed_out", "cancelled", "action_required",
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
 
 _ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of \d+"
-                    r" · head ([0-9a-f]{7,40})")
+                    r" · head ([0-9a-f]{7,40})(.*)")
 _FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
 _LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
+# What follows a round tag's head when the round raised no points.
+_NO_POINTS = re.compile(r"^ · no points\b")
+# How a round posted before that suffix existed said it, in the paragraph
+# after its tag ("The new commit raises no new point.").
+_NO_POINTS_TEXT = re.compile(r"\bno (?:new )?points?\b", re.IGNORECASE)
+# The points a review body lists, read as review_loop.py reads them: its
+# own (a severity heading over a list, or list items that start with their
+# severity), and its check of the points an earlier round's body alone
+# listed (`**Round 1, checked**` over `- Should-fix 1: still open`).
+_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)"
+                      r"(must-fix|should-fix|nits?)"
+                      r"(?::\*\*|\*\*:?|:)?(?:\s*\([^)]*\))?\s*:?\s*$",
+                      re.IGNORECASE)
+_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+")
+_TAGGED_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+\*\*(must-fix|should-fix"
+                          r"|nits?):?\*\*", re.IGNORECASE)
+_ROUND_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)round (\d+)\b"
+                            r"([^*]*)(?:\*\*.*)?$", re.IGNORECASE)
+_ANY_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*:?$)")
+_CHECK_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+(?:\*\*)?(must-fix"
+                         r"|should-fix|nits?)\s*#?\s*\d+\b(.*)", re.IGNORECASE)
+_CHECK_WORDS = (r"(verified|accepted|left for the owner|still open"
+                r"|still wrong|not fixed)")
+_ITEM_STATUS = re.compile(r"^[\s*:·—–-]*(?:\([^)]*\)[\s*:·—–-]*)?" +
+                          _CHECK_WORDS, re.IGNORECASE)
+_HEADING_STATUS = re.compile(r"\b" + _CHECK_WORDS + r"\b", re.IGNORECASE)
+_DONE = ("verified", "accepted", "left for the owner")
+# The review agent's reply that closes one of its inline threads.
+_CLOSED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
+                     r"|left for the owner)")
 _VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
 # Reviews posted before 2026-12-02.
 _LEGACY = "Automated review (daily automation, review agent)"
@@ -138,8 +182,80 @@ def poster(body, login):
     return "owner"
 
 
+def _blocking(word):
+    return not word.lower().startswith("nit")
+
+
+def body_points(body):
+    """How many must-fix and should-fix points a review's body leaves open:
+    those it lists itself, and those of earlier rounds it checks as not
+    verified, accepted, or left for the owner. Nits do not count: they are
+    never a round by themselves."""
+    count = 0
+    section = None  # the severity heading the list is under
+    checking, heading_status = False, None  # under a round's heading
+    after_blank = True
+    for line in (body or "").replace("\r", "").split("\n"):
+        if not line.strip():
+            after_blank = True
+            continue
+        stripped = line.strip()
+        if heading := _HEADING.match(stripped):
+            section, checking = heading[1], False
+        elif heading := _ROUND_HEADING.match(stripped):
+            word = _HEADING_STATUS.search(heading[2])
+            section, checking = None, True
+            heading_status = word[1].lower() if word else None
+        elif _ANY_HEADING.match(stripped):
+            section, checking = None, False
+        elif _ITEM.match(line):
+            if checking and (item := _CHECK_ITEM.match(line)):
+                word = _ITEM_STATUS.match(item[2])
+                status = word[1].lower() if word else heading_status
+                count += bool(status and status not in _DONE and
+                              _blocking(item[1]))
+            elif tagged := _TAGGED_ITEM.match(line):
+                count += _blocking(tagged[1])
+            elif section:
+                count += _blocking(section)
+        elif after_blank and not line.startswith((" ", "\t")):
+            section, checking = None, False
+        after_blank = False
+    return count
+
+
+def raised_no_points(rest, body):
+    """Whether a round left nothing to answer in its review: its tag ends
+    " · no points" (an older round: the paragraph after its tag says "no
+    new point"), and its body lists no point still open."""
+    if not _NO_POINTS.match(rest):
+        paragraph = (body or "").replace("\r", "").strip().split(
+            "\n", 1)[-1].strip().split("\n\n", 1)[0]
+        if not _NO_POINTS_TEXT.search(paragraph):
+            return False
+    return body_points(body) == 0
+
+
+def open_threads(review_comments):
+    """How many of the review agent's inline threads are open: those whose
+    latest reply from the review agent does not close them. A thread's
+    replies name its first comment in in_reply_to_id."""
+    threads = {}
+    for index, comment in enumerate(sorted(
+            review_comments, key=lambda c: c.get("created_at") or "")):
+        if poster(comment.get("body"), comment["user"]["login"]) != "review":
+            continue
+        root = comment.get("in_reply_to_id")
+        if root is None:
+            threads[comment.get("id", f"#{index}")] = False
+        elif root in threads:
+            threads[root] = bool(_CLOSED.match(first_line(comment["body"])))
+    return sum(not closed for closed in threads.values())
+
+
 def review_events(reviews):
-    """The review agent's tagged reviews, oldest first."""
+    """The review agent's tagged reviews, oldest first. A round says whether
+    it raised no points (raised_no_points)."""
     events = []
     legacy_rounds = 0
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
@@ -149,7 +265,9 @@ def review_events(reviews):
             continue
         if match := _ROUND.match(line):
             events.append({"kind": "round", "round": int(match[1]),
-                           "head": match[2], "time": time})
+                           "head": match[2], "time": time,
+                           "no_points": raised_no_points(
+                               match[3], review.get("body"))})
         elif match := _FINAL.match(line):
             events.append({"kind": "final", "head": match[1], "time": time,
                            "not_ready": "not ready" in match[2]})
@@ -283,7 +401,7 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                     issue_comments):
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
-    pending, or missing."""
+    pending, not-measured (a branch the workflow skips), or missing."""
     # The pull_request run on the head. A dispatch on the head's commit
     # (from the pull request's branch) is not one: it judges with the
     # branch's scripts.
@@ -320,6 +438,12 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
             if verdict and key in verdict:
                 state[key] = verdict[key]
         return state
+    # benchmark.yml measures only this repository's auto/ branches: on any
+    # other (a pull request --pr names), its run on the head is skipped.
+    if any(run["status"] == "completed" and run.get("conclusion") == "skipped"
+           for run in on_head):
+        return {"status": "not-measured", "detail": "benchmark.yml measures "
+                "only auto/ branches; a dispatch measures this one"}
     return {"status": "missing"}
 
 
@@ -377,6 +501,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "targets": targets[1].strip() if targets else "",
         "reviews": review_events(reviews),
         "posts": posts(reviews, issue_comments, review_comments),
+        "open_threads": open_threads(review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
         "benchmark": ({"status": "not-needed"} if docs_only else
@@ -441,18 +566,21 @@ def unchecked(upstream):
             if item.get("error")]
 
 
-def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep):
+def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
+           number=None):
+    """What the decision reads: the oldest open auto/ pull request's state,
+    or with number, that pull request's (any branch's)."""
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
-    auto = sorted((p for p in pulls
+    auto = sorted((p["number"] for p in pulls
                    if p["head"]["ref"].startswith(BRANCH_PREFIX) and
                    ((p["head"].get("repo") or {}).get("full_name") ==
-                    repository)), key=lambda p: p["number"])
-    state = {"auto": [p["number"] for p in auto],
-             "upstream": mark_covered(upstream, pulls),
+                    repository)))
+    if number is not None:
+        auto = [number]
+    state = {"auto": auto, "upstream": mark_covered(upstream, pulls),
              "unchecked": unchecked(upstream)}
     if auto:
-        state["pr"] = pr_state(rest, repository, auto[0]["number"], root,
-                               sleep)
+        state["pr"] = pr_state(rest, repository, auto[0], root, sleep)
     else:
         state["main_ci"] = main_ci(rest, repository)
         if any(not item["covered_by"] for item in state["upstream"]):
@@ -481,6 +609,20 @@ def decide_pr(pr, now):
     posts_by = {}
     for time, who in pr["posts"]:
         posts_by[who] = time
+    events = pr["reviews"]
+    last = events[-1] if events else None
+    # The head's latest review is a round that left nothing to answer: it
+    # waits only for the gate, and then for the review agent's next check.
+    idle = (last is not None and last["kind"] == "round" and
+            last.get("no_points") and same_commit(last["head"], pr["head"]) and
+            not pr["open_threads"])
+
+    def wait(what, otherwise):
+        if not idle:
+            return "none", otherwise, extra
+        return ("none", f"round {last['round']} raised no points; waiting "
+                f"for {what} on {pr['head'][:7]} before the final check",
+                extra)
 
     if pr["conflict"]:
         return ("fix", "the branch conflicts with main: merge origin/main",
@@ -494,21 +636,21 @@ def decide_pr(pr, now):
         if hours_since(ci["started"], now) > STALE_HOURS:
             return ("fix", f"the CI run has not finished in {STALE_HOURS} "
                     "hours: cancel it and rerun it", extra)
-        return "none", "CI is pending on the head", extra
+        return wait("CI", "CI is pending on the head")
     if ci["state"] == "missing":
         # Nothing to rerun: only a new commit (or reopening) starts CI.
         if hours_since(pr["head_time"], now) > STALE_HOURS:
             return ("fix", f"no CI run on the head {STALE_HOURS}+ hours "
                     "after it was committed: start one with an empty commit",
                     extra)
-        return "none", "CI is missing on the head", extra
+        return wait("CI", "CI is missing on the head")
     status = benchmark["status"]
     if status == "pending":
         if hours_since(benchmark["started"], now) > STALE_HOURS:
             return ("fix", "the benchmark run has not finished in "
                     f"{STALE_HOURS} hours: cancel it and dispatch a full "
                     "run for the head", extra)
-        return "none", "the benchmark is still running", extra
+        return wait("the benchmark", "the benchmark is still running")
     if status == "missing":
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return ("fix", f"no benchmark verdict for the head{detail}: dispatch "
@@ -531,15 +673,13 @@ def decide_pr(pr, now):
                     f"the {status} verdict judged "
                     f"({'; '.join(judged) or 'no target'}): dispatch a full "
                     "run for the head", extra)
-    if status not in ("pass", "not-needed", "judge-changed"):
+    if status not in ("pass", "not-needed", "not-measured", "judge-changed"):
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return ("fix", f"the benchmark verdict is {status}{detail}: find "
                 "out why", extra)
 
-    events = pr["reviews"]
     if not events:
         return "review", "ready for its first review", {**extra, "round": 1}
-    last = events[-1]
     current = same_commit(last["head"], pr["head"])
     answered = not current or posts_by.get("implementation", "") > (
         last["time"])
@@ -558,12 +698,14 @@ def decide_pr(pr, now):
         if last["not_ready"]:
             return "none", "the final check left it to the owner", extra
         return "fix", "the final check left a must-fix", extra
-    if not answered:
+    if not answered and not idle:
         return "fix", f"review round {rounds} is not answered", extra
+    done = "was answered" if answered else (
+        "raised no points and the gate is known")
     if last["kind"] == "round" and rounds < max_rounds:
-        return ("final-check", f"round {rounds} was answered",
+        return ("final-check", f"round {rounds} {done}",
                 {**extra, "round": rounds + 1})
-    return ("final-check", f"round {rounds} of {max_rounds} was answered: "
+    return ("final-check", f"round {rounds} of {max_rounds} {done}: "
             "only the final check is left", {**extra, "round": "final"})
 
 
@@ -609,6 +751,7 @@ def decide(state, now):
                 "judge_changed": not extra["approvable"],
                 "docs_only": pr["docs_only"], "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
+                "open_threads": pr["open_threads"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),
                                    default=0)}
     if pr["mergeable_state"] == "unknown":
@@ -642,6 +785,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--upstream", help="check_upstream.py --json output")
     parser.add_argument("--repository", default=REPOSITORY)
+    parser.add_argument("--pr", type=int, help="decide for this pull "
+                        "request (any branch) instead of the oldest open "
+                        "auto/ one")
     arguments = parser.parse_args()
     upstream, upstream_error = None, None
     if arguments.upstream:
@@ -649,7 +795,8 @@ def main():
     # The routine reads this output to choose its agent, so whatever goes
     # wrong still prints a decision: one that starts nothing.
     try:
-        state = gather(Rest(), arguments.repository, upstream)
+        state = gather(Rest(), arguments.repository, upstream,
+                       number=arguments.pr)
         decision = decide(state, datetime.datetime.now(datetime.timezone.utc))
     except Exception as error:  # pylint: disable=broad-except
         if not isinstance(error, RestError):

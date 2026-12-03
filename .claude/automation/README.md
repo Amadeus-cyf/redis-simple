@@ -39,15 +39,28 @@ what it needs, or reviews it, with the agents in `.claude/agents/`.
 These scripts only read; they call GitHub's REST API through `gh api`, since
 GraphQL is blocked in the cloud sandbox:
 
-- `next_step.py [--upstream FILE]` prints the run's step as JSON: `upgrade`,
-  `implement`, `fix`, `review`, `final-check`, or `none`, with the pull request
-  and why. It counts review rounds from the review agent's tagged reviews, reads
+- `next_step.py [--upstream FILE] [--pr N]` prints the run's step as JSON:
+  `upgrade`, `implement`, `fix`, `review`, `final-check`, or `none`, with the
+  pull request and why. It counts review rounds from the review agent's tagged reviews, reads
   CI and the benchmark verdict (the `verdict` artifact) for the head, waits
   while either still runs, and keeps one `auto/` pull request open at a time. It
   checks the changed files itself for edits to the benchmark judge, since a pull
   request's benchmark run uses its own copy of the workflow.
   - A run counts as stuck 12 hours after its latest attempt started (a rerun
     starts the count again), and the step is then `fix`.
+  - A round on the head that raised no points (its tag ends ` · no points`,
+    its body lists no must-fix or should-fix point still open, and each of
+    the review agent's inline threads ends in its `verified in`, `accepted`,
+    or `left for the owner` reply) leaves the implementation agent nothing
+    to answer: the step is `none` while CI or the benchmark runs ("round k
+    raised no points; waiting for CI on <sha7> before the final check"),
+    then `final-check` on the same head. A failing gate is still `fix`. An
+    older round without the suffix counts when the paragraph after its tag
+    says "no new point".
+  - `--pr N` decides for that pull request, on any branch, instead of the
+    oldest open `auto/` one: for checking a decision by hand. `benchmark.yml`
+    skips a branch that is not `auto/`, so without a dispatch its benchmark
+    reads `not-measured`, which the step lets through.
   - A dispatched benchmark run is waited for only when it was dispatched
     from `main` and its name says it is for this pull request
     (`benchmark.yml`'s `run-name`, "Benchmark pull request #N"), and it
