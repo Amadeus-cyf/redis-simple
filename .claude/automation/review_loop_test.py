@@ -803,9 +803,10 @@ def auto_review_md():
 
 def doc_spans(pattern):
     """The spans in backticks in auto-review.md that start with `pattern`,
-    its placeholders filled."""
-    filled = {"<k>": "2", "<sha7>": "abc1234", "<commit>": "abc1234",
-              "<why>": "fair"}
+    its placeholders filled. A round's `of <max_rounds>` is the decision's
+    count, sized by next_step.rounds_for, so a real tag carries a number."""
+    filled = {"<k>": "2", "<max_rounds>": "4", "<sha7>": "abc1234",
+              "<commit>": "abc1234", "<why>": "fair"}
     lines = []
     for span in re.findall(f"`({pattern}[^`]*)`", auto_review_md()):
         for placeholder, value in filled.items():
