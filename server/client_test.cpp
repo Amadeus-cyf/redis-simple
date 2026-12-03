@@ -837,14 +837,11 @@ TEST(ClientTest, ReleasesBuffersOnceIdleBetweenTwoSweeps) {
   EXPECT_GT(client->BufferCapacity(), 0);
 }
 
-TEST(ClientTest, IdleSweepFreesTheReplyChunksKeptForReuse) {
-  auto [client, peer] = CreateClient();
-  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
-            "+PONG\r\n");
-  const size_t capacity = client->BufferCapacity();
-
-  // 24,000 bytes of copied replies: 16 KiB fill the main buffer and the rest
-  // goes to one chunk, which the client keeps once it is sent.
+namespace {
+// Queues 24,000 bytes of copied replies and reads them: 16 KiB fill the
+// main reply buffer and the rest goes to one chunk, which the client keeps
+// once it is sent.
+void SendOverflowingReplies(Client* const client, const int peer_fd) {
   constexpr size_t kReplies = 6;
   const std::string reply(4000, 'r');
   for (size_t i = 0; i < kReplies; ++i) {
@@ -859,20 +856,57 @@ TEST(ClientTest, IdleSweepFreesTheReplyChunksKeptForReuse) {
       ASSERT_EQ(client->Connection()->State(),
                 connection::ConnectionState::kConnected);
     }
-    const ssize_t bytes_read = read(peer.Get(), buffer.data(), buffer.size());
+    const ssize_t bytes_read = read(peer_fd, buffer.data(), buffer.size());
     ASSERT_GT(bytes_read, 0);
     response.append(buffer.data(), static_cast<size_t>(bytes_read));
   }
   EXPECT_EQ(response, std::string(kReplies * reply.size(), 'r'));
   ASSERT_FALSE(client->HasPendingReplies());
+}
+}  // namespace
+
+TEST(ClientTest, IdleSweepFreesTheReplyChunksKeptForReuse) {
+  auto [client, peer] = CreateClient();
+  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  const size_t capacity = client->BufferCapacity();
+  ASSERT_NO_FATAL_FAILURE(SendOverflowingReplies(client.get(), peer.Get()));
   EXPECT_EQ(client->BufferCapacity(),
             capacity + containers::ReplyBuffer::kDefaultChunkSize);
 
-  EXPECT_FALSE(client->ReleaseIdleBuffers());
+  // The kept chunk was never used again, so the first sweep frees it, though
+  // the client read since the previous one; the second frees the rest.
+  EXPECT_TRUE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), capacity);
   EXPECT_TRUE(client->ReleaseIdleBuffers());
   EXPECT_EQ(client->BufferCapacity(), 0);
   EXPECT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
             "+PONG\r\n");
+}
+
+TEST(ClientTest, BusyClientKeepsTheReplyChunksOnlyWhileItReusesThem) {
+  auto [client, peer] = CreateClient();
+  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  const size_t capacity = client->BufferCapacity();
+  ASSERT_NO_FATAL_FAILURE(SendOverflowingReplies(client.get(), peer.Get()));
+  // The second batch takes the kept chunk, and it is kept again.
+  ASSERT_NO_FATAL_FAILURE(SendOverflowingReplies(client.get(), peer.Get()));
+  const size_t with_chunk =
+      capacity + containers::ReplyBuffer::kDefaultChunkSize;
+  EXPECT_FALSE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), with_chunk);
+
+  // The client keeps reading, but no longer overflows: the next sweep takes
+  // the chunk, and only the chunk.
+  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  EXPECT_TRUE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), capacity);
+  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  EXPECT_FALSE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), capacity);
 }
 
 TEST(ClientTest, IdleSweepKeepsAPartialRequestAndAnUnsentReply) {

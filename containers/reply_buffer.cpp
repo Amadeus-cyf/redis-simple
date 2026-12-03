@@ -96,6 +96,7 @@ std::unique_ptr<ReplyChunk> ReplyBuffer::TakeChunk(size_t length) {
   std::unique_ptr<ReplyChunk> chunk = std::move(spare_);
   spare_ = std::move(chunk->next);
   --spare_count_;
+  spare_taken_ = true;
   return chunk;
 }
 
@@ -157,6 +158,16 @@ void ReplyBuffer::ReleaseBuffer() {
   // At most kMaxSpareChunks are linked, so freeing them does not recurse far.
   spare_.reset();
   spare_count_ = 0;
+  spare_taken_ = false;
+}
+
+bool ReplyBuffer::ReleaseUnusedSpares() {
+  if (std::exchange(spare_taken_, false) || spare_ == nullptr) {
+    return false;
+  }
+  spare_.reset();
+  spare_count_ = 0;
+  return true;
 }
 
 void ReplyBuffer::PushNode(std::unique_ptr<ReplyChunk> node) {
@@ -186,7 +197,6 @@ void ReplyBuffer::PopFront() {
   // and only when copied replies overflowed into it.
   if (spare_count_ < kMaxSpareChunks && chunk->Writable() &&
       chunk->capacity == chunk_size_ && !follows_owned_reply) {
-    chunk->used = 0;
     chunk->next = std::move(spare_);
     spare_ = std::move(chunk);
     ++spare_count_;

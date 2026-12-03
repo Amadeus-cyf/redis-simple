@@ -39,13 +39,28 @@ void BoundPendingBytes(containers::ReplyBuffer* buffer, std::string* model) {
   model->erase(0, consumed);
 }
 
+// A main buffer or chunk size from the input: 1 to 64 bytes, so replies
+// overflow into the list and fill, reuse, and outgrow the spare chunks, or
+// the default when the byte's top bit is set.
+size_t ReadSize(FuzzInput* input, size_t default_size) {
+  const uint8_t byte = input->ReadByte();
+  return (byte & 0x80U) != 0 ? default_size : 1 + (byte % 64);
+}
+
 void RunOperations(FuzzInput* input) {
-  containers::ReplyBuffer buffer;
+  const size_t buffer_size =
+      ReadSize(input, containers::ReplyBuffer::kDefaultBufferSize);
+  const size_t chunk_size =
+      ReadSize(input, containers::ReplyBuffer::kDefaultChunkSize);
+  // The main buffer and at most kMaxSpareChunks spare chunks.
+  const size_t max_capacity =
+      buffer_size + (containers::ReplyBuffer::kMaxSpareChunks * chunk_size);
+  containers::ReplyBuffer buffer(buffer_size, chunk_size);
   std::string model;
 
   for (size_t operation_count = 0; operation_count < 128 && input->HasData();
        ++operation_count) {
-    const uint8_t operation = input->ReadByte() % 4;
+    const uint8_t operation = input->ReadByte() % 5;
     std::string value = input->ReadValue(256);
     switch (operation) {
       case 0:
@@ -74,11 +89,24 @@ void RunOperations(FuzzInput* input) {
         Require(buffer.Append(value.data(), value.size()) == value.size());
         model.append(value);
         break;
+      case 4: {
+        // An idle sweep visit, which frees the spare chunks unless one was
+        // taken since the previous visit. None is left after two in a row.
+        const size_t capacity = buffer.BufferCapacity();
+        Require(buffer.ReleaseUnusedSpares() ==
+                (buffer.BufferCapacity() < capacity));
+        if (value.size() % 2 == 1) {
+          buffer.ReleaseUnusedSpares();
+          Require(buffer.BufferCapacity() <= buffer_size);
+        }
+        break;
+      }
       default:
         break;
     }
     BoundPendingBytes(&buffer, &model);
     Verify(&buffer, model);
+    Require(buffer.BufferCapacity() <= max_capacity);
   }
 }
 }  // namespace

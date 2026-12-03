@@ -110,14 +110,33 @@ the sweeper. With it, each I/O thread runs its own, from a timer on its
 event loop, over the clients assigned to it, and skips clients the main
 thread holds, as Redis' `IOThreadClientsCron` does.
 
-Between sweeps a reply buffer keeps a little more than its 16 KiB main
-buffer: up to two of the 16 KiB chunks that copied replies overflowed into,
-once they are sent, for the next batch that overflows (`ReplyBuffer`'s
-`kMaxSpareChunks`). A client that pipelines replies of a few KiB each fills
-the same chunks again instead of allocating and freeing them for every
-batch. Moved and shared replies, chunks sized for one long reply, and the
-chunk that follows a moved or shared reply are freed as soon as they are
-sent, so a client that reads one large value holds nothing more for it.
+A reply buffer also keeps up to two of the 16 KiB chunks that copied
+replies overflowed into, once they are sent, for the next batch that
+overflows (`ReplyBuffer`'s `kMaxSpareChunks`), so it can hold three times
+its 16 KiB main buffer. A client that pipelines replies of a few KiB each
+fills the same chunks again instead of allocating and freeing them for
+every batch: eight GETs of a 4 KiB value queue 32,840 bytes, two chunks
+past the main buffer, and an allocation of more than 1 KiB takes
+mimalloc's general path, which mimalloc 3 made about half again as long
+(322 to 491 instructions). Keeping the chunks took 1.9% off the
+large-values workload's instructions on Linux x86_64 and 2.2% on arm64.
+Every sweep visit, to a client that read since its previous one or not,
+frees the kept chunks unless one was used since that visit
+(`ReplyBuffer::ReleaseUnusedSpares`): a client that overflowed once gives
+them back at its next visit, within a second, one that stops overflowing
+within two, and one that keeps overflowing keeps them. On Linux arm64,
+3,000 connections that each pipelined eight GETs of a 4 KiB value and went
+idle added 110.4 MiB to the server right after their replies, against
+95.2 MiB without kept chunks and 122.1 MiB when the sweep freed them only
+with the main buffer: chunks freed at a first visit went to later
+connections' replies, but resident memory fell only when the main buffers
+went too, 1 to 2 s after the last read. From then on the connections
+added 3.9 to 4.0 MiB, against 3.7 MiB without kept chunks. Moved
+and shared replies, chunks sized for one long reply, and the chunk that
+follows a moved or shared reply are freed as soon as they are sent: that
+chunk holds what trails the reply, such as a large GET's CRLF, and keeping
+it cost 16 KiB per client and 6.8% on 3,000 idle connections after a
+48 KiB GET.
 
 ### Returning freed memory
 

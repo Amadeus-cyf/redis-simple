@@ -429,6 +429,75 @@ TEST(ReplyBufferTest, ReleaseBufferFreesTheSentChunks) {
   EXPECT_EQ(BlockString(blocks[0]) + BlockString(blocks[1]), reply);
 }
 
+TEST(ReplyBufferTest, GivesAnOverflowLongerThanASpareChunkItsOwnChunk) {
+  ReplyBuffer buffer(16, 32);
+  const std::string first(16 + 32, 'a');
+  buffer.Append(first.data(), first.size());
+  buffer.Consume(first.size());
+  ASSERT_EQ(buffer.BufferCapacity(), 16 + 32);
+
+  // 100 bytes overflow, more than the kept chunk holds: they get a chunk of
+  // their own size, and the kept one stays.
+  const std::string second(16 + 100, 'b');
+  buffer.Append(second.data(), second.size());
+  EXPECT_EQ(buffer.ReplyCount(), 1);
+  EXPECT_EQ(buffer.ReplyBytes(), 100);
+  EXPECT_EQ(buffer.BufferCapacity(), 16 + 32);
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 2);
+  EXPECT_EQ(BlockString(blocks[0]) + BlockString(blocks[1]), second);
+
+  // That chunk is not kept once it is sent, and the next overflow that fits
+  // takes the kept one.
+  buffer.Consume(second.size());
+  EXPECT_EQ(buffer.BufferCapacity(), 16 + 32);
+  buffer.Append(first.data(), first.size());
+  EXPECT_EQ(buffer.BufferCapacity(), 16);
+  EXPECT_EQ(buffer.ReplyBytes(), 32);
+}
+
+TEST(ReplyBufferTest, ReleaseUnusedSparesKeepsChunksTakenSinceTheLastCall) {
+  ReplyBuffer buffer(16, 32);
+  const std::string overflow(16 + 32, 'o');
+  const auto send_overflow = [&] {
+    buffer.Append(overflow.data(), overflow.size());
+    buffer.Consume(overflow.size());
+  };
+  EXPECT_FALSE(buffer.ReleaseUnusedSpares());
+
+  // A chunk kept after one overflow, and never taken, goes at the first
+  // call.
+  send_overflow();
+  ASSERT_EQ(buffer.BufferCapacity(), 16 + 32);
+  EXPECT_TRUE(buffer.ReleaseUnusedSpares());
+  EXPECT_EQ(buffer.BufferCapacity(), 16);
+  EXPECT_FALSE(buffer.ReleaseUnusedSpares());
+
+  // One taken since the previous call stays until the call after.
+  send_overflow();
+  send_overflow();
+  EXPECT_FALSE(buffer.ReleaseUnusedSpares());
+  EXPECT_EQ(buffer.BufferCapacity(), 16 + 32);
+  EXPECT_TRUE(buffer.ReleaseUnusedSpares());
+  EXPECT_EQ(buffer.BufferCapacity(), 16);
+
+  // Unsent replies do not hold them back, and stay.
+  send_overflow();
+  buffer.Append("+OK\r\n", 5);
+  EXPECT_TRUE(buffer.ReleaseUnusedSpares());
+  EXPECT_EQ(buffer.BufferCapacity(), 16);
+  buffer.Append(overflow.data(), overflow.size());
+  EXPECT_EQ(buffer.PendingBytes(), 5 + overflow.size());
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  std::string unsent;
+  for (const iovec& block : blocks) {
+    unsent += BlockString(block);
+  }
+  EXPECT_EQ(unsent, "+OK\r\n" + overflow);
+}
+
 TEST(ReplyBufferDeathTest, RejectsReleasingUnsentReplies) {
   ReplyBuffer buffer;
   buffer.Append("+OK\r\n", 5);

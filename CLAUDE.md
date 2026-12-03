@@ -226,18 +226,14 @@ Guidance for AI coding agents working in this repository.
   buffers that grow with a request or reply a release there, and keep
   `DynamicBuffer` and `ReplyBuffer` usable after `Release()` and
   `ReleaseBuffer()`.
-- `ReplyBuffer` keeps up to two sent 16 KiB chunks (`kMaxSpareChunks`) for
-  the copied replies that next overflow its main buffer, counts them in
-  `BufferCapacity()`, and frees them in `ReleaseBuffer()`, so the idle
-  sweep takes them too. A pipeline of eight GETs of 4 KiB values allocated
-  and freed two chunks per batch, and an allocation of more than 1 KiB
-  takes mimalloc's general path, which mimalloc 3 made about half again as
-  long (322 to 491 instructions): keeping them took 2.0% off the
-  large-values workload's instructions on Linux aarch64. Do not keep a
-  chunk that follows a moved or shared reply (it holds what trails that
-  reply, such as a large GET's CRLF: keeping it cost 16 KiB per client and
-  6.8% on 3,000 idle connections after a 48 KiB GET), or one larger than
-  16 KiB, or more than two.
+- `ReplyBuffer` keeps at most two sent default-sized chunks
+  (`kMaxSpareChunks`) for the copied replies that next overflow its main
+  buffer, never the chunk that follows a moved or shared reply nor a larger
+  one. It counts them in `BufferCapacity()` and frees them in
+  `ReleaseBuffer()` and in `ReleaseUnusedSpares()`, which the idle sweep
+  calls on every visit, to a client that read or not, and which frees them
+  unless one was used since the previous visit. Why, and what it costs:
+  `docs/design.md`.
 - Threaded I/O (`--io-threads` above 1) works like Redis 8; see
   `docs/design.md`. Keep commands, the database, and the AOF on the main
   thread, and I/O threads to the client's socket, buffers, and parser. A

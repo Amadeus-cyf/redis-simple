@@ -64,12 +64,18 @@ class ReplyBuffer {
   // Frees the main buffer and the spare chunks of a buffer that is Empty().
   // The next replies allocate them again.
   void ReleaseBuffer();
+  // Frees the spare chunks unless one was taken for a reply since the
+  // previous call, and returns whether it freed any. The idle sweep calls it
+  // on every visit, busy client or not, so a client that stops overflowing
+  // its main buffer, or overflowed it once, gives them back within a visit
+  // or two.
+  bool ReleaseUnusedSpares();
 
  private:
   size_t AppendToBuffer(const char* s, size_t length);
   void AppendToList(const char* s, size_t length);
   // A writable chunk with room for `length` bytes: a spare one when it is
-  // large enough.
+  // large enough. The caller sets its `used`.
   std::unique_ptr<ReplyChunk> TakeChunk(size_t length);
   size_t ConsumeBuffer(size_t nwritten);
   void ConsumeList(size_t nwritten);
@@ -92,6 +98,8 @@ class ReplyBuffer {
   // kMaxSpareChunks.
   std::unique_ptr<ReplyChunk> spare_;
   size_t spare_count_{};
+  // Whether a spare chunk was taken since the last ReleaseUnusedSpares().
+  bool spare_taken_{};
   // Whether the chunk that preceded the list's head held a moved or shared
   // reply.
   bool head_follows_owned_reply_{};

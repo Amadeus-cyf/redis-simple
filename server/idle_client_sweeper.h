@@ -26,7 +26,8 @@ class IdleClientSweeper {
   // Visits a share of the clients, so that a round of kSweepsPerRound calls
   // visits each client once and one call's work stays bounded. A client
   // that read nothing since its previous visit, a second earlier, releases
-  // its buffers (Client::ReleaseIdleBuffers). Clients handed to the main
+  // its buffers (Client::ReleaseIdleBuffers), and any client the reply
+  // chunks it kept and has not used since then. Clients handed to the main
   // thread are skipped: their buffers are not this side's to touch.
   // Returns whether any client freed a buffer.
   bool Sweep();
