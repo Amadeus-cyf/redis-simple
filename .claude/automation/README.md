@@ -24,7 +24,9 @@ blocked in the cloud sandbox:
   check the Google style guide's C++ version, a web page. A cloud run's `gh`
   reaches only this repository, so when the API refuses another, it reads the
   releases as git tags (`git ls-remote`) and compares a submodule with its
-  release by commit date.
+  release by commit date. Git cannot tell a release from a tag, so every tag
+  without a suffix counts, and each item read that way says in its detail
+  that the tag may have no published release yet.
 - `hot_functions.py DIR --function NAME` shows each function's share of a
   workload's instructions, from the callgrind files
   `scripts/measure/profile_server.sh` keeps in `PROFILE_OUTPUT_DIR`, and whether

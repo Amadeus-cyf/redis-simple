@@ -111,6 +111,8 @@ class CheckUpstreamTest(unittest.TestCase):
             command = f"[scratch] {command}"
         if command not in self.commands:
             raise subprocess.CalledProcessError(1, arguments)
+        if isinstance(self.commands[command], Exception):
+            raise self.commands[command]
         return self.commands[command]
 
     def check(self):
@@ -218,9 +220,14 @@ class CheckUpstreamTest(unittest.TestCase):
                           if item.get("error")])
         # Tags with a suffix, such as rc and init tags, do not count.
         self.assertEqual(items["llvm"]["latest"], "23.1.7")
-        self.assertIn("from git tags", items["llvm"]["detail"])
+        self.assertIn("before its archives are out", items["llvm"]["detail"])
         self.assertEqual(items["actions/download-artifact"]["latest"],
                          "v8.0.2")
+        # Git cannot tell a release from a tag, so every item read over git
+        # says the tag may have no release; only Redis is read otherwise.
+        self.assertEqual([item["name"] for item in result["items"]
+                          if "may have no published release yet"
+                          not in item.get("detail", "")], ["redis"])
         self.assertIn("v3.7.2 is newer than 1c84276",
                       items["mimalloc"]["detail"])
         # googletest's release is on a side branch, older than the commit.
@@ -241,12 +248,21 @@ class CheckUpstreamTest(unittest.TestCase):
 
     def test_both_the_api_and_git_fail(self):
         self.refuse_api([])
-        del self.commands["git ls-remote --tags --refs "
-                          "https://github.com/llvm/llvm-project.git"]
+        command = ["git", "ls-remote", "--tags", "--refs",
+                   "https://github.com/llvm/llvm-project.git"]
+        self.commands[" ".join(command)] = subprocess.CalledProcessError(
+            128, command, stderr="fatal: unable to access 'https://github.com"
+            "/llvm/llvm-project.git/': Could not resolve host: github.com\n")
         _, items = self.check()
         self.assertIsNone(items["llvm"]["behind"])
         self.assertIn("no fixture", items["llvm"]["error"])
         self.assertIn("git ls-remote failed", items["llvm"]["error"])
+        # Git's own reason is kept: it is what tells an unattended run why.
+        self.assertIn("Could not resolve host", items["llvm"]["error"])
+        # Git never prompts for credentials, so a private or renamed
+        # repository fails instead of waiting.
+        self.assertEqual(check_upstream.run_command(
+            ["sh", "-c", "echo $GIT_TERMINAL_PROMPT"], self.root), "0")
         # A failed comparison over git names both failures as well.
         self.assertIn("comparing over git failed",
                       items["googletest"]["error"])
