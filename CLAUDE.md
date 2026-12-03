@@ -677,9 +677,10 @@ Before committing, run the relevant build and tests.
   goes on a function this repository defines, and what it inlines must not
   itself call a small helper out of line. The lookups are the exception:
   they may still call `HashedKey`'s constructor out of line, since forcing
-  it inline too made GCC leave `RedisDb::LookupKey` out of line instead, and
-  `GET` took 2% more instructions on arm64. A standard library call that a
-  compiler leaves out of line is a different problem: the library's
+  it inline too made GCC leave `RedisDb::MutableLookupKey` (which
+  `LookupKey` forwards to) out of line instead, and `GET` took 2% more
+  instructions in the arm64 measurement build. A standard library call
+  that a compiler leaves out of line is a different problem: the library's
   definition cannot carry the attribute. For clang that takes an attribute
   on the statement that makes the call. GCC has no inlining attribute for a
   statement, so there the code avoids the call: string-keyed Dicts compare

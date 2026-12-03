@@ -20,7 +20,8 @@ struct TypedLookup {
 // optimization GCC decides afresh at each link whether to, and a change
 // elsewhere in the program can flip it. When it stopped, each lookup paid
 // a call with its own stack frame and a stack protector check, and GET took
-// 3% more instructions on arm64.
+// 3% more instructions on arm64 in the measurement builds, whose seed code
+// alone flipped it.
 [[gnu::always_inline]] inline TypedLookup<const db::RedisObject> LookupTyped(
     db::RedisDb* const db, std::string_view key,
     db::RedisObject::ObjectType type) {
