@@ -30,7 +30,7 @@ wait_for_server "$server_pid" 8080 || exit $?
 
 status=0
 for client in "$@"; do
-  "$client"
+  run_client "$client"
   client_status=$?
   if [ "$client_status" -ne 0 ]; then
     status="$client_status"

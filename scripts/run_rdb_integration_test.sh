@@ -48,8 +48,8 @@ stop_server() {
 # SAVE alone, with save points off, so nothing is saved at shutdown. No
 # file yet: the server starts empty.
 start_server --save "" || exit $?
-"$client" empty || exit $?
-"$client" write || exit $?
+run_client "$client" empty || exit $?
+run_client "$client" write || exit $?
 stop_server || exit $?
 
 # SAVE wrote the file in --dir under --dbfilename, in Redis' format, and left
@@ -67,15 +67,15 @@ fi
 
 # A restart loads it.
 start_server --save "" || exit $?
-"$client" read || exit $?
+run_client "$client" read || exit $?
 stop_server || exit $?
 
 # The same data saved without compression or a checksum loads too.
 start_server --save "" --rdbcompression no --rdbchecksum no || exit $?
-"$client" write || exit $?
+run_client "$client" write || exit $?
 stop_server || exit $?
 start_server --save "" || exit $?
-"$client" read || exit $?
+run_client "$client" read || exit $?
 stop_server || exit $?
 
 # A damaged file stops the server instead of starting it with partial data.
@@ -92,17 +92,17 @@ fi
 server_dir="${work_dir}/background"
 mkdir "$server_dir"
 start_server || exit $?
-"$client" bgsave || exit $?
+run_client "$client" bgsave || exit $?
 stop_server || exit $?
 start_server || exit $?
-"$client" shutdown || exit $?
+run_client "$client" shutdown || exit $?
 stop_server || exit $?
 
 # A save point starts a background save on its own.
 server_dir="${work_dir}/save_point"
 mkdir "$server_dir"
 start_server --save "1 1" || exit $?
-"$client" savepoint || exit $?
+run_client "$client" savepoint || exit $?
 stop_server || exit $?
 
 # Saves fail once the directory is gone. Writes are then refused, and the
@@ -112,7 +112,7 @@ server_dir="${work_dir}/misconf"
 mkdir "$server_dir"
 start_server --save "1 1" || exit $?
 rm -rf "$server_dir"
-"$client" misconf || exit $?
+run_client "$client" misconf || exit $?
 kill -TERM "$server_pid"
 sleep 1
 if ! kill -0 "$server_pid" 2>/dev/null; then
@@ -128,7 +128,7 @@ server_dir="${work_dir}/no_stop"
 mkdir "$server_dir"
 start_server --save "1 1" --stop-writes-on-bgsave-error no || exit $?
 rm -rf "$server_dir"
-"$client" nostop || exit $?
+run_client "$client" nostop || exit $?
 kill -KILL "$server_pid"
 wait "$server_pid" 2>/dev/null
 server_pid=""

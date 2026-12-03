@@ -51,10 +51,13 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Repeat the intermittent tests
         run: |
-          # Keep each run's directory, where the server dumps core.
+          # Keep each run's directory, where the server dumps core, and log
+          # the clients' debug messages, such as why a connection failed.
           for f in scripts/run_integration_commands.sh scripts/run_aof_integration_test.sh; do
             sed 's/^  rm -rf "\$work_dir"$/  :/; s/^  rm -rf "\$aof_dir"$/  :/' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
           done
+          sed 's/^  "\$@"$/  REDIS_SIMPLE_LOG_LEVEL=debug "$@"/' scripts/wait_for_server.sh > w.tmp && mv w.tmp scripts/wait_for_server.sh
+          grep -n 'REDIS_SIMPLE_LOG_LEVEL' scripts/wait_for_server.sh
           mkdir -p "$HOME/runs"
           export TMPDIR="$HOME/runs"
           ulimit -c unlimited 2>/dev/null || ulimit -c "$(ulimit -H -c)" || true
@@ -69,7 +72,7 @@ jobs:
               if ! ctest --preset ${{ matrix.preset }} -R "^redis_simple_integration_${t}\$" --output-on-failure > "$HOME/runs/ctest.log" 2>&1; then
                 fails=$((fails + 1))
                 echo "=== run $i: $t FAILED"
-                grep -v '\[INFO\]' "$HOME/runs/ctest.log" | tail -25
+                grep -v -e '\[INFO\]' -e 'socket error 0$' -e 'connect in progress' "$HOME/runs/ctest.log" | tail -40
               fi
             done
           done
