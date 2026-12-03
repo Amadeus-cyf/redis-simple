@@ -38,6 +38,8 @@ wait_for_server() {
   fi
   wait "$wait_pid"
   wait_status=$?
+  echo "the server exited with status ${wait_status} before it accepted" \
+    "connections on port ${wait_port}" >&2
   [ "$wait_status" -ne 0 ] || wait_status=1
   return "$wait_status"
 }
@@ -62,4 +64,29 @@ require_free_port() {
 wait_for_server_can_probe() {
   command -v nc >/dev/null 2>&1 || return 1
   nc -h 2>&1 | grep -q -e '-z'
+}
+
+# report_server_exit STATUS says on stderr how a server the runner stopped
+# exited, when STATUS (from wait) is not 0: the shell reports a server a
+# signal killed as 128 plus the signal's number. Returns STATUS.
+report_server_exit() {
+  if [ "$1" -gt 128 ]; then
+    echo "the server was killed by signal $(($1 - 128))" \
+      "($(kill -l $(($1 - 128)) 2>/dev/null || echo unknown)) after SIGTERM" >&2
+  elif [ "$1" -ne 0 ]; then
+    echo "the server exited with status $1 after SIGTERM" >&2
+  fi
+  return "$1"
+}
+
+# run_client CLIENT [ARGS...] runs a test client and, when it fails, says so
+# on stderr with its exit status, so the log names the client that failed
+# even when the client itself printed nothing. Returns the client's status.
+run_client() {
+  "$@"
+  run_status=$?
+  if [ "$run_status" -ne 0 ]; then
+    echo "$(basename "$1")${2:+ $2} exited with status ${run_status}" >&2
+  fi
+  return "$run_status"
 }

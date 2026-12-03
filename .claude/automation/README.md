@@ -2,7 +2,10 @@
 
 The auto-research routine's prompt and schedule, and the scripts it runs to
 choose each run's step. The agents they start are defined in
-`.claude/agents/`. Run the scripts from the repository root.
+`.claude/agents/`. Run the scripts from the repository root. A pull request
+that changes only `.claude/` and Markdown runs CI's Quality job alone
+(`scripts/only_docs_changed.sh`), so the scripts' unit tests, below, are all
+that checks it.
 
 The auto-research automation is a cloud routine (a scheduled Claude Code
 session) that does one step per run: it opens one `auto/` pull request, answers
@@ -268,8 +271,14 @@ GraphQL is blocked in the cloud sandbox:
   reaches only this repository, so when the API refuses another, it reads the
   releases as git tags (`git ls-remote`) and compares a submodule with its
   release by commit date. Git cannot tell a release from a tag, so every tag
-  without a suffix counts, and each item read that way says in its detail
-  that the tag may have no published release yet.
+  without a suffix counts (one upstream never published, a draft's, a
+  prerelease's), and each item read that way says in its detail that the
+  tag may have no published release yet. Each item names its `repository`,
+  which the implementation agent's upgrade step uses to confirm the release
+  is out. A git command or `build_latest_redis.sh` that has not answered in
+  two minutes counts as failed, and whatever stops one item's check (a
+  command, a response the script cannot read) goes in that item's `error`:
+  the others are still checked.
 - `hot_functions.py DIR --function NAME` shows each function's share of a
   workload's instructions, from the callgrind files
   `scripts/measure/profile_server.sh` keeps in `PROFILE_OUTPUT_DIR`, and whether
