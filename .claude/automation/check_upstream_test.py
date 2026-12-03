@@ -64,11 +64,13 @@ def compare_over_git(repository, tag, commit, released, committed):
 
 
 # Tags git listed on 2026-12-03, a few per repository. The object ids
-# (ls_remote's) are made up: the script does not read them.
+# (ls_remote's) are made up: the script does not read them. Two tags are
+# made up too, llvmorg-24.1.0-rc1 and download-artifact's v9.0.0-node24:
+# tags with a suffix that are newer than the release, which must not count.
 GIT_COMMANDS = {
     "git ls-remote --tags --refs https://github.com/llvm/llvm-project.git":
         ls_remote("llvmorg-23.1.6", "llvmorg-23.1.7", "llvmorg-24-init",
-                  "llvmorg-23.1.0-rc1"),
+                  "llvmorg-23.1.0-rc1", "llvmorg-24.1.0-rc1"),
     "git ls-remote --tags --refs https://github.com/google/googletest.git":
         ls_remote("v1.17.0", "v1.18.0", "release-1.8.1"),
     "git ls-remote --tags --refs https://github.com/google/benchmark.git":
@@ -84,7 +86,8 @@ GIT_COMMANDS = {
         ls_remote("v7", "v7.0.0"),
     "git ls-remote --tags --refs "
     "https://github.com/actions/download-artifact.git":
-        ls_remote("v8", "v8.0.1", "v8.0.2", "v3.1.0-node20"),
+        ls_remote("v8", "v8.0.1", "v8.0.2", "v3.1.0-node20",
+                  "v9.0.0-node24"),
 }
 
 
@@ -221,7 +224,8 @@ class CheckUpstreamTest(unittest.TestCase):
                          ["mimalloc"])
         self.assertFalse([item for item in result["items"]
                           if item.get("error")])
-        # Tags with a suffix, such as rc and init tags, do not count.
+        # Tags with a suffix, such as rc, init, and node24 tags, do not
+        # count, even newer than the release.
         self.assertEqual(items["llvm"]["latest"], "23.1.7")
         self.assertIn("before its archives are out", items["llvm"]["detail"])
         self.assertEqual(items["actions/download-artifact"]["latest"],
@@ -330,6 +334,8 @@ class CheckUpstreamTest(unittest.TestCase):
     def test_response_the_check_cannot_read_stops_only_its_item(self):
         self.responses["repos/microsoft/mimalloc/releases?per_page=100"] = [
             {"draft": False, "prerelease": False}]
+        self.responses["repos/google/benchmark/releases?per_page=100"] = [
+            None]
 
         class NotJson(FakeRest):
             def get(self, path):
@@ -342,8 +348,11 @@ class CheckUpstreamTest(unittest.TestCase):
         items = {item["name"]: item for item in result["items"]}
         self.assertEqual(items["mimalloc"]["error"], "KeyError: 'tag_name'")
         self.assertIn("JSONDecodeError", items["llvm"]["error"])
+        # A list entry that is not an object.
+        self.assertIn("AttributeError", items["benchmark"]["error"])
         self.assertEqual([item["name"] for item in result["items"]
-                          if item.get("error")], ["llvm", "mimalloc"])
+                          if item.get("error")],
+                         ["llvm", "benchmark", "mimalloc"])
 
     def test_command_that_does_not_answer_is_stopped(self):
         with unittest.mock.patch.object(check_upstream, "TIMEOUT_SECONDS",

@@ -30,8 +30,9 @@ release yet.
 
 Usage: .claude/automation/check_upstream.py [--json]
 Exits 0 whatever it finds; an item it could not check carries "error". A
-command that has not answered in TIMEOUT_SECONDS counts as failed: nothing
-watches an unattended run.
+git command or `build_latest_redis.sh` that has not answered in
+TIMEOUT_SECONDS counts as failed: nothing watches an unattended run. The
+`gh api` requests (gh_rest.Rest) are not under this limit.
 """
 
 import argparse
@@ -287,10 +288,11 @@ def check_all(rest, root=ROOT, run=run_command):
     for name, check in checks:
         try:
             items.append(check())
-        # A command that fails or hangs, and a response or output that is
-        # not what the check reads (ValueError, KeyError and the like).
-        except (RestError, subprocess.SubprocessError, OSError, TypeError,
-                IndexError, ValueError, KeyError) as error:
+        # Whatever stops one item's check: a command that fails or hangs,
+        # or a response or output that is not what the check reads (a
+        # missing key, a list entry that is not an object). error_text
+        # names the type, so a mistake in the script shows there too.
+        except Exception as error:
             items.append({"name": name, "behind": None,
                           "error": error_text(error)})
     standard = re.search(r"CMAKE_CXX_STANDARD (\d+)",

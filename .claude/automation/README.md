@@ -60,9 +60,10 @@ GraphQL is blocked in the cloud sandbox:
   prerelease's), and each item read that way says in its detail that the
   tag may have no published release yet. Each item names its `repository`,
   which the implementation agent's upgrade step uses to confirm the release
-  is out. A command that has not answered in two minutes counts as failed,
-  and whatever stops one item's check (a command, a response the script
-  cannot read) goes in that item's `error`: the others are still checked.
+  is out. A git command or `build_latest_redis.sh` that has not answered in
+  two minutes counts as failed, and whatever stops one item's check (a
+  command, a response the script cannot read) goes in that item's `error`:
+  the others are still checked.
 - `hot_functions.py DIR --function NAME` shows each function's share of a
   workload's instructions, from the callgrind files
   `scripts/measure/profile_server.sh` keeps in `PROFILE_OUTPUT_DIR`, and whether
