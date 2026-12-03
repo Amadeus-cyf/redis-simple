@@ -763,9 +763,14 @@ Before committing, run the relevant build and tests.
   (`gh variable set CI_MACOS --body on`): off since 2026-12-03, when GitHub's
   macOS arm64 queue held every run. Until it is back, check a change to
   macOS-only code (the `APPLE` branches in `CMakeLists.txt`, the leak check's
-  `leaks` path) on a Mac, and dispatch the benchmark workflow with
-  `-f 'inputs[platforms]=linux'`, whose verdict is `pass-partial` at best
-  (see "CI" and "Benchmarks" in `docs/development.md`).
+  `leaks` path) on a Mac. The benchmark workflow still measures macOS. For
+  a pull request outside the automation, whose run is only for its numbers,
+  `gh workflow run benchmark.yml -f pr=<n> -f platforms=linux` measures
+  Linux alone (verdict `pass-partial` at best). Never dispatch that for an
+  `auto/` pull request, or while another benchmark run for the same pull
+  request is queued or running: it shares that run's concurrency group
+  (`benchmark-<n>`, `cancel-in-progress`) and cancels it, and the gate needs
+  the full run (see "CI" and "Benchmarks" in `docs/development.md`).
 - CI runs only its Quality job, and the benchmark workflow measures nothing,
   for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
   `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and

@@ -141,7 +141,17 @@ pull request. A pull request whose paths nothing builds, by the rule CI
 skips its jobs by (see "CI"), is not measured.
 
 The benchmark workflow still measures macOS while CI leaves it out (see
-"CI"). Dispatch it with `platforms` set to `linux` meanwhile
-(`-f 'inputs[platforms]=linux'`), so it does not wait on the same queue; such
-a run's verdict is `pass-partial` at best, which does not let a pull request
-go ahead. `auto/` pull requests' own runs still measure every platform.
+"CI"), so an `auto/` pull request's run, which the gate needs, still waits
+on the macOS queue. For a pull request outside the automation, whose run is
+only for its numbers, a dispatch can measure Linux alone and skip that
+queue:
+
+```sh
+gh workflow run benchmark.yml -f pr=<number> -f platforms=linux
+```
+
+Its verdict is `pass-partial` at best, which does not let a pull request go
+ahead. Never dispatch it for an `auto/` pull request, or while another
+benchmark run for the same pull request is queued or running: a dispatch
+shares that run's concurrency group (`benchmark-<number>`, with
+`cancel-in-progress`) and cancels it.
