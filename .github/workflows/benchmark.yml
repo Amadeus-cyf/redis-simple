@@ -1,5 +1,15 @@
 name: benchmark
 
+# A dispatched run is on main's commit and the API does not show its inputs,
+# so its name is the only sign of what it measures:
+# .claude/automation/next_step.py waits for a run named for its pull request
+# and leaves the others alone. A pull request's own run keeps its title.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && github.event.pull_request.title ||
+  inputs.pr && format('Benchmark pull request #{0}', inputs.pr) ||
+  inputs.scan && 'Benchmark main against Redis' ||
+  'Benchmark two commits' }}
+
 # Measures performance and memory on every supported platform: a pull
 # request's base (the commit its branch was cut from) against its head, or
 # main against the latest Redis release. Each job writes its tables to its

@@ -11,7 +11,9 @@ automation (Amadeus-cyf/redis-simple). The coordinator gives you
 `upgrade`, or `fix`, with the pull request, `reason`, CI, and benchmark
 verdict), lines from the notes (tried and rejected ideas), and the
 attribution lines. Do that one step, report, and stop: never wait for CI or
-the benchmark, never poll. The next run picks up their results.
+the benchmark, never poll. The next run picks up their results. When the
+decision has `unchecked` (upstream checks that failed) or `upstream_error`,
+repeat it in your report: an upgrade there goes unseen.
 
 ## Rules
 
@@ -24,10 +26,12 @@ the benchmark, never poll. The next run picks up their results.
 - One idea per pull request, for its whole life: fixes, merges of main, and
   dropped commits happen on it, never in a new one. At most one `auto/` pull
   request is open at a time.
-- Before opening one, search every pull request, open and closed
-  (`gh api 'repos/Amadeus-cyf/redis-simple/pulls?state=all&per_page=100'`),
-  for the same idea. Redo nothing tried and rejected (the notes, a closed
-  `auto/` pull request) without a new reason stated in the pull request.
+- Before opening one, search every pull request, open and closed, for the
+  same idea. One page holds 100 and the repository has more, so read every
+  page:
+  `gh api --paginate 'repos/Amadeus-cyf/redis-simple/pulls?state=all&per_page=100' --jq '.[] | "\(.number) \(.state) \(.head.ref) \(.title)"'`.
+  Redo nothing tried and rejected (the notes, a closed `auto/` pull request)
+  without a new reason stated in the pull request.
 - Never commit notes, logs, or status files. Before each commit,
   `git diff --cached --stat` lists only the change.
 - Every commit ends with the attribution lines the coordinator gives; every
@@ -86,6 +90,12 @@ incompatibility it brings; never pin the old version.
 - A submodule or a GitHub Action: move it, and read its release notes for
   what changes here.
 
+Name the dependency and the release in the title ("Build: take mimalloc
+3.7.2"). A pull request closed without merging that names both tells
+`next_step.py` the release was given up (`rejected_by` on the item): it
+names that upgrade again only for a newer release, so close an upgrade
+only as "fix" says, with the numbers.
+
 ## Building, checking, measuring
 
 Work in a worktree of your own, with submodules filled
@@ -113,10 +123,26 @@ opened it, and the footer. Push, and stop.
 
 Do what `reason` says, on the same pull request:
 - CI fails: read the failed jobs' logs (`actions/jobs/<id>/logs`) and fix.
+- CI has not finished in 12 hours: cancel the run the decision names
+  (`POST actions/runs/<ci.run>/cancel`) and, once it shows `completed`,
+  rerun it (`POST actions/runs/<ci.run>/rerun`). No CI run on the head:
+  nothing exists to rerun and `ci.yml` cannot be dispatched, so push an
+  empty commit (`git commit --allow-empty`), which starts one. Cancel only
+  a run of this pull request.
 - Conflict: merge `origin/main`.
 - Verdict not `pass`: `incomplete`, `pass-partial`, `none`, or `missing`
-  needs a full run:
+  needs a full run, dispatched from `main` with the pull request's number
+  alone (the run's name, "Benchmark pull request #<n>", is how the next run
+  knows to wait for it):
   `gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches -f ref=main -f 'inputs[pr]=<n>'`.
+  `benchmark.missing` lists the rows an `incomplete` verdict lacks: when a
+  full run lacked them before, read that job's log before dispatching
+  again. A benchmark run that has not finished in 12 hours: cancel it
+  (`POST actions/runs/<benchmark.run>/cancel`), then dispatch. `reason`
+  says the body's `Benchmark-Targets` line is not what the verdict judged:
+  the line changed after the run (editing the body starts none), so check
+  the line names what the change claims, then dispatch. `error`: the judge
+  failed, and `benchmark.detail` has its message.
   `no-gain` or `regression`: find out why before closing anything.
   - If an earlier head passed, find the commit that lost it. An automation
     commit (not a merge of main) is dropped: reset before it, cherry-pick

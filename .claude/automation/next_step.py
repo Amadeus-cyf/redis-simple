@@ -24,10 +24,26 @@ handled and the others are listed. Pull request state always comes from
 GitHub, never from notes. Only REST calls (`gh api`) are made, since
 GraphQL is blocked in the cloud sandbox. The script only reads.
 
+JSON is always printed. When the step cannot be decided (GitHub refuses, a
+response has an unexpected shape), the action is "none", the reason starts
+"error:", and the exit status is 1. An --upstream file that cannot be read
+does not stop the decision: "upstream_error" and the reason say so. Items
+check_upstream.py could not check are listed as "unchecked".
+
 A pull_request workflow runs the pull request's own copy of benchmark.yml,
 which could leave its judge-changed check out, so this script checks the
 changed files itself, from main's code: a pull request that touches the
 measurement scripts or the workflow is never approvable by the automation.
+A verdict holds only for what it judged: editing the body's
+Benchmark-Targets line starts no run, so a "pass" that judged other targets
+than the body now names needs a new run. The workflow's comment counts only
+when the run it names is a benchmark run of this pull request: one on its
+head, or one dispatched for it.
+
+An upgrade is named once per release: a pull request closed without merging
+that names the dependency and its latest release (the implementation agent
+closes one whose regression it cannot fix) marks that release rejected, and
+the dependency is named again when upstream releases a newer one.
 
 Usage: .claude/automation/next_step.py [--upstream FILE] [--repository R]
 """
@@ -40,6 +56,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import traceback
 import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
@@ -59,9 +77,17 @@ BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 BENCHMARK_WORKFLOW = ".github/workflows/benchmark.yml"
 BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
+# benchmark.yml's run-name for a run dispatched for a pull request. Such a
+# run is on main's commit, and the API does not show a run's inputs, so the
+# name is the only sign of which pull request it measures.
+DISPATCH_TITLE = "Benchmark pull request #{}"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
-# A run still pending this long after its commit is stuck, not running.
+# A run still pending this long after it started is stuck, not running.
 STALE_HOURS = 12
+# GitHub works out whether a pull request conflicts with main only when it is
+# asked, so the first answer after main moves is "unknown": ask again.
+MERGEABLE_TRIES = 5
+MERGEABLE_WAIT_SECONDS = 3
 FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
@@ -71,6 +97,7 @@ _ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of \d+"
 _FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
 _LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
+_VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
 # Reviews posted before 2026-12-02.
 _LEGACY = "Automated review (daily automation, review agent)"
 _LEGACY_MERGE_SECONDS = 600
@@ -86,6 +113,12 @@ def first_line(body):
 
 def same_commit(short, full):
     return bool(short) and bool(full) and full.startswith(short[:7])
+
+
+def started_at(run):
+    """When a run's latest attempt started. A re-run keeps created_at, so a
+    run rerun a day after its first attempt is not stuck."""
+    return run.get("run_started_at") or run["created_at"]
 
 
 def poster(body, login):
@@ -158,7 +191,7 @@ def ci_state(runs, check_runs):
     run = max(ci_runs, key=lambda r: (r["created_at"], r["id"]))
     state = {"run": run["id"], "url": run.get("html_url")}
     if run["status"] != "completed":
-        return {**state, "state": "pending"}
+        return {**state, "state": "pending", "started": started_at(run)}
     if run["conclusion"] in ("success", "skipped", "neutral"):
         return {**state, "state": "success"}
     failed = sorted(check["name"] for check in check_runs
@@ -177,63 +210,97 @@ def benchmark_comment(issue_comments):
                 body.startswith(BENCHMARK_MARKER)):
             head = re.search(r"head `([0-9a-f]{7,40})`", body)
             run = re.search(r"\[run (\d+)\]", body)
-            status = re.search(r"\*\*Verdict: ([a-z-]+)\*\*", body)
+            status = _VERDICT_LINE.search(body)
             return {"head": head and head[1], "run": run and int(run[1]),
                     "status": status and status[1]}
     return None
 
 
 def read_verdict(rest, repository, run_id):
-    """verdict.json from a run's verdict artifact; {"status": "none"} when it
-    holds only verdict.md (a run that judged nothing); None if unreadable."""
+    """verdict.json from a run's verdict artifact; None if unreadable. An
+    artifact that holds only verdict.md is a run the judge gave no verdict
+    on: {"status": "error"} with the judge's message when it failed, and
+    {"status": "none"} when the run was narrowed. A run keeps the artifacts
+    of all its attempts, so the newest one is read."""
     try:
         artifacts = rest.get_all(
             f"repos/{repository}/actions/runs/{run_id}/artifacts",
             key="artifacts")
-        artifact = next((a for a in artifacts if a["name"] == "verdict" and
-                         not a.get("expired")), None)
-        if not artifact:
+        verdicts = [a for a in artifacts if a["name"] == "verdict" and
+                    not a.get("expired")]
+        if not verdicts:
             return None
+        artifact = max(verdicts, key=lambda a: (a.get("created_at") or "",
+                                                a["id"]))
         data = rest.download(
             f"repos/{repository}/actions/artifacts/{artifact['id']}/zip")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = archive.namelist()
             if "verdict.json" in names:
-                return json.loads(archive.read("verdict.json"))
+                verdict = json.loads(archive.read("verdict.json"))
+                return verdict if isinstance(verdict, dict) else None
             if "verdict.md" in names:
+                line = first_line(archive.read("verdict.md").decode(
+                    errors="replace"))
+                status = _VERDICT_LINE.search(line)
+                if status:
+                    return {"status": status[1], "detail": line}
                 return {"status": "none"}
     except (RestError, zipfile.BadZipFile, KeyError, ValueError):
         return None
     return None
 
 
-def benchmark_state(rest, repository, head, runs, dispatched, issue_comments):
+def dispatched_for(rest, repository, number, run_id):
+    """Whether a run is the benchmark workflow's, dispatched for this pull
+    request: asked of GitHub when the run is older than the dispatched runs
+    already listed."""
+    try:
+        run = rest.get(f"repos/{repository}/actions/runs/{run_id}")
+    except RestError:
+        return False
+    return (run.get("path") == BENCHMARK_WORKFLOW and
+            run.get("event") == "workflow_dispatch" and
+            run.get("display_title") == DISPATCH_TITLE.format(number))
+
+
+def benchmark_state(rest, repository, number, head, runs, dispatched,
+                    issue_comments):
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
     pending, or missing."""
     on_head = [run for run in runs if run.get("path") == BENCHMARK_WORKFLOW]
-    running = [run for run in on_head if run["status"] in RUNNING]
+    # A dispatched run measures a pull request from main's ref, so its head
+    # is not on the run: only its name says which pull request it is for. A
+    # dispatch for another pull request, or the scan of main, is not this
+    # one's.
+    for_pull = [run for run in dispatched
+                if run.get("display_title") == DISPATCH_TITLE.format(number)]
+    # A run still going comes before the comment: it replaces the verdict
+    # the comment shows, and a second dispatch would cancel it.
+    running = [run for run in on_head + for_pull if run["status"] in RUNNING]
     if running:
-        run = max(running, key=lambda r: r["created_at"])
-        return {"status": "pending", "run": run["id"],
-                "started": run["created_at"]}
+        run = max(running, key=started_at)
+        state = {"status": "pending", "run": run["id"],
+                 "started": started_at(run)}
+        if any(run["id"] == other["id"] for other in for_pull):
+            state["dispatched"] = True
+        return state
     comment = benchmark_comment(issue_comments)
     if comment and same_commit(comment["head"], head) and comment["run"]:
+        if not (any(run["id"] == comment["run"] for run in on_head + for_pull)
+                or dispatched_for(rest, repository, number, comment["run"])):
+            return {"status": "missing", "detail":
+                    f"the benchmark comment names run {comment['run']}, "
+                    "which is not a benchmark run of this pull request"}
         verdict = read_verdict(rest, repository, comment["run"])
         status = (verdict or {}).get("status") or comment["status"] or "error"
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
-        if verdict and verdict.get("status") != "none":
-            state["targets"] = verdict.get("targets", [])
-            state["regressions"] = verdict.get("regressions", [])
+        for key in ("targets", "regressions", "missing", "detail"):
+            if verdict and key in verdict:
+                state[key] = verdict[key]
         return state
-    # A dispatched run measures a pull request from main's ref, so its head
-    # is not on the run; one still running may be measuring this head.
-    running = [run for run in dispatched if run["status"] in RUNNING]
-    if running:
-        run = max(running, key=lambda r: r["created_at"])
-        return {"status": "pending", "run": run["id"],
-                "started": run["created_at"], "dispatched": True}
     return {"status": "missing"}
 
 
@@ -245,9 +312,14 @@ def only_docs(names, root):
     return result.returncode == 0
 
 
-def pr_state(rest, repository, number, root):
+def pr_state(rest, repository, number, root, sleep=time.sleep):
     base = f"repos/{repository}"
     pull = rest.get(f"{base}/pulls/{number}")
+    for _ in range(MERGEABLE_TRIES - 1):
+        if pull.get("mergeable_state") != "unknown":
+            break
+        sleep(MERGEABLE_WAIT_SECONDS)
+        pull = rest.get(f"{base}/pulls/{number}")
     head = pull["head"]["sha"]
     files = rest.get_all(f"{base}/pulls/{number}/files")
     names = [f["filename"] for f in files] + [
@@ -277,6 +349,9 @@ def pr_state(rest, repository, number, root):
         "head": head,
         "head_time": commit["committer"]["date"],
         "mergeable_state": pull.get("mergeable_state"),
+        # A draft's mergeable_state may say "draft", not "dirty".
+        "conflict": (pull.get("mergeable_state") == "dirty" or
+                     pull.get("mergeable") is False),
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
@@ -286,7 +361,7 @@ def pr_state(rest, repository, number, root):
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
         "benchmark": ({"status": "not-needed"} if docs_only else
-                      benchmark_state(rest, repository, head, runs,
+                      benchmark_state(rest, repository, number, head, runs,
                                       dispatched, issue_comments)),
     }
 
@@ -318,23 +393,63 @@ def mark_covered(upstream, pulls):
     return items
 
 
-def gather(rest, repository, upstream=None, root=ROOT):
+def names_release(text, release):
+    """Whether text names a release's version, such as 3.7.2 for v3.7.2,
+    and not a longer one that holds it (13.7.2, 3.7.20)."""
+    version = re.search(r"\d+(\.\d+)*", release or "")
+    return bool(version) and bool(re.search(
+        rf"(?<![\d.]){re.escape(version[0])}(?!\.?\d)", text))
+
+
+def mark_rejected(items, closed):
+    """Adds to each item the pull requests closed without merging that moved
+    it to its latest release: that release was tried and given up."""
+    for item in items:
+        words = [w.lower() for w in item.get("keywords") or [item["name"]]]
+        item["rejected_by"] = [
+            p["number"] for p in closed if not p.get("merged_at") and
+            any(w in (p["title"] + " " + p["head"]["ref"]).lower()
+                for w in words) and
+            names_release(" ".join((p["title"], p["head"]["ref"],
+                                    p.get("body") or "")), item["latest"])]
+
+
+def unchecked(upstream):
+    """What check_upstream.py could not check, each with its error: an
+    upgrade there would go unseen."""
+    return [{"name": item["name"], "error": item["error"]}
+            for item in (upstream or {}).get("items", [])
+            if item.get("error")]
+
+
+def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep):
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
     auto = sorted((p for p in pulls
                    if p["head"]["ref"].startswith(BRANCH_PREFIX) and
                    ((p["head"].get("repo") or {}).get("full_name") ==
                     repository)), key=lambda p: p["number"])
     state = {"auto": [p["number"] for p in auto],
-             "upstream": mark_covered(upstream, pulls)}
+             "upstream": mark_covered(upstream, pulls),
+             "unchecked": unchecked(upstream)}
     if auto:
-        state["pr"] = pr_state(rest, repository, auto[0]["number"], root)
+        state["pr"] = pr_state(rest, repository, auto[0]["number"], root,
+                               sleep)
     else:
         state["main_ci"] = main_ci(rest, repository)
+        if any(not item["covered_by"] for item in state["upstream"]):
+            mark_rejected(state["upstream"], rest.get_all(
+                f"repos/{repository}/pulls?state=closed"))
     return state
 
 
 def hours_since(text, now):
     return (now - parse_time(text)).total_seconds() / 3600
+
+
+def claimed_targets(line):
+    """The targets a Benchmark-Targets line names, as the judge names them
+    in its verdict (judge_benchmark.py's --targets)."""
+    return sorted(part.strip() for part in line.split(";") if part.strip())
 
 
 def decide_pr(pr, now):
@@ -347,35 +462,57 @@ def decide_pr(pr, now):
     posts_by = {}
     for time, who in pr["posts"]:
         posts_by[who] = time
-    stale = hours_since(pr["head_time"], now) > STALE_HOURS
 
-    if pr["mergeable_state"] == "dirty":
-        return "fix", "the branch conflicts with main: merge origin/main", extra
+    if pr["conflict"]:
+        return ("fix", "the branch conflicts with main: merge origin/main",
+                extra)
     if posts_by.get("owner", "") > posts_by.get("implementation", ""):
         return "fix", "the owner commented after the last answer", extra
     if ci["state"] == "failure":
         return ("fix", "CI fails on the head: " +
                 (", ".join(ci["failed"]) or ci["conclusion"]), extra)
-    if ci["state"] in ("pending", "missing"):
-        if stale:
-            return ("fix", f"CI is {ci['state']} {STALE_HOURS}+ hours after "
-                    "the head was committed: rerun it", extra)
-        return "none", f"CI is {ci['state']} on the head", extra
+    if ci["state"] == "pending":
+        if hours_since(ci["started"], now) > STALE_HOURS:
+            return ("fix", f"the CI run has not finished in {STALE_HOURS} "
+                    "hours: cancel it and rerun it", extra)
+        return "none", "CI is pending on the head", extra
+    if ci["state"] == "missing":
+        # Nothing to rerun: only a new commit (or reopening) starts CI.
+        if hours_since(pr["head_time"], now) > STALE_HOURS:
+            return ("fix", f"no CI run on the head {STALE_HOURS}+ hours "
+                    "after it was committed: start one with an empty commit",
+                    extra)
+        return "none", "CI is missing on the head", extra
     status = benchmark["status"]
     if status == "pending":
         if hours_since(benchmark["started"], now) > STALE_HOURS:
             return ("fix", "the benchmark run has not finished in "
-                    f"{STALE_HOURS} hours: rerun it", extra)
+                    f"{STALE_HOURS} hours: cancel it and dispatch a full "
+                    "run for the head", extra)
         return "none", "the benchmark is still running", extra
     if status == "missing":
-        return ("fix", "no benchmark verdict for the head: dispatch the "
-                "benchmark workflow for it", extra)
+        detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
+        return ("fix", f"no benchmark verdict for the head{detail}: dispatch "
+                "the benchmark workflow for it", extra)
     if status == "none":
         return ("fix", "the latest benchmark run was narrowed: dispatch a "
                 "full one for the head", extra)
+    if status in ("incomplete", "pass-partial"):
+        missing = benchmark.get("missing") or []
+        rows = (f" (missing: {'; '.join(missing[:3])}"
+                f"{', …' if len(missing) > 3 else ''})" if missing else "")
+        return ("fix", f"the benchmark verdict is {status}{rows}: dispatch "
+                "a full run for the head", extra)
     if status not in ("pass", "not-needed", "judge-changed"):
-        return ("fix", f"the benchmark verdict is {status}: find out why "
-                "(\"When the gain is missing\")", extra)
+        detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
+        return ("fix", f"the benchmark verdict is {status}{detail}: find "
+                "out why", extra)
+    if status == "pass" and "targets" in benchmark:
+        judged = sorted(target["target"] for target in benchmark["targets"])
+        if judged != claimed_targets(pr["targets"]):
+            return ("fix", "the body's Benchmark-Targets line is not what "
+                    f"the verdict judged ({'; '.join(judged) or 'no target'}"
+                    "): dispatch a full run for the head", extra)
 
     events = pr["reviews"]
     if not events:
@@ -414,25 +551,47 @@ def decide(state, now):
             return {"action": "implement", "pr": None,
                     "reason": "CI fails on main: fix it",
                     "main_ci": state["main_ci"]}
-        free = [item for item in state["upstream"] if not item["covered_by"]]
+        free = [item for item in state["upstream"]
+                if not item["covered_by"] and not item.get("rejected_by")]
+        rejected = [item for item in state["upstream"]
+                    if not item["covered_by"] and item.get("rejected_by")]
+        failed = state.get("unchecked") or []
         if free:
-            return {"action": "upgrade", "pr": None,
-                    "reason": f"{free[0]['name']} {free[0]['current']} is "
-                    f"behind {free[0]['latest']}", "upgrade": free[0],
-                    "upstream": state["upstream"]}
-        return {"action": "implement", "pr": None,
-                "reason": "no auto/ pull request is open",
-                "upstream": state["upstream"]}
+            decision = {"action": "upgrade", "pr": None,
+                        "reason": f"{free[0]['name']} {free[0]['current']} "
+                        f"is behind {free[0]['latest']}", "upgrade": free[0],
+                        "upstream": state["upstream"]}
+        else:
+            decision = {"action": "implement", "pr": None,
+                        "reason": "no auto/ pull request is open",
+                        "upstream": state["upstream"]}
+        if rejected:
+            decision["reason"] += "; not taken again: " + ", ".join(
+                f"{item['name']} {item['latest']} (closed unmerged in "
+                f"{', '.join(f'#{n}' for n in item['rejected_by'])})"
+                for item in rejected)
+        if failed:
+            decision["unchecked"] = failed
+            decision["reason"] += (
+                f"; {len(failed)} upstream check"
+                f"{'s' if len(failed) > 1 else ''} failed ("
+                f"{', '.join(item['name'] for item in failed)}): an upgrade "
+                "there would go unseen")
+        return decision
     pr = state["pr"]
     action, reason, extra = decide_pr(pr, now)
     decision = {"action": action, "pr": pr["number"], "reason": reason,
                 **extra, "url": pr["url"], "title": pr["title"],
                 "head": pr["head"], "draft": pr["draft"],
+                "mergeable_state": pr["mergeable_state"],
                 "judge_changed": not extra["approvable"],
                 "docs_only": pr["docs_only"], "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),
                                    default=0)}
+    if pr["mergeable_state"] == "unknown":
+        decision["reason"] += ("; GitHub has not said yet whether the "
+                               "branch conflicts with main")
     if len(state["auto"]) > 1:
         decision["others"] = state["auto"][1:]
         decision["reason"] += (f"; {len(state['auto']) - 1} more auto/ pull "
@@ -440,7 +599,21 @@ def decide(state, now):
     waiting = [item for item in state["upstream"] if not item["covered_by"]]
     if waiting:
         decision["upstream"] = waiting
+    if state.get("unchecked"):
+        decision["unchecked"] = state["unchecked"]
     return decision
+
+
+def read_upstream(path):
+    """check_upstream.py's --json output, and why it could not be read."""
+    try:
+        with open(path) as file:
+            upstream = json.load(file)
+    except (OSError, ValueError) as error:
+        return None, f"{path}: {error}"
+    if not isinstance(upstream, dict):
+        return None, f"{path}: not check_upstream.py --json output"
+    return upstream, None
 
 
 def main():
@@ -448,18 +621,27 @@ def main():
     parser.add_argument("--upstream", help="check_upstream.py --json output")
     parser.add_argument("--repository", default=REPOSITORY)
     arguments = parser.parse_args()
-    upstream = None
+    upstream, upstream_error = None, None
     if arguments.upstream:
-        with open(arguments.upstream) as file:
-            upstream = json.load(file)
+        upstream, upstream_error = read_upstream(arguments.upstream)
+    # The routine reads this output to choose its agent, so whatever goes
+    # wrong still prints a decision: one that starts nothing.
     try:
         state = gather(Rest(), arguments.repository, upstream)
-    except RestError as error:
+        decision = decide(state, datetime.datetime.now(datetime.timezone.utc))
+    except Exception as error:  # pylint: disable=broad-except
+        if not isinstance(error, RestError):
+            traceback.print_exc()
+            error = f"{type(error).__name__}: {error}"
         print(json.dumps({"action": "none", "pr": None,
-                          "reason": f"error: {error}"}, indent=1))
+                          "reason": f"error: {error}"}, indent=1,
+                         ensure_ascii=False))
         return 1
-    now = datetime.datetime.now(datetime.timezone.utc)
-    print(json.dumps(decide(state, now), indent=1, ensure_ascii=False))
+    if upstream_error:
+        decision["upstream_error"] = upstream_error
+        decision["reason"] += ("; the upstream check could not be read, so "
+                               f"no upgrade is seen ({upstream_error})")
+    print(json.dumps(decision, indent=1, ensure_ascii=False))
     return 0
 
 

@@ -3,12 +3,24 @@
 GraphQL is blocked in the cloud sandbox the automation runs in, so `gh pr`
 and similar commands fail there; `gh api` with REST paths works. Tests
 replace Rest with a class that serves recorded responses.
+
+One failed request would cost the routine its whole run, so a failure that
+may pass (GitHub's 5xx and 429 answers, a network error, a `gh` that hangs)
+is tried again; a refusal (4xx) is not.
 """
 
 import json
+import re
 import subprocess
+import time
 
 PAGE_SIZE = 100
+ATTEMPTS = 3
+RETRY_SECONDS = 2
+TIMEOUT_SECONDS = 120
+_MAY_PASS = re.compile(
+    r"HTTP (429|5\d\d)|time(d )?out|connection (reset|refused)|"
+    r"unexpected EOF|TLS handshake|temporary failure", re.IGNORECASE)
 
 
 class RestError(Exception):
@@ -18,17 +30,35 @@ class RestError(Exception):
 class Rest:
     """GET requests to api.github.com, authenticated by `gh`."""
 
-    def _run(self, path):
+    def __init__(self, sleep=time.sleep):
+        self._sleep = sleep
+
+    def _run_once(self, path):
         try:
             result = subprocess.run(
                 ["gh", "api", "-H", "Accept: application/vnd.github+json",
-                 path], capture_output=True, check=False)
+                 path], capture_output=True, check=False,
+                timeout=TIMEOUT_SECONDS)
         except FileNotFoundError as error:
             raise RestError("gh is not installed") from error
+        except subprocess.TimeoutExpired as error:
+            raise RestError(f"gh api {path}: no answer in "
+                            f"{TIMEOUT_SECONDS} seconds (timeout)") from error
         if result.returncode != 0:
-            message = result.stderr.decode(errors="replace").strip()
-            raise RestError(f"gh api {path}: {message.splitlines()[-1:]}")
+            lines = result.stderr.decode(errors="replace").strip().splitlines()
+            raise RestError(f"gh api {path}: "
+                            f"{lines[-1] if lines else 'failed'}")
         return result.stdout
+
+    def _run(self, path):
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                return self._run_once(path)
+            except RestError as error:
+                if attempt == ATTEMPTS or not _MAY_PASS.search(str(error)):
+                    raise
+                self._sleep(RETRY_SECONDS * attempt)
+        raise AssertionError("not reached")
 
     def get(self, path):
         """One response, decoded from JSON."""

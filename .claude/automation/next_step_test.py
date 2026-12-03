@@ -6,13 +6,16 @@ benchmark runs, changed where a case needs it. No test reaches the network.
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
+import contextlib
 import copy
 import datetime
 import io
 import json
 import os
 import sys
+import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
@@ -42,13 +45,19 @@ def verdict_zip(**files):
 
 
 class FakeRest:
-    """Serves recorded responses by path; get_all ignores pagination."""
+    """Serves recorded responses by path; get_all ignores pagination. A path
+    in `changing` serves its list's responses in turn, then the last one."""
 
-    def __init__(self, responses, downloads=None):
+    def __init__(self, responses, downloads=None, changing=None):
         self.responses = responses
         self.downloads = downloads or {}
+        self.changing = changing or {}
 
     def get(self, path):
+        if path in self.changing:
+            answers = self.changing[path]
+            return copy.deepcopy(answers.pop(0) if len(answers) > 1
+                                 else answers[0])
         if path not in self.responses:
             raise RestError(f"no fixture for {path}")
         return copy.deepcopy(self.responses[path])
@@ -69,6 +78,7 @@ class NextStepTest(unittest.TestCase):
         pull = self.responses[f"{BASE}/pulls/123"]
         pull["mergeable_state"] = "clean"
         self.responses[f"{BASE}/pulls?state=open"] = [pull]
+        self.responses[f"{BASE}/pulls?state=closed"] = []
         self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"] = {
             "artifacts": [{"id": VERDICT_ARTIFACT, "name": "verdict",
                            "expired": False}]}
@@ -99,6 +109,23 @@ class NextStepTest(unittest.TestCase):
         return next(r for r in runs["workflow_runs"]
                     if r["name"] == "benchmark")
 
+    def dispatched(self):
+        return self.responses[
+            f"{BASE}/actions/workflows/benchmark.yml/runs"
+            "?event=workflow_dispatch&per_page=20"]["workflow_runs"]
+
+    def benchmark_comment(self):
+        return next(c for c in self.responses[f"{BASE}/issues/123/comments"]
+                    if c["user"]["login"] == "github-actions[bot]")
+
+    def without_pull_request(self):
+        self.responses[f"{BASE}/pulls?state=open"] = []
+        self.responses[f"{BASE}/actions/workflows/ci.yml/runs"
+                       "?branch=main&event=push&per_page=10"] = {
+            "workflow_runs": [
+                {"status": "completed", "conclusion": "success",
+                 "created_at": "2026-12-01T22:00:00Z", "head_sha": "a" * 40}]}
+
     def build_code(self):
         self.files().append({"filename": "server/db/db.cpp"})
 
@@ -112,14 +139,30 @@ class NextStepTest(unittest.TestCase):
             {"user": {"login": "Amadeus-cyf"}, "body": body,
              "created_at": time})
 
-    def decide(self, upstream=None, verdict_md=None):
+    def rest(self, verdict_md=None, changing=None):
         files = ({"verdict_md": verdict_md} if verdict_md else
                  {"verdict_json": json.dumps(self.verdict)})
-        rest = FakeRest(self.responses, {
+        return FakeRest(self.responses, {
             f"{BASE}/actions/artifacts/{VERDICT_ARTIFACT}/zip":
-                verdict_zip(**files)})
-        state = next_step.gather(rest, REPOSITORY, upstream)
+                verdict_zip(**files)}, changing)
+
+    def decide(self, upstream=None, verdict_md=None, changing=None,
+               sleep=None):
+        state = next_step.gather(self.rest(verdict_md, changing), REPOSITORY,
+                                 upstream, sleep=sleep or self.fail)
         return next_step.decide(state, NOW)
+
+    def run_main(self, *arguments, rest=None):
+        """main()'s exit status, the JSON it printed, and its stderr."""
+        output, errors = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.object(
+                next_step, "Rest", lambda: rest or self.rest()), \
+                unittest.mock.patch.object(
+                    sys, "argv", ["next_step.py", *arguments]), \
+                contextlib.redirect_stdout(output), \
+                contextlib.redirect_stderr(errors):
+            status = next_step.main()
+        return status, json.loads(output.getvalue()), errors.getvalue()
 
     def test_recorded_pull_request(self):
         # As recorded, an untagged reply came after the implementation
@@ -194,7 +237,137 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["benchmark"]["status"], "pending")
         self.assertEqual(decision["action"], "none")
         run["created_at"] = "2026-11-30T00:00:00Z"
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("cancel it and dispatch", decision["reason"])
+        # A rerun keeps the run's created_at: it started when its latest
+        # attempt did, so a run rerun two hours ago is not stuck.
+        run["run_started_at"] = "2026-12-01T22:00:00Z"
+        self.assertEqual(self.decide()["action"], "none")
+
+    def test_run_dispatched_for_this_pull_request_is_waited_for(self):
+        self.build_code()
+        run = {"id": 5, "event": "workflow_dispatch", "status": "in_progress",
+               "conclusion": None, "created_at": "2026-12-01T23:00:00Z",
+               "display_title": "Benchmark main against Redis"}
+        self.dispatched().insert(0, run)
+        # Another dispatch (the scan of main, another pull request, a run
+        # from before runs were named) is not this pull request's.
+        for title in ("Benchmark main against Redis", "benchmark",
+                      "Benchmark pull request #1234", "Benchmark two commits"):
+            run["display_title"] = title
+            self.assertEqual(self.decide()["benchmark"]["status"], "pass",
+                             title)
+        run["display_title"] = "Benchmark pull request #123"
+        decision = self.decide()
+        self.assertEqual(decision["benchmark"], {
+            "status": "pending", "run": 5, "dispatched": True,
+            "started": "2026-12-01T23:00:00Z"})
+        self.assertEqual(decision["action"], "none")
+
+    def test_workflow_names_a_dispatched_run_for_its_pull_request(self):
+        with open(os.path.join(next_step.ROOT,
+                               next_step.BENCHMARK_WORKFLOW)) as file:
+            workflow = file.read()
+        self.assertIn("inputs.pr && format('" +
+                      next_step.DISPATCH_TITLE.format("{0}") +
+                      "', inputs.pr)", workflow)
+
+    def test_running_dispatch_comes_before_the_comment_it_replaces(self):
+        # The head's comment says incomplete, and the full run the fix
+        # dispatched is still going: a second dispatch would cancel it.
+        self.build_code()
+        self.verdict["status"] = "incomplete"
         self.assertEqual(self.decide()["action"], "fix")
+        self.dispatched().insert(0, {
+            "id": 5, "event": "workflow_dispatch", "status": "queued",
+            "conclusion": None, "created_at": "2026-12-01T23:00:00Z",
+            "display_title": "Benchmark pull request #123"})
+        decision = self.decide()
+        self.assertEqual(decision["benchmark"]["status"], "pending")
+        self.assertEqual(decision["action"], "none")
+
+    def test_newest_verdict_artifact_is_read(self):
+        # A rerun adds a second verdict artifact to the run and keeps the
+        # first attempt's, which is listed first.
+        self.build_code()
+        self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"] = {
+            "artifacts": [
+                {"id": 98, "name": "verdict", "expired": False,
+                 "created_at": "2026-12-01T15:17:00Z"},
+                {"id": VERDICT_ARTIFACT, "name": "verdict", "expired": False,
+                 "created_at": "2026-12-01T17:29:00Z"}]}
+        rest = self.rest()
+        rest.downloads[f"{BASE}/actions/artifacts/98/zip"] = verdict_zip(
+            verdict_json=json.dumps({"status": "incomplete"}))
+        state = next_step.gather(rest, REPOSITORY, sleep=self.fail)
+        self.assertEqual(state["pr"]["benchmark"]["status"], "pass")
+
+    def test_judge_error_is_not_a_narrowed_run(self):
+        self.build_code()
+        decision = self.decide(
+            verdict_md="**Verdict: error**: no row for Linux arm64\n")
+        self.assertEqual(decision["benchmark"]["status"], "error")
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("no row for Linux arm64", decision["reason"])
+        self.assertIn("find out why", decision["reason"])
+
+    def test_incomplete_verdict_names_what_is_missing(self):
+        self.build_code()
+        self.verdict.update(status="incomplete", missing=[
+            "Linux arm64 / memory", "macOS arm64 / instructions",
+            "Linux x86_64: bytes-per-key", "Linux x86_64: memory"])
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertEqual(len(decision["benchmark"]["missing"]), 4)
+        self.assertIn("missing: Linux arm64 / memory; macOS arm64 / "
+                      "instructions; Linux x86_64: bytes-per-key, …",
+                      decision["reason"])
+        self.assertIn("dispatch a full run", decision["reason"])
+
+    def test_pass_holds_only_for_the_targets_it_judged(self):
+        # Editing the body's Benchmark-Targets line starts no run, so the
+        # head's "pass" may have judged other targets than the body names.
+        self.build_code()
+        self.verdict["targets"] = [{"target": "instructions/list-edits",
+                                    "needed": -2.0, "met": True}]
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("Benchmark-Targets", decision["reason"])
+        self.assertIn("instructions/list-edits", decision["reason"])
+        self.pull()["body"] += (
+            "\r\nBenchmark-Targets:  instructions/list-edits ;\r\n")
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.verdict["targets"] = []
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("no target", decision["reason"])
+
+    def test_comment_must_name_a_benchmark_run_of_the_pull_request(self):
+        # Any workflow's job can post as github-actions[bot] and upload an
+        # artifact named verdict, so the run the comment names is checked.
+        self.build_code()
+        comment = self.benchmark_comment()
+        comment["body"] = comment["body"].replace(str(BENCHMARK_RUN), "777")
+        self.responses[f"{BASE}/actions/runs/777/artifacts"] = (
+            self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"])
+        run = {"id": 777, "path": ".github/workflows/other.yml",
+               "event": "pull_request", "head_sha": HEAD,
+               "display_title": "Benchmark pull request #123"}
+        self.responses[f"{BASE}/actions/runs/777"] = run
+        decision = self.decide()
+        self.assertEqual(decision["benchmark"]["status"], "missing")
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("run 777, which is not a benchmark run of this pull "
+                      "request", decision["reason"])
+        # A run dispatched for it, too old to be among the listed ones.
+        run.update(path=".github/workflows/benchmark.yml",
+                   event="workflow_dispatch")
+        self.assertEqual(self.decide()["benchmark"]["status"], "pass")
+        run["display_title"] = "Benchmark pull request #12"
+        self.assertEqual(self.decide()["benchmark"]["status"], "missing")
+        del self.responses[f"{BASE}/actions/runs/777"]
+        self.assertEqual(self.decide()["benchmark"]["status"], "missing")
 
     def test_judge_changed_is_never_approvable(self):
         self.files().append({"filename": "scripts/measure/noise_bands.json"})
@@ -218,17 +391,75 @@ class NextStepTest(unittest.TestCase):
                          [checks["check_runs"][0]["name"]])
 
     def test_pending_ci_waits_until_stale(self):
-        self.ci_run().update(status="in_progress", conclusion=None)
+        run = self.ci_run()
+        run.update(status="in_progress", conclusion=None,
+                   created_at="2026-12-01T22:00:00Z")
+        commit = self.responses[f"{BASE}/git/commits/{HEAD}"]["committer"]
+        # The run's start counts, not the commit's date: a commit made days
+        # before it was pushed has a run that only just started.
+        commit["date"] = "2026-11-20T00:00:00Z"
         self.assertEqual(self.decide()["action"], "none")
+        run["created_at"] = "2026-11-30T00:00:00Z"
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("cancel it and rerun it", decision["reason"])
+        # A rerun keeps created_at and starts again.
+        run["run_started_at"] = "2026-12-01T22:00:00Z"
+        self.assertEqual(self.decide()["action"], "none")
+
+    def test_missing_ci_needs_a_new_commit_once_stale(self):
+        runs = self.responses[f"{BASE}/actions/runs?head_sha={HEAD}"]
+        runs["workflow_runs"].remove(self.ci_run())
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("missing", decision["reason"])
         self.responses[f"{BASE}/git/commits/{HEAD}"]["committer"]["date"] = (
             "2026-11-20T00:00:00Z")
-        self.assertEqual(self.decide()["action"], "fix")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        # Nothing exists to rerun, and ci.yml cannot be dispatched.
+        self.assertIn("empty commit", decision["reason"])
+        self.assertNotIn("rerun", decision["reason"])
+
+    def test_reasons_name_no_section_that_does_not_exist(self):
+        self.build_code()
+        self.verdict["status"] = "no-gain"
+        self.assertNotIn("When the gain is missing", self.decide()["reason"])
 
     def test_conflict_needs_a_merge(self):
         self.pull()["mergeable_state"] = "dirty"
         decision = self.decide()
         self.assertEqual(decision["action"], "fix")
         self.assertIn("conflicts", decision["reason"])
+        self.assertEqual(decision["mergeable_state"], "dirty")
+        # Whatever the state says (a draft's may say "draft"), GitHub's
+        # "cannot be merged" is a conflict.
+        self.pull().update(mergeable_state="draft", mergeable=False)
+        self.assertIn("conflicts", self.decide()["reason"])
+        self.pull().update(mergeable_state="draft", mergeable=True)
+        self.assertNotIn("conflicts", self.decide()["reason"])
+
+    def test_unknown_mergeable_state_is_asked_again(self):
+        # GitHub works it out only when asked: the first answer after main
+        # moves is "unknown".
+        unknown, dirty = copy.deepcopy(self.pull()), copy.deepcopy(self.pull())
+        unknown.update(mergeable_state="unknown", mergeable=None)
+        dirty.update(mergeable_state="dirty", mergeable=False)
+        waits = []
+        decision = self.decide(
+            changing={f"{BASE}/pulls/123": [unknown, unknown, dirty]},
+            sleep=waits.append)
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("conflicts", decision["reason"])
+        self.assertEqual(len(waits), 2)
+        # Still unknown: the step is decided without it, and says so.
+        waits.clear()
+        decision = self.decide(changing={f"{BASE}/pulls/123": [unknown]},
+                               sleep=waits.append)
+        self.assertEqual(len(waits), next_step.MERGEABLE_TRIES - 1)
+        self.assertEqual(decision["action"], "final-check")
+        self.assertEqual(decision["mergeable_state"], "unknown")
+        self.assertIn("has not said yet", decision["reason"])
 
     def test_owner_comment_needs_an_answer(self):
         self.comment("Please also cover FLUSHALL.")
@@ -321,6 +552,112 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide(upstream)
         self.assertEqual(decision["action"], "implement")
         self.assertIn("main", decision["reason"])
+
+    def test_upgrade_closed_without_merging_is_not_taken_again(self):
+        # The implementation agent closes an upgrade whose regression it
+        # cannot fix; without this the next run would open it again.
+        self.without_pull_request()
+        upstream = {"behind": [
+            {"name": "mimalloc", "current": "1c84276", "latest": "v3.7.2",
+             "keywords": ["mimalloc"]},
+            {"name": "llvm", "current": "23.1.7", "latest": "23.1.8",
+             "keywords": ["llvm"]}]}
+        closed = {"number": 150, "title": "Build: take mimalloc 3.7.2",
+                  "head": {"ref": "auto/2026-12-05-mimalloc"}, "body": None,
+                  "merged_at": None}
+        self.responses[f"{BASE}/pulls?state=closed"] = [closed]
+        decision = self.decide(upstream)
+        self.assertEqual(decision["action"], "upgrade")
+        self.assertEqual(decision["upgrade"]["name"], "llvm")
+        self.assertIn("mimalloc v3.7.2 (closed unmerged in #150)",
+                      decision["reason"])
+        self.assertEqual(decision["upstream"][0]["rejected_by"], [150])
+        # Nothing else is behind: an idea, not that upgrade again.
+        del upstream["behind"][1]
+        decision = self.decide(upstream)
+        self.assertEqual(decision["action"], "implement")
+        self.assertIn("#150", decision["reason"])
+        # The version may be named only in the body.
+        closed.update(title="Build: move mimalloc to its latest release",
+                      body="Moves `third_party/mimalloc` to v3.7.2.")
+        self.assertEqual(self.decide(upstream)["action"], "implement")
+        # Not that release, a merged pull request, or another dependency:
+        # the upgrade is still to do.
+        for change in ({"body": "Moves mimalloc to v3.7.1."},
+                       {"body": "Moves mimalloc to v13.7.2 and 3.7.20."},
+                       {"merged_at": "2026-12-01T00:00:00Z"},
+                       {"title": "Build: take googletest 3.7.2",
+                        "head": {"ref": "auto/2026-12-05-googletest"}}):
+            before = copy.deepcopy(closed)
+            closed.update(change)
+            decision = self.decide(upstream)
+            self.assertEqual(decision["action"], "upgrade", change)
+            self.assertEqual(decision["upgrade"]["rejected_by"], [])
+            closed.clear()
+            closed.update(before)
+
+    def test_failed_upstream_checks_are_listed(self):
+        self.without_pull_request()
+        upstream = {"behind": [], "items": [
+            {"name": "redis", "behind": False, "error": None},
+            {"name": "llvm", "behind": None, "error": "gh api: not enabled"},
+            {"name": "mimalloc", "behind": None, "error": "git: timeout"}]}
+        decision = self.decide(upstream)
+        self.assertEqual(decision["action"], "implement")
+        self.assertEqual(decision["unchecked"], [
+            {"name": "llvm", "error": "gh api: not enabled"},
+            {"name": "mimalloc", "error": "git: timeout"}])
+        self.assertIn("2 upstream checks failed (llvm, mimalloc)",
+                      decision["reason"])
+        del upstream["items"][2]
+        self.assertIn("1 upstream check failed (llvm)",
+                      self.decide(upstream)["reason"])
+        # With a pull request open they are listed too.
+        self.responses[f"{BASE}/pulls?state=open"] = [self.pull()]
+        self.assertEqual(len(self.decide(upstream)["unchecked"]), 1)
+
+    def test_unreadable_upstream_file_does_not_stop_the_decision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = os.path.join(directory, "missing.json")
+            broken = os.path.join(directory, "broken.json")
+            other = os.path.join(directory, "other.json")
+            with open(broken, "w") as file:
+                file.write('{"behind": [')
+            with open(other, "w") as file:
+                file.write("[]")
+            for path in (missing, broken, other):
+                status, decision, _ = self.run_main("--upstream", path)
+                self.assertEqual(status, 0, path)
+                self.assertEqual(decision["action"], "final-check", path)
+                self.assertIn(path, decision["upstream_error"])
+                self.assertIn("could not be read", decision["reason"])
+
+    def test_failure_to_decide_prints_a_decision_that_starts_nothing(self):
+        # GitHub refuses: no traceback, the reason is its message.
+        status, decision, errors = self.run_main(rest=FakeRest({}))
+        self.assertEqual(status, 1)
+        self.assertEqual(decision["action"], "none")
+        self.assertIsNone(decision["pr"])
+        self.assertTrue(decision["reason"].startswith("error: no fixture"))
+        self.assertEqual(errors, "")
+        # A response of an unexpected shape: the traceback goes to stderr.
+        del self.pull()["head"]["sha"]
+        status, decision, errors = self.run_main()
+        self.assertEqual(status, 1)
+        self.assertEqual(decision["action"], "none")
+        self.assertTrue(decision["reason"].startswith("error: KeyError"))
+        self.assertIn("Traceback", errors)
+
+    def test_names_release(self):
+        names = next_step.names_release
+        self.assertTrue(names("take mimalloc 3.7.2", "v3.7.2"))
+        self.assertTrue(names("llvm-23.1.8.", "23.1.8"))
+        self.assertTrue(names("to v7", "v7"))
+        self.assertFalse(names("3.7.20", "v3.7.2"))
+        self.assertFalse(names("13.7.2", "v3.7.2"))
+        self.assertFalse(names("3.7.2.1", "v3.7.2"))
+        self.assertFalse(names("from 6 to 7.0.1", "v7"))
+        self.assertFalse(names("anything", ""))
 
     def test_poster(self):
         self.assertEqual(next_step.poster("x", "github-actions[bot]"), "bot")

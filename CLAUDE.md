@@ -657,7 +657,9 @@ Before committing, run the relevant build and tests.
   at `xhigh` effort and point to this file and the skills instead of
   copying them. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
-  `auto-review.md`) and its judge-changed paths (benchmark.yml's) in step.
+  `auto-review.md`), its judge-changed paths (benchmark.yml's), and the
+  name it knows a dispatched benchmark run by (benchmark.yml's `run-name`)
+  in step.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

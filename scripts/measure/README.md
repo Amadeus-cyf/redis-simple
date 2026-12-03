@@ -171,6 +171,12 @@ measured yet. It runs:
   ids), with `targets` in place of the pull request's line; it posts no
   comment.
 
+A dispatched run is named for what it measures: "Benchmark pull request
+#<number>", "Benchmark main against Redis", or "Benchmark two commits". It
+runs on `main`'s commit and the API does not show its inputs, so the name is
+how `.claude/automation/next_step.py` tells which pull request a run that is
+still going measures.
+
 `workloads` narrows a dispatched run, as `--workloads` does, and `platforms`
 set to `linux` leaves out macOS. Each platform
 has two jobs, which each build both commits with the release preset and

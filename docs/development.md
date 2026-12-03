@@ -104,7 +104,8 @@ Linux arm64, macOS arm64, and macOS x86_64 (while GitHub offers Intel macOS
 runners). It runs for pull requests from the daily automation's `auto/`
 branches, comparing the commit each branch was cut from with its head, and
 by `workflow_dispatch` for any pull request or for `main` against the latest
-Redis release. Shared runners are noisy, so each job measures the base, the
+Redis release; a dispatched run is named for what it measures. Shared
+runners are noisy, so each job measures the base, the
 head, and the base again in five alternating rounds (ten for macOS's
 server CPU), and reports medians, ranges, and the base against itself
 (A/A). Linux jobs count instructions with callgrind and
