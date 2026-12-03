@@ -152,7 +152,40 @@ opened it, and the footer. Push, and stop.
 
 Do what `reason` says, on the same pull request:
 - CI fails: read the failed jobs' logs (`actions/jobs/<id>/logs`) and fix.
-- Conflict: merge `origin/main`.
+- Conflict (`reason` starts "the branch conflicts"), or the base branch's
+  pull request merged: the merge comes first, since no CI runs on a
+  conflicted pull request, and `also` lists the answers the pull request
+  owes as well (the owner's comment, a review round, a final check's
+  must-fix), which this run does too.
+  1. When the base branch's pull request merged, move this one to main
+     first: `gh api -X PATCH repos/Amadeus-cyf/redis-simple/pulls/<n> -f
+     base=main` (labeled ones too; GitHub does it itself when it deletes the
+     merged branch). Otherwise merge the base `reason` names: `origin/main`,
+     or a stacked pull request's base branch.
+  2. `git fetch origin && git merge origin/main` in your worktree of the
+     branch. Never rebase or force-push.
+  3. Resolve each hunk keeping both sides' intent: main's change and this
+     pull request's. Read main's commits that touched each file
+     (`git log origin/main --not HEAD^1 -- <file>`) to know what they
+     meant. Look past the hunks for semantic overlap, where the merge is
+     clean but the code is not: a function main renamed or changed that
+     the branch calls, a constant or doc line both change, a test both add.
+  4. Run the checks for what the merge touched (`pre-pr-check`): build and
+     `ctest` for C++, and both unittest suites
+     (`python3 -m unittest discover -s .claude/automation -p '*_test.py'`,
+     the same for `scripts/measure`) for files under them.
+  5. One merge commit, `Merge origin/main (<main sha7>): <the conflicted
+     files>`, with the attribution lines.
+  6. Then the fixes `also` lists, as the points below say, so one push (one
+     CI run) carries everything. Push.
+  7. Post one comment whose first line is `🛠️ **Implementation agent** ·
+     merged origin/main (<main sha7>) in <merge sha7>`, then one line per
+     conflicted file saying how it was resolved, each overlap flagged
+     (`overlap:`, and what you did about it). Post it after the answers
+     `also` lists: any post of yours counts as their answer.
+  The push starts CI again, and for an `auto/` pull request that changes
+  built code, the benchmark; for a labeled one, dispatch it as "A pull
+  request labeled auto-loop" says.
 - Verdict not `pass`: `incomplete`, `pass-partial`, `none`, or `missing`
   needs a full run:
   `gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches -f ref=main -f 'inputs[pr]=<n>'`.

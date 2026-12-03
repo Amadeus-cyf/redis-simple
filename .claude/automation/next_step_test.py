@@ -43,15 +43,24 @@ def verdict_zip(**files):
 
 
 class FakeRest:
-    """Serves recorded responses by path; get_all ignores pagination."""
+    """Serves recorded responses by path; get_all ignores pagination. A path
+    in `changing` serves its list's responses in turn, then the last one; a
+    response that is a RestError is raised."""
 
-    def __init__(self, responses, downloads=None):
+    def __init__(self, responses, downloads=None, changing=None):
         self.responses = responses
         self.downloads = downloads or {}
+        self.changing = changing or {}
 
     def get(self, path):
+        if path in self.changing:
+            answers = self.changing[path]
+            return copy.deepcopy(answers.pop(0) if len(answers) > 1
+                                 else answers[0])
         if path not in self.responses:
             raise RestError(f"no fixture for {path}")
+        if isinstance(self.responses[path], RestError):
+            raise self.responses[path]
         return copy.deepcopy(self.responses[path])
 
     def get_all(self, path, key=None):
@@ -113,13 +122,17 @@ class NextStepTest(unittest.TestCase):
             {"user": {"login": "Amadeus-cyf"}, "body": body,
              "created_at": time})
 
-    def decide(self, upstream=None, verdict_md=None):
+    def rest(self, verdict_md=None, changing=None):
         files = ({"verdict_md": verdict_md} if verdict_md else
                  {"verdict_json": json.dumps(self.verdict)})
-        rest = FakeRest(self.responses, {
+        return FakeRest(self.responses, {
             f"{BASE}/actions/artifacts/{VERDICT_ARTIFACT}/zip":
-                verdict_zip(**files)})
-        state = next_step.gather(rest, REPOSITORY, upstream)
+                verdict_zip(**files)}, changing)
+
+    def decide(self, upstream=None, verdict_md=None, changing=None,
+               sleep=None):
+        state = next_step.gather(self.rest(verdict_md, changing), REPOSITORY,
+                                 upstream, sleep=sleep or self.fail)
         return next_step.decide(state, NOW)
 
     def test_recorded_pull_request(self):
@@ -292,6 +305,101 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "fix")
         self.assertIn("conflicts", decision["reason"])
+        self.assertEqual(decision["mergeable_state"], "dirty")
+        # Whatever the state says (a draft's may say "draft"), GitHub's
+        # "cannot be merged" is a conflict.
+        self.pull().update(mergeable_state="draft", mergeable=False)
+        self.assertIn("conflicts", self.decide()["reason"])
+        self.pull().update(mergeable_state="draft", mergeable=True)
+        self.assertNotIn("conflicts", self.decide()["reason"])
+
+    def test_unknown_mergeable_state_is_asked_again(self):
+        # GitHub works it out only when asked: the first answer after main
+        # moves is "unknown".
+        unknown, dirty = copy.deepcopy(self.pull()), copy.deepcopy(self.pull())
+        unknown.update(mergeable_state="unknown", mergeable=None)
+        dirty.update(mergeable_state="dirty", mergeable=False)
+        waits = []
+        decision = self.decide(
+            changing={f"{BASE}/pulls/123": [unknown, unknown, dirty]},
+            sleep=waits.append)
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("conflicts", decision["reason"])
+        self.assertEqual(len(waits), 2)
+        # Still unknown: the step is decided without it, and says so.
+        waits.clear()
+        decision = self.decide(changing={f"{BASE}/pulls/123": [unknown]},
+                               sleep=waits.append)
+        self.assertEqual(len(waits), next_step.MERGEABLE_TRIES - 1)
+        self.assertEqual(decision["action"], "final-check")
+        self.assertEqual(decision["mergeable_state"], "unknown")
+        self.assertIn("has not said yet", decision["reason"])
+
+    @staticmethod
+    def step_reason(decision):
+        """The step's reason, without what the CI scan adds."""
+        return decision["reason"].split("; the CI scan")[0]
+
+    def test_a_merge_answers_the_posts_in_the_same_run(self):
+        # CI cannot run on a conflicted pull request, so the merge comes
+        # first, with what the posts are owed, as if there were no conflict.
+        self.build_code()
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.comment("Please also cover FLUSHALL.")
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertEqual(self.step_reason(decision), (
+            "the branch conflicts with main: merge origin/main; also: the "
+            "owner commented after the last answer, and review round 1 is "
+            "not answered"))
+        self.assertEqual(decision["also"], [
+            "the owner commented after the last answer",
+            "review round 1 is not answered"])
+        # The answered ones drop out, and with none the reason is the merge.
+        self.comment("🛠️ **Implementation agent** · done in abc1234",
+                     time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual(self.step_reason(decision),
+                         "the branch conflicts with main: merge origin/main")
+        self.assertNotIn("also", decision)
+        # A final check that left fixes is owed too; one that left the pull
+        # request to the owner is not.
+        self.review("🔍 **Review agent** · final check · head 5505e7a",
+                    time="2026-12-01T23:00:00Z")
+        self.assertEqual(self.decide()["also"],
+                         ["the final check left a must-fix"])
+        self.reviews()[-1]["body"] = ("🔍 **Review agent** · final check · "
+                                      "head 5505e7a · not ready after 3 "
+                                      "rounds")
+        self.assertNotIn("also", self.decide())
+        # Without the conflict, the steps are as before.
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        self.assertEqual(self.decide()["action"], "none")
+
+    def test_a_stacked_pull_request(self):
+        closed = (f"{BASE}/pulls?state=closed&head=Amadeus-cyf:ci-autofix")
+        self.pull()["base"] = {"ref": "ci-autofix"}
+        self.responses[closed] = [{"number": 150, "merged_at": None,
+                                   "head": {"ref": "ci-autofix"}}]
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["base"]), (
+            "fix", "ci-autofix"))
+        self.assertEqual(self.step_reason(decision), (
+            "the branch conflicts with its base ci-autofix: merge "
+            "origin/ci-autofix"))
+        # Its base branch's pull request merged, and the branch was kept:
+        # the step moves the pull request to main, conflict or not.
+        self.responses[closed].append({"number": 152,
+                                       "merged_at": "2026-12-04T00:00:00Z",
+                                       "head": {"ref": "ci-autofix"}})
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.step_reason(decision)), (
+            "fix", "the base branch's PR #152 merged: retarget to main, then "
+            "merge origin/main"))
 
     def test_owner_comment_needs_an_answer(self):
         self.comment("Please also cover FLUSHALL.")

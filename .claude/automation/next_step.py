@@ -17,8 +17,9 @@ The cloud routine runs this first, then starts the one agent it names:
   implement     no auto/ pull request is open: the implementation agent
                 opens one (fixes main first when its CI is red)
   fix           the open pull request needs its implementation agent: CI
-                fails, the benchmark verdict is not "pass", main conflicts,
-                a review round or the owner's comment is unanswered
+                fails, the benchmark verdict is not "pass", it conflicts
+                with its base, its base branch's pull request merged, a
+                review round or the owner's comment is unanswered
   review        the open pull request is ready for its first review
   final-check   the open pull request answered a review round, or changed
                 after an LGTM: the review agent checks the fixes ("round" is
@@ -38,6 +39,14 @@ is upgrade or implement. A pull request gets review rounds by its size
 (ROUNDS_BY_SIZE: its added and deleted lines) when it changes built code
 or is opted in, and one round otherwise; once round 1 is posted, the
 count its tag gives ("round 1 of N") holds as fixes grow it.
+
+A conflict comes before every other fix, a draft's too (its mergeable_state
+says "draft", so mergeable is read as well), since no CI runs on a
+conflicted pull request. Its reason also lists the answers the pull
+request owes its posts ("also"), so one run merges and answers. GitHub
+works out mergeability only when asked, so an "unknown" is asked again a
+few times (MERGEABLE_TRIES). routine_fire.py main-moved starts the routine
+for a conflict when main moves.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
 handled and the others are listed. Pull request state always comes from
@@ -60,6 +69,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.parse
 import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
@@ -92,6 +103,11 @@ BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
 # A run still pending this long after its commit is stuck, not running.
 STALE_HOURS = 12
+# GitHub works out whether a pull request conflicts with main only when it is
+# asked, so the first answer after main moves is "unknown": ask again.
+MERGEABLE_TRIES = 5
+MERGEABLE_WAIT_SECONDS = 3
+MAIN = "main"
 FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
@@ -279,9 +295,31 @@ def only_docs(names, root):
     return result.returncode == 0
 
 
-def pr_state(rest, repository, number, root):
+def base_merged(rest, repository, pull):
+    """The number of the merged pull request whose branch is this pull
+    request's base, when the base is not main, else None. A base whose
+    pull request merged is usually gone, and GitHub then moves its pull
+    requests to main (delete_branch_on_merge), so this is the case where
+    the branch is still there."""
+    branch = pull["base"]["ref"]
+    if branch == MAIN:
+        return None
+    owner = repository.split("/")[0]
+    merged = [p["number"] for p in rest.get_all(
+        f"repos/{repository}/pulls?state=closed&head={owner}:"
+        f"{urllib.parse.quote(branch, safe='/')}")
+        if p.get("merged_at") and p["head"]["ref"] == branch]
+    return max(merged, default=None)
+
+
+def pr_state(rest, repository, number, root, sleep=time.sleep):
     base = f"repos/{repository}"
     pull = rest.get(f"{base}/pulls/{number}")
+    for _ in range(MERGEABLE_TRIES - 1):
+        if pull.get("mergeable_state") != "unknown":
+            break
+        sleep(MERGEABLE_WAIT_SECONDS)
+        pull = rest.get(f"{base}/pulls/{number}")
     head = pull["head"]["sha"]
     files = rest.get_all(f"{base}/pulls/{number}/files")
     names = [f["filename"] for f in files] + [
@@ -316,6 +354,11 @@ def pr_state(rest, repository, number, root):
         "head": head,
         "head_time": commit["committer"]["date"],
         "mergeable_state": pull.get("mergeable_state"),
+        # A draft's mergeable_state may say "draft", not "dirty".
+        "conflict": (pull.get("mergeable_state") == "dirty" or
+                     pull.get("mergeable") is False),
+        "base": pull["base"]["ref"],
+        "base_merged": base_merged(rest, repository, pull),
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
@@ -357,20 +400,28 @@ def mark_covered(upstream, pulls):
     return items
 
 
-def gather(rest, repository, upstream=None, root=ROOT):
-    pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
+def handled(pulls, repository):
+    """The open pull requests the automation drives, as (the order they are
+    handled in, the auto/ ones that count toward the one auto/ pull
+    request). Only the oldest auto/ one is handled."""
     driven = sorted((p for p in pulls if ci_failures.driven(p, repository)),
                     key=lambda p: p["number"])
     fixes = [p for p in driven if ci_failures.is_fix(p["head"]["ref"])]
     auto = [p for p in driven if p["head"]["ref"].startswith(BRANCH_PREFIX)
             and p not in fixes]
     opted = [p for p in driven if p not in fixes and p not in auto]
+    return fixes + opted + auto[:1], auto
+
+
+def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep):
+    pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
+    order, auto = handled(pulls, repository)
     # "auto" counts toward the one auto/ pull request; "prs" is the order
     # the pull requests are handled in.
     state = {"auto": [p["number"] for p in auto],
              "upstream": mark_covered(upstream, pulls),
-             "prs": [pr_state(rest, repository, p["number"], root)
-                     for p in fixes + opted + auto[:1]]}
+             "prs": [pr_state(rest, repository, p["number"], root, sleep)
+                     for p in order]}
     if not auto:
         state["main_ci"] = main_ci(rest, repository)
     add_ci(state, rest, repository, pulls)
@@ -390,6 +441,50 @@ def hours_since(text, now):
     return (now - parse_time(text)).total_seconds() / 3600
 
 
+def review_answer(pr, posts_by):
+    """The fix the review agent's last post on the head asks for, while the
+    implementation agent has not answered it, else None. A final check that
+    left the pull request to the owner asks for none."""
+    events = pr["reviews"]
+    last = events[-1] if events else None
+    if (not last or last["kind"] == "lgtm" or
+            not same_commit(last["head"], pr["head"]) or
+            posts_by.get("implementation", "") > last["time"]):
+        return None
+    if last["kind"] == "final":
+        return None if last["not_ready"] else "the final check left a must-fix"
+    rounds = max(e.get("round", 0) for e in events)
+    return f"review round {rounds} is not answered"
+
+
+def owner_answer(posts_by):
+    if posts_by.get("owner", "") > posts_by.get("implementation", ""):
+        return "the owner commented after the last answer"
+    return None
+
+
+def merge_fix(pr, posts_by):
+    """The fix for a pull request that needs a merge, with the answers it
+    owes its posts ("also"), so that one run does them all: CI cannot run
+    on a conflicted pull request, and the merge's push runs CI and the
+    benchmark again. None when no merge is needed."""
+    if pr["base_merged"]:
+        reason = (f"the base branch's PR #{pr['base_merged']} merged: "
+                  "retarget to main, then merge origin/main")
+    elif not pr["conflict"]:
+        return None
+    elif pr["base"] == MAIN:
+        reason = "the branch conflicts with main: merge origin/main"
+    else:
+        reason = (f"the branch conflicts with its base {pr['base']}: merge "
+                  f"origin/{pr['base']}")
+    also = [a for a in (owner_answer(posts_by), review_answer(pr, posts_by))
+            if a]
+    if also:
+        reason += "; also: " + ", and ".join(also)
+    return reason, also
+
+
 def decide_pr(pr, now):
     """The action for the open pull request, and why."""
     ci, benchmark = pr["ci"], pr["benchmark"]
@@ -402,10 +497,11 @@ def decide_pr(pr, now):
         posts_by[who] = time
     stale = hours_since(pr["head_time"], now) > STALE_HOURS
 
-    if pr["mergeable_state"] == "dirty":
-        return "fix", "the branch conflicts with main: merge origin/main", extra
-    if posts_by.get("owner", "") > posts_by.get("implementation", ""):
-        return "fix", "the owner commented after the last answer", extra
+    if merge := merge_fix(pr, posts_by):
+        reason, also = merge
+        return "fix", reason, {**extra, **({"also": also} if also else {})}
+    if answer := owner_answer(posts_by):
+        return "fix", answer, extra
     if ci["state"] == "failure":
         return ("fix", "CI fails on the head: " +
                 (", ".join(ci["failed"]) or ci["conclusion"]), extra)
@@ -450,12 +546,10 @@ def decide_pr(pr, now):
         return ("final-check", "new commits since the LGTM",
                 {**extra, "round": "final"})
     rounds = max((e.get("round", 0) for e in events), default=0)
-    if last["kind"] == "final" and not answered:
-        if last["not_ready"]:
-            return "none", "the final check left it to the owner", extra
-        return "fix", "the final check left a must-fix", extra
-    if not answered:
-        return "fix", f"review round {rounds} is not answered", extra
+    if last["kind"] == "final" and not answered and last["not_ready"]:
+        return "none", "the final check left it to the owner", extra
+    if answer := review_answer(pr, posts_by):
+        return "fix", answer, extra
     if last["kind"] == "round" and rounds < max_rounds:
         return ("final-check", f"round {rounds} was answered",
                 {**extra, "round": rounds + 1})
@@ -525,11 +619,16 @@ def decide_step(state, now):
                 "branch": pr["branch"], "opted_in": pr["opted_in"],
                 "changed": pr["changed"],
                 "head": pr["head"], "draft": pr["draft"],
+                "mergeable_state": pr["mergeable_state"],
+                "base": pr["base"],
                 "judge_changed": not extra["approvable"],
                 "docs_only": pr["docs_only"], "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),
                                    default=0)}
+    if pr["mergeable_state"] == "unknown":
+        decision["reason"] += ("; GitHub has not said yet whether the "
+                               "branch conflicts with main")
     if len(state["auto"]) > 1:
         decision["others"] = state["auto"][1:]
         decision["reason"] += (f"; {len(state['auto']) - 1} more auto/ pull "

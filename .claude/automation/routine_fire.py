@@ -36,6 +36,21 @@ for rerun.yml and routine-fire.yml.
                  waits POST_WAIT_SECONDS first, and fires only if no newer
                  post on the pull request fires, so a review and its inline
                  comments start one run.
+  main-moved SHA routine-fire.yml, for a push to main: waits
+                 POST_WAIT_SECONDS, so a burst of merges starts one run and
+                 GitHub has time to work out the pull requests'
+                 mergeability, and does nothing if main has moved on from
+                 SHA (the newer push's job decides). Then it reads each open
+                 pull request next_step.py handles (ci_failures.driven),
+                 asking again while GitHub says "unknown"
+                 (next_step.MERGEABLE_TRIES), and fires "conflict" once for
+                 the first that conflicts with its base, drafts included.
+                 One fire, not one per pull request: the routine takes its
+                 step from next_step.py, which puts a conflict first, so
+                 the next runs take the others as each merge's push leaves
+                 CI pending; fires seconds apart would race the routine's
+                 log, which has no lock, and could start two agents on one
+                 branch.
   fire           posts TEXT to the routine at ROUTINE_FIRE_URL with
                  ROUTINE_FIRE_TOKEN; without them it only says so.
 
@@ -46,14 +61,15 @@ prints the token, the URL, or the session the routine starts, and a
 redirect is never followed, so the token goes nowhere else.
 
 Environment: GITHUB_REPOSITORY, GH_TOKEN (for gh), GITHUB_OUTPUT. With
-DRY_RUN=1, decide and post say what they would do and do it not: no rerun,
-no wait, no outputs. With ROUTINE_FIRE_SET=false (the workflows' secrets, or
-their ROUTINE_FIRE_ENABLED variable, are not set, so fire starts nothing),
-they skip their waits. Until the owner sets that variable to true,
-routine-fire.yml's job does not run, and rerun.yml's runs only to rerun.
+DRY_RUN=1, decide, post, and main-moved say what they would do and do it
+not: no rerun, no wait, no outputs. With ROUTINE_FIRE_SET=false (the
+workflows' secrets, or their ROUTINE_FIRE_ENABLED variable, are not set, so
+fire starts nothing), they skip their waits. Until the owner sets that
+variable to true, routine-fire.yml's jobs do not run, and rerun.yml's runs
+only to rerun.
 
 Usage: routine_fire.py decide RUN_ID | routine_fire.py post |
-routine_fire.py fire
+routine_fire.py main-moved SHA | routine_fire.py fire
 """
 
 import json
@@ -76,8 +92,9 @@ REPOSITORY = "Amadeus-cyf/redis-simple"
 BRANCH = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}"
 PAYLOAD = re.compile(r"((ci-failure|gate-passed) run \d{1,20} attempt "
                      r"\d{1,3} workflow (ci|benchmark)|pr-event pr \d{1,10} "
-                     r"event (review|comment|labeled)) head [0-9a-f]{40}"
-                     rf"( branch {BRANCH})?")
+                     r"event (review|comment|labeled)|conflict pr \d{1,10})"
+                     rf" head [0-9a-f]{{40}}( branch {BRANCH})?")
+SHA = re.compile(r"[0-9a-f]{40}")
 FIRE_URL = re.compile(r"https://api\.anthropic\.com/v1/claude_code/routines/"
                       r"[A-Za-z0-9_-]{1,100}/fire")
 FIRE_HEADERS = {"anthropic-version": "2023-06-01",
@@ -446,6 +463,55 @@ def decide_post(rest, repository, event_name, event, sleep=time.sleep):
         text, pull["head"]["ref"], f"#{number}"))
 
 
+def mergeability(rest, base, number, sleep):
+    """The pull request, read again while GitHub has not worked out whether
+    it conflicts (mergeable null, or mergeable_state "unknown"), at most
+    next_step.MERGEABLE_TRIES times."""
+    pull = rest.get(f"{base}/pulls/{number}")
+    for _ in range(next_step.MERGEABLE_TRIES - 1):
+        if (pull.get("mergeable") is not None and
+                pull.get("mergeable_state") != "unknown"):
+            break
+        sleep(next_step.MERGEABLE_WAIT_SECONDS)
+        pull = rest.get(f"{base}/pulls/{number}")
+    return pull
+
+
+def decide_main(rest, repository, sha, sleep=time.sleep):
+    """What routine-fire.yml does when main moves to sha: fire "conflict"
+    for the first open pull request next_step.py handles that conflicts
+    with its base, as next_step.py checks it (a draft's mergeable_state may
+    say "draft", so mergeable False counts too)."""
+    base = f"repos/{repository}"
+    sleep(POST_WAIT_SECONDS)
+    ref = rest.get(f"{base}/git/ref/heads/{next_step.MAIN}")
+    if (ref.get("object") or {}).get("sha") != sha:
+        return outcome("nothing", "main has moved on: the newer push's job "
+                       "decides")
+    order, _ = next_step.handled(rest.get_all(f"{base}/pulls?state=open"),
+                                 repository)
+    conflicts, unknown = [], []
+    for listed in order:
+        pull = mergeability(rest, base, int(listed["number"]), sleep)
+        if (pull.get("mergeable_state") == "dirty" or
+                pull.get("mergeable") is False):
+            conflicts.append(pull)
+        elif (pull.get("mergeable") is None or
+              pull.get("mergeable_state") == "unknown"):
+            unknown.append(f"#{pull['number']}")
+    later = (f"; still unknown, for a later run: {', '.join(unknown)}"
+             if unknown else "")
+    if not conflicts:
+        return outcome("nothing", "no pull request the automation drives "
+                       f"conflicts{later}")
+    first = conflicts[0]
+    number = int(first["number"])
+    names = ", ".join(f"#{p['number']}" for p in conflicts)
+    text = f"conflict pr {number} head {first['head']['sha']}"
+    return outcome("fire", f"conflicts: {names}{later}",
+                   checked(text, first["head"]["ref"], f"#{number}"))
+
+
 def decide(rest, repository, run_id, clock=None, sleep=time.sleep):
     """What rerun.yml does for a finished run: nothing, rerun, or fire."""
     clock = clock or ci_failures.utc_now
@@ -520,7 +586,8 @@ def fire(text, url, token, opener=None, sleep=time.sleep, say=print):
         say("::error::ROUTINE_FIRE_URL is not a routine's fire URL")
         return 1
     if not PAYLOAD.fullmatch(text or ""):
-        say("::error::The payload is not one decide or post builds")
+        say("::error::The payload is not one decide, post, or main-moved "
+            "builds")
         return 1
     opener = opener or urllib.request.build_opener(NoRedirect).open
     body = json.dumps({"text": text}).encode()
@@ -568,8 +635,9 @@ def main(argv=None, environ=None, rest=None, runner=subprocess.run,
     if argv == ["fire"]:
         return fire(environ.get("TEXT", ""), environ.get("ROUTINE_FIRE_URL"),
                     environ.get("ROUTINE_FIRE_TOKEN"), opener, sleep)
-    if argv != ["post"] and (argv[:1] != ["decide"] or len(argv) != 2 or
-                             not argv[1].isdigit()):
+    if argv != ["post"] and not (len(argv) == 2 and (
+            (argv[0] == "decide" and argv[1].isdigit()) or
+            (argv[0] == "main-moved" and SHA.fullmatch(argv[1])))):
         print(" ".join(__doc__.strip().splitlines()[-2:]), file=sys.stderr)
         return 2
     repository = environ.get("GITHUB_REPOSITORY", REPOSITORY)
@@ -583,13 +651,17 @@ def main(argv=None, environ=None, rest=None, runner=subprocess.run,
         def sleep(seconds):  # noqa: F811
             print(f"Skipped a {seconds} s wait: the routine's secrets are "
                   "not set")
-    what = "the event" if argv == ["post"] else f"run {argv[1]}"
+    what = {"post": "the event", "decide": f"run {argv[-1]}",
+            "main-moved": f"main at {argv[-1][:7]}"}[argv[0]]
     try:
         if argv == ["post"]:
             with open(environ.get("GITHUB_EVENT_PATH") or "") as file:
                 event = json.load(file)
             result = decide_post(rest or Rest(), repository,
                                  environ.get("GITHUB_EVENT_NAME", ""), event,
+                                 sleep=sleep)
+        elif argv[0] == "main-moved":
+            result = decide_main(rest or Rest(), repository, argv[1],
                                  sleep=sleep)
         else:
             result = decide(rest or Rest(), repository, int(argv[1]),

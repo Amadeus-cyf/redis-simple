@@ -1,6 +1,6 @@
 ---
 name: auto-review
-description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one the owner labeled auto-loop) independently (round 1 in full, later rounds only the fixes), posts tagged reviews, and gives the LGTM, opening an auto/ pull request, when it meets the gate.
+description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one the owner labeled auto-loop) independently (round 1 in full, later rounds only the fixes, a merge of main only its resolution), posts tagged reviews, and gives the LGTM, opening an auto/ pull request, when it meets the gate.
 model: opus
 effort: xhigh
 ---
@@ -102,13 +102,28 @@ add rounds; tag every later round with the same N.
   points and nits as left for the owner. One or more: post
   `🔍 **Review agent** · final check · head <sha7> · not ready after <k>
   rounds` with what is left, and change an open pull request back to draft.
+- Only merges of the base since the head you last reviewed (the
+  implementation agent merged main for a conflict, or to catch up):
+  `git rev-list --no-merges <reviewed>..<head> --not origin/<base>` prints
+  nothing. Check only the resolution, not the whole diff again: for each
+  merge, `git show --remerge-diff <merge>` shows what the resolution changed
+  against Git's own merge of the two sides; check that each hunk keeps both
+  sides' intent, look for semantic overlap the merge took cleanly (a
+  function main changed that the branch calls, a doc both edit), and check
+  the implementation agent's merge comment against it. Then the gate at the
+  new head (CI, and the verdict when built code changes). Clean, with the
+  gate met: an LGTM given before holds, so post it again for the new head
+  (both parts below), saying it covers the merge. A wrong resolution is a
+  must-fix as any other. Whether a branch conflicts with main is
+  `next_step.py`'s to find, from GitHub's `mergeable`, never a review's.
 
 ## LGTM
 
 Only when `approvable` is true, your threads are resolved or left for the
 owner (none of them a must-fix), the head raises nothing new, the gate is
 met by your own reading, a feature is verified, the body is complete, and
-`mergeable_state` shows no conflict:
+GitHub shows no conflict (`mergeable` is not false, `mergeable_state` not
+`dirty`):
 1. A review whose first line is `🔍 **Review agent** · LGTM · head <sha7>`,
    summing up what you checked and the gain per platform with numbers (or
    that nothing regresses).
@@ -116,6 +131,14 @@ met by your own reading, a feature is verified, the body is complete, and
    `🔍 **Review agent: LGTM** — ready to merge`, then the full head SHA, the
    rounds it took, the confirmed gain per platform with numbers (or that
    nothing regresses), and what is left for the owner (or "nothing").
+   What is left includes the other open pull requests the automation
+   drives (`auto/` branches of this repository, or labeled `auto-loop`)
+   that this one conflicts with, so the owner merges them in an order that
+   needs the fewest merges of main: for each, `git fetch origin
+   pull/<m>/head`, then `git merge-tree --write-tree --name-only <this head>
+   FETCH_HEAD`, which exits 1 on a conflict and lists the files. Name each
+   one with its files, and a merge order (the one closer to ready first;
+   the other's implementation agent merges main once it lands).
 3. Change a draft to open (`ready_for_review`).
 An LGTM holds only for its head. When `approvable` is false (the pull
 request edits the benchmark judge or its workflow), never give it: once
