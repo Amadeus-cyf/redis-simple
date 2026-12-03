@@ -41,10 +41,14 @@ A target waits, with the reason in the decision's "ci_waiting", while:
     ago, or answered MAX_CI_FIXES times in the last day (left to the owner).
 
 decide() puts the first target that does not wait before next_step.py's
-own step, as fix-ci. When none is due, the step stands, except that while
-main is red, or running again after failing, no new pull request starts
-from it (the step becomes none), and an auto/ pull request whose run is
-about to be rerun is not fixed yet.
+own step, as fix-ci, except a merge: no CI runs on a pull request that
+conflicts, so when the step is a merge only main's fix-ci comes before it,
+the pull requests' wait, and the merge's own pull request's failure is
+listed in its "also", so one push carries both; a merge left to the owner
+holds its pull request's fix-ci. When none is due, the step stands,
+except that while main is red, or running again after failing, no new pull
+request starts from it (the step becomes none), and an auto/ pull request
+whose run is about to be rerun is not fixed yet (a merge still is).
 
 A flake is a ci job that failed at a step and then passed when its run was
 rerun, in the last FLAKE_DAYS days. A platform and step that flaked on
@@ -606,18 +610,37 @@ def fix_ci(target, ci, step, now):
             "failure": failure, "step": summary(step)}
 
 
+def merge_wait(target, step):
+    """Why a pull request's fix-ci waits for a merge, or None: a push to a
+    pull request that conflicts runs no CI, so the step's merge
+    (next_step.py's "merge") comes first, and a merge left to the owner
+    ("merges_left") holds its own pull request's fix-ci."""
+    if target["target"] == "main":
+        return None
+    if step.get("merge"):
+        return f"#{step['pr']}'s merge comes first"
+    if target["pr"] in step.get("merges_left", ()):
+        return "it needs a merge, which is left to the owner"
+    return None
+
+
 def decide(ci, step, now):
-    """next_step.py's step with the CI failures in: fix-ci before anything;
-    while main fails and waits, no new pull request (the step's own, or a
-    fix-flake) starts from it; fix-flake only when the step is none or
-    implement."""
+    """next_step.py's step with the CI failures in: fix-ci before anything
+    but a merge, which only main's fix-ci comes before, and which lists its
+    own pull request's failure ("also"); while main fails and waits, no new
+    pull request (the step's own, or a fix-flake) starts from it; fix-flake
+    only when the step is none or implement."""
     if not ci:
         return step
     waiting = []
-    result = None
+    result = folded = None
     main_red = bool(ci["main"] and ci["main"]["red"])
     for target in ([ci["main"]] if main_red else []) + ci["pulls"]:
-        why = wait_reason(target, ci, now)
+        own = wait_reason(target, ci, now)
+        why = own or merge_wait(target, step)
+        if not own and step.get("merge") and target["pr"] == step["pr"]:
+            folded = fix_ci(target, ci, step, now)
+            why += ", and lists this failure"
         if not why:
             result = fix_ci(target, ci, step, now)
             break
@@ -627,6 +650,7 @@ def decide(ci, step, now):
                       and step.get("pr") is not None and
                       rerun_coming(t, now)), None)
     if (result is None and rerunning and step["action"] == "fix" and
+            not step.get("merge") and
             (step.get("ci") or {}).get("state") == "failure"):
         result = {"action": "none", "pr": step["pr"],
                   "reason": f"#{step['pr']}: {rerun_coming(rerunning, now)}",
@@ -639,6 +663,11 @@ def decide(ci, step, now):
                   "starts from it", "step": summary(step)}
     if result is None:
         result = dict(step)
+        if folded:
+            result["reason"] += ((", and " if step.get("also") else
+                                  "; also: ") + folded["reason"])
+            result["also"] = step.get("also", []) + [folded["reason"]]
+            result["failure"] = folded["failure"]
         flake = pick_flake(ci, now)
         if (flake and step["action"] in ("none", "implement") and
                 not ci["fix_flake_open"]):

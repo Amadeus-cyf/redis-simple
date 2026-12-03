@@ -2,8 +2,9 @@ name: routine-fire
 
 # Starts the cloud routine (.claude/automation/README.md) when a review, a
 # comment, or the auto-loop label lands on an open pull request the
-# automation drives (auto/, or labeled auto-loop), so its next step starts
-# without waiting for the daily run.
+# automation drives (auto/, or labeled auto-loop), or when main moves and
+# such a pull request now needs a merge, so its next step starts without
+# waiting for the scheduled run.
 # .claude/automation/routine_fire.py post decides: it fires for the
 # owner's side's untagged posts, for a review agent's round or final check
 # that leaves fixes, and for the label; never for a bot's post, the
@@ -11,7 +12,7 @@ name: routine-fire
 # or a review a routine run posted. It waits two minutes, and only the
 # newest post that fires starts a run, so a review and its inline comments
 # start one.
-# The job's condition, which GitHub checks without a runner, already drops
+# The fire job's condition, which GitHub checks without a runner, drops
 # what the script would surely drop: every event until the owner sets the
 # ROUTINE_FIRE_ENABLED variable to true (a secret cannot be read there),
 # a bot's post or another author's, an empty review (each inline reply
@@ -29,6 +30,15 @@ name: routine-fire
 # come from main, the pull request's code is never checked out, and the
 # routine's token is only in the step that starts it. Without the
 # ROUTINE_FIRE_URL and ROUTINE_FIRE_TOKEN secrets nothing is started.
+# A push to main (a merge) has a job of its own, main-moved: routine_fire.py
+# main-moved waits two minutes, does nothing if main moved on meanwhile
+# (the newer push's job decides), and fires once for the first pull request
+# the automation drives that needs a merge (it conflicts with its base,
+# drafts included, or its base branch's pull request merged), so its
+# implementation agent merges without waiting for the scheduled run. The
+# others follow one at a time through rerun.yml, as each merge's CI run
+# ends. Only someone who can push to main starts it, and it too checks out
+# only main.
 on:
   issue_comment:
     types: [created]
@@ -38,6 +48,8 @@ on:
     types: [created]
   pull_request:
     types: [labeled]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -48,7 +60,7 @@ jobs:
   fire:
     name: Start the routine for a post or the label
     if: >-
-      vars.ROUTINE_FIRE_ENABLED == 'true' &&
+      vars.ROUTINE_FIRE_ENABLED == 'true' && github.event_name != 'push' &&
       (github.event.review.user.type || github.event.comment.user.type) !=
       'Bot' &&
       !startsWith(github.event.review.body || github.event.comment.body,
@@ -92,6 +104,37 @@ jobs:
             ${{ secrets.ROUTINE_FIRE_URL != '' &&
             secrets.ROUTINE_FIRE_TOKEN != '' }}
         run: python3 .claude/automation/routine_fire.py post
+      - name: Start the routine
+        if: steps.decide.outputs.fire == 'true'
+        env:
+          ROUTINE_FIRE_URL: ${{ secrets.ROUTINE_FIRE_URL }}
+          ROUTINE_FIRE_TOKEN: ${{ secrets.ROUTINE_FIRE_TOKEN }}
+          TEXT: ${{ steps.decide.outputs.text }}
+        run: python3 .claude/automation/routine_fire.py fire
+
+  main-moved:
+    name: Start the routine for a pull request main now conflicts with
+    if: vars.ROUTINE_FIRE_ENABLED == 'true' && github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    # The choice waits two minutes, then asks GitHub about each pull
+    # request a few times while it works out their mergeability.
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Choose to start the routine
+        id: decide
+        if: hashFiles('.claude/automation/routine_fire.py') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_SHA: ${{ github.sha }}
+          ROUTINE_FIRE_SET: >-
+            ${{ secrets.ROUTINE_FIRE_URL != '' &&
+            secrets.ROUTINE_FIRE_TOKEN != '' }}
+        run: python3 .claude/automation/routine_fire.py main-moved "$MAIN_SHA"
       - name: Start the routine
         if: steps.decide.outputs.fire == 'true'
         env:
