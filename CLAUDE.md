@@ -660,8 +660,9 @@ Before committing, run the relevant build and tests.
   "cancelled"), or that completes the gate of a pull request the
   automation drives, and `.github/workflows/routine-fire.yml` for a review,
   a comment, or the `auto-loop` label on one, or for a push to main that
-  leaves one conflicting with its base (its `main-moved` job, which fires
-  once per push), once the owner sets the `ROUTINE_FIRE_ENABLED` variable.
+  leaves one needing a merge (its `main-moved` job, which fires once per
+  push; `rerun.yml` fires for the next one as each merge's CI run ends),
+  once the owner sets the `ROUTINE_FIRE_ENABLED` variable.
   Keep each job's `if:` dropping only what `routine_fire.py` drops too: it
   needs no runner. Both run main's
   `.claude/automation/routine_fire.py`, never the run's or the pull
@@ -671,10 +672,11 @@ Before committing, run the relevant build and tests.
   it; keep them that way. The automation drives its `auto/` pull requests
   and open ones from this repository's branches labeled `auto-loop`, which
   it answers on their own branch, never force-pushing, rebasing, or
-  merging. Conflicts are found by `next_step.py` from GitHub's `mergeable`
-  (drafts too), merged by the implementation agent, and only the resolution
-  is reviewed; keep `auto-implement.md`'s and `auto-review.md`'s conflict
-  steps in step with its `fix` reasons. Keep `routine_fire.py`'s payloads
+  merging. Merges are found by `next_step.py` from GitHub (a conflict from
+  `mergeable`, drafts too, or a base branch whose pull request merged) and
+  come before every other pull request's step, made by the implementation
+  agent, and only the resolution is reviewed; keep `auto-implement.md`'s
+  and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep `routine_fire.py`'s payloads
   and `ci_failures.py`'s CI fix rules in step with the prompt's steps 0 and
   2 and `auto-implement.md`.
 - The auto-research automation (a cloud routine that opens and reviews one

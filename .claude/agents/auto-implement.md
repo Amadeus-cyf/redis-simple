@@ -35,7 +35,7 @@ the benchmark, never poll. The next run picks up their results.
   `git diff --cached --stat` lists only the change.
 - Every commit ends with the attribution lines the coordinator gives; every
   pull request body ends with its footer. Never rebase; resolve a conflict
-  by merging `origin/main`.
+  by merging the base (`origin/main`, or the branch `merge.branch` names).
 - Start every reply and pull request comment with
   `🛠️ **Implementation agent**`. Posts starting `🔍 **Review agent**` are the
   review agent's; untagged posts are the owner's.
@@ -152,40 +152,54 @@ opened it, and the footer. Push, and stop.
 
 Do what `reason` says, on the same pull request:
 - CI fails: read the failed jobs' logs (`actions/jobs/<id>/logs`) and fix.
-- Conflict (`reason` starts "the branch conflicts"), or the base branch's
-  pull request merged: the merge comes first, since no CI runs on a
-  conflicted pull request, and `also` lists the answers the pull request
-  owes as well (the owner's comment, a review round, a final check's
-  must-fix), which this run does too.
-  1. When the base branch's pull request merged, move this one to main
-     first: `gh api -X PATCH repos/Amadeus-cyf/redis-simple/pulls/<n> -f
-     base=main` (labeled ones too; GitHub does it itself when it deletes the
-     merged branch). Otherwise merge the base `reason` names: `origin/main`,
-     or a stacked pull request's base branch.
-  2. `git fetch origin && git merge origin/main` in your worktree of the
+- A merge (`reason` starts "the branch conflicts", "the base branch's
+  PR", or "GitHub moved the pull request"): the merge comes first,
+  since no CI runs on a conflicted pull request, and `also` lists the
+  answers the pull request owes as well (the owner's comment, a review
+  round, a final check's must-fix, its CI failure), which this run does
+  too. `merge.branch` is the base to merge, the one `reason` names (below,
+  `<base>`): `main`, a stacked pull request's base branch, or, after its
+  base branch's pull request merged, the branch that one merged into.
+  1. When `merge.retarget` is true (the base branch's pull request merged
+     and its branch was kept), move this one to that base first:
+     `gh api -X PATCH repos/Amadeus-cyf/redis-simple/pulls/<n> -f
+     base=<base>` (labeled ones too). When GitHub moved it itself (it
+     deleted the merged branch), its base is already right: merge it, since
+     a squash merge leaves the old base's commits in the diff until then.
+  2. `git fetch origin && git merge origin/<base>` in your worktree of the
      branch. Never rebase or force-push.
-  3. Resolve each hunk keeping both sides' intent: main's change and this
-     pull request's. Read main's commits that touched each file
-     (`git log origin/main --not HEAD^1 -- <file>`) to know what they
+  3. Resolve each hunk keeping both sides' intent: the base's change and
+     this pull request's. Read the base's commits that touched each file
+     (`git log origin/<base> --not HEAD^1 -- <file>`) to know what they
      meant. Look past the hunks for semantic overlap, where the merge is
-     clean but the code is not: a function main renamed or changed that
+     clean but the code is not: a function the base renamed or changed that
      the branch calls, a constant or doc line both change, a test both add.
+     When a hunk cannot keep both (the two sides want different things, and
+     only the owner can choose), abort the merge (`git merge --abort`),
+     push nothing, and post one comment whose first line is
+     `🛠️ **Implementation agent** · cannot merge origin/<base>: <why>`,
+     then one line per such hunk with both sides' intent. The automation
+     leaves that merge to the owner until the head moves or the owner
+     posts after it (a push, or a comment that hands it back), and moves on
+     to the other pull requests meanwhile. Stop there.
   4. Run the checks for what the merge touched (`pre-pr-check`): build and
      `ctest` for C++, and both unittest suites
      (`python3 -m unittest discover -s .claude/automation -p '*_test.py'`,
      the same for `scripts/measure`) for files under them.
-  5. One merge commit, `Merge origin/main (<main sha7>): <the conflicted
-     files>`, with the attribution lines.
+  5. One merge commit, `Merge origin/<base> (<base sha7>): <the conflicted
+     files>` (`none` when the merge was clean, as after GitHub moved it),
+     with the attribution lines.
   6. Then the fixes `also` lists, as the points below say, so one push (one
      CI run) carries everything. Push.
   7. Post one comment whose first line is `🛠️ **Implementation agent** ·
-     merged origin/main (<main sha7>) in <merge sha7>`, then one line per
+     merged origin/<base> (<base sha7>) in <merge sha7>`, then one line per
      conflicted file saying how it was resolved, each overlap flagged
      (`overlap:`, and what you did about it). Post it after the answers
      `also` lists: any post of yours counts as their answer.
-  The push starts CI again, and for an `auto/` pull request that changes
-  built code, the benchmark; for a labeled one, dispatch it as "A pull
-  request labeled auto-loop" says.
+  The push starts CI again (only for a pull request into main: `ci.yml`
+  runs on no other), and for an `auto/` pull request that changes built
+  code, the benchmark; for a labeled one, dispatch it as "A pull request
+  labeled auto-loop" says.
 - Verdict not `pass`: `incomplete`, `pass-partial`, `none`, or `missing`
   needs a full run:
   `gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches -f ref=main -f 'inputs[pr]=<n>'`.
@@ -222,7 +236,7 @@ The owner opts one of their pull requests in with the `auto-loop` label
 (`opted_in` in the decision), and `fix` then answers it as it answers an
 `auto/` one: CI, a conflict, the benchmark, review rounds, the owner's
 comments. It stays the owner's:
-- Push only to its own branch: commits, or a merge of `origin/main` for a
+- Push only to its own branch: commits, or a merge of its base for a
   conflict. Never force-push (so never drop a commit: revert it, or leave
   it to the owner), never rebase, and never open a branch or pull request
   for it.

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import urllib.response
 from contextlib import redirect_stdout
@@ -60,7 +61,23 @@ class Clock:
             self.then()
 
 
-class DecideTest(CiCase):
+class ScanCase(CiCase):
+    """CiCase, with pull requests the merge scan reads too."""
+
+    def pull(self, number, branch, **keywords):
+        """A pull request on main, open and mergeable, listed under its
+        branch."""
+        pull = super().pull(number, branch, **keywords)
+        pull.update(state="open", base={"ref": "main"}, mergeable=True,
+                    mergeable_state="clean")
+        self.responses[f"{BASE}/pulls/{number}"] = pull
+        self.responses[f"{BASE}/issues/{number}/events"] = []
+        self.responses[f"{BASE}/pulls?state=open&head=Amadeus-cyf:"
+                       f"{urllib.parse.quote(branch, safe='/')}"] = [pull]
+        return pull
+
+
+class DecideTest(ScanCase):
     def setUp(self):
         super().setUp()
         self.no_flakes()
@@ -411,6 +428,33 @@ class DecideTest(CiCase):
         dispatched["head_branch"] = branch
         self.assertEqual(self.decide(DISPATCHED_RUN)["why"], "it passed")
 
+    def test_a_driven_pull_requests_run_fires_the_next_merge(self):
+        # A merge's push runs CI on its pull request: when the run fires
+        # nothing else, the next pull request that needs a merge starts.
+        branch = "auto/2026-12-03-lookup"
+        pull = self.pull(139, branch)
+        ci = self.run_on(pull, conclusion="success", updated=5)
+        self.run_on(pull, path=BENCHMARK, status="in_progress")
+        waiting = "a benchmark run is still going on the head"
+        self.assertEqual(self.decide(ci["id"]),
+                         {"do": "nothing", "why": waiting})
+        other = self.pull(144, "automation-upstream-checks", draft=True)
+        other.update(labels=[{"name": ci_failures.OPT_IN_LABEL}],
+                     mergeable=False, mergeable_state="dirty")
+        self.assertEqual(self.decide(ci["id"]), {
+            "do": "fire", "why": f"{waiting}; needing a merge: #144",
+            "text": f"conflict pr 144 head {other['head']['sha']} branch "
+            "automation-upstream-checks"})
+        # A run on a pull request it does not drive, or on an older head,
+        # starts none.
+        feature = self.pull(141, "feature")
+        passed = self.run_on(feature, conclusion="success")
+        self.assertEqual(self.decide(passed["id"]),
+                         {"do": "nothing", "why": "it passed"})
+        pull["head"]["sha"] = "f" * 40
+        self.assertEqual(self.decide(ci["id"]),
+                         {"do": "nothing", "why": "the branch has moved on"})
+
     def test_main_passing_again_fires_for_a_pull_request_it_held_back(self):
         red = self.red_main(minutes_ago=90, attempt=2)
         pull = self.pull(139, "auto/2026-12-03-lookup")
@@ -631,9 +675,11 @@ class MainMovedTest(CiCase):
             listed = self.pull(number, branch, draft=draft)
             listed["labels"] = labels
             self.pulls[number] = {**listed, "state": "open",
+                                  "base": {"ref": "main"},
                                   "mergeable": True,
                                   "mergeable_state": "clean"}
             self.responses[f"{BASE}/pulls/{number}"] = self.pulls[number]
+            self.responses[f"{BASE}/issues/{number}/events"] = []
 
     def sleep(self, seconds):
         self.slept.append(seconds)
@@ -655,7 +701,8 @@ class MainMovedTest(CiCase):
     def test_nothing_conflicts(self):
         self.assertEqual(self.decide(), {
             "do": "nothing",
-            "why": "no pull request the automation drives conflicts"})
+            "why": "no pull request the automation drives needs a "
+            "merge"})
         self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS])
 
     def test_one_fire_for_the_first_conflict_it_would_handle(self):
@@ -667,7 +714,7 @@ class MainMovedTest(CiCase):
         # A draft's mergeable_state says "draft", not "dirty".
         self.conflict(144, mergeable=False, mergeable_state="draft")
         self.assertEqual(self.decide(), {
-            "do": "fire", "why": "conflicts: #144, #139",
+            "do": "fire", "why": "needing a merge: #144, #139",
             "text": self.text(144, "automation-upstream-checks")})
         self.assertTrue(routine_fire.PAYLOAD.fullmatch(self.decide()["text"]))
 
@@ -697,9 +744,53 @@ class MainMovedTest(CiCase):
         self.responses[path] = unknown
         self.assertEqual(self.decide(), {
             "do": "nothing", "why": "no pull request the automation drives "
-            "conflicts; still unknown, for a later run: #139"})
+            "needs a merge; still unknown, for a later run: #139"})
         self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS] + [
             wait] * (next_step.MERGEABLE_TRIES - 1))
+
+    def test_a_pull_request_whose_base_branch_merged(self):
+        # GitHub moved #139 to main when its base branch's pull request
+        # merged by squash: GitHub finds it clean, but until it merges main
+        # its diff shows that pull request's commits.
+        head = self.pulls[139]["head"]["sha"]
+        self.responses[f"{BASE}/issues/139/events"] = [
+            {"event": next_step.RETARGETED, "created_at": at(30)}]
+        self.responses[f"{BASE}/commits?sha=main&until={at(30)}"
+                       "&per_page=1"] = [{"sha": "d" * 40}]
+        compare = f"{BASE}/compare/{'d' * 40}...{head}?per_page=1"
+        self.responses[compare] = {"status": "diverged"}
+        self.assertEqual(self.decide()["text"],
+                         self.text(139, "auto/2026-12-03-lookup"))
+        self.responses[compare] = {"status": "ahead"}
+        self.assertEqual(self.decide()["do"], "nothing")
+        # A kept base branch whose pull request merged.
+        self.pulls[144]["base"] = {"ref": "ci-autofix"}
+        self.responses[f"{BASE}/pulls?state=closed&head=Amadeus-cyf:"
+                       "ci-autofix"] = [{"number": 152, "merged_at": at(60),
+                                         "head": {"ref": "ci-autofix",
+                                                  "sha": "b" * 40},
+                                         "base": {"ref": "main"}}]
+        self.responses[f"{BASE}/compare/{'b' * 40}..."
+                       f"{self.pulls[144]['head']['sha']}?per_page=1"] = {
+            "status": "ahead"}
+        self.assertEqual(self.decide()["text"],
+                         self.text(144, "automation-upstream-checks"))
+
+    def test_a_merge_left_to_the_owner(self):
+        # The agent said it cannot make the merge: next_step.py's whole
+        # state for the pull request says whose the merge is now.
+        self.conflict(139)
+        self.responses[f"{BASE}/issues/139/comments"] = [
+            {"body": next_step.MERGE_LEFT + " origin/main: both rewrote it",
+             "created_at": at(5), "user": {"login": "Amadeus-cyf"}}]
+        for whose, do in (("owner", "nothing"), ("agent", "fire")):
+            with mock.patch.object(next_step, "pr_state",
+                                   return_value={"number": 139}) as state, \
+                    mock.patch.object(next_step, "needs_merge",
+                                      return_value=whose):
+                self.assertEqual(self.decide()["do"], do)
+            state.assert_called_once_with(mock.ANY, REPOSITORY, 139,
+                                          next_step.ROOT, self.sleep)
 
     def test_pull_requests_it_does_not_drive(self):
         self.conflict(141)
@@ -709,7 +800,8 @@ class MainMovedTest(CiCase):
         # Only the oldest auto/ pull request is handled.
         newer = self.pull(150, "auto/2026-12-04-other")
         self.responses[f"{BASE}/pulls/150"] = {
-            **newer, "mergeable": False, "mergeable_state": "dirty"}
+            **newer, "base": {"ref": "main"}, "mergeable": False,
+            "mergeable_state": "dirty"}
         self.pulls[139]["head"]["repo"] = {"full_name": REPOSITORY}
         self.pulls[139].update(mergeable=True, mergeable_state="clean")
         self.assertEqual(self.decide()["do"], "nothing")
@@ -855,7 +947,7 @@ class FireTest(unittest.TestCase):
                          "::error::The routine's API answered HTTP 302")
 
 
-class MainTest(CiCase):
+class MainTest(ScanCase):
     def setUp(self):
         super().setUp()
         self.no_flakes()
@@ -956,7 +1048,8 @@ class MainTest(CiCase):
         status, printed = self.main("main-moved", MAIN_HEAD, DRY_RUN="1")
         self.assertEqual(status, 0)
         self.assertIn("Would wait 120 s", printed)
-        self.assertIn(f"Main at {MAIN_HEAD[:7]}: fire: conflicts: #139",
+        self.assertIn(f"Main at {MAIN_HEAD[:7]}: fire: needing a merge: "
+                      "#139",
                       printed)
         self.assertIn(f"Would fire: {text}", printed)
         self.assertEqual(self.output.read(), "")

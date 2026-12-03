@@ -27,7 +27,10 @@ for rerun.yml and routine-fire.yml.
       final check starts without waiting for the schedule;
     - a passing ci run of main after a failing one fires "ci-failure" for
       the first pull request that main's failure held back and that is now
-      due a fix.
+      due a fix;
+    - a run on the head of a pull request the automation drives that fires
+      none of these fires "conflict", as main-moved does, when one of them
+      needs a merge.
   post           routine-fire.yml, for a review, a comment, or a label on a
                  pull request the automation drives (GITHUB_EVENT_NAME and
                  GITHUB_EVENT_PATH): fires "pr-event" for the owner's side's
@@ -42,15 +45,18 @@ for rerun.yml and routine-fire.yml.
                  mergeability, and does nothing if main has moved on from
                  SHA (the newer push's job decides). Then it reads each open
                  pull request next_step.py handles (ci_failures.driven),
-                 asking again while GitHub says "unknown"
-                 (next_step.MERGEABLE_TRIES), and fires "conflict" once for
-                 the first that conflicts with its base, drafts included.
-                 One fire, not one per pull request: the routine takes its
-                 step from next_step.py, which puts a conflict first, so
-                 the next runs take the others as each merge's push leaves
-                 CI pending; fires seconds apart would race the routine's
-                 log, which has no lock, and could start two agents on one
-                 branch.
+                 asking again while GitHub has not said whether it
+                 conflicts (next_step.MERGEABLE_TRIES), and fires "conflict"
+                 once, for the first that needs a merge the agent makes: it
+                 conflicts with its base, drafts included, or its base
+                 branch's pull request merged. One fire, not one per pull
+                 request: the routine takes its step from next_step.py,
+                 which puts a merge before every other step, and fires
+                 seconds apart would race the routine's log, which has no
+                 lock, and could start two agents on one branch. The others
+                 follow one at a time: the merge's push runs CI on its pull
+                 request, and when that run ends with nothing else to fire,
+                 decide fires "conflict" for the next one.
   fire           posts TEXT to the routine at ROUTINE_FIRE_URL with
                  ROUTINE_FIRE_TOKEN; without them it only says so.
 
@@ -463,60 +469,105 @@ def decide_post(rest, repository, event_name, event, sleep=time.sleep):
         text, pull["head"]["ref"], f"#{number}"))
 
 
-def mergeability(rest, base, number, sleep):
-    """The pull request, read again while GitHub has not worked out whether
-    it conflicts (mergeable null, or mergeable_state "unknown"), at most
-    next_step.MERGEABLE_TRIES times."""
-    pull = rest.get(f"{base}/pulls/{number}")
-    for _ in range(next_step.MERGEABLE_TRIES - 1):
-        if (pull.get("mergeable") is not None and
-                pull.get("mergeable_state") != "unknown"):
-            break
-        sleep(next_step.MERGEABLE_WAIT_SECONDS)
-        pull = rest.get(f"{base}/pulls/{number}")
-    return pull
+def merge_scan(rest, repository, sleep):
+    """The open pull requests next_step.py handles that need a merge its
+    implementation agent makes, in next_step.py's order, as next_step.py
+    checks them: one that conflicts with its base, drafts included, or
+    whose base branch's pull request merged (next_step.merge_needed), and
+    not one whose merge the agent left to the owner (next_step.MERGE_LEFT:
+    then next_step.py's whole state for it decides). Also the pull requests
+    GitHub has not said yet whether they conflict."""
+    base = f"repos/{repository}"
+    order, _ = next_step.handled(rest.get_all(f"{base}/pulls?state=open"),
+                                 repository)
+    merges, unknown = [], []
+    for listed in order:
+        number = int(listed["number"])
+        pull = next_step.read_mergeable(rest, f"{base}/pulls/{number}", sleep)
+        if not next_step.merge_needed(
+                next_step.merge_state(rest, repository, pull)):
+            if next_step.mergeable_unknown(pull):
+                unknown.append(f"#{number}")
+            continue
+        comments = rest.get_all(f"{base}/issues/{number}/comments")
+        if any((c.get("body") or "").startswith(next_step.MERGE_LEFT)
+               for c in comments) and next_step.needs_merge(
+                   next_step.pr_state(rest, repository, number,
+                                      next_step.ROOT, sleep)) != "agent":
+            continue
+        merges.append(pull)
+    return merges, unknown
+
+
+def fire_merge(rest, repository, sleep):
+    """Fires "conflict" for the first pull request merge_scan finds, and
+    names the others."""
+    merges, unknown = merge_scan(rest, repository, sleep)
+    later = (f"; still unknown, for a later run: {', '.join(unknown)}"
+             if unknown else "")
+    if not merges:
+        return outcome("nothing", "no pull request the automation drives "
+                       f"needs a merge{later}")
+    first = merges[0]
+    number = int(first["number"])
+    names = ", ".join(f"#{p['number']}" for p in merges)
+    text = f"conflict pr {number} head {first['head']['sha']}"
+    return outcome("fire", f"needing a merge: {names}{later}",
+                   checked(text, first["head"]["ref"], f"#{number}"))
 
 
 def decide_main(rest, repository, sha, sleep=time.sleep):
     """What routine-fire.yml does when main moves to sha: fire "conflict"
-    for the first open pull request next_step.py handles that conflicts
-    with its base, as next_step.py checks it (a draft's mergeable_state may
-    say "draft", so mergeable False counts too)."""
+    for the first pull request that needs a merge (fire_merge), unless main
+    has moved on."""
     base = f"repos/{repository}"
     sleep(POST_WAIT_SECONDS)
     ref = rest.get(f"{base}/git/ref/heads/{next_step.MAIN}")
     if (ref.get("object") or {}).get("sha") != sha:
         return outcome("nothing", "main has moved on: the newer push's job "
                        "decides")
-    order, _ = next_step.handled(rest.get_all(f"{base}/pulls?state=open"),
-                                 repository)
-    conflicts, unknown = [], []
-    for listed in order:
-        pull = mergeability(rest, base, int(listed["number"]), sleep)
-        if (pull.get("mergeable_state") == "dirty" or
-                pull.get("mergeable") is False):
-            conflicts.append(pull)
-        elif (pull.get("mergeable") is None or
-              pull.get("mergeable_state") == "unknown"):
-            unknown.append(f"#{pull['number']}")
-    later = (f"; still unknown, for a later run: {', '.join(unknown)}"
-             if unknown else "")
-    if not conflicts:
-        return outcome("nothing", "no pull request the automation drives "
-                       f"conflicts{later}")
-    first = conflicts[0]
-    number = int(first["number"])
-    names = ", ".join(f"#{p['number']}" for p in conflicts)
-    text = f"conflict pr {number} head {first['head']['sha']}"
-    return outcome("fire", f"conflicts: {names}{later}",
-                   checked(text, first["head"]["ref"], f"#{number}"))
+    return fire_merge(rest, repository, sleep)
+
+
+def driven_run(rest, repository, run):
+    """Whether the run is a finished ci or benchmark run of a pull request
+    the automation drives, one its agents push to, on its current head."""
+    if (run.get("path") not in ci_failures.WORKFLOWS or
+            run.get("status") != "completed" or
+            run.get("event") != "pull_request" or
+            (run.get("head_repository") or {}).get("full_name") !=
+            repository or not run.get("head_branch")):
+        return False
+    base = f"repos/{repository}"
+    branch = run["head_branch"]
+    owner = repository.split("/")[0]
+    pulls = rest.get_all(f"{base}/pulls?state=open&head={owner}:"
+                         f"{urllib.parse.quote(branch, safe='/')}")
+    return any(p["head"]["ref"] == branch and
+               p["head"]["sha"] == run["head_sha"] and
+               not not_driven(p, repository) for p in pulls)
 
 
 def decide(rest, repository, run_id, clock=None, sleep=time.sleep):
-    """What rerun.yml does for a finished run: nothing, rerun, or fire."""
+    """What rerun.yml does for a finished run: nothing, rerun, or fire.
+    When a run on a pull request the automation drives (driven_run) fires
+    nothing, it fires "conflict" for the first one that needs a merge
+    (fire_merge): a merge's push runs CI, so the merges a push to main
+    calls for follow each other."""
     clock = clock or ci_failures.utc_now
+    run = rest.get(f"repos/{repository}/actions/runs/{int(run_id)}")
+    result = decide_run(rest, repository, run, clock, sleep)
+    if result["do"] != "nothing" or not driven_run(rest, repository, run):
+        return result
+    merge = fire_merge(rest, repository, sleep)
+    if merge["do"] != "fire":
+        return result
+    return outcome("fire", f"{result['why']}; {merge['why']}", merge["text"])
+
+
+def decide_run(rest, repository, run, clock, sleep):
+    """What decide does for the run itself."""
     base = f"repos/{repository}"
-    run = rest.get(f"{base}/actions/runs/{int(run_id)}")
     if run.get("path") not in ci_failures.WORKFLOWS:
         return outcome("nothing", "not a ci or benchmark run")
     if (run.get("head_repository") or {}).get("full_name") != repository:

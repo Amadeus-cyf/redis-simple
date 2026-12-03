@@ -526,6 +526,51 @@ class PullRequestTest(CiCase):
         self.assertEqual(decision["action"], "implement")
         self.assertIn("left to the owner", decision["ci_waiting"][0]["why"])
 
+    def test_a_merge_comes_before_a_pull_requests_fix(self):
+        # A push to a pull request that conflicts runs no CI: its merge
+        # comes before any pull request's fix-ci, and lists its own.
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        self.run_on(pull, self.jobs(OPENBSD_RUN))
+        other = self.pull(141, "feature")
+        self.run_on(other, self.jobs(OPENBSD_RUN), created=45)
+        merge = {"action": "fix", "pr": 139, "merge": {"branch": "main"},
+                 "reason": "the branch conflicts with main: merge "
+                 "origin/main", "ci": {"state": "failure"}}
+        decision = self.decide(merge)
+        self.assertEqual((decision["action"], decision["pr"]), ("fix", 139))
+        [also] = decision["also"]
+        self.assertTrue(also.startswith("ci fails on #139"), also)
+        self.assertEqual(decision["reason"], merge["reason"] + "; also: " +
+                         also)
+        self.assertEqual(decision["failure"]["pr"], 139)
+        self.assertEqual(
+            [(w["pr"], w["why"]) for w in decision["ci_waiting"]],
+            [(139, "#139's merge comes first, and lists this failure"),
+             (141, "#139's merge comes first")])
+        # A rerun on its way does not hold the merge, and the answers it
+        # owes come first.
+        run = self.responses[f"{BASE}/actions/runs?head_sha="
+                             f"{pull['head']['sha']}"]["workflow_runs"][0]
+        run["updated_at"] = at(5)
+        owed = {**merge, "reason": merge["reason"] + "; also: review round 1 "
+                "is not answered", "also": ["review round 1 is not answered"]}
+        decision = self.decide(owed)
+        self.assertEqual((decision["action"], decision["reason"]),
+                         ("fix", owed["reason"]))
+        self.assertNotIn("failure", decision)
+        # Main's fix still comes first: a merge would bring its failure in.
+        self.red_main()
+        self.assertEqual(self.decide(merge)["action"], "fix-ci")
+        # A merge left to the owner holds its pull request's fix only.
+        self.responses[MAIN_RUNS] = {"workflow_runs": []}
+        run["updated_at"] = at(30)
+        decision = self.decide({"action": "none", "pr": None,
+                                "merges_left": [139]})
+        self.assertEqual((decision["action"], decision["pr"]),
+                         ("fix-ci", 141))
+        self.assertEqual(decision["ci_waiting"][0]["why"],
+                         "it needs a merge, which is left to the owner")
+
     def test_a_forks_pull_request_is_never_a_target(self):
         pull = self.pull(142, "feature", repository="someone/redis-simple")
         self.run_on(pull, self.jobs(OPENBSD_RUN))
@@ -713,8 +758,9 @@ class NextStepTest(CiCase):
         super().setUp()
         self.responses.update(testdata("pr123.json"))
         pull = self.responses[f"{BASE}/pulls/123"]
-        pull["mergeable_state"] = "clean"
+        pull.update(mergeable_state="clean", mergeable=True)
         self.responses[OPEN_PULLS] = [pull]
+        self.responses[f"{BASE}/issues/123/events"] = []
         for run in self.runs(PR123_HEAD):
             run["head_branch"] = pull["head"]["ref"]
 
@@ -806,6 +852,23 @@ class NextStepTest(CiCase):
         # A fork's, labeled or not, never is.
         pull["head"]["repo"] = {"full_name": "someone/redis-simple"}
         self.assertEqual(self.next_step()["pr"], 123)
+
+    def test_a_merge_comes_before_the_other_pull_requests_steps(self):
+        pull = self.clone(170, "lookup-cache", "e" * 40)
+        pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
+        self.assertEqual(self.next_step()["pr"], 170)
+        # #123 comes after #170, but its merge comes before #170's fix.
+        self.responses[f"{BASE}/pulls/123"].update(mergeable_state="dirty",
+                                                   mergeable=False)
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"],
+                          decision["merge"]), ("fix", 123, {"branch": "main"}))
+        self.assertNotIn("merges_waiting", decision)
+        # With both to merge, the order holds, and the other one waits.
+        pull.update(mergeable_state="dirty", mergeable=False)
+        decision = self.next_step()
+        self.assertEqual((decision["action"], decision["pr"],
+                          decision["merges_waiting"]), ("fix", 170, [123]))
 
     def test_with_no_auto_pull_request_a_waiting_one_lets_work_start(self):
         self.no_flakes()

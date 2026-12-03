@@ -103,19 +103,20 @@ add rounds; tag every later round with the same N.
   `🔍 **Review agent** · final check · head <sha7> · not ready after <k>
   rounds` with what is left, and change an open pull request back to draft.
 - Only merges of the base since the head you last reviewed (the
-  implementation agent merged main for a conflict, or to catch up):
+  implementation agent merged its base for a conflict, or to catch up):
   `git rev-list --no-merges <reviewed>..<head> --not origin/<base>` prints
   nothing. Check only the resolution, not the whole diff again: for each
   merge, `git show --remerge-diff <merge>` shows what the resolution changed
   against Git's own merge of the two sides; check that each hunk keeps both
   sides' intent, look for semantic overlap the merge took cleanly (a
-  function main changed that the branch calls, a doc both edit), and check
+  function the base changed that the branch calls, a doc both edit), and check
   the implementation agent's merge comment against it. Then the gate at the
   new head (CI, and the verdict when built code changes). Clean, with the
   gate met: an LGTM given before holds, so post it again for the new head
   (both parts below), saying it covers the merge. A wrong resolution is a
-  must-fix as any other. Whether a branch conflicts with main is
-  `next_step.py`'s to find, from GitHub's `mergeable`, never a review's.
+  must-fix as any other. Whether a branch needs a merge (it conflicts
+  with its base, or its base branch's pull request merged) is
+  `next_step.py`'s to find, from GitHub, never a review's.
 
 ## LGTM
 

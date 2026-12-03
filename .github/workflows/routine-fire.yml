@@ -3,8 +3,8 @@ name: routine-fire
 # Starts the cloud routine (.claude/automation/README.md) when a review, a
 # comment, or the auto-loop label lands on an open pull request the
 # automation drives (auto/, or labeled auto-loop), or when main moves and
-# such a pull request now conflicts, so its next step starts without
-# waiting for the daily run.
+# such a pull request now needs a merge, so its next step starts without
+# waiting for the scheduled run.
 # .claude/automation/routine_fire.py post decides: it fires for the
 # owner's side's untagged posts, for a review agent's round or final check
 # that leaves fixes, and for the label; never for a bot's post, the
@@ -33,9 +33,12 @@ name: routine-fire
 # A push to main (a merge) has a job of its own, main-moved: routine_fire.py
 # main-moved waits two minutes, does nothing if main moved on meanwhile
 # (the newer push's job decides), and fires once for the first pull request
-# the automation drives that conflicts, drafts included, so its
-# implementation agent merges main without waiting for the daily run. Only
-# someone who can push to main starts it, and it too checks out only main.
+# the automation drives that needs a merge (it conflicts with its base,
+# drafts included, or its base branch's pull request merged), so its
+# implementation agent merges without waiting for the scheduled run. The
+# others follow one at a time through rerun.yml, as each merge's CI run
+# ends. Only someone who can push to main starts it, and it too checks out
+# only main.
 on:
   issue_comment:
     types: [created]
