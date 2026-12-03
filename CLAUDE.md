@@ -584,6 +584,19 @@ Before committing, run the relevant build and tests.
   `redis_simple_add_gtest_suite`, so failures identify the affected suite while
   preserving same-suite fixture behavior. ctest and CI skip a suite that is
   not registered; the `pre-pr-check` skill has a command that lists them.
+- Every CTest entry times out after 300 s unless it sets its own `TIMEOUT`
+  (the end of `CMakeLists.txt`), so a hang fails as the test that hung
+  instead of holding its CI job until the job's limit.
+- A test that holds the server in an injected write or sync must release
+  every hold in `TearDown`, including one armed for the next call, as
+  `ServerTest`'s `GatedFileOps::ReleaseAll` does. A failed `ASSERT_*` returns
+  before the test releases it, and the server's next write or sync, such as
+  the AOF's at shutdown, would then wait forever, and the test with it.
+- A unit test that connects to a server it started connects without
+  blocking, reads the socket's state instead of waiting for a wakeup, and
+  gives up on an attempt that has not connected in a second, as
+  `ServerTest`'s `TestClient` does. A blocking `connect()` can sleep forever
+  on OpenBSD 8.0 after its handshake has ended, refused or connected.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.
