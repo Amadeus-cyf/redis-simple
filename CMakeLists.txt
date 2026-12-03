@@ -672,3 +672,15 @@ if(REDIS_SIMPLE_BUILD_FUZZERS)
   endforeach()
   add_custom_target(redis_simple_fuzzers DEPENDS ${REDIS_SIMPLE_FUZZ_TARGETS})
 endif()
+
+# A test that hangs fails after five minutes, and ctest names it and prints
+# its output, instead of holding its CI job until the job's own limit. The
+# slowest takes about 11 seconds in CI, sanitizers and the BSDs included. A
+# test that sets its own TIMEOUT, as the fuzz smoke runs do, keeps it.
+get_property(redis_simple_test_names DIRECTORY PROPERTY TESTS)
+foreach(test_name IN LISTS redis_simple_test_names)
+  get_test_property(${test_name} TIMEOUT test_timeout)
+  if(NOT test_timeout)
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 300)
+  endif()
+endforeach()

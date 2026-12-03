@@ -1,0 +1,94 @@
+name: diagnose-openbsd-unit
+
+# TEMPORARY: repeats ServerTest, which stalled CI's OpenBSD debug job on
+# main, prints the output of each failed run, and takes the threads'
+# backtraces of a run still going after 90 seconds before killing it.
+# Removed before this pull request merges.
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+
+jobs:
+  diagnose:
+    name: Diagnose ServerTest / OpenBSD 8.0 / debug / ${{ matrix.shard }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: cpa.sh {0} --sync-files none
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CC: cc
+      CXX: c++
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Start OpenBSD 8.0
+        uses: cross-platform-actions/action@v1.8.0
+        with:
+          operating_system: openbsd
+          version: '8.0'
+          cpu_count: 4
+          memory: 12G
+          sync_files: runner-to-vm
+          environment_variables: CC CXX CMAKE_BUILD_PARALLEL_LEVEL
+      - name: Install CMake and gdb
+        run: sudo pkg_add -I cmake-core && (sudo pkg_add -I gdb || true)
+      - name: Configure
+        run: cmake --preset debug
+      - name: Build
+        run: cmake --build --preset debug --target redis_simple_tests
+      - name: Repeat ServerTest
+        run: |
+          echo "open files: soft $(ulimit -n), hard $(ulimit -Hn)"
+          sysctl kern.maxfiles kern.somaxconn net.inet.ip.portfirst \
+            net.inet.ip.portlast || true
+          log="$HOME/server_test.log"
+          runs=150
+          fails=0
+          hangs=0
+          for i in $(jot "$runs"); do
+            build/debug/redis_simple_tests --gtest_filter='ServerTest.*' \
+              > "$log" 2>&1 &
+            pid=$!
+            waited=0
+            while [ "$waited" -lt 90 ]; do
+              case "$(ps -o stat= -p "$pid" 2>/dev/null)" in
+                '' | Z*) break ;;
+              esac
+              sleep 1
+              waited=$((waited + 1))
+            done
+            if [ "$waited" -ge 90 ]; then
+              hangs=$((hangs + 1))
+              echo "=== run $i: still running after ${waited} s"
+              grep -v '\[INFO\]' "$log" | tail -80
+              ps -H -o pid,tid,stat,wchan,command -p "$pid" || true
+              sudo egdb -batch -p "$pid" -ex 'info threads' \
+                -ex 'thread apply all bt' 2>&1 | tail -300
+              kill -9 "$pid"
+              wait "$pid" || true
+              continue
+            fi
+            if ! wait "$pid"; then
+              fails=$((fails + 1))
+              echo "=== run $i: failed after ${waited} s"
+              grep -v '\[INFO\]' "$log" | tail -80
+            elif [ "$waited" -gt 15 ]; then
+              echo "=== run $i: passed after ${waited} s"
+              grep -E '^\[ +(OK|FAILED) +\]' "$log"
+            fi
+          done
+          echo "runs: $runs, failures: $fails, still running at 90 s: $hangs"
+          [ "$fails" -eq 0 ] && [ "$hangs" -eq 0 ]

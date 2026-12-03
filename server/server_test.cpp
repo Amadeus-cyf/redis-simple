@@ -111,6 +111,18 @@ class GatedFileOps final : public aof::FileOps {
     const std::scoped_lock lock(mutex_);
     fail_syncs_ = true;
   }
+  // Releases a held write or sync and drops a hold armed for the next one.
+  // A test that stops early, at a failed assertion, can leave a hold armed,
+  // and the server would then wait forever in its next write or sync, such
+  // as the one at shutdown, and the test with it.
+  void ReleaseAll() {
+    const std::scoped_lock lock(mutex_);
+    hold_next_write_ = false;
+    hold_next_sync_ = false;
+    holding_write_ = false;
+    holding_ = false;
+    changed_.notify_all();
+  }
   int SyncCalls() {
     const std::scoped_lock lock(mutex_);
     return sync_calls_;
@@ -260,13 +272,20 @@ class ServerTest : public testing::Test {
   }
 
   // Connected clients the server has already answered once, so each is
-  // registered with the event loop or its I/O thread.
+  // registered with the event loop or its I/O thread. Stops at the first
+  // client without a reply, rather than wait kTimeout for each of the
+  // others.
   [[nodiscard]] std::vector<TestClient> ConnectClients(size_t count) const {
     std::vector<TestClient> clients;
     for (size_t index = 0; index < count; ++index) {
       clients.emplace_back(port_);
       clients.back().Send("PING\r\n");
-      EXPECT_EQ(clients.back().Receive(7), "+PONG\r\n");
+      const std::string reply = clients.back().Receive(7);
+      if (reply != "+PONG\r\n") {
+        ADD_FAILURE() << "client " << index << " of " << count << " got \""
+                      << reply << "\" for PING";
+        break;
+      }
     }
     return clients;
   }
@@ -304,8 +323,7 @@ class ServerTest : public testing::Test {
   [[nodiscard]] bool JoinedServerSucceeded() const { return run_succeeded_; }
 
   void TearDown() override {
-    file_ops_->ReleaseWrite();
-    file_ops_->ReleaseSync();
+    file_ops_->ReleaseAll();
     StopServer();
     std::error_code error;
     std::filesystem::remove_all(root_, error);
