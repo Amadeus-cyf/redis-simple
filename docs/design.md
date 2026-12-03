@@ -131,7 +131,9 @@ idle added 110.4 MiB to the server right after their replies, against
 with the main buffer: chunks freed at a first visit went to later
 connections' replies, but resident memory fell only when the main buffers
 went too, 1 to 2 s after the last read. From then on the connections
-added 3.9 to 4.0 MiB, against 3.7 MiB without kept chunks. Moved
+added 3.9 to 4.0 MiB, against 3.7 MiB without kept chunks. On macOS
+arm64 they added 179.0 MiB of physical footprint against 98.5 MiB, then
+3.6 MiB against 3.2 MiB. Moved
 and shared replies, chunks sized for one long reply, and the chunk that
 follows a moved or shared reply are freed as soon as they are sent: that
 chunk holds what trails the reply, such as a large GET's CRLF, and keeping
