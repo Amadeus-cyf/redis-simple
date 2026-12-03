@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of review_loop.py's table, on GitHub responses recorded from pull
-requests #136, #141, #142 and #144 (testdata/review-loop-pr<n>.json) and on
-synthetic loops. No test reaches the network.
+requests #136, #141, #142 and #144 (testdata/review-loop-pr<n>.json, trimmed
+to the fields it reads, bots' bodies to their first line) and on synthetic
+loops. No test reaches the network.
 
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
