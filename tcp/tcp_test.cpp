@@ -4,10 +4,13 @@
 #include <gtest/gtest.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <cerrno>
+
+#include "tcp/tcp_test_util.h"
 
 namespace redis_simple::tcp {
 TEST(TcpTest, CreatedSocketIsNonblockingAndCloseOnExec) {
@@ -27,7 +30,9 @@ TEST(TcpTest, CreatedSocketIsNonblockingAndCloseOnExec) {
 // A connecting socket whose local port the kernel picks gets no
 // SO_REUSEADDR, so the kernel never gives it a port still in TIME_WAIT with
 // the same peer, which OpenBSD's connect() then refuses with EADDRINUSE; a
-// listener and a socket bound to a chosen local port do get it.
+// listener and a socket bound to a chosen local port do get it. Only the
+// clients' sockets are checked, so the test does not wait for their
+// connections to finish.
 TEST(TcpTest, OnlyListenersAndSocketsOnAChosenPortReuseAddresses) {
   const auto reuses_address = [](int fd) {
     int value = 0;
@@ -48,12 +53,11 @@ TEST(TcpTest, OnlyListenersAndSocketsOnAChosenPortReuseAddresses) {
   EXPECT_TRUE(reuses_address(listener));
   const TcpAddress remote("127.0.0.1", local_port(listener));
 
-  const int unbound = TcpBindAndConnect(remote, std::nullopt, false);
+  const int unbound = TcpBindAndConnect(remote, std::nullopt);
   ASSERT_GE(unbound, 0);
   EXPECT_FALSE(reuses_address(unbound));
   // Port 0 leaves the choice to the kernel, as connecting unbound does.
-  const int any_port =
-      TcpBindAndConnect(remote, TcpAddress("127.0.0.1", 0), false);
+  const int any_port = TcpBindAndConnect(remote, TcpAddress("127.0.0.1", 0));
   ASSERT_GE(any_port, 0);
   EXPECT_FALSE(reuses_address(any_port));
 
@@ -65,7 +69,7 @@ TEST(TcpTest, OnlyListenersAndSocketsOnAChosenPortReuseAddresses) {
   const int chosen = local_port(probe);
   close(probe);
   const int chosen_port =
-      TcpBindAndConnect(remote, TcpAddress("127.0.0.1", chosen), false);
+      TcpBindAndConnect(remote, TcpAddress("127.0.0.1", chosen));
   ASSERT_GE(chosen_port, 0);
   EXPECT_TRUE(reuses_address(chosen_port));
   EXPECT_EQ(local_port(chosen_port), chosen);
@@ -98,9 +102,17 @@ TEST(TcpTest, AcceptedSocketSendsAtOnceAndProbesSilentPeers) {
   ASSERT_EQ(
       getsockname(listener, reinterpret_cast<sockaddr*>(&bound), &bound_length),
       0);
+  // The client connects without blocking, and the listener is accepted from
+  // once poll() sees the connection, so neither call waits for a wakeup.
   const int client = TcpBindAndConnect(
-      TcpAddress("127.0.0.1", ntohs(bound.sin_port)), std::nullopt, false);
+      TcpAddress("127.0.0.1", ntohs(bound.sin_port)), std::nullopt);
   ASSERT_GE(client, 0);
+  // tcp.h promises a nonblocking socket, since a blocking connect() can sleep
+  // forever on OpenBSD 8.0. On loopback a blocking one finishes at once, so
+  // only this check would notice if the socket blocked.
+  EXPECT_NE(fcntl(client, F_GETFL) & O_NONBLOCK, 0);
+  EXPECT_NE(fcntl(client, F_GETFD) & FD_CLOEXEC, 0);
+  ASSERT_TRUE(tcp_test::BecomesReady(listener, POLLIN));
 
   TcpAddress peer;
   const int accepted = TcpAccept(listener, &peer);

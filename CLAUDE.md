@@ -584,6 +584,33 @@ Before committing, run the relevant build and tests.
   `redis_simple_add_gtest_suite`, so failures identify the affected suite while
   preserving same-suite fixture behavior. ctest and CI skip a suite that is
   not registered; the `pre-pr-check` skill has a command that lists them.
+- Every CTest entry times out after 300 s unless it sets its own `TIMEOUT`
+  (the end of `CMakeLists.txt`), so a hang fails as the test that hung
+  instead of holding its CI job until the job's limit.
+- A test that holds the server in an injected write or sync must release
+  every hold in `TearDown`, including one armed for the next call, as
+  `ServerTest`'s `GatedFileOps::ReleaseAll` does. A failed `ASSERT_*` returns
+  before the test releases it, and the server's next write or sync, such as
+  the AOF's at shutdown, would then wait forever, and the test with it.
+  When the held object is a local of the test, `TearDown` runs too late:
+  the local's destructor, which waits for the held job, runs first. Release
+  through a guard declared after the object instead, as
+  `BackgroundJobsTest`'s `SlowFileOps::Hold` returns one.
+- A test never calls a blocking `connect()`: one can sleep forever on
+  OpenBSD 8.0 after its handshake has ended, refused or connected.
+  `tcp::TcpBindAndConnect` always connects without blocking (`TcpTest`
+  checks that its socket is nonblocking), and a test then waits with
+  `poll()`, which reads the socket's state when it starts. `TcpTest` and
+  both sides of `integration/tcp/` wait in short `poll()` steps
+  (`tcp/tcp_test_util.h`'s `BecomesReady`) to connect, accept, and read, so
+  a missed wakeup costs one step. `ServerTest`'s `TestClient`, against a
+  server that may not be listening yet, reads its connecting socket's state
+  in short steps, gives up on an attempt that has not connected in a
+  second, and tries again; its reads then wait once, for up to 10 s,
+  through `SO_RCVTIMEO`. `cli::RedisCli`, which the other integration
+  clients use, polls once, for at most a second, to connect and whenever a
+  read or write must wait. A missed wakeup in those last two fails the test
+  rather than hanging it.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.
@@ -692,6 +719,15 @@ Before committing, run the relevant build and tests.
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, and effort, and the schedule and run-log lines
   `.claude/automation/README.md` describes.
+  `.claude/automation/review_loop.py`, which the review agent runs after
+  each round and the implementation agent after each answer, keeps a pull
+  request's review loop table from the same tags; its tests check that it
+  reads them as `next_step.py` does. How a review body lists and checks
+  points is `.claude/automation/review_body.py`'s, which `next_step.py`
+  imports rather than copies. The tags are first lines: the review
+  agent's LGTM review and comment, and a not-ready final check, also end with
+  a `**Conclusion: …**` line, since its posts from the owner's account can
+  comment but never approve.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
@@ -793,6 +829,19 @@ Before committing, run the relevant build and tests.
   conventions.
 - Keep CI branch pushes limited to `main`; validate feature branches through
   pull requests targeting `main`, and cancel superseded runs for the same ref.
+- CI's Build & Test, Release, and Sanitizers matrices leave out macOS
+  (`macos-latest`) unless the repository variable `CI_MACOS` is `on`
+  (`gh variable set CI_MACOS --body on`): off since 2026-12-03, when GitHub's
+  macOS arm64 queue held every run. Until it is back, check a change to
+  macOS-only code (the `APPLE` branches in `CMakeLists.txt`, the leak check's
+  `leaks` path) on a Mac. The benchmark workflow still measures macOS. For
+  a pull request outside the automation, whose run is only for its numbers,
+  `gh workflow run benchmark.yml -f pr=<n> -f platforms=linux` measures
+  Linux alone (verdict `pass-partial` at best). Never dispatch that for an
+  `auto/` pull request, or while another benchmark run for the same pull
+  request is queued or running: it shares that run's concurrency group
+  (`benchmark-<n>`, `cancel-in-progress`) and cancels it, and the gate needs
+  the full run (see "CI" and "Benchmarks" in `docs/development.md`).
 - CI runs only its Quality job, and the benchmark workflow measures nothing,
   for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
   `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
