@@ -596,13 +596,18 @@ Before committing, run the relevant build and tests.
   the local's destructor, which waits for the held job, runs first. Release
   through a guard declared after the object instead, as
   `BackgroundJobsTest`'s `SlowFileOps::Hold` returns one.
-- A test never calls a blocking `connect()`. It connects without blocking
-  and reads the socket's state instead of waiting for a single wakeup: in
-  short `poll()` steps (`TcpTest` and `integration/tcp/client_test.cpp`),
-  or, against a server that may not be listening yet, by giving up on an
-  attempt that has not connected in a second and trying again, as
-  `ServerTest`'s `TestClient` does. A blocking `connect()` can sleep forever
-  on OpenBSD 8.0 after its handshake has ended, refused or connected.
+- A test never calls a blocking `connect()`: one can sleep forever on
+  OpenBSD 8.0 after its handshake has ended, refused or connected.
+  `tcp::TcpBindAndConnect` always connects without blocking, and a test
+  then waits with `poll()`, which reads the socket's state when it starts.
+  Sockets a test drives itself wait in short `poll()` steps
+  (`tcp/tcp_test_util.h`'s `BecomesReady`, in `TcpTest` and both sides of
+  `integration/tcp/`), so a missed wakeup costs one step, or, against a
+  server that may not be listening yet, give up on an attempt that has not
+  connected in a second and try again, as `ServerTest`'s `TestClient` does.
+  `cli::RedisCli`, which the other integration clients use, polls once, for
+  at most a second, to connect and whenever a read or write must wait, so a
+  missed wakeup there fails the test rather than hanging it.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.

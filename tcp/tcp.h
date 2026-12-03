@@ -36,13 +36,13 @@ int TcpCreateSocket(int domain, bool non_block);
 // Connects to `remote` over IPv4, from `local` if given. The socket gets
 // SO_REUSEADDR only when `local` names a port: where the kernel picks the
 // port, the option would let OpenBSD pick one still in TIME_WAIT with the
-// same peer, and connect() would fail with EADDRINUSE. With `non_block`
-// the connection may still be in progress when the descriptor is returned;
-// the socket turns writable when it completes, and IsSocketError tells
-// whether it succeeded.
+// same peer, and connect() would fail with EADDRINUSE. The socket is
+// nonblocking, so the connection may still be in progress when the
+// descriptor is returned; the socket turns writable when it completes, and
+// IsSocketError tells whether it succeeded. A blocking connect() can sleep
+// forever on OpenBSD 8.0 after its handshake has ended, so none is offered.
 int TcpBindAndConnect(const TcpAddress& remote,
-                      const std::optional<TcpAddress>& local,
-                      bool non_block = true);
+                      const std::optional<TcpAddress>& local);
 int TcpBind(int socket_fd, const TcpAddress& address);
 int TcpListen(int socket_fd);
 // Accepts a connection as a nonblocking, close-on-exec socket with Nagle's
