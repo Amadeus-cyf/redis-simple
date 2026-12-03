@@ -147,7 +147,7 @@ int TcpCreateSocket(int domain, bool non_block) {
 }
 
 int TcpBindAndConnect(const TcpAddress& remote,
-                      const std::optional<TcpAddress>& local, bool non_block) {
+                      const std::optional<TcpAddress>& local) {
   addrinfo hints{};
   addrinfo* info = nullptr;
   hints.ai_family = AF_INET;
@@ -166,7 +166,8 @@ int TcpBindAndConnect(const TcpAddress& remote,
     // then fails with EADDRINUSE; without it the kernel skips those ports.
     socket_fd = TcpGenericCreateSocket(
         candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol,
-        non_block, /*reuse_addr=*/local.has_value() && local->port != 0);
+        /*non_block=*/true,
+        /*reuse_addr=*/local.has_value() && local->port != 0);
     if (socket_fd < 0) {
       continue;
     }
@@ -179,9 +180,9 @@ int TcpBindAndConnect(const TcpAddress& remote,
     }
 
     if (connect(socket_fd, candidate->ai_addr, candidate->ai_addrlen) < 0) {
-      // For nonblocking sockets, EINPROGRESS means the connection attempt is
-      // still valid and completion will be reported by the writable event.
-      if (!non_block || errno != EINPROGRESS) {
+      // EINPROGRESS means the connection attempt is still valid and
+      // completion will be reported by the writable event.
+      if (errno != EINPROGRESS) {
         RS_LOG_WARN("connect to %s:%d failed: %s\n", remote.ip.c_str(),
                     remote.port, std::strerror(errno));
         close(socket_fd);
