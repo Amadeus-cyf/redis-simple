@@ -232,8 +232,9 @@ Guidance for AI coding agents working in this repository.
   one. It counts them in `BufferCapacity()` and frees them in
   `ReleaseBuffer()` and in `ReleaseUnusedSpares()`, which the idle sweep
   calls on every visit, to a client that read or not, and which frees them
-  unless one was used since the previous visit. Why, and what it costs:
-  `docs/design.md`.
+  unless one was used since the previous visit. `TakeChunk` and `PopFront`
+  link chunks with `LinkInto`, a swap, not a move-assignment. Why, and what
+  it costs: `docs/design.md`.
 - Threaded I/O (`--io-threads` above 1) works like Redis 8; see
   `docs/design.md`. Keep commands, the database, and the AOF on the main
   thread, and I/O threads to the client's socket, buffers, and parser. A

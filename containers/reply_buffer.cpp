@@ -10,6 +10,17 @@
 #include "utils/check.h"
 
 namespace redis_simple::containers {
+namespace {
+// Moves `from` into `to`, which must be null, and leaves `from` null. A
+// move-assignment would also free what `to` held, and GCC 15 on Linux
+// x86_64 compiles it as a call to an out-of-line `reset`, 13 instructions
+// per link.
+void LinkInto(std::unique_ptr<ReplyChunk>& to,
+              std::unique_ptr<ReplyChunk>& from) {
+  to.swap(from);
+}
+}  // namespace
+
 ReplyBuffer::ReplyBuffer(size_t buffer_size, size_t chunk_size)
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
     : buffer_(new char[buffer_size]),
@@ -94,7 +105,7 @@ std::unique_ptr<ReplyChunk> ReplyBuffer::TakeChunk(size_t length) {
     return ReplyChunk::CreateWritable(std::max(length, chunk_size_));
   }
   std::unique_ptr<ReplyChunk> chunk = std::move(spare_);
-  spare_ = std::move(chunk->next);
+  LinkInto(spare_, chunk->next);
   --spare_count_;
   spare_taken_ = true;
   return chunk;
@@ -186,7 +197,7 @@ void ReplyBuffer::PopFront() {
   std::unique_ptr<ReplyChunk> chunk = std::move(reply_head_);
   reply_bytes_ -= chunk->capacity;
   --node_count_;
-  reply_head_ = std::move(chunk->next);
+  LinkInto(reply_head_, chunk->next);
   if (reply_head_ == nullptr) {
     reply_tail_ = nullptr;
   }
@@ -197,8 +208,8 @@ void ReplyBuffer::PopFront() {
   // and only when copied replies overflowed into it.
   if (spare_count_ < kMaxSpareChunks && chunk->Writable() &&
       chunk->capacity == chunk_size_ && !follows_owned_reply) {
-    chunk->next = std::move(spare_);
-    spare_ = std::move(chunk);
+    LinkInto(chunk->next, spare_);
+    LinkInto(spare_, chunk);
     ++spare_count_;
   }
 }
