@@ -4,6 +4,13 @@
 The cloud routine runs this first, then starts the one agent it names:
 
   action        what the run does
+  fix-ci        before any other step: CI fails on main's head or an open
+                pull request's from this repository (never a fork's), and
+                no rerun or earlier answer is due: the implementation agent
+                fixes it ("failure" says where, and a hint at the cause)
+  fix-flake     instead of none or implement: a ci job failed and then
+                passed on a rerun, on main or on two branches, in the last
+                week: the implementation agent looks for its cause
   upgrade       no auto/ pull request is open, and a tracked dependency
                 (check_upstream.py's --json, given with --upstream) is
                 behind: the implementation agent moves to it
@@ -18,6 +25,19 @@ The cloud routine runs this first, then starts the one agent it names:
                 the round it posts, or "final" once no round is left)
   none          nothing to do: CI or the benchmark is still running, or the
                 pull request waits for the owner
+
+The pull requests the automation drives are its auto/ ones from this
+repository, and any other from this repository that the owner labeled
+ci_failures.OPT_IN_LABEL ("opted_in": the owner's side alone can label).
+An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py) and an
+opted-in one do not count toward the one auto/ pull request below. They
+are handled first (fixes, then opted-in pull requests, oldest first),
+then the auto/ pull request, each when the ones before it have nothing to
+do; with no auto/ pull request open and nothing to do on them, the step
+is upgrade or implement. A pull request gets review rounds by its size
+(ROUNDS_BY_SIZE: its added and deleted lines) when it changes built code
+or is opted in, and one round otherwise; once round 1 is posted, the
+count its tag gives ("round 1 of N") holds as fixes grow it.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
 handled and the others are listed. Pull request state always comes from
@@ -44,12 +64,16 @@ import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import ci_failures  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 REPOSITORY = "Amadeus-cyf/redis-simple"
 BRANCH_PREFIX = "auto/"
-MAX_ROUNDS = 3
+# Review rounds by changed lines (additions plus deletions): 3 up to 300,
+# 4 up to 1000, and MAX_ROUNDS above.
+ROUNDS_BY_SIZE = ((300, 3), (1000, 4))
+MAX_ROUNDS = 5
 # The files benchmark.yml's setup job treats as editing the judge.
 JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
                          r"|\.github/workflows/benchmark\.yml$)")
@@ -72,7 +96,7 @@ FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
 
-_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of \d+"
+_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
                     r" · head ([0-9a-f]{7,40})")
 _FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
@@ -119,7 +143,8 @@ def review_events(reviews):
             continue
         if match := _ROUND.match(line):
             events.append({"kind": "round", "round": int(match[1]),
-                           "head": match[2], "time": time})
+                           "of": int(match[2]), "head": match[3],
+                           "time": time})
         elif match := _FINAL.match(line):
             events.append({"kind": "final", "head": match[1], "time": time,
                            "not_ready": "not ready" in match[2]})
@@ -278,10 +303,15 @@ def pr_state(rest, repository, number, root):
                         re.MULTILINE)
     lgtm_comments = [c for c in issue_comments
                      if (c.get("body") or "").startswith(LGTM_COMMENT)]
+    branch = pull["head"]["ref"]
     return {
         "number": number,
         "title": pull["title"],
         "url": pull["html_url"],
+        "branch": branch,
+        "opted_in": (not branch.startswith(BRANCH_PREFIX) and
+                     ci_failures.opted_in(pull)),
+        "changed": (pull.get("additions") or 0) + (pull.get("deletions") or 0),
         "draft": pull["draft"],
         "head": head,
         "head_time": commit["committer"]["date"],
@@ -329,17 +359,31 @@ def mark_covered(upstream, pulls):
 
 def gather(rest, repository, upstream=None, root=ROOT):
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
-    auto = sorted((p for p in pulls
-                   if p["head"]["ref"].startswith(BRANCH_PREFIX) and
-                   ((p["head"].get("repo") or {}).get("full_name") ==
-                    repository)), key=lambda p: p["number"])
+    driven = sorted((p for p in pulls if ci_failures.driven(p, repository)),
+                    key=lambda p: p["number"])
+    fixes = [p for p in driven if ci_failures.is_fix(p["head"]["ref"])]
+    auto = [p for p in driven if p["head"]["ref"].startswith(BRANCH_PREFIX)
+            and p not in fixes]
+    opted = [p for p in driven if p not in fixes and p not in auto]
+    # "auto" counts toward the one auto/ pull request; "prs" is the order
+    # the pull requests are handled in.
     state = {"auto": [p["number"] for p in auto],
-             "upstream": mark_covered(upstream, pulls)}
-    if auto:
-        state["pr"] = pr_state(rest, repository, auto[0]["number"], root)
-    else:
+             "upstream": mark_covered(upstream, pulls),
+             "prs": [pr_state(rest, repository, p["number"], root)
+                     for p in fixes + opted + auto[:1]]}
+    if not auto:
         state["main_ci"] = main_ci(rest, repository)
+    add_ci(state, rest, repository, pulls)
     return state
+
+
+def add_ci(state, rest, repository, pulls):
+    """The CI scan. A failing scan never stops the step."""
+    try:
+        state["ci"] = ci_failures.gather(rest, repository, pulls)
+    except Exception as error:  # listed in the decision, below
+        state["ci"] = None
+        state["ci_error"] = f"{type(error).__name__}: {error}"
 
 
 def hours_since(text, now):
@@ -351,7 +395,7 @@ def decide_pr(pr, now):
     ci, benchmark = pr["ci"], pr["benchmark"]
     approvable = not pr["judge_changed"] and benchmark["status"] != (
         "judge-changed")
-    max_rounds = MAX_ROUNDS if pr["built_code"] else 1
+    max_rounds = rounds_for(pr)
     extra = {"approvable": approvable, "max_rounds": max_rounds}
     posts_by = {}
     for time, who in pr["posts"]:
@@ -394,7 +438,9 @@ def decide_pr(pr, now):
     answered = not current or posts_by.get("implementation", "") > (
         last["time"])
     if last["kind"] == "lgtm":
-        if current and pr["lgtm_comment"] and not pr["draft"]:
+        # The automation never changes an opted-in pull request's draft.
+        if current and pr["lgtm_comment"] and (not pr["draft"] or
+                                               pr["opted_in"]):
             return "none", "LGTM on the head: waits for the owner to merge", \
                 extra
         if current:
@@ -418,6 +464,46 @@ def decide_pr(pr, now):
 
 
 def decide(state, now):
+    """The step for the first pull request in state["prs"] that has one,
+    else the last one's none, or with no auto/ pull request open the
+    upgrade or implement step; then ci_failures.py's fix-ci and
+    fix-flake."""
+    ci = state.get("ci")
+    if ci and ci["main_read"]:
+        state = {**state, "main_ci": None}
+    step, waiting = None, []
+    for pr in state["prs"]:
+        step = decide_step({**state, "pr": pr}, now)
+        if step["action"] != "none":
+            break
+        waiting.append({"pr": pr["number"], "reason": step["reason"]})
+    if step is None or (step["action"] == "none" and not state["auto"]):
+        step = decide_step(state, now)
+        if waiting:
+            step["prs_waiting"] = waiting
+    decision = ci_failures.decide(ci, step, now)
+    if state.get("ci_error"):
+        decision["ci_errors"] = [state["ci_error"]]
+    return decision
+
+
+def rounds_for(pr):
+    """Review rounds: the N of round 1's tag ("round 1 of N") once it is
+    posted, so the count holds as fixes grow the pull request; before it,
+    by size for built code or an opted-in pull request, else one."""
+    first = next((e["of"] for e in pr["reviews"] if e["kind"] == "round"
+                  and e["round"] == 1 and e.get("of")), None)
+    if first:
+        return min(first, MAX_ROUNDS)
+    if not (pr["built_code"] or pr["opted_in"]):
+        return 1
+    return next((rounds for most, rounds in ROUNDS_BY_SIZE
+                 if pr["changed"] <= most), MAX_ROUNDS)
+
+
+def decide_step(state, now):
+    """The step for state["pr"], or with none the upgrade or implement
+    step."""
     if "pr" not in state:
         if state.get("main_ci") and state["main_ci"]["conclusion"] in FAILED:
             return {"action": "implement", "pr": None,
@@ -436,6 +522,8 @@ def decide(state, now):
     action, reason, extra = decide_pr(pr, now)
     decision = {"action": action, "pr": pr["number"], "reason": reason,
                 **extra, "url": pr["url"], "title": pr["title"],
+                "branch": pr["branch"], "opted_in": pr["opted_in"],
+                "changed": pr["changed"],
                 "head": pr["head"], "draft": pr["draft"],
                 "judge_changed": not extra["approvable"],
                 "docs_only": pr["docs_only"], "targets": pr["targets"],

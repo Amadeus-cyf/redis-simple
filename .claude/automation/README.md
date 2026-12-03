@@ -11,6 +11,14 @@ The auto-research automation is a cloud routine (a scheduled Claude Code
 session) that does one step per run: it opens one `auto/` pull request, answers
 what it needs, or reviews it, with the agents in `.claude/agents/`.
 
+It drives the same way any open pull request from this repository's branches
+that the owner labels `auto-loop`, and it fixes CI where it fails: on main, on
+the pull requests it drives, and, CI only, on the owner's other pull requests
+from this repository's branches. Besides its schedule, GitHub starts it when CI
+fails, when a pull request it drives passes its gate, and when a review, a
+comment, or the label lands on one ("Runs GitHub starts"). Until the owner's
+setup below is done, GitHub starts nothing.
+
 - **Schedule:** Sunday, Tuesday, and Thursday at 01:07 Asia/Tokyo, and again at
   06:07 and 14:07 the same days (`CRON_TZ=Asia/Tokyo 7 1,6,14 * * 0,2,4`). The
   later fires only retry a run that a usage limit or an error stopped: a fire
@@ -32,12 +40,217 @@ what it needs, or reviews it, with the agents in `.claude/agents/`.
   shows an agent that is still building, so the prompt cannot rule that out;
   in the worst case both open an `auto/` pull request, which `next_step.py`
   reports in its reason while both are open.
+- **Event runs:** a run GitHub starts ("Runs GitHub starts") skips the one run
+  a day but keeps the 4 hours. While another run may still be going, it adds
+  `deferred <kind> <time>: <hint>` and ends; the run still going reads the
+  entry again before it completes it and, when a `deferred` line came after
+  its start, takes one more look at `next_step.py` and may start the step
+  (within its two agents and the cap). Its lines start with its kind, `ci`,
+  `gate`, or `pr`:
+  `<kind> <time> started: <hint>` first, `<kind> <time> agent <action> #<n>`
+  before its first agent, and a `<kind> <time> finished` or `stopped` line at
+  its end. It starts an agent only for `fix-ci`, or for `fix`, `review`, or
+  `final-check` on an open pull request; for any other step it writes
+  `<kind> <time> finished: no agent: <action>: <reason>` and ends, and a new
+  pull request waits for a scheduled run. Once today's entry has 12 `agent`
+  lines, the next event run adds `capped <time>`, notifies once, and ends; the
+  scheduled runs are not capped ("Cost and limits").
 - **Prompt:** `routine-prompt.md` is the routine's prompt. The routine keeps its
   own copy, and nothing compares the two, so change them together: edit the
   file in a pull request, then replace the routine's whole text with the merged
   file's. Keep the file in step with what it names: `next_step.py`'s actions
   and how it reports a failure, the agents in `.claude/agents/` with their
   model and effort, and the log lines above.
+
+## Runs GitHub starts
+
+Two workflows start the routine through its API trigger: they post one line,
+the payload, to its Fire URL with its token (the repository's
+`ROUTINE_FIRE_URL` and `ROUTINE_FIRE_TOKEN` secrets), once the owner has set
+the repository variable `ROUTINE_FIRE_ENABLED` to `true`, which a job's
+condition can read where a secret cannot. `routine_fire.py` holds
+both workflows' logic, and `ci_failures.py` finds the failures to fix:
+
+- `rerun.yml`, when a `ci` or `benchmark` run completes
+  (`routine_fire.py decide RUN_ID`):
+  - jobs no hosted runner took are rerun by `scripts/rerun_unacquired_jobs.sh`;
+  - a first attempt whose failed steps are all ones a rerun may change (not
+    formatting, clang-tidy, configuring, or compiling:
+    `ci_failures.DETERMINISTIC_STEPS`) has its failed jobs rerun once, to see
+    whether they are a flake. A job that ran out of its `timeout-minutes` is
+    one: GitHub ends it, its step, and the run "cancelled", and only the
+    job's check-run annotation ("has exceeded the maximum execution time")
+    tells it from the owner's cancel or a newer push's, which do nothing.
+    `ci_failures.py` counts such a run as failed everywhere it reads runs
+    (main, pull requests, and flakes);
+  - any other failure of the latest run on main's head, or on an open pull
+    request's head from this repository's branches, fires `ci-failure` when
+    the automation would fix it now. On a pull request it does not drive,
+    that is once it is open (not a draft), its head has been quiet for 30
+    minutes, and it has had fewer than two CI fixes in the last day; the job
+    waits for the 30 minutes;
+  - a passing run fires `gate-passed` when it completes the gate of a pull
+    request the automation drives, so the review or the final check starts
+    without waiting for the schedule: the head's latest ci run passed, and so
+    did the benchmark run that `next_step.py` reads, the one the benchmark
+    comment names for the head. A run `benchmark.yml` skipped (it runs by
+    itself only on `auto/` branches) judges nothing, and a pull request that
+    changes only docs (Markdown, `LICENSE`, and `.claude/`, by
+    `scripts/only_docs_changed.sh`) needs no benchmark, so its ci run fires
+    alone. A run dispatched from main for a labeled pull request is titled
+    `benchmark` and runs on main's commit, so only the comment, which its
+    Report job posts before the run ends, maps it to the pull request. A
+    passing ci run of main after a failing one fires `ci-failure` for the
+    first pull request that main's failure held back. A passing run takes a
+    runner only once the owner has set the `ROUTINE_FIRE_ENABLED` variable
+    ("Owner setup"), since starting the routine is all it can do.
+- `routine-fire.yml`, on a review, a review comment, or a comment on a pull
+  request the automation drives, or the `auto-loop` label
+  (`routine_fire.py post`): fires `pr-event` for the owner's untagged posts,
+  for a review agent's round or final check that leaves fixes, and for the
+  label. Never for a bot's post, the implementation agent's, the review loop's
+  table, a review agent's LGTM, or a review whose body has `<!-- auto-research:routine -->`
+  (a routine run posted it and takes the next step itself). It waits two
+  minutes, and only the newest post that fires starts a run, so a review and
+  its inline comments start one. The job's condition, which GitHub checks
+  without a runner, drops what the script surely would: every event until
+  `ROUTINE_FIRE_ENABLED` is `true`, bots' and other authors' posts, empty
+  reviews (each inline reply comes with one), posts tagged 🛠, comments tagged
+  🔍, the review agent's LGTM reviews, and posts with the routine's marker.
+
+The routine takes its step from `next_step.py`, never from the payload. That
+handles the CI fixes first (`fix-ci`; `fix-flake` takes the place of `none`
+or `implement`), then the `auto/fix-ci-` and `auto/fix-flake-` pull requests,
+then the labeled ones, oldest first, then the one `auto/` pull request. The CI
+fixes and the labeled pull requests do not count toward that one.
+
+- **Labeled pull requests:** the owner's label opts an open pull request from
+  this repository's branches in, never a fork's. The agents push only to its
+  branch, with no force-push, no rebase, and no new branch; they keep its
+  title, body, and draft state; and only the owner merges it. The
+  implementation agent dispatches its benchmark after a push that changes
+  built code, since `benchmark.yml` runs by itself only on `auto/` branches.
+- **Review rounds by size:** a pull request that changes built code, or is
+  labeled, gets 3 review rounds up to 300 changed lines (added plus deleted),
+  4 up to 1,000, and 5 above (`next_step.ROUNDS_BY_SIZE`); an `auto/` pull
+  request with no built code gets 1. This replaces the old 3 rounds, or 1 with
+  no built code. Once round 1 is posted, the N its tag gives ("round 1 of
+  N") holds, so fixes that grow the pull request add no rounds.
+- **CI fixes:** main's failure gets an `auto/fix-ci-<sha7>` pull request, and
+  a flake seen on main, or on two branches or more, in the last week gets an
+  `auto/fix-flake-<sha7>` one when the agent finds its cause. A failure on a pull request the automation
+  drives is fixed on its branch. On the owner's other pull requests the fix is
+  CI only, a commit or a merge of main, never forced. Each answer ends with a
+  comment that starts `🛠️ **Implementation agent** · CI fix:`, which marks
+  the run answered; one is posted when the cause is outside the repository,
+  too.
+
+**Security.** A `workflow_run` or `issue_comment` job runs main's copy of the
+workflow, with the repository's secrets, whoever started it. So `rerun.yml`
+acts only on runs of this repository's branches, and `routine-fire.yml` only
+on comments from the owner's side (`OWNER`, `MEMBER`, or `COLLABORATOR`). The
+`pull_request` events have secrets only for this repository's branches, and
+the job checks that too. Both workflows check out main, never the run's or
+the pull request's code, with `persist-credentials: false` and read-only
+permissions besides `rerun.yml`'s `actions: write` for its reruns. The token
+is only in the step that fires, which never prints it, the URL, or the
+session, checks the URL's form, and follows no redirect. The payload is built
+only from numbers, a commit SHA, fixed words, and a branch name of plain
+characters, and is checked again before it is sent. The routine receives it in
+a `<routine-fire-payload>` block, labeled as untrusted data, and its prompt
+reads it only as a hint.
+
+**Cost and limits.** The routines documentation
+(<https://code.claude.com/docs/en/routines>, "Usage and limits") documents no
+daily run limit. Every run, scheduled or fired, draws the owner's subscription
+usage like an interactive session. Separately, each way of starting a run has
+an hourly limit, with no overage: API fires and **Run now** share 30 an hour
+per routine, and API fires are 100 an hour per account. The workflows stay far
+below those, so usage is what binds, and the prompt caps event runs at 12 a
+day that start an agent. A loop of 5 review rounds takes about 11 agents (5
+reviews, 5 fixes, and the final check) in about 6 event runs, since a run
+starts the fix right after its review, so the cap covers about two such loops
+a day. A fire that starts no agent is not counted: a `gate-passed` that comes
+before the benchmark is in, or a fire while a run is still going (whose
+`deferred` line the running run may still turn into an agent, which counts).
+On GitHub's side, `rerun.yml` takes a runner for a moment for every cancelled
+run, a newer push's included, since only a job's annotations tell a timeout;
+a newer push's cancel ends at the first check, that the branch moved on.
+
+**Limits of this design.** A fire that comes while a run is still going
+leaves only its `deferred` line, which the running run reads once, just
+before it completes its entry: a fire after that look, or one while the
+running run has started its two agents, waits for the next fire or scheduled
+run, which reads what it missed from GitHub. The log has no lock: a run reads
+it, then writes the whole doc back, so a line another run adds in between is
+lost. Only a `deferred` line or a start line can be lost that way, and
+GitHub, not the log, holds the state the next run acts on; at worst an event
+run goes uncounted toward the cap, or two runs overlap for one step. GitHub
+runs no `pull_request` workflows for a pull
+request with conflicts, so reviews there start nothing until the conflict is
+resolved. A pull request from this repository's branches can change its own
+copy of `routine-fire.yml`, which its review events then run with the secrets;
+only accounts with write access can push such a branch, and they can read the
+secrets through any workflow anyway. The agents post from the owner's
+account, so `next_step.py` and `routine_fire.py` take any untagged post for
+the owner's. Anyone holding the token can start the routine with any text,
+which still arrives labeled untrusted; rotate it as below.
+
+`ci_failures_test.py` and `routine_fire_test.py` test both scripts with
+recorded runs in `testdata/ci-runs.json`.
+
+## Owner setup (on the web)
+
+Until step 3 is done, GitHub starts nothing: `rerun.yml` still reruns flakes
+and jobs that ran out of time, but without the `ROUTINE_FIRE_ENABLED` variable
+`routine-fire.yml` takes no runner, a passing run starts no `rerun.yml` job,
+and no job waits or fires. Do the steps after the change that adds them lands
+on main, in this order:
+
+1. Replace the routine's whole prompt with main's `routine-prompt.md` (at
+   <https://claude.ai/code/routines> click the routine, open the menu next to
+   its name, and choose **Edit**) before its next scheduled run: the old
+   prompt knows neither the steps main's `next_step.py` now gives (`fix-ci`,
+   `fix-flake`) nor event runs and their cap.
+2. Add an API trigger (the CLI cannot): in the same **Edit** dialog, in the
+   **Trigger** row click **+** and choose **API**. Copy the **Fire URL**,
+   click **Generate token**, and copy the token at once: it is shown only
+   once. The trigger works as soon as the token exists, with no **Save
+   changes**.
+3. Store both as the repository's secrets, pasting each value at the prompt,
+   so it stays out of the shell's history, and then turn the fires on:
+
+   ```sh
+   gh secret set ROUTINE_FIRE_URL --repo Amadeus-cyf/redis-simple
+   gh secret set ROUTINE_FIRE_TOKEN --repo Amadeus-cyf/redis-simple
+   gh variable set ROUTINE_FIRE_ENABLED --body true --repo Amadeus-cyf/redis-simple
+   ```
+
+4. Create the label once, then put it on each pull request to drive; labeling
+   starts a run, and removing the label stops the driving:
+
+   ```sh
+   gh label create auto-loop --repo Amadeus-cyf/redis-simple \
+     --description "The auto-research automation drives this pull request"
+   gh pr edit <n> --repo Amadeus-cyf/redis-simple --add-label auto-loop
+   ```
+
+To turn the fires off, set the variable to anything else (`gh variable set
+ROUTINE_FIRE_ENABLED --body false --repo Amadeus-cyf/redis-simple`), which
+also stops the jobs that only fire; to cut the token off too, click **Delete
+token** in the API trigger's panel. To rotate the token, click **Regenerate**
+there and run step 3's second command again.
+
+A GitHub trigger on the web is optional and not needed: it offers only pull
+request, release, and issue events, no reviews or comments (hence
+`routine-fire.yml`), and needs the Claude GitHub App on the repository. One
+for pull requests would also start a run for each push, which ends with no
+agent while CI runs. All of a trigger's filters must match, so pull requests
+on `auto/` branches (head branch starts with `auto/`) and labeled ones (labels
+include `auto-loop`) take one trigger each. Its runs start from the pull
+request's head, but the prompt checks out main.
+
+## Scripts
 
 These scripts only read; they call GitHub's REST API through `gh api`, since
 GraphQL is blocked in the cloud sandbox:

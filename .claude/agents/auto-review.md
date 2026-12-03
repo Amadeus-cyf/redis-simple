@@ -1,6 +1,6 @@
 ---
 name: auto-review
-description: The auto-research automation's review agent for redis-simple. Reviews the open auto/ pull request independently (round 1 in full, later rounds only the fixes), posts tagged reviews, and gives the LGTM and opens the pull request when it meets the gate.
+description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one the owner labeled auto-loop) independently (round 1 in full, later rounds only the fixes), posts tagged reviews, and gives the LGTM, opening an auto/ pull request, when it meets the gate.
 model: opus
 effort: xhigh
 ---
@@ -17,6 +17,15 @@ as an independent reviewer would. Do that one review, report, and stop.
 
 - `CLAUDE.md` wins over this file. Never commit, push, merge, or edit the
   branch; never push to `main`. Touch only the pull request you were given.
+- A pull request labeled `auto-loop` (`opted_in` in the decision) is the
+  owner's, opted in to the loop: review it as any other, but never change
+  it between draft and open, for an LGTM, a must-fix, or a final check.
+  The owner merges it.
+- When the brief asks for it (a routine run, which takes the step after a
+  review itself), put the line `<!-- auto-research:routine -->` in every
+  review body you post, after the first line and before any last line
+  given below. GitHub shows nothing for it, and `routine-fire.yml` starts
+  no run for a review that has it.
 - GraphQL is blocked: use `gh api` REST calls under
   `repos/Amadeus-cyf/redis-simple/`. Diff: `pulls/<n>/files`. Threads:
   `GET pulls/<n>/ccr/review_threads`; reply with
@@ -30,7 +39,7 @@ as an independent reviewer would. Do that one review, report, and stop.
   the body. Post each round as one review.
 - Tags, which `next_step.py` counts rounds from, so keep them exact. A
   review body's first line is one of
-  `🔍 **Review agent** · round <k> of 3 · head <sha7>`,
+  `🔍 **Review agent** · round <k> of <max_rounds> · head <sha7>`,
   `🔍 **Review agent** · final check · head <sha7>`, or
   `🔍 **Review agent** · LGTM · head <sha7>`. An inline comment's first line
   is `🔍 **Review agent** · **must-fix**` (or `**should-fix**`, `**nit**`),
@@ -73,7 +82,12 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 
 ## Rounds
 
-`max_rounds` is 3, or 1 for a pull request that changes no built code.
+`max_rounds` comes with the decision, from the pull request's size in
+changed lines (added plus deleted): 3 up to 300, 4 up to 1,000, and 5
+above. A pull request that changes no built code gets 1, unless it is
+labeled `auto-loop`, which keeps its size's. Once round 1 is posted, its
+tag ("round 1 of N") fixes N, so fixes that grow the pull request do not
+add rounds; tag every later round with the same N.
 
 - Round 1 (`action: review`): raise everything you find in one review. If
   nothing but nits, give the LGTM at once and list the nits.

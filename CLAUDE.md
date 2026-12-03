@@ -681,6 +681,23 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
+- GitHub starts the auto-research routine (next point) between its
+  scheduled runs: `.github/workflows/rerun.yml` for a `ci` or `benchmark`
+  run that fails (a job that ran out of time included, though its run ends
+  "cancelled"), or that completes the gate of a pull request the
+  automation drives, and `.github/workflows/routine-fire.yml` for a review,
+  a comment, or the `auto-loop` label on one, once the owner sets the
+  `ROUTINE_FIRE_ENABLED` variable. Keep each job's `if:` dropping only
+  what `routine_fire.py` drops too: it needs no runner. Both run main's
+  `.claude/automation/routine_fire.py`, never the run's or the pull
+  request's code, with `persist-credentials: false`, read permissions
+  (`rerun.yml` may also rerun jobs), a guard against forks' runs and other
+  people's comments, and the routine's token only in the step that starts
+  it; keep them that way. The automation drives its `auto/` pull requests
+  and open ones from this repository's branches labeled `auto-loop`, which
+  it answers on their own branch, never force-pushing, rebasing, or
+  merging. Keep `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix
+  rules in step with the prompt's steps 0 and 2 and `auto-implement.md`.
 - The auto-research automation (a cloud routine that opens and reviews one
   `auto/` pull request at a time) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
