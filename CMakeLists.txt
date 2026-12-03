@@ -170,8 +170,8 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   # mimalloc 3 counts statistics and samples for its profiler on every
   # allocation that leaves the fast path, and a release build has both on
   # by default. Neither is read here. Against 3.7.2 with both on, turning
-  # them off saved 0.43% of large-values' instructions on Linux x86_64 and
-  # the same on Linux arm64.
+  # them off saved 0.43% of large-values' instructions on Linux arm64, and
+  # as much on Linux x86_64, where that is at its noise band.
   set(MI_STATS OFF CACHE STRING "" FORCE)
   set(MI_PROFILE OFF CACHE STRING "" FORCE)
   add_subdirectory("third_party/mimalloc" EXCLUDE_FROM_ALL)
