@@ -598,16 +598,19 @@ Before committing, run the relevant build and tests.
   `BackgroundJobsTest`'s `SlowFileOps::Hold` returns one.
 - A test never calls a blocking `connect()`: one can sleep forever on
   OpenBSD 8.0 after its handshake has ended, refused or connected.
-  `tcp::TcpBindAndConnect` always connects without blocking, and a test
-  then waits with `poll()`, which reads the socket's state when it starts.
-  Sockets a test drives itself wait in short `poll()` steps
-  (`tcp/tcp_test_util.h`'s `BecomesReady`, in `TcpTest` and both sides of
-  `integration/tcp/`), so a missed wakeup costs one step, or, against a
-  server that may not be listening yet, give up on an attempt that has not
-  connected in a second and try again, as `ServerTest`'s `TestClient` does.
-  `cli::RedisCli`, which the other integration clients use, polls once, for
-  at most a second, to connect and whenever a read or write must wait, so a
-  missed wakeup there fails the test rather than hanging it.
+  `tcp::TcpBindAndConnect` always connects without blocking (`TcpTest`
+  checks that its socket is nonblocking), and a test then waits with
+  `poll()`, which reads the socket's state when it starts. `TcpTest` and
+  both sides of `integration/tcp/` wait in short `poll()` steps
+  (`tcp/tcp_test_util.h`'s `BecomesReady`) to connect, accept, and read, so
+  a missed wakeup costs one step. `ServerTest`'s `TestClient`, against a
+  server that may not be listening yet, reads its connecting socket's state
+  in short steps, gives up on an attempt that has not connected in a
+  second, and tries again; its reads then wait once, for up to 10 s,
+  through `SO_RCVTIMEO`. `cli::RedisCli`, which the other integration
+  clients use, polls once, for at most a second, to connect and whenever a
+  read or write must wait. A missed wakeup in those last two fails the test
+  rather than hanging it.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.

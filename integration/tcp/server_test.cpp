@@ -103,6 +103,13 @@ int Run(std::string_view port_file) {
     close(listen_fd);
     return EXIT_FAILURE;
   }
+  if (nread == 0) {
+    std::cerr
+        << "TCP integration client closed the connection without a request\n";
+    close(remote_fd);
+    close(listen_fd);
+    return EXIT_FAILURE;
+  }
   if (const std::string_view request(buffer.data(), static_cast<size_t>(nread));
       request != kRequest) {
     std::cerr << "unexpected TCP integration request: \"" << request << "\"\n";

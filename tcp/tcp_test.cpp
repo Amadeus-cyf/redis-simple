@@ -107,6 +107,11 @@ TEST(TcpTest, AcceptedSocketSendsAtOnceAndProbesSilentPeers) {
   const int client = TcpBindAndConnect(
       TcpAddress("127.0.0.1", ntohs(bound.sin_port)), std::nullopt);
   ASSERT_GE(client, 0);
+  // tcp.h promises a nonblocking socket, since a blocking connect() can sleep
+  // forever on OpenBSD 8.0. On loopback a blocking one finishes at once, so
+  // only this check would notice if the socket blocked.
+  EXPECT_NE(fcntl(client, F_GETFL) & O_NONBLOCK, 0);
+  EXPECT_NE(fcntl(client, F_GETFD) & FD_CLOEXEC, 0);
   ASSERT_TRUE(tcp_test::BecomesReady(listener, POLLIN));
 
   TcpAddress peer;

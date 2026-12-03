@@ -6,12 +6,12 @@
 #include <chrono>
 
 // For the tests that open their own sockets: TcpTest and the TCP
-// integration client and server, each its own executable, so it is inline.
+// integration client and server.
 namespace redis_simple::tcp::tcp_test {
 // How long a test waits for a socket before it fails.
-constexpr std::chrono::seconds kTimeout{10};
+inline constexpr std::chrono::seconds kTimeout{10};
 // How often a waiting test reads the socket's state again.
-constexpr int kPollMilliseconds = 10;
+inline constexpr int kPollMilliseconds = 10;
 
 // Whether `fd` is ready for `events` within kTimeout. It polls in short
 // steps rather than once: poll() reads the socket's state when it starts, so
