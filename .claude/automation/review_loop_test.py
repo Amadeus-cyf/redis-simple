@@ -943,7 +943,7 @@ class TagsTest(unittest.TestCase):
 
 class SharedBodyTest(unittest.TestCase):
     """review_body.py is the one reading of how a review body lists and
-    checks points. next_step.py imports it; a copy there (#151 keeps one
+    checks points. next_step.py imports it; a copy there (#151 kept one
     under these names) fails here once it differs."""
 
     # The name a copy in next_step.py has: the name in review_body.py.
@@ -970,6 +970,28 @@ class SharedBodyTest(unittest.TestCase):
         self.assertIs(review_loop.body_points, review_body.body_points)
         self.assertIs(review_loop.body_checks, review_body.body_checks)
         self.assertIs(review_loop.CHECKS, review_body.CHECKS)
+
+    def test_next_step_numbers_points_as_the_table_does(self):
+        # A check by label (`- 1.3: still open`) names the point the table
+        # labels so; next_step.py finds its severity in review_events()'s
+        # "points" (next_step_test.py's BodyPointsTest checks an inline
+        # point without its review's id).
+        self.assertEqual(
+            (next_step._POINT.pattern, next_step._POINT.flags),
+            (review_loop._POINT.pattern, review_loop._POINT.flags))
+        for number in (136, 141, 142, 144):
+            data = data_of(recorded(number), number)
+            loop = review_loop.Loop(data, REPOSITORY, NOW)
+            theirs = [(event["time"], [point["severity"]
+                                       for point in event["points"]])
+                      for event in loop.events]
+            mine = [(event["time"], event["points"]) for event in
+                    next_step.review_events(data["reviews"],
+                                            data["review_comments"])
+                    if "points" in event]
+            with self.subTest(number=number):
+                self.assertTrue(any(points for _, points in theirs))
+                self.assertEqual(mine, theirs)
 
 
 class UpdateTest(unittest.TestCase):

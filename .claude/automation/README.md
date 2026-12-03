@@ -274,6 +274,10 @@ GraphQL is blocked in the cloud sandbox:
     before the final check"), then `final-check` on the same head. A gate
     that fails or has no verdict is still `fix`. An older round without the
     suffix counts when the paragraph after its tag says "no new point".
+    The body is read with `review_body.py`, as `review_loop.py`'s table
+    reads it, checks under `**Final check, checked**` included; a check
+    by label (`- 1.3: still open`) takes the severity of the point the
+    table labels so, and one that names no known point counts.
   - `--pr N` decides for that pull request, on any branch, instead of the
     pull requests the automation drives (the CI fixes, the labeled ones,
     and the oldest open `auto/` one): for checking a decision by hand. The
@@ -404,7 +408,8 @@ gives them.
 `review_body.py` is the one reading of how a review body lists its points
 and checks an earlier review's. `review_loop.py` reads bodies with it, and
 `next_step.py` imports it rather than keep a copy: a test fails when
-`next_step.py` holds a copy that differs.
+`next_step.py` holds a copy that differs, or numbers a review's points
+otherwise than the table labels them.
 
 The review agent posts from the owner's account, so GitHub shows its reviews
 as comments, never approvals, and the table marks an LGTM instead: its row's

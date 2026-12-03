@@ -34,10 +34,13 @@ answer: its tag ends " · no points" (a round posted before that suffix
 existed: its body says "no new point"), its body lists no must-fix or
 should-fix point and none still open, and none of the review agent's
 must-fix or should-fix inline threads is open (a nit's thread never holds a
-round). A thread is open until the review agent's latest reply in it is
-"verified in", "accepted", or "left for the owner". Such a round is not
-answered by a fix: it waited only for CI and the benchmark, so the review
-agent checks the head again once they are done.
+round). The body is read with review_body.py, as review_loop.py's table
+reads it; a check that names an earlier point by its label (`- 1.3: still
+open`) takes the severity of the point the table labels so, and one that
+names no known point counts. A thread is open until the review agent's
+latest reply in it is "verified in", "accepted", or "left for the owner".
+Such a round is not answered by a fix: it waited only for CI and the
+benchmark, so the review agent checks the head again once they are done.
 
 The pull requests the automation drives are its auto/ ones from this
 repository, and any other from this repository that the owner labeled
@@ -102,6 +105,7 @@ import zipfile
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import ci_failures  # noqa: E402
+import review_body  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -153,33 +157,15 @@ _NO_POINTS = re.compile(r"^ · no points\b")
 # How a round posted before that suffix existed said it, in the paragraph
 # after its tag ("The new commit raises no new point.").
 _NO_POINTS_TEXT = re.compile(r"\bno new points?\b", re.IGNORECASE)
-# The points a review body lists, read as review_loop.py reads them: its
-# own (a severity heading over a list, or list items that start with their
-# severity), and its check of the points an earlier round's body alone
-# listed (`**Round 1, checked**` over `- Should-fix 1: still open`). A
-# negated word (`not verified`) is still open, never the word it negates.
-# These patterns are review_loop.py's (#149), copied: keep the two in step
-# (BodyPointsTest pins the inputs review_loop_test.py checks) until one
-# imports the other once #149 is on main.
-_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)"
-                      r"(must-fix|should-fix|nits?)"
-                      r"(?::\*\*|\*\*:?|:)?(?:\s*\([^)]*\))?\s*:?\s*$",
-                      re.IGNORECASE)
-_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+")
-_TAGGED_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+\*\*(must-fix|should-fix"
-                          r"|nits?):?\*\*", re.IGNORECASE)
-_ROUND_HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)round (\d+)\b"
-                            r"([^*]*)(?:\*\*.*)?$", re.IGNORECASE)
-_ANY_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*:?$)")
-_CHECK_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+(?:\*\*)?(must-fix"
-                         r"|should-fix|nits?)\s*#?\s*\d+\b(.*)", re.IGNORECASE)
-_CHECK_WORDS = (r"(verified|accepted|left for the owner|still open"
-                r"|still wrong|not fixed|not (?:yet )?(?:verified|accepted)"
-                r"|unverified)")
-_ITEM_STATUS = re.compile(r"^[\s*:·—–-]*(?:\([^)]*\)[\s*:·—–-]*)?" +
-                          _CHECK_WORDS, re.IGNORECASE)
-_HEADING_STATUS = re.compile(r"\b" + _CHECK_WORDS + r"\b", re.IGNORECASE)
+# What a review body lists and checks is review_body.py's reading, the one
+# review_loop.py's table uses too. A check whose status is one of these
+# answered its point.
 _DONE = ("verified", "accepted", "left for the owner")
+# The first line of the review agent's inline comment that raises a point,
+# any severity, as review_loop.py's _POINT reads it: to number a review's
+# points as its table labels them (review_points()).
+_POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit)"
+                    r"\*\*", re.IGNORECASE)
 # The first line of the review agent's inline comment that raises a point
 # worth a round (auto-review.md; review_loop.py's _POINT reads the same),
 # or of one posted before 2026-12-02 (`[review agent] should-fix: ...`). A
@@ -228,58 +214,51 @@ def poster(body, login):
     return "owner"
 
 
-def _blocking(word):
-    return not word.lower().startswith("nit")
+def review_points(body, inline):
+    """The severities of a review's points in the order review_loop.py's
+    table labels them (<k>.1, <k>.2, ...): its inline points (`inline`,
+    oldest first), then the ones only its body lists, must-fix first."""
+    listed = review_body.body_points(body)
+    points = list(inline)
+    for severity in review_body.SEVERITIES:
+        points += [severity] * (listed[severity] - inline.count(severity))
+    return points
 
 
-def body_points(body):
-    """How many must-fix and should-fix points a review's body leaves open:
-    those it lists itself, and those of earlier rounds it checks as not
-    verified, accepted, or left for the owner. Nits do not count: they are
-    never a round by themselves."""
-    count = 0
-    section = None  # the severity heading the list is under
-    checking, heading_status = False, None  # under a round's heading
-    after_blank = True
-    for line in (body or "").replace("\r", "").split("\n"):
-        if not line.strip():
-            after_blank = True
+def open_points(body, earlier=None):
+    """How many must-fix and should-fix points a review's body leaves open,
+    read with review_body.py: those it lists itself, and those of earlier
+    reviews it checks (under `**Round <k>, checked**` or `**Final check,
+    checked**`) as not verified, accepted, or left for the owner. Nits do
+    not count: they are never a round by themselves. A check that names
+    its point by its label (`- 2.3: still open`, `- final.1: ...`) gives no
+    severity: `earlier` maps a round's number, or "final", to the points of
+    the latest such review (review_points()), and a label that names none
+    of them counts."""
+    listed = review_body.body_points(body)
+    count = listed["must-fix"] + listed["should-fix"]
+    for (review, severity, number), status in review_body.body_checks(
+            body).items():
+        if status in _DONE:
             continue
-        stripped = line.strip()
-        if heading := _HEADING.match(stripped):
-            section, checking = heading[1], False
-        elif heading := _ROUND_HEADING.match(stripped):
-            word = _HEADING_STATUS.search(heading[2])
-            section, checking = None, True
-            heading_status = word[1].lower() if word else None
-        elif _ANY_HEADING.match(stripped):
-            section, checking = None, False
-        elif _ITEM.match(line):
-            if checking and (item := _CHECK_ITEM.match(line)):
-                word = _ITEM_STATUS.match(item[2])
-                status = word[1].lower() if word else heading_status
-                count += bool(status and status not in _DONE and
-                              _blocking(item[1]))
-            elif tagged := _TAGGED_ITEM.match(line):
-                count += _blocking(tagged[1])
-            elif section:
-                count += _blocking(section)
-        elif after_blank and not line.startswith((" ", "\t")):
-            section, checking = None, False
-        after_blank = False
+        if severity is None:
+            points = (earlier or {}).get(review, [])
+            severity = (points[number - 1] if 0 < number <= len(points)
+                        else None)
+        count += severity != "nit"
     return count
 
 
-def raised_no_points(rest, body):
+def raised_no_points(rest, body, earlier=None):
     """Whether a round left nothing to answer in its review: its tag ends
     " · no points" (an older round: the paragraph after its tag says "no
-    new point"), and its body lists no point still open."""
+    new point"), and its body lists no point still open (open_points())."""
     if not _NO_POINTS.match(rest):
         paragraph = (body or "").replace("\r", "").strip().split(
             "\n", 1)[-1].strip().split("\n\n", 1)[0]
         if not _NO_POINTS_TEXT.search(paragraph):
             return False
-    return body_points(body) == 0
+    return open_points(body, earlier) == 0
 
 
 def open_threads(review_comments):
@@ -301,10 +280,16 @@ def open_threads(review_comments):
     return sum(not closed for closed in threads.values())
 
 
-def review_events(reviews):
+def review_events(reviews, review_comments=()):
     """The review agent's tagged reviews, oldest first. A round says whether
-    it raised no points (raised_no_points)."""
+    it raised no points (raised_no_points()). A tagged review lists its
+    "points" (review_points()), so a check by label in a later body finds
+    the point review_loop.py's table labels so: the review agent's inline
+    points (review_comments) count toward the review whose
+    pull_request_review_id they carry, or else the latest tagged one
+    posted by then."""
     events = []
+    tagged = []  # (event, review, what its round tag has after the head)
     legacy_rounds = 0
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
         line = first_line(review.get("body"))
@@ -314,14 +299,15 @@ def review_events(reviews):
         if match := _ROUND.match(line):
             events.append({"kind": "round", "round": int(match[1]),
                            "of": int(match[2]), "head": match[3],
-                           "time": time,
-                           "no_points": raised_no_points(
-                               match[4], review.get("body"))})
+                           "time": time})
+            tagged.append((events[-1], review, match[4]))
         elif match := _FINAL.match(line):
             events.append({"kind": "final", "head": match[1], "time": time,
                            "not_ready": "not ready" in match[2]})
+            tagged.append((events[-1], review, None))
         elif match := _LGTM.match(line):
             events.append({"kind": "lgtm", "head": match[1], "time": time})
+            tagged.append((events[-1], review, None))
         elif line.startswith(_LEGACY):
             head = review["commit_id"][:7]
             if "LGTM" in line:
@@ -335,6 +321,27 @@ def review_events(reviews):
             legacy_rounds += 1
             events.append({"kind": "round", "round": legacy_rounds,
                            "head": head, "time": time})
+    inline = [[] for _ in tagged]
+    by_id = {review["id"]: i for i, (_, review, _) in enumerate(tagged)
+             if "id" in review}
+    for comment in sorted(review_comments, key=lambda c: c.get("id") or 0):
+        match = _POINT.match(first_line(comment.get("body")))
+        if not match or comment.get("in_reply_to_id") or not tagged:
+            continue
+        index = by_id.get(comment.get("pull_request_review_id"))
+        if index is None:
+            index = max((i for i, (event, _, _) in enumerate(tagged)
+                         if event["time"] <= comment["created_at"]),
+                        default=0)
+        inline[index].append(review_body.severity_name(match[1]))
+    earlier = {}  # a round's number, or "final": its latest review's points
+    for (event, review, rest), points in zip(tagged, inline):
+        if rest is not None:
+            event["no_points"] = raised_no_points(rest, review.get("body"),
+                                                  earlier)
+        event["points"] = review_points(review.get("body"), points)
+        if event["kind"] != "lgtm":
+            earlier[event.get("round", "final")] = event["points"]
     return events
 
 
@@ -551,7 +558,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
         "targets": targets[1].strip() if targets else "",
-        "reviews": review_events(reviews),
+        "reviews": review_events(reviews, review_comments),
         "posts": posts(reviews, issue_comments, review_comments),
         "open_threads": open_threads(review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),

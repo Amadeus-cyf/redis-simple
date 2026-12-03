@@ -792,6 +792,26 @@ class NextStepTest(unittest.TestCase):
                 self.no_point_round(body=body)
                 self.assertEqual(self.decide()["action"], "final-check")
 
+    def test_round_checks_a_point_by_its_label(self):
+        # Round 1 raised a nit (posted here) and the recorded should-fix
+        # inline, and its body lists both and one more should-fix: 1.1 is
+        # the nit, 1.2 the recorded should-fix, 1.3 the body's own.
+        for item, action in (("- 1.1: still open", "final-check"),
+                             ("- 1.3: still open", "fix"),
+                             ("- 1.3: verified in 5505e7a", "final-check")):
+            with self.subTest(item=item):
+                self.setUp()
+                self.no_point_round(k=2, body="**Round 1, checked**\n" + item)
+                self.review("🔍 **Review agent** · round 1 of 3 · head "
+                            "46ca30a", time="2026-12-01T10:00:00Z",
+                            body="### Should-fix\n1. x\n2. y\n\n### Nits\n"
+                            "1. z")
+                self.responses[f"{BASE}/pulls/123/comments"].append(
+                    {"id": 1, "user": {"login": "Amadeus-cyf"},
+                     "body": "🔍 **Review agent** · **nit**\n\nz",
+                     "created_at": "2026-12-01T12:00:00Z"})
+                self.assertEqual(self.decide()["action"], action)
+
     def test_round_before_the_tag_suffix_says_it_in_its_first_paragraph(self):
         # #142's round 2, which has no " · no points" on its tag.
         self.build_code()
@@ -1053,11 +1073,9 @@ class NextStepTest(unittest.TestCase):
 
 
 class BodyPointsTest(unittest.TestCase):
-    """body_points() on the bodies review_loop_test.py's ParseTest gives
-    review_loop.py's body_points() and body_checks() (#149 at 9619923): the
-    open must-fix and should-fix points, which is what both readings agree
-    on. The two parsers are copies; keep these inputs in step with that
-    test until one file imports the other's parser."""
+    """open_points(): the must-fix and should-fix points a body leaves open,
+    as review_body.py reads the body for review_loop.py's table too (on the
+    bodies review_loop_test.py's ParseTest gives it)."""
 
     def test_own_points(self):
         for body, count in (
@@ -1070,7 +1088,7 @@ class BodyPointsTest(unittest.TestCase):
                  "(body only)\n1. z\n\n   | a | b |\n\n### What I checked\n"
                  "- not a point", 2)):
             with self.subTest(body=body):
-                self.assertEqual(next_step.body_points(body), count)
+                self.assertEqual(next_step.open_points(body), count)
 
     def test_checks_of_earlier_rounds(self):
         for body, count in (
@@ -1095,13 +1113,101 @@ class BodyPointsTest(unittest.TestCase):
                  "1, verified**\nNo list.\n\nA paragraph.\n- Should-fix 1: x",
                  0)):
             with self.subTest(body=body):
-                self.assertEqual(next_step.body_points(body), count)
+                self.assertEqual(next_step.open_points(body), count)
         # A heading right after the list, with no blank line, ends it.
         for heading in ("### What I checked", "**What I checked**"):
             with self.subTest(heading=heading):
-                self.assertEqual(next_step.body_points(
+                self.assertEqual(next_step.open_points(
                     f"**Round 1, checked**\n- Should-fix 1: verified in a\n"
                     f"{heading}\n- Should-fix 2: still open"), 0)
+
+    def test_headings_that_say_more(self):
+        # A severity heading or item may qualify its severity.
+        for body, count in (
+                ("### Should-fix — body only\n1. The reply is not freed.", 1),
+                ("**Nits, left for the owner**\n- a\n- **Must-fix; the "
+                 "gate:** b", 1),
+                ("**Nits, left for the owner**\n- a\n- **Nit, in the body:**"
+                 " b", 0)):
+            with self.subTest(body=body):
+                self.assertEqual(next_step.open_points(body), count)
+
+    def test_checks_of_the_final_check(self):
+        # `**Final check, checked**` has no round number: its checks count
+        # as a round's do.
+        for body, count in (
+                ("**Final check, checked**\n- Should-fix 1: still open", 1),
+                ("**Final check, not verified**\n- Must-fix 1: the reply", 1),
+                ("**Final check, verified**\n- Must-fix 1: freed now", 0),
+                ("**Final check, checked**\n- Nit 1: still open", 0)):
+            with self.subTest(body=body):
+                self.assertEqual(next_step.open_points(body), count)
+
+    def test_checks_by_label(self):
+        # A label names the point by its place in that review's points
+        # (review_points()), which gives its severity.
+        earlier = {1: ["nit", "should-fix", "nit"], "final": ["must-fix"]}
+        for item, count in (
+                ("- 1.1: still open", 0),
+                ("- **1.2**: still open: the reply is not freed", 1),
+                ("- 1.2: verified in 5505e7a", 0),
+                ("- 1.3: not verified", 0),
+                ("- **Final.1**: still open", 1),
+                ("- final.1: accepted: fair", 0),
+                # A label that names no point counts: it may be one.
+                ("- 1.4: still open", 1),
+                ("- 1.0: still open", 1),
+                ("- 2.1: still open", 1)):
+            body = "**Round 1, checked**\n" + item
+            with self.subTest(body=body):
+                self.assertEqual(next_step.open_points(body, earlier), count)
+        self.assertEqual(next_step.open_points(
+            "**Round 1, checked**\n- 1.1: still open"), 1)
+
+    def test_review_points_in_label_order(self):
+        body = ("### Should-fix\n1. a\n2. b\n\n### Nits\n1. c\n\n"
+                "**Must-fix**\n- d")
+        self.assertEqual(next_step.review_points(body, []),
+                         ["must-fix", "should-fix", "should-fix", "nit"])
+        # The inline points come first; the body lists them too.
+        self.assertEqual(next_step.review_points(body, ["nit", "should-fix"]),
+                         ["nit", "should-fix", "must-fix", "should-fix"])
+        self.assertEqual(next_step.review_points("Summary.", ["nit"]), ["nit"])
+
+    def test_inline_points_count_toward_their_review(self):
+        # Round 1 raised a nit inline, and its body lists it and a
+        # should-fix: 1.1 is the nit, 1.2 the should-fix.
+        tag = "🔍 **Review agent** · round {} of 3 · head {}"
+        reviews = [{"id": 11, "submitted_at": "2026-12-01T20:00:00Z",
+                    "body": tag.format(1, "aaaaaaa") + "\n\n### Should-fix\n"
+                    "1. x\n\n### Nits\n1. y"},
+                   {"id": 12, "submitted_at": "2026-12-02T20:00:00Z"}]
+        nit = {"id": 5, "pull_request_review_id": 11,
+               "created_at": "2026-12-01T20:00:00Z",
+               "body": "🔍 **Review agent** · **nit**\n\ny"}
+
+        def no_points(comments, item="- 1.1: still open"):
+            reviews[1]["body"] = (tag.format(2, "bbbbbbb") + " · no points"
+                                  "\n\n**Round 1, checked**\n" + item)
+            events = next_step.review_events(reviews, comments)
+            return events[-1]["no_points"]
+
+        self.assertTrue(no_points([nit]))
+        self.assertFalse(no_points([nit], "- 1.2: still open"))
+        # With no inline point, 1.1 is the should-fix.
+        self.assertFalse(no_points([]))
+        # A reply is no point, and neither is another agent's comment.
+        self.assertFalse(no_points([{**nit, "in_reply_to_id": 4}]))
+        self.assertFalse(no_points([{**nit, "body": "🛠️ **Implementation "
+                                     "agent** · **nit**"}]))
+        # One posted in round 2's review is round 2's.
+        self.assertFalse(no_points([{**nit, "pull_request_review_id": 12}]))
+        # Without its review's id, it is the latest review's posted by then.
+        unattached = {key: value for key, value in nit.items()
+                      if key != "pull_request_review_id"}
+        self.assertTrue(no_points([unattached]))
+        self.assertFalse(no_points([{**unattached,
+                                     "created_at": "2026-12-02T21:00:00Z"}]))
 
 
 class OnlyDocsTest(unittest.TestCase):
