@@ -207,11 +207,13 @@ def measure_instructions(comparison, workloads):
         print_left_out(comparison.rounds, [("every row", rounds_done)])
 
 
-def run_memory_per_key(binary):
+def run_memory_per_key(binary, settle_seconds):
     """{value size: bytes per key} from one measure_server_memory.sh run."""
+    environment = {**os.environ,
+                   "MEMORY_SETTLE_SECONDS": str(settle_seconds)}
     output = subprocess.run([MEASURE_SERVER_MEMORY, binary],
                             stdout=subprocess.PIPE, text=True,
-                            check=True).stdout
+                            env=environment, check=True).stdout
     # Columns: build, value size, idle KiB, loaded KiB, keys, bytes per key.
     rows = [line.split() for line in output.splitlines()[1:]]
     # The table keeps only the last column; the log keeps what it came from.
@@ -221,14 +223,15 @@ def run_memory_per_key(binary):
     return {int(fields[1]): float(fields[5]) for fields in rows}
 
 
-def measure_bytes_per_key(comparison):
+def measure_bytes_per_key(comparison, settle_seconds):
     builds = comparison.own_builds
     runs = {}
     rounds_done = 0
     for rounds_done in comparison.rounds_in_time():
         for name, binary in builds.items():
             log(f"bytes-per-key: round {rounds_done}, {name}")
-            for size, per_key in run_memory_per_key(binary).items():
+            for size, per_key in run_memory_per_key(
+                    binary, settle_seconds).items():
                 runs.setdefault(size, {n: [] for n in builds})[name].append(
                     per_key)
     if not rounds_done:
@@ -365,7 +368,9 @@ def main():
                         help="port of compare_builds.py's servers")
     parser.add_argument("--settle", type=float, default=3.0,
                         help="seconds to wait after loading before reading "
-                             "memory (default 3)")
+                             "memory, in both memory tools (default 3; "
+                             "measure_server_memory.sh's "
+                             "MEMORY_SETTLE_SECONDS)")
     parser.add_argument("--time-limit", type=float, default=0,
                         help="minutes after which no measurement starts "
                              "(default no limit)")
@@ -431,7 +436,7 @@ def main():
          lambda: measure_instructions(comparison,
                                       chosen(profiled, exact=True))),
         ("bytes-per-key", chosen(["bytes-per-key"], exact=True),
-         lambda: measure_bytes_per_key(comparison)),
+         lambda: measure_bytes_per_key(comparison, options.settle)),
         ("latency", workloads,
          lambda: measure_latency(comparison, workloads, options.port)),
         ("memory", cases,

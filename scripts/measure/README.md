@@ -36,18 +36,27 @@ Its keys are 16 bytes long; a key's entry is 56 bytes plus its name (64 plus
 its name with libstdc++), rounded up to the allocator's size class, and the
 same with or without a TTL.
 `MEMORY_VALUE_SIZES`, `MEMORY_REQUESTS`, and `MEMORY_KEY_RANGE` change the
-load. It reads the loaded memory `MEMORY_SETTLE_SECONDS` (default 3) after
-the load ends, as `compare_builds.py` waits before its reading. The
+load. It reads the loaded memory once it has settled: at least
+`MEMORY_SETTLE_SECONDS` (default 3; `benchmark_rounds.py`'s `--settle` sets
+it) after the load ends, as `compare_builds.py` waits before its reading,
+and only when the readings of the last 1.5 s, one every 0.25 s, are within
+64 KiB of each other. It fails if they still are not 10 s later. The
 keyspace's last rehash ends shortly before the load does, and the old table
-it frees goes back to the system up to a second later (the server returns
-freed memory once a second, and mimalloc 3 waits 1 s itself, where
-mimalloc 2 waited 10 ms), so a reading taken at once counted that 4 MiB
+it frees goes back to the system up to a second later (the server forces
+mimalloc to return freed memory once a second, `MemoryPurger`; mimalloc 3's
+own purge delay is longer), so a reading taken at once counted that 4 MiB
 table in some runs and not in others: 5 bytes more per key in two of nine
-runs of the same build, and gone half a second later. On
-Linux it also starts each server with transparent huge pages off, for the
-reason given below for `compare_builds.py`, and because bytes per key
-subtract the idle memory: with huge pages an idle server's memory is
-rounded up to whole 2 MiB pages, by a different amount in each build.
+runs of the same build, and gone half a second later. A load that ends
+during a rehash leaves the rest to the server's cron, 1 ms every 100 ms, and
+memory stays flat until the old table goes, 1.6 to over 3 s after a load of
+916,000 requests, so no reading shows that the wait was too short; give such
+loads a larger `MEMORY_SETTLE_SECONDS`. On Linux it also starts each server
+with transparent huge pages off, for the reason given below for
+`compare_builds.py`, and because bytes per key subtract the idle memory:
+with huge pages an idle server's memory is rounded up to whole 2 MiB pages,
+by a different amount in each build. It stops with an error before the first
+server when it cannot turn them off, and when a server exits or does not
+answer `PING`.
 
 Instruction counts and memory per key miss work outside the request path,
 so three more scripts cover it. Each takes any number of binaries,
