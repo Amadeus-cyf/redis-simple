@@ -72,9 +72,25 @@ CI runs for pull requests targeting `main` and for pushes to `main`. A new run
 for the same pull request or branch cancels any older run still in progress,
 avoiding duplicate branch-push runs and work on superseded commits.
 
-GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS arm64 and
-on Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on
-both CPU architectures, are built and tested. macOS also runs Apple `leaks`;
+The Quality job (clang-format, clang-tidy, and the unit tests of the
+benchmark judge and of the automation's scripts) runs for every change. A
+pull request whose paths nothing builds runs it alone:
+`scripts/only_docs_changed.sh` counts Markdown, `LICENSE`, and `.claude/`
+(the agents, the skills, and the automation's Python scripts) as docs,
+meaning nothing is built from them, and everything else as code: scripts,
+workflows, CMake files, sources, tests, and submodules. Before adding a path
+to it, check that no build, test, or CI job but Quality reads it.
+
+GitHub Actions runs debug, release, and ASan/UBSan matrices on Ubuntu 26.04
+x86_64 and arm64, so Linux is built and tested on both CPU architectures, and
+on macOS arm64 (`macos-latest`) only when the repository variable `CI_MACOS`
+is `on`. macOS has been off by default since 2026-12-03, when GitHub's
+`macos-latest` queue barely moved and every run waited on its three macOS
+jobs. `gh variable set CI_MACOS --body on` brings them back, for pull
+requests and pushes to `main` alike. Until then the `bsd` job is what builds
+and tests the `kqueue` poller, and nothing in CI builds with Apple Clang and
+Apple's linker or runs Apple `leaks`, so check a change to macOS-only code
+on a Mac. When macOS runs, it also runs Apple `leaks`;
 Ubuntu runs LeakSanitizer on both architectures, and on x86_64
 ThreadSanitizer, clang-format 23,
 clang-tidy 23, and bounded libFuzzer smoke tests built with Clang 23. The last
@@ -123,6 +139,21 @@ change counts only when it is larger than both its own A/A change and that
 band, and the base's and head's ranges do not overlap. `judge_benchmark.py`
 applies those rules, and the workflow's `report` job fails unless its verdict
 is `pass`. The scripts that measure and judge come from `main`, not from the
-pull request. In both workflows, a pull request that changes only
-documentation skips what it cannot affect: the benchmarks, and every CI job
-but Quality.
+pull request. A pull request whose paths nothing builds, by the rule CI
+skips its jobs by (see "CI"), is not measured.
+
+The benchmark workflow still measures macOS while CI leaves it out (see
+"CI"), so an `auto/` pull request's run, which the gate needs, still waits
+on the macOS queue. For a pull request outside the automation, whose run is
+only for its numbers, a dispatch can measure Linux alone and skip that
+queue:
+
+```sh
+gh workflow run benchmark.yml -f pr=<number> -f platforms=linux
+```
+
+Its verdict is `pass-partial` at best, which does not let a pull request go
+ahead. Never dispatch it for an `auto/` pull request, or while another
+benchmark run for the same pull request is queued or running: a dispatch
+shares that run's concurrency group (`benchmark-<number>`, with
+`cancel-in-progress`) and cancels it.

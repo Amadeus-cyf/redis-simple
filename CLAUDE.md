@@ -544,7 +544,10 @@ ctest --preset thread-sanitizer --output-on-failure
 The integration runners stop the server with `SIGTERM` and fail when it exits
 nonzero, so sanitizer reports from the server (ThreadSanitizer races and
 LeakSanitizer leaks, reported at exit) fail the test. Keep graceful shutdown
-exiting 0.
+exiting 0. The runners say on stderr how a stopped server exited
+(`report_server_exit`) and which client failed (`run_client`), and a client
+that cannot connect logs why as a warning, so check those lines first when
+an integration test fails with only the server's log.
 
 Build and run the bounded Clang libFuzzer smoke tests after changes to request
 parsing, Redis data types, core containers, buffers, expiration, persistence,
@@ -704,6 +707,13 @@ Before committing, run the relevant build and tests.
   instead of treating every system that is not Linux as macOS. CI's `bsd`
   job builds and tests the debug and release presets on each BSD in a
   virtual machine.
+- Set `SO_REUSEADDR` only on listeners and on connecting sockets bound to
+  a chosen local port (`TcpBindAndConnect` with a `local` port other than
+  0). Where the kernel picks a connecting socket's port, at `connect()` or
+  for a bind to port 0, the option lets OpenBSD pick one a connection to the
+  same peer still holds in `TIME_WAIT`, and `connect()` fails with
+  `EADDRINUSE`, which made the integration clients fail on OpenBSD now and
+  then.
 - The `redis_simple` executable links the bundled mimalloc submodule and
   replaces global `operator new`/`delete` through `mimalloc-new-delete.h`. Its
   only include sites are `server/main.cpp` and
@@ -770,6 +780,27 @@ Before committing, run the relevant build and tests.
   conventions.
 - Keep CI branch pushes limited to `main`; validate feature branches through
   pull requests targeting `main`, and cancel superseded runs for the same ref.
+- CI's Build & Test, Release, and Sanitizers matrices leave out macOS
+  (`macos-latest`) unless the repository variable `CI_MACOS` is `on`
+  (`gh variable set CI_MACOS --body on`): off since 2026-12-03, when GitHub's
+  macOS arm64 queue held every run. Until it is back, check a change to
+  macOS-only code (the `APPLE` branches in `CMakeLists.txt`, the leak check's
+  `leaks` path) on a Mac. The benchmark workflow still measures macOS. For
+  a pull request outside the automation, whose run is only for its numbers,
+  `gh workflow run benchmark.yml -f pr=<n> -f platforms=linux` measures
+  Linux alone (verdict `pass-partial` at best). Never dispatch that for an
+  `auto/` pull request, or while another benchmark run for the same pull
+  request is queued or running: it shares that run's concurrency group
+  (`benchmark-<n>`, `cancel-in-progress`) and cancels it, and the gate needs
+  the full run (see "CI" and "Benchmarks" in `docs/development.md`).
+- CI runs only its Quality job, and the benchmark workflow measures nothing,
+  for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
+  `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
+  `next_step.py`'s `docs_only`. Quality runs for every change and runs the
+  automation's unit tests, so those tests are all that checks a change to
+  `.claude/automation/`. Keep anything a build, test, or other CI job reads
+  out of `.claude/`, and keep every path outside `.claude/` that
+  `next_step.py`'s `BUILT_CODE` matches counted as code by the script.
 - Avoid unrelated refactors while making focused changes.
 - Do not reintroduce stale mock targets that are not part of CTest or normal
   project workflows.
