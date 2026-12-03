@@ -80,10 +80,23 @@ incompatibility it brings; never pin the old version.
   https://github.com/<owner>/<repo>/releases/latest` names the latest
   published release in its `location`; for LLVM, both Linux archives and
   their `.jsonl` attestations must exist under
-  `releases/download/llvmorg-<version>/`. If the release is not out, open
-  nothing and report it, with what the next run does: the item stays
-  `behind` and no pull request covers it, so `next_step.py` picks
-  `upgrade` again on every run until the release is out.
+  `releases/download/llvmorg-<version>/`. An item whose release is not out
+  stays `behind` with no pull request covering it, so `next_step.py` picks
+  the same `upgrade` on every run, and upstream may never publish the tag
+  (mimalloc's `v3.5.4`). What to do then depends on the tag's age, its
+  commit date, read in a scratch repository so this one takes in nothing:
+  `git init -q --bare <scratch>`, `git -C <scratch> fetch -q --depth=1
+  https://github.com/<owner>/<repo>.git refs/tags/<tag>`, and
+  `git -C <scratch> log -1 --format=%cI FETCH_HEAD`.
+  - Under a week old: the release may be on its way, as LLVM's archives
+    follow its tag. Open nothing and report it; the next run checks again.
+  - Older: report that upstream has not published it, then take the next
+    item in the decision's `upstream` whose `covered_by` is empty,
+    confirming it the same way, or do the `implement` step when none is
+    left.
+  - A check that fails (`curl` cannot reach github.com, or the fetch
+    fails): the release is unconfirmed, which the report says, and the run
+    goes on as for an older tag.
 - Redis: the `track-redis-release` skill.
 - LLVM: bump `scripts/install_llvm.sh` and both archives' SHA-256, taken
   from the release's build attestations, and every version mention
