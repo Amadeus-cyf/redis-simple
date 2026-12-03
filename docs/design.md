@@ -110,6 +110,15 @@ the sweeper. With it, each I/O thread runs its own, from a timer on its
 event loop, over the clients assigned to it, and skips clients the main
 thread holds, as Redis' `IOThreadClientsCron` does.
 
+Between sweeps a reply buffer keeps a little more than its 16 KiB main
+buffer: up to two of the 16 KiB chunks that copied replies overflowed into,
+once they are sent, for the next batch that overflows (`ReplyBuffer`'s
+`kMaxSpareChunks`). A client that pipelines replies of a few KiB each fills
+the same chunks again instead of allocating and freeing them for every
+batch. Moved and shared replies, chunks sized for one long reply, and the
+chunk that follows a moved or shared reply are freed as soon as they are
+sent, so a client that reads one large value holds nothing more for it.
+
 ### Returning freed memory
 
 mimalloc gives each thread its own heap and keeps freed pages for reuse.

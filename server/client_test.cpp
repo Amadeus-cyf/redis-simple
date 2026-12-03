@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "containers/reply_buffer.h"
 #include "server/aof/aof.h"
 #include "server/db/db.h"
 #include "server/reply.h"
@@ -834,6 +835,44 @@ TEST(ClientTest, ReleasesBuffersOnceIdleBetweenTwoSweeps) {
   EXPECT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
             "+PONG\r\n");
   EXPECT_GT(client->BufferCapacity(), 0);
+}
+
+TEST(ClientTest, IdleSweepFreesTheReplyChunksKeptForReuse) {
+  auto [client, peer] = CreateClient();
+  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  const size_t capacity = client->BufferCapacity();
+
+  // 24,000 bytes of copied replies: 16 KiB fill the main buffer and the rest
+  // goes to one chunk, which the client keeps once it is sent.
+  constexpr size_t kReplies = 6;
+  const std::string reply(4000, 'r');
+  for (size_t i = 0; i < kReplies; ++i) {
+    ASSERT_EQ(client->AddReply(std::string_view(reply)), reply.size());
+  }
+  std::string response;
+  std::array<char, 4096> buffer{};
+  while (response.size() < kReplies * reply.size()) {
+    if (client->HasPendingReplies()) {
+      // A full socket buffer makes this a would-block, not an error.
+      client->SendReply();
+      ASSERT_EQ(client->Connection()->State(),
+                connection::ConnectionState::kConnected);
+    }
+    const ssize_t bytes_read = read(peer.Get(), buffer.data(), buffer.size());
+    ASSERT_GT(bytes_read, 0);
+    response.append(buffer.data(), static_cast<size_t>(bytes_read));
+  }
+  EXPECT_EQ(response, std::string(kReplies * reply.size(), 'r'));
+  ASSERT_FALSE(client->HasPendingReplies());
+  EXPECT_EQ(client->BufferCapacity(),
+            capacity + containers::ReplyBuffer::kDefaultChunkSize);
+
+  EXPECT_FALSE(client->ReleaseIdleBuffers());
+  EXPECT_TRUE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), 0);
+  EXPECT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
 }
 
 TEST(ClientTest, IdleSweepKeepsAPartialRequestAndAnUnsentReply) {

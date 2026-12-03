@@ -62,7 +62,9 @@ buffer. Completed string replies are moved into the output queue, and the queue
 reuses scatter/gather metadata across partial writes. `GET` of a value of at
 least 16 KiB queues a reference to the stored value instead of a copy; the
 reply keeps those bytes alive if the key is overwritten or deleted before the
-reply is sent.
+reply is sent. Copied replies that overflow the 16 KiB main buffer fill
+16 KiB chunks, and the queue keeps up to two sent chunks for the next
+overflow until the idle sweep frees them.
 
 ## CI
 

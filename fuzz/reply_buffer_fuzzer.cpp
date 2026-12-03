@@ -62,6 +62,11 @@ void RunOperations(FuzzInput* input) {
         const size_t consumed = input->ReadIndex(model.size() + 4097);
         buffer.Consume(consumed);
         model.erase(0, std::min(consumed, model.size()));
+        // What the idle sweep does to a client with nothing left to send.
+        if (buffer.Empty() && consumed % 2 == 1) {
+          buffer.ReleaseBuffer();
+          Require(buffer.BufferCapacity() == 0);
+        }
         break;
       }
       case 3:

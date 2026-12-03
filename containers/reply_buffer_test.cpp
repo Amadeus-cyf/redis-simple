@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -302,6 +303,130 @@ TEST(ReplyBufferTest, MovedReplyNeedsNoMainBufferAfterRelease) {
   EXPECT_EQ(buffer.Append(std::move(reply)), 8192);
   EXPECT_EQ(buffer.BufferCapacity(), 0);
   EXPECT_EQ(buffer.ReplyCount(), 1);
+}
+
+TEST(ReplyBufferTest, ReusesSentChunksForTheNextOverflow) {
+  ReplyBuffer buffer(4096, 1024);
+  // Eleven replies of 512 bytes: eight fill the main buffer, two the first
+  // chunk, and the last starts a second chunk.
+  const std::string first(512, 'a');
+  for (int i = 0; i < 11; ++i) {
+    buffer.Append(first.data(), first.size());
+  }
+  ASSERT_EQ(buffer.ReplyCount(), 2);
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 3);
+  const std::set<const void*> chunks{blocks[1].iov_base, blocks[2].iov_base};
+
+  buffer.Consume(buffer.PendingBytes());
+  ASSERT_TRUE(buffer.Empty());
+  EXPECT_EQ(buffer.ReplyBytes(), 0);
+  // Both chunks are kept, and count as buffer capacity until they hold a
+  // reply again.
+  EXPECT_EQ(buffer.BufferCapacity(), 4096 + 2 * 1024);
+
+  const std::string second(512, 'b');
+  for (int i = 0; i < 11; ++i) {
+    buffer.Append(second.data(), second.size());
+  }
+  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+  EXPECT_EQ(buffer.ReplyBytes(), 2 * 1024);
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 3);
+  EXPECT_EQ((std::set<const void*>{blocks[1].iov_base, blocks[2].iov_base}),
+            chunks);
+  EXPECT_EQ(
+      BlockString(blocks[0]) + BlockString(blocks[1]) + BlockString(blocks[2]),
+      std::string(size_t{11} * 512, 'b'));
+}
+
+TEST(ReplyBufferTest, KeepsAtMostTwoSentChunks) {
+  ReplyBuffer buffer(4096, 1024);
+  const std::string filler(4096, 'm');
+  buffer.Append(filler.data(), filler.size());
+  const std::string reply(1024, 'x');
+  for (int i = 0; i < 5; ++i) {
+    buffer.Append(reply.data(), reply.size());
+  }
+  ASSERT_EQ(buffer.ReplyCount(), 5);
+
+  buffer.Consume(buffer.PendingBytes());
+  ASSERT_TRUE(buffer.Empty());
+  EXPECT_EQ(buffer.BufferCapacity(),
+            4096 + ReplyBuffer::kMaxSpareChunks * 1024);
+}
+
+TEST(ReplyBufferTest, KeepsOnlyDefaultSizedWritableChunks) {
+  ReplyBuffer buffer(16, 1024);
+  const std::string filler(16, 'm');
+  buffer.Append(filler.data(), filler.size());
+  // A copied reply longer than a chunk gets one of its own size.
+  const std::string long_reply(3000, 'l');
+  buffer.Append(long_reply.data(), long_reply.size());
+  buffer.Append(std::string(ReplyBuffer::kMinMovedReplySize, 'o'));
+  buffer.Append(std::make_shared<const std::string>(
+      ReplyBuffer::kMinMovedReplySize, 's'));
+  ASSERT_EQ(buffer.ReplyCount(), 3);
+
+  buffer.Consume(buffer.PendingBytes());
+  ASSERT_TRUE(buffer.Empty());
+  EXPECT_EQ(buffer.BufferCapacity(), 16);
+}
+
+TEST(ReplyBufferTest, DoesNotKeepTheChunkAfterAMovedOrSharedReply) {
+  ReplyBuffer buffer(4096, 1024);
+  // A large GET: the header, the shared value, and the CRLF, which gets a
+  // chunk because it must follow the value.
+  buffer.Append("$4096\r\n", 7);
+  buffer.Append(std::make_shared<const std::string>(
+      ReplyBuffer::kMinMovedReplySize, 's'));
+  buffer.Append("\r\n", 2);
+  ASSERT_EQ(buffer.ReplyCount(), 2);
+  buffer.Consume(buffer.PendingBytes());
+  ASSERT_TRUE(buffer.Empty());
+  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+
+  // The same after a moved reply, while the chunk that copied replies
+  // overflow into from that one is kept.
+  buffer.Append(std::string(ReplyBuffer::kMinMovedReplySize, 'o'));
+  const std::string copied(1024, 'c');
+  buffer.Append(copied.data(), 512);
+  buffer.Append(copied.data(), copied.size());
+  ASSERT_EQ(buffer.ReplyCount(), 3);
+  buffer.Consume(buffer.PendingBytes());
+  ASSERT_TRUE(buffer.Empty());
+  EXPECT_EQ(buffer.BufferCapacity(), 4096 + 1024);
+
+  // A chunk that is first in the list again is kept, whatever was sent
+  // before it.
+  buffer.ReleaseBuffer();
+  buffer.Append(std::string(ReplyBuffer::kMinMovedReplySize, 'o'));
+  buffer.Consume(buffer.PendingBytes());
+  const std::string overflow(4096 + 512, 'v');
+  buffer.Append(overflow.data(), overflow.size());
+  ASSERT_EQ(buffer.ReplyCount(), 1);
+  buffer.Consume(buffer.PendingBytes());
+  EXPECT_EQ(buffer.BufferCapacity(), 4096 + 1024);
+}
+
+TEST(ReplyBufferTest, ReleaseBufferFreesTheSentChunks) {
+  ReplyBuffer buffer(4096, 1024);
+  const std::string reply(4096 + 1024, 'x');
+  buffer.Append(reply.data(), reply.size());
+  buffer.Consume(reply.size());
+  ASSERT_EQ(buffer.BufferCapacity(), 4096 + 1024);
+
+  buffer.ReleaseBuffer();
+  EXPECT_EQ(buffer.BufferCapacity(), 0);
+
+  // The next overflow allocates its chunk again.
+  buffer.Append(reply.data(), reply.size());
+  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 2);
+  EXPECT_EQ(BlockString(blocks[0]) + BlockString(blocks[1]), reply);
 }
 
 TEST(ReplyBufferDeathTest, RejectsReleasingUnsentReplies) {

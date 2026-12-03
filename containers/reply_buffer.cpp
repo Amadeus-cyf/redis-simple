@@ -82,11 +82,21 @@ void ReplyBuffer::AppendToList(const char* s, size_t length) {
     length -= nwritten;
   }
   if (length > 0) {
-    auto node = ReplyChunk::CreateWritable(std::max(length, chunk_size_));
+    auto node = TakeChunk(length);
     std::memcpy(node->Data(), s, length);
     node->used = length;
     PushNode(std::move(node));
   }
+}
+
+std::unique_ptr<ReplyChunk> ReplyBuffer::TakeChunk(size_t length) {
+  if (spare_ == nullptr || length > chunk_size_) {
+    return ReplyChunk::CreateWritable(std::max(length, chunk_size_));
+  }
+  std::unique_ptr<ReplyChunk> chunk = std::move(spare_);
+  spare_ = std::move(chunk->next);
+  --spare_count_;
+  return chunk;
 }
 
 void ReplyBuffer::FillBlocks(std::vector<iovec>* const blocks) {
@@ -144,6 +154,9 @@ void ReplyBuffer::ConsumeList(size_t nwritten) {
 void ReplyBuffer::ReleaseBuffer() {
   RS_CHECK(Empty());
   buffer_.reset();
+  // At most kMaxSpareChunks are linked, so freeing them does not recurse far.
+  spare_.reset();
+  spare_count_ = 0;
 }
 
 void ReplyBuffer::PushNode(std::unique_ptr<ReplyChunk> node) {
@@ -159,11 +172,24 @@ void ReplyBuffer::PushNode(std::unique_ptr<ReplyChunk> node) {
 }
 
 void ReplyBuffer::PopFront() {
-  reply_bytes_ -= reply_head_->capacity;
+  std::unique_ptr<ReplyChunk> chunk = std::move(reply_head_);
+  reply_bytes_ -= chunk->capacity;
   --node_count_;
-  reply_head_ = std::move(reply_head_->next);
+  reply_head_ = std::move(chunk->next);
   if (reply_head_ == nullptr) {
     reply_tail_ = nullptr;
+  }
+  const bool follows_owned_reply = head_follows_owned_reply_;
+  head_follows_owned_reply_ = !chunk->Writable() && reply_head_ != nullptr;
+  // Moved and shared chunks own their reply, and a larger writable chunk was
+  // sized for one long reply: only default-sized storage is worth keeping,
+  // and only when copied replies overflowed into it.
+  if (spare_count_ < kMaxSpareChunks && chunk->Writable() &&
+      chunk->capacity == chunk_size_ && !follows_owned_reply) {
+    chunk->used = 0;
+    chunk->next = std::move(spare_);
+    spare_ = std::move(chunk);
+    ++spare_count_;
   }
 }
 }  // namespace redis_simple::containers
