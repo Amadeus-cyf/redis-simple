@@ -25,15 +25,18 @@ The cloud routine runs this first, then starts the one agent it names:
 A round raised no points when it left the implementation agent nothing to
 answer: its tag ends " · no points" (a round posted before that suffix
 existed: its body says "no new point"), its body lists no must-fix or
-should-fix point and none still open, and none of the review agent's inline
-threads is open. A thread is open until the review agent's latest reply in
-it is "verified in", "accepted", or "left for the owner". Such a round is not
+should-fix point and none still open, and none of the review agent's
+must-fix or should-fix inline threads is open (a nit's thread never holds a
+round). A thread is open until the review agent's latest reply in it is
+"verified in", "accepted", or "left for the owner". Such a round is not
 answered by a fix: it waited only for CI and the benchmark, so the review
 agent checks the head again once they are done.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
 handled and the others are listed; --pr decides for one given pull request,
-on any branch, instead. Pull request state always comes from GitHub, never
+on any branch, instead. benchmark.yml skips a branch that is not an auto/
+one, so there a change that is not docs only reads "missing" until a
+dispatch measures it. Pull request state always comes from GitHub, never
 from notes. Only REST calls (`gh api`) are made, since GraphQL is blocked in
 the cloud sandbox. The script only reads.
 
@@ -118,11 +121,15 @@ _LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})
 _NO_POINTS = re.compile(r"^ · no points\b")
 # How a round posted before that suffix existed said it, in the paragraph
 # after its tag ("The new commit raises no new point.").
-_NO_POINTS_TEXT = re.compile(r"\bno (?:new )?points?\b", re.IGNORECASE)
+_NO_POINTS_TEXT = re.compile(r"\bno new points?\b", re.IGNORECASE)
 # The points a review body lists, read as review_loop.py reads them: its
 # own (a severity heading over a list, or list items that start with their
 # severity), and its check of the points an earlier round's body alone
-# listed (`**Round 1, checked**` over `- Should-fix 1: still open`).
+# listed (`**Round 1, checked**` over `- Should-fix 1: still open`). A
+# negated word (`not verified`) is still open, never the word it negates.
+# These patterns are review_loop.py's (#149), copied: keep the two in step
+# (BodyPointsTest pins the inputs review_loop_test.py checks) until one
+# imports the other once #149 is on main.
 _HEADING = re.compile(r"^(?:#{1,6}\s+(?:\*\*)?|\*\*)"
                       r"(must-fix|should-fix|nits?)"
                       r"(?::\*\*|\*\*:?|:)?(?:\s*\([^)]*\))?\s*:?\s*$",
@@ -136,11 +143,19 @@ _ANY_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*:?$)")
 _CHECK_ITEM = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s+(?:\*\*)?(must-fix"
                          r"|should-fix|nits?)\s*#?\s*\d+\b(.*)", re.IGNORECASE)
 _CHECK_WORDS = (r"(verified|accepted|left for the owner|still open"
-                r"|still wrong|not fixed)")
+                r"|still wrong|not fixed|not (?:yet )?(?:verified|accepted)"
+                r"|unverified)")
 _ITEM_STATUS = re.compile(r"^[\s*:·—–-]*(?:\([^)]*\)[\s*:·—–-]*)?" +
                           _CHECK_WORDS, re.IGNORECASE)
 _HEADING_STATUS = re.compile(r"\b" + _CHECK_WORDS + r"\b", re.IGNORECASE)
 _DONE = ("verified", "accepted", "left for the owner")
+# The first line of the review agent's inline comment that raises a point
+# worth a round (auto-review.md; review_loop.py's _POINT reads the same),
+# or of one posted before 2026-12-02 (`[review agent] should-fix: ...`). A
+# nit's thread never holds a round: the final check lists it.
+_BLOCKING_THREAD = re.compile(r"^(?:🔍 \*\*Review agent\*\* · \*\*"
+                              r"|\[review agent\] )(must-fix|should-fix)\b",
+                              re.IGNORECASE)
 # The review agent's reply that closes one of its inline threads.
 _CLOSED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
                      r"|left for the owner)")
@@ -237,8 +252,9 @@ def raised_no_points(rest, body):
 
 
 def open_threads(review_comments):
-    """How many of the review agent's inline threads are open: those whose
-    latest reply from the review agent does not close them. A thread's
+    """How many of the review agent's must-fix and should-fix threads are
+    open: those whose latest reply from the review agent does not close
+    them. Replies from anyone else leave a thread as it is. A thread's
     replies name its first comment in in_reply_to_id."""
     threads = {}
     for index, comment in enumerate(sorted(
@@ -247,7 +263,8 @@ def open_threads(review_comments):
             continue
         root = comment.get("in_reply_to_id")
         if root is None:
-            threads[comment.get("id", f"#{index}")] = False
+            if _BLOCKING_THREAD.match(first_line(comment["body"])):
+                threads[comment.get("id", f"#{index}")] = False
         elif root in threads:
             threads[root] = bool(_CLOSED.match(first_line(comment["body"])))
     return sum(not closed for closed in threads.values())
@@ -401,7 +418,8 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                     issue_comments):
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
-    pending, not-measured (a branch the workflow skips), or missing."""
+    pending, or missing. A pull_request run that benchmark.yml skipped (on
+    a branch that is not this repository's auto/ one) is no verdict."""
     # The pull_request run on the head. A dispatch on the head's commit
     # (from the pull request's branch) is not one: it judges with the
     # branch's scripts.
@@ -438,12 +456,6 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
             if verdict and key in verdict:
                 state[key] = verdict[key]
         return state
-    # benchmark.yml measures only this repository's auto/ branches: on any
-    # other (a pull request --pr names), its run on the head is skipped.
-    if any(run["status"] == "completed" and run.get("conclusion") == "skipped"
-           for run in on_head):
-        return {"status": "not-measured", "detail": "benchmark.yml measures "
-                "only auto/ branches; a dispatch measures this one"}
     return {"status": "missing"}
 
 
@@ -673,7 +685,7 @@ def decide_pr(pr, now):
                     f"the {status} verdict judged "
                     f"({'; '.join(judged) or 'no target'}): dispatch a full "
                     "run for the head", extra)
-    if status not in ("pass", "not-needed", "not-measured", "judge-changed"):
+    if status not in ("pass", "not-needed", "judge-changed"):
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return ("fix", f"the benchmark verdict is {status}{detail}: find "
                 "out why", extra)

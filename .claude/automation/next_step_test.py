@@ -582,17 +582,45 @@ class NextStepTest(unittest.TestCase):
                          ("final-check", "final"))
 
     def test_recorded_threads(self):
-        # Closed by the review agent's latest reply in them; a reply from
-        # anyone else changes nothing.
+        # Of the two the review agent left open, only the should-fix counts:
+        # the other is a nit's ("[review agent] nit: ..."), which never
+        # holds a round.
         comments = self.responses[f"{BASE}/pulls/123/comments"]
-        self.assertEqual(next_step.open_threads(comments), 2)
-        self.reply(4751722698, "🛠️ **Implementation agent** · fixed")
+        self.assertEqual(next_step.open_threads(comments), 1)
+        self.reply(4751722698, "🔍 **Review agent** · still wrong")
+        self.assertEqual(next_step.open_threads(comments), 1)
+        # Closed by the review agent's latest reply in it.
         self.reply(4755498906, "🔍 **Review agent** · accepted: it is "
                    "documented")
-        self.assertEqual(next_step.open_threads(comments), 1)
+        self.assertEqual(next_step.open_threads(comments), 0)
+        # A later reply from anyone else leaves it closed: the
+        # implementation agent's, or the owner's (which the step answers
+        # through the posts, not the thread).
+        self.reply(4755498906, "🛠️ **Implementation agent** · thanks",
+                   time="2026-12-01T22:40:00Z")
+        self.reply(4755498906, "Fine by me.", time="2026-12-01T22:50:00Z")
+        self.assertEqual(next_step.open_threads(comments), 0)
+        # The review agent's own later reply opens it again.
         self.reply(4755498906, "🔍 **Review agent** · still wrong: see "
                    "line 3", time="2026-12-01T23:00:00Z")
-        self.assertEqual(next_step.open_threads(comments), 2)
+        self.assertEqual(next_step.open_threads(comments), 1)
+
+    def test_thread_severity_is_its_first_line(self):
+        def root(body):
+            return {"id": 1, "user": {"login": "Amadeus-cyf"}, "body": body,
+                    "created_at": "2026-12-01T20:00:00Z"}
+        for body, count in (
+                ("🔍 **Review agent** · **must-fix**\n\nLeaks.", 1),
+                ("🔍 **Review agent** · **should-fix**\n\nSlow.", 1),
+                ("🔍 **Review agent** · **nit**\n\nA typo.", 0),
+                ("[review agent] should-fix: slow.", 1),
+                ("[review agent] nit: a typo.", 0),
+                # Not a point: an untagged root is the owner's, and the
+                # review agent names its severity first.
+                ("**must-fix**: leaks.", 0),
+                ("🔍 **Review agent** · a note on **must-fix** 1.", 0)):
+            with self.subTest(body=body):
+                self.assertEqual(next_step.open_threads([root(body)]), count)
 
     def test_round_with_no_points_waits_for_the_gate_then_is_checked(self):
         # Nothing to answer: CI and the benchmark are waited for, and then
@@ -634,7 +662,7 @@ class NextStepTest(unittest.TestCase):
 
     def test_round_with_an_open_thread_needs_a_fix(self):
         self.no_point_round()
-        self.reply(self.OPEN_THREADS[0], "🔍 **Review agent** · still wrong",
+        self.reply(4755498906, "🔍 **Review agent** · still wrong",
                    time="2026-12-01T23:00:00Z")
         ci = self.ci_run()
         ci.update(status="in_progress", conclusion=None,
@@ -644,14 +672,25 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "fix")
         self.assertIn("round 1 is not answered", decision["reason"])
-        # A point the round raised itself is open until it is checked.
         self.close_threads(time="2026-12-01T23:30:00Z")
+        self.assertEqual(self.decide()["action"], "final-check")
+        # A nit the round raised inline leaves it waiting for the gate only:
+        # the final check lists the nit for the owner.
         comments = self.responses[f"{BASE}/pulls/123/comments"]
         comments.append({"id": 1, "user": {"login": "Amadeus-cyf"},
                          "body": "🔍 **Review agent** · **nit**\n\nA typo.",
                          "created_at": "2026-12-01T20:00:00Z"})
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("final-check", 2))
+        self.assertIn("raised no points", decision["reason"])
+        # A should-fix it raised inline is open until it is checked.
+        comments.append({"id": 2, "user": {"login": "Amadeus-cyf"},
+                         "body": "🔍 **Review agent** · **should-fix**\n\n"
+                         "The reply is not freed.",
+                         "created_at": "2026-12-01T20:00:00Z"})
         self.assertEqual(self.decide()["action"], "fix")
-        self.reply(1, "🔍 **Review agent** · verified in 5505e7a")
+        self.reply(2, "🔍 **Review agent** · verified in 5505e7a")
         self.assertEqual(self.decide()["action"], "final-check")
 
     def test_round_with_a_point_in_its_body_needs_a_fix(self):
@@ -659,7 +698,16 @@ class NextStepTest(unittest.TestCase):
                      "**Points**\n- **must-fix** The reply is not freed.",
                      "**Round 1, checked**\n- Should-fix 1: still open: the "
                      "reply is not freed.\n- Nit 1: verified in 5505e7a",
-                     "**Round 1, still open**\n- Must-fix 2: the reply."):
+                     "**Round 1, still open**\n- Must-fix 2: the reply.",
+                     # A negated check is still open, in an item or a
+                     # heading.
+                     "The new commit raises no new point.\n\n**Round 1, "
+                     "checked**\n- Should-fix 1: not verified: the test "
+                     "passes with the old code too",
+                     "**Round 1, checked**\n- Must-fix 1: unverified, CI has "
+                     "not run",
+                     "**Round 1, checked**\n- Must-fix 1: not yet accepted",
+                     "**Round 1, not verified**\n- Must-fix 1: the reply."):
             with self.subTest(body=body):
                 self.no_point_round(body=body)
                 decision = self.decide()
@@ -684,13 +732,23 @@ class NextStepTest(unittest.TestCase):
                     "point.\n\n**Round 1, verified**\n- Should-fix 1: a "
                     "dispatched run counts only from `main`.")
         self.assertEqual(self.decide()["action"], "final-check")
-        # The words elsewhere in the body are not the round's own: #149's
-        # round 1 quotes them about another pull request.
-        self.reviews().clear()
-        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
-                    body="Round 1.\n\n**On the questions**\n- `Now:` after "
-                    "a round with no points is what next_step.py decides.")
-        self.assertEqual(self.decide()["action"], "fix")
+        # Only "no new point" says it: the words elsewhere in the body are
+        # not the round's own (#149's round 1 quotes them about another pull
+        # request), and "no point" in the paragraph means something else.
+        for body in ("Round 1.\n\n**On the questions**\n- `Now:` after a "
+                     "round with no points is what next_step.py decides.",
+                     "There is no point re-reading the benchmark section "
+                     "until CI runs.",
+                     "Round 1 has no points of its own.",
+                     # The paragraph says it, but a point is still open.
+                     "The new commit raises no new point.\n\n**Round 1, "
+                     "checked**\n- Should-fix 1: not verified: the test "
+                     "passes with the old code too"):
+            with self.subTest(body=body):
+                self.reviews().clear()
+                self.review("🔍 **Review agent** · round 2 of 3 · head "
+                            "5505e7a", body=body)
+                self.assertEqual(self.decide()["action"], "fix")
 
     def test_no_points_tag_in_auto_review_md(self):
         # The tag auto-review.md gives a round that raised no points.
@@ -707,7 +765,8 @@ class NextStepTest(unittest.TestCase):
                           for e in events], [("round", 2, "abc1234", True)])
 
     def test_pr_option_decides_for_any_pull_request(self):
-        # The recorded pull request's branch is not an auto/ one.
+        # With no open pull request listed, only --pr reaches the recorded
+        # one; the branch it names is not checked.
         self.without_pull_request()
         status, decision, _ = self.run_main()
         self.assertEqual((status, decision["pr"]), (0, None))
@@ -715,17 +774,28 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual((status, decision["pr"]), (0, 123))
         self.assertEqual(decision["action"], "final-check")
 
-    def test_branch_the_benchmark_skips_is_not_measured(self):
-        # benchmark.yml skips a branch that is not auto/: without a dispatch
-        # (whose comment would be read), nothing measures it.
-        self.build_code()
+    def test_skipped_benchmark_run_is_no_verdict(self):
+        # benchmark.yml skips a branch that is not auto/, and an auto/ one
+        # whose own copy of the workflow is edited. Either way nothing was
+        # measured: the gate waits for a dispatch's verdict, on any branch,
+        # whether the change builds code or not. Only docs skip it.
         comments = self.responses[f"{BASE}/issues/123/comments"]
         comments.remove(self.benchmark_comment())
-        self.assertEqual(self.decide()["benchmark"]["status"], "missing")
         self.benchmark_run().update(status="completed", conclusion="skipped")
-        decision = self.decide()
-        self.assertEqual(decision["benchmark"]["status"], "not-measured")
-        self.assertEqual(decision["action"], "final-check")
+        files = self.files()
+        recorded = list(files)
+        for ref in ("auto/2026-12-01-docs-match-tree", "next-step-fix"):
+            for changed in (".claude/automation/next_step.py",
+                            "server/db/db.cpp"):
+                with self.subTest(ref=ref, changed=changed):
+                    self.pull()["head"]["ref"] = ref
+                    files[:] = recorded + [{"filename": changed}]
+                    decision = self.run_main("--pr", "123")[1]
+                    self.assertEqual(decision["benchmark"]["status"],
+                                     "missing")
+                    self.assertEqual(decision["action"], "fix")
+                    self.assertIn("dispatch the benchmark workflow",
+                                  decision["reason"])
 
     def test_final_check_left_for_the_owner(self):
         self.review("🔍 **Review agent** · final check · head 5505e7a · not "
@@ -899,6 +969,58 @@ class NextStepTest(unittest.TestCase):
                          "implementation")
         self.assertEqual(next_step.poster("Looks good", "a"), "owner")
         self.assertIsNone(next_step.poster("", "a"))
+
+
+class BodyPointsTest(unittest.TestCase):
+    """body_points() on the bodies review_loop_test.py's ParseTest gives
+    review_loop.py's body_points() and body_checks() (#149 at 9619923): the
+    open must-fix and should-fix points, which is what both readings agree
+    on. The two parsers are copies; keep these inputs in step with that
+    test until one file imports the other's parser."""
+
+    def test_own_points(self):
+        for body, count in (
+                ("Gate.\n\n**Should-fix**\n- one\n- two\n  more of two\n\n"
+                 "**Nits:**\n1. a\n2. b\n\nA closing paragraph.\n- not a "
+                 "point", 2),
+                ("**Points** (inline)\n- **should-fix** `a.py`: x\n- **nit** "
+                 "`b.py`: y\n- **nit:** z", 1),
+                ("### must-fix\n1. **One.** x\n2. **Two.** y\n\n### Nits "
+                 "(body only)\n1. z\n\n   | a | b |\n\n### What I checked\n"
+                 "- not a point", 2)):
+            with self.subTest(body=body):
+                self.assertEqual(next_step.body_points(body), count)
+
+    def test_checks_of_earlier_rounds(self):
+        for body, count in (
+                # The heading gives the status.
+                ("**Gate.** Green.\n\n**Round 1, verified**\n- Should-fix 1: "
+                 "x.\n- Nit 2: `ci_run()` finds runs by `path`.\n\n**What I "
+                 "checked**\n- Nit 3: not a check.", 0),
+                # Each item's own status wins.
+                ("### Round 2\n1. **Nit 1**: still open: x\n2. Must-fix 1 "
+                 "(`a.py`): accepted: fair\n- Nit 3: looks right\n- Should-fix "
+                 "2 · left for the owner\n- Nit 4: still wrong\n- Should-fix 1:"
+                 " not fixed yet", 1),
+                # A negated word is still open, in an item or a heading
+                # (ParseTest's nits, as points that count here).
+                ("**Round 1, verified**\n- Should-fix 2: not verified: still "
+                 "fails\n- Should-fix 3: not yet verified\n- Should-fix 4: "
+                 "unverified\n- Should-fix 5: not accepted\n\n**Round 2, not "
+                 "verified**\n- Must-fix 1: x", 5),
+                # Not under a round's heading.
+                ("**Nits**\n1. Nit 1: verified elsewhere.\n\nRound 1 of an "
+                 "independent review.\n- Should-fix 1: still open\n\n**Round "
+                 "1, verified**\nNo list.\n\nA paragraph.\n- Should-fix 1: x",
+                 0)):
+            with self.subTest(body=body):
+                self.assertEqual(next_step.body_points(body), count)
+        # A heading right after the list, with no blank line, ends it.
+        for heading in ("### What I checked", "**What I checked**"):
+            with self.subTest(heading=heading):
+                self.assertEqual(next_step.body_points(
+                    f"**Round 1, checked**\n- Should-fix 1: verified in a\n"
+                    f"{heading}\n- Should-fix 2: still open"), 0)
 
 
 if __name__ == "__main__":
