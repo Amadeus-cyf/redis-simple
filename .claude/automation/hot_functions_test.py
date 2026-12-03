@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Tests of hot_functions.py, on a callgrind file in the format callgrind
-writes (testdata/binary-collections.cg: compressed names, inlined files,
-and a recursive call), whose shares are worked out by hand in it.
+"""Tests of hot_functions.py, on callgrind files in the format callgrind
+writes, whose shares are worked out by hand: testdata/binary-collections.cg
+(compressed names, inlined files, and a recursive call), and
+testdata/aarch64-collections.cg (the shape of a Linux aarch64 profile of
+the server, where callgrind loses track of returns: copies of functions in
+false cycles, "name'2", and calls that cost more than the whole run).
 
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
@@ -20,6 +23,11 @@ sys.path.insert(0, DIRECTORY)
 import hot_functions  # noqa: E402
 
 PROFILE = os.path.join(DIRECTORY, "testdata", "binary-collections.cg")
+LOST_RETURNS = os.path.join(DIRECTORY, "testdata", "aarch64-collections.cg")
+NOW = "std::chrono::_V2::steady_clock::now()"
+APPEND = ("redis_simple::reply::AppendBulkString(std::basic_string_view<char, "
+          "std::char_traits<char> >, std::__cxx11::basic_string<char, "
+          "std::char_traits<char>, std::allocator<char> >*)")
 
 
 class HotFunctionsTest(unittest.TestCase):
@@ -49,6 +57,7 @@ class HotFunctionsTest(unittest.TestCase):
         self.assertEqual(sum(s for s, _ in shares.values()), 100.0)
         first = result["workloads"]["collections"]["functions"][0]
         self.assertEqual(first["name"], "Skiplist::Visit(...)")
+        self.assertTrue(result["workloads"]["collections"]["calls_tracked"])
 
     def test_gate(self):
         result = self.report("Client::Touch()")
@@ -97,15 +106,54 @@ class HotFunctionsTest(unittest.TestCase):
         self.assertEqual(self.shares(result, "x"),
                          {"f": (30.0, 100.0), "g": (70.0, 70.0)})
 
+    def test_recursion_copies_count_as_the_function(self):
+        # Callgrind names a function's copy in a cycle "f'2"; it is f.
+        text = ("events: Ir\nfn=(1) f\n0 10\ncfn=(2) f'2\ncalls=1 0\n0 50\n"
+                "fn=(2)\n0 30\ncfn=(3) g\ncalls=1 0\n0 20\nfn=(3)\n0 20\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "x.cg")
+            with open(path, "w") as file:
+                file.write(text)
+            result = self.report("f", paths=(path,))
+        self.assertEqual(self.shares(result, "x"),
+                         {"f": (66.67, 100.0), "g": (33.33, 33.33)})
+        self.assertEqual([m["name"] for m in
+                          result["workloads"]["x"]["matches"]], ["f"])
+
+    def test_lost_returns(self):
+        result = self.report("steady_clock::now", "AppendBulkString",
+                             paths=(LOST_RETURNS,))
+        entry = result["workloads"]["aarch64-collections"]
+        # Poll's call to now()'2 never returned: 1,372,000 of 1,000,000.
+        self.assertFalse(entry["calls_tracked"])
+        shares = self.shares(result, "aarch64-collections")
+        self.assertFalse([name for name in shares if name.endswith("'2")])
+        self.assertEqual(shares[NOW], (0.3, None))
+        self.assertEqual(shares[APPEND], (3.0, None))
+        self.assertEqual(sum(s for s, _ in shares.values()), 100.0)
+        matches = {m["name"]: m for m in entry["matches"]}
+        self.assertEqual(list(matches), [NOW, APPEND])
+        # now() was "500.1%" inclusive: its self share cannot tell.
+        self.assertIsNone(matches[NOW]["reachable"])
+        self.assertIsNone(matches[NOW]["needed_cut"])
+        self.assertTrue(matches[APPEND]["reachable"])
+        self.assertEqual(matches[APPEND]["needed_cut"], 66.7)
+        self.assertTrue(result["reachable"])
+        self.assertTrue(result["unknown"])
+
     def test_main_exit_status(self):
-        for wanted, status in ((["--function", "Client::Touch()"], 1),
-                               (["--function", "Visit"], 0), ([], 0)):
-            arguments = ["hot_functions.py", PROFILE, *wanted]
+        for path, wanted, status in (
+                (PROFILE, ["--function", "Client::Touch()"], 1),
+                (PROFILE, ["--function", "Visit"], 0), (PROFILE, [], 0),
+                (LOST_RETURNS, ["--function", "steady_clock::now"], 2),
+                (LOST_RETURNS, ["--function", "AppendBulkString"], 0),
+                (LOST_RETURNS, ["--function", "Missing"], 1)):
+            arguments = ["hot_functions.py", path, *wanted]
             with unittest.mock.patch.object(sys, "argv", arguments), \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(hot_functions.main(), status)
-            self.assertIn("collections: 1,000,000 instructions",
-                          output.getvalue())
+            self.assertIn(": 1,000,000 instructions", output.getvalue())
+        self.assertIn("lost track of returns", output.getvalue())
 
 
 if __name__ == "__main__":

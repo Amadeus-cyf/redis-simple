@@ -60,7 +60,9 @@ never approved by the automation; avoid mixing that into another change.
    effort: profile the workloads with
    `PROFILE_OUTPUT_DIR=<dir> scripts/measure/profile_server.sh`, and keep an
    idea only if `.claude/automation/hot_functions.py <dir> --function <name>`
-   says the function it changes can reach the 2% gate (exit 0). First
+   says the function it changes can reach the 2% gate (exit 0). Exit 2 means
+   the profile cannot tell (callgrind loses returns on aarch64): profile on
+   Linux x86_64, or drop the idea. First
    candidates, regressions the judge found on merged pull requests (Linux
    arm64 instruction counts): #104 (unpipelined +3.18%, held-out +3.31%),
    #106 (pipelined-get +1.09%), #112 (collections +2.46%; x86_64 +1.16%);

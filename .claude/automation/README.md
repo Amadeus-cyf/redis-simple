@@ -26,9 +26,13 @@ blocked in the cloud sandbox:
   workload's instructions, from the callgrind files
   `scripts/measure/profile_server.sh` keeps in `PROFILE_OUTPUT_DIR`, and whether
   a function's inclusive share can reach the judge's 2% gain. An idea whose
-  function cannot is dropped before an agent spends anything on it.
+  function cannot is dropped before an agent spends anything on it (exit 1).
+  On Linux aarch64 callgrind loses track of returns, so some inclusive costs
+  exceed the whole run: the script says so, counts only self shares there,
+  and exits 2 when that cannot tell; Linux x86_64 profiles have the inclusive
+  shares.
 
-Their tests use recorded GitHub responses and a callgrind file in
+Their tests use recorded GitHub responses and callgrind files in
 `testdata/`, and run in CI's Quality job:
 
 ```sh
