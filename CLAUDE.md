@@ -590,10 +590,10 @@ Before committing, run the relevant build and tests.
   before the test releases it, and the server's next write or sync, such as
   the AOF's at shutdown, would then wait forever, and the test with it.
 - A unit test that connects to a server it started connects without
-  blocking and gives up on an attempt that has not connected in a second, as
-  `ServerTest`'s `TestClient` does. A blocking `connect()` to the server can
-  wait forever on OpenBSD 8.0, past the kernel's 75-second limit on a
-  handshake.
+  blocking, reads the socket's state instead of waiting for a wakeup, and
+  gives up on an attempt that has not connected in a second, as
+  `ServerTest`'s `TestClient` does. A blocking `connect()` can sleep forever
+  on OpenBSD 8.0 after its handshake has ended, refused or connected.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.

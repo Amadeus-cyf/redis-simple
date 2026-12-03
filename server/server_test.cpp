@@ -247,12 +247,12 @@ class TestClient {
 
  private:
   // A blocking socket connected to `address`, or -1 if the attempt failed or
-  // has not connected in kConnectAttemptTime. A blocking connect() to the
-  // server can wait forever on OpenBSD 8.0: CI saw some still waiting after
-  // more than 80 seconds, past the kernel's 75-second limit on a handshake,
-  // while the server's threads waited for events. So the socket connects
-  // without blocking, and its state is read every kConnectPollMilliseconds
-  // rather than left to a wakeup.
+  // has not connected in kConnectAttemptTime. A blocking connect() can sleep
+  // forever on OpenBSD 8.0 after its handshake has ended: CI saw one still
+  // asleep minutes after the server refused it, and another after the
+  // server had accepted the connection. So the socket connects without
+  // blocking, and its state is read every kConnectPollMilliseconds rather
+  // than left to a wakeup.
   static int Connect(const sockaddr_in& address) {
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     RS_CHECK(fd >= 0);
