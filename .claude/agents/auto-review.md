@@ -83,13 +83,16 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
   sound reasons, reply `🔍 **Review agent** · accepted: <why>` and resolve
   it; declined unconvincingly, say why it still matters (after contesting
   it twice, reply `🔍 **Review agent** · left for the owner`). A point an
-  earlier round listed only in its body has no thread: give its status in
-  this review's body, as a list under the line `**Round <k>, checked**`,
-  one item per point, named as round <k> numbered it:
-  `- Nit 2: verified in <commit>` (or `accepted: <why>`,
-  `still open: <why>`, `left for the owner`). `review_loop.py` reads that
-  list, so keep its form. Review only what the new commits changed. Check
-  that the owner's comments were answered. Nothing but nits left: LGTM.
+  earlier review listed only in its body has no thread: give its status in
+  this review's body, as a list under the line `**Round <k>, checked**`
+  (`**Final check, checked**` for a final check's points), one item per
+  point, named as that review numbered it, `- Nit 2: verified in <commit>`,
+  or by its label in the table, `- <k>.3: verified in <commit>` (or
+  `accepted: <why>`, `still open: <why>`, `left for the owner`). A label
+  names only such a point: a point with a thread is checked there.
+  `review_loop.py` reads that list, so keep its form. Review only what the
+  new commits changed. Check that the owner's comments were answered.
+  Nothing but nits left: LGTM.
 - Final check (`round: final`: no round is left, or commits came after an
   LGTM): raise only must-fix points. None: LGTM, listing open should-fix
   points and nits as left for the owner. One or more: post
@@ -128,7 +131,8 @@ request back to draft.
 ## Review loop table
 
 Last, after posting any round, final check, or LGTM (with its comment and
-the change from draft), run `python3 .claude/automation/review_loop.py <n>`.
+the change from draft), or editing one in place, run
+`python3 .claude/automation/review_loop.py <n>`.
 It renders the pull request's table of rounds, points, and fixes from the
 tags above and edits its one `🔍 **Review loop**` comment in place. That
 comment is the script's, not the owner's, and needs no answer. It decides

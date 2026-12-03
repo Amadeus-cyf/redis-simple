@@ -82,15 +82,22 @@ python3 -m unittest discover -s .claude/automation -p '*_test.py'
 
 `review_loop.py <n> [--dry-run]` is the one script that writes. It keeps one
 `🔍 **Review loop**` comment on pull request `<n>`, as the review agent runs it
-after each round and the implementation agent after each answer:
+after each round (and after editing one in place) and the implementation agent
+after each answer:
 
 - a table with a row for each round, final check and LGTM (its head, its
   verdict, its points by severity, the points it verified, and a link to the
   review), and between them a fix row: the commits pushed and which points,
   numbered `k.i` (inline points first, then those only the review's body
-  lists), the implementation agent fixed or declined. Inline points are
-  verified in their threads; a point only a body lists, in a later review's
-  body, under `**Round <k>, checked**` (the form `auto-review.md` gives);
+  lists, under a severity heading that may say more, like `**Nits, left for
+  the owner**`, or as items like `- **Nit, in the body:** ...`), the
+  implementation agent fixed or declined. Inline points are verified in
+  their threads; a point only a body lists, in a later review's body, under
+  `**Round <k>, checked**` or `**Final check, checked**` (the forms
+  `auto-review.md` gives), each item naming it by severity
+  (`- Nit 2: verified`) or label (`- 2.3: verified`, `- **Final.1**:
+  verified`). A label that names an inline point is ignored: its thread
+  checks it;
 - a `Now:` line saying what the loop waits for, such as the answer to a round,
   the next round, the owner, or the merge, then the points the review agent
   has checked so far for its next review. It follows the reviews and answers
@@ -99,19 +106,49 @@ after each round and the implementation agent after each answer:
 
 It reads the tags `next_step.py` reads, and creates the comment (found by its
 `<!-- auto-research:review-loop -->` marker) once; later runs edit it only
-when the table changed. `next_step.py` never reads it. The comment starts
-with 🔍, so it never counts as an owner's comment to answer. A pull request
-with no tagged review gets no comment, `--dry-run` prints the table and
-writes nothing, and a failure prints one `error:` line and exits 1, blocking
-nothing. Its tests use responses recorded from #136, #141, #142 and #144
-(only the fields it reads; a bot's body cut to its first line), and check
-that it reads every tag line in `auto-review.md` as `next_step.py` does, and
-the form of a body's checks as `auto-review.md` gives it.
+when the table changed. A review edited in place to another verdict, such as
+a not-ready final check edited to the LGTM, keeps its earlier row, whose
+review link says `since edited`: GitHub's REST API keeps neither the
+earlier body nor the edit's time, so the comment's hidden
+`<!-- auto-research:review-loop-versions ... -->` line keeps what each
+tagged review said. The new verdict's row starts at the first run that sees
+it, but never after the next tagged review and never before the row it
+follows, and that start is kept. An edit that keeps the verdict (the tag but
+for its head and its `of N`, so a corrected head or `of 3` made `of 4`)
+updates its row in place. A review edited before any run saw it keeps no
+earlier row. Two more limits:
+
+- Every checkout that runs the table needs this version. A run of an older
+  `review_loop.py` (a worktree still on an older main) rewrites the comment
+  without the hidden line, and the next run starts again from nothing, so
+  the reviews edited before then lose their earlier rows.
+- An edit of the comment has no compare-and-swap: when two runs overlap,
+  the last write wins. Both write the same table unless a review was edited
+  between their reads, so at most that edit's earlier version is lost.
+
+`next_step.py` never reads the comment. The comment starts with 🔍, so it
+never counts as an owner's comment to answer. A pull request with no tagged
+review gets no comment, `--dry-run` prints the table and writes nothing, and
+a failure prints one `error:` line and exits 1, blocking nothing. Its tests
+use responses recorded from #136, #141, #142 and #144 (only the fields it
+reads; a bot's body cut to its first line), #141's final check edited to the
+LGTM among them, and check that it reads every tag line in `auto-review.md`
+as `next_step.py` does, and the forms of a body's checks as `auto-review.md`
+gives them.
+
+`review_body.py` is the one reading of how a review body lists its points
+and checks an earlier review's. `review_loop.py` reads bodies with it, and
+`next_step.py` imports it rather than keep a copy: a test fails when
+`next_step.py` holds a copy that differs.
 
 The review agent posts from the owner's account, so GitHub shows its reviews
 as comments, never approvals, and the table marks an LGTM instead: its row's
-verdict is `✅ **LGTM**`, and `Now:` reads `✅ **LGTM** at <sha7>, ready to
-merge` once the LGTM comment names the head and the pull request is open.
+verdict is `✅ **LGTM**`, and once the LGTM comment names the head `Now:`
+reads `✅ **LGTM** at <sha7>, ready to merge`, or on a draft `✅ **LGTM** at
+<sha7>, ready to merge once the owner marks it ready (draft)`. On an `auto/`
+branch the review agent opens the draft itself (the LGTM's last step), so
+there `Now:` reads `LGTM on <sha7>: waiting for the review agent to change
+it from draft` until it does.
 The LGTM review and LGTM comment end with the line
 `**Conclusion: ✅ LGTM, ready to merge**`, and a not-ready final check with
 `**Conclusion: not ready**: <why>`. Only first lines are tags: neither script

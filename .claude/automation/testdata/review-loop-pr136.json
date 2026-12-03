@@ -5,7 +5,8 @@
   "merged": false,
   "merged_at": null,
   "head": {
-   "sha": "89587ed19df5dd393ab958490dd0bc6a22f3c83c"
+   "sha": "89587ed19df5dd393ab958490dd0bc6a22f3c83c",
+   "ref": "mimalloc-3.7.2"
   }
  },
  "repos/Amadeus-cyf/redis-simple/pulls/136/reviews": [
