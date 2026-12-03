@@ -12,6 +12,7 @@ import datetime
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -194,6 +195,29 @@ class NextStepTest(unittest.TestCase):
         self.assertTrue(decision["docs_only"])
         self.assertTrue(decision["approvable"])
 
+    def test_automation_scripts_are_not_measured(self):
+        self.files().append({"filename": ".claude/automation/next_step.py"})
+        decision = self.decide()
+        self.assertTrue(decision["docs_only"])
+        self.assertEqual(decision["benchmark"], {"status": "not-needed"})
+        self.assertEqual(decision["max_rounds"], 1)
+        # A script CI runs is measured, though no compiler builds it.
+        self.files().append({"filename": "scripts/format.sh"})
+        decision = self.decide()
+        self.assertFalse(decision["docs_only"])
+        self.assertEqual(decision["benchmark"]["status"], "pass")
+        self.assertEqual(decision["max_rounds"], 1)
+
+    def test_a_rename_counts_its_old_path(self):
+        # A script moved from scripts/ into .claude/ takes a path CI runs
+        # away, so its old path makes the pull request code.
+        self.files().append({"filename": ".claude/automation/check.sh"})
+        self.assertTrue(self.decide()["docs_only"])
+        self.files()[-1]["previous_filename"] = "scripts/check.sh"
+        decision = self.decide()
+        self.assertFalse(decision["docs_only"])
+        self.assertEqual(decision["benchmark"]["status"], "pass")
+
     def test_legacy_reviews_on_one_head_count_once(self):
         events = next_step.review_events(self.reviews())
         self.assertEqual([(e["kind"], e["round"], e["head"]) for e in events],
@@ -206,6 +230,45 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["benchmark"]["source"], "artifact")
         self.assertEqual(decision["action"], "final-check")
         self.assertEqual(decision["round"], 3)
+
+    def opt_in(self):
+        """#123 as the owner's pull request, labeled to opt it in."""
+        self.pull()["head"]["ref"] = "docs-match-tree"
+        self.pull()["labels"] = [{"name": "auto-loop"}]
+        # With no auto/ pull request open, main's CI is read too.
+        self.responses[f"{BASE}/actions/workflows/ci.yml/runs?branch=main"
+                       "&event=push&per_page=10"] = {"workflow_runs": []}
+
+    def test_rounds_grow_with_the_size(self):
+        # Two rounds are used, so a third is left at every size.
+        self.build_code()
+        for changed, rounds in ((300, 3), (301, 4), (1000, 4), (1001, 5)):
+            self.pull().update(additions=changed - 20, deletions=20)
+            decision = self.decide()
+            self.assertEqual((decision["changed"], decision["max_rounds"],
+                              decision["round"]), (changed, rounds, 3))
+        # Without built code, only an opted-in pull request gets them.
+        self.files().pop()
+        self.assertEqual(self.decide()["max_rounds"], 1)
+        self.opt_in()
+        self.assertEqual(self.decide()["max_rounds"], 5)
+
+    def test_round_1_fixes_the_count(self):
+        # Fixes grew the pull request past 1,000 lines after round 1 said 3.
+        self.build_code()
+        self.pull().update(additions=1100, deletions=20)
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
+                    time="2026-12-01T19:00:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 5505e7a")
+        self.comment("🛠️ **Implementation agent** · fixed in 5505e7a")
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["round"]),
+                         (3, 3))
+        # A tag past MAX_ROUNDS counts as MAX_ROUNDS.
+        self.reviews()[0]["body"] = self.reviews()[0]["body"].replace(
+            "of 3", "of 9")
+        self.assertEqual(self.decide()["max_rounds"], 5)
 
     def test_verdict_other_than_pass_needs_a_fix(self):
         self.build_code()
@@ -314,7 +377,7 @@ class NextStepTest(unittest.TestCase):
         rest.downloads[f"{BASE}/actions/artifacts/98/zip"] = verdict_zip(
             verdict_json=json.dumps({"status": "incomplete"}))
         state = next_step.gather(rest, REPOSITORY, sleep=self.fail)
-        self.assertEqual(state["pr"]["benchmark"]["status"], "pass")
+        self.assertEqual(state["prs"][0]["benchmark"]["status"], "pass")
 
     def test_judge_error_is_not_a_narrowed_run(self):
         self.build_code()
@@ -564,6 +627,16 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "none")
         self.assertIn("merge", decision["reason"])
+        # An auto/ pull request still a draft is not finished; the
+        # automation leaves an opted-in pull request's draft to the owner,
+        # and with no auto/ pull request open, work starts.
+        self.pull()["draft"] = True
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.opt_in()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["prs_waiting"]), (
+            "implement", [{"pr": 123, "reason": "LGTM on the head: waits "
+                           "for the owner to merge"}]))
 
     def test_commit_after_lgtm_needs_a_final_check(self):
         self.review("🔍 **Review agent** · LGTM · head 46ca30a")
@@ -723,6 +796,74 @@ class NextStepTest(unittest.TestCase):
                          "implementation")
         self.assertEqual(next_step.poster("Looks good", "a"), "owner")
         self.assertIsNone(next_step.poster("", "a"))
+
+
+class OnlyDocsTest(unittest.TestCase):
+    """scripts/only_docs_changed.sh, by which ci.yml skips every job but
+    Quality and benchmark.yml skips measuring, as next_step.py calls it.
+    Its "docs" are the paths nothing is built from: Markdown, LICENSE, and
+    .claude/."""
+
+    SCRIPT = os.path.join(next_step.ROOT, "scripts", "only_docs_changed.sh")
+
+    def docs(self, *names):
+        return next_step.only_docs(list(names), next_step.ROOT)
+
+    def run_script(self, text):
+        return subprocess.run([self.SCRIPT], input=text, text=True,
+                              capture_output=True, check=False).returncode
+
+    def test_automation_and_markdown_are_docs(self):
+        # What #144 and #149, which change only the automation, touch.
+        self.assertTrue(self.docs(
+            ".claude/automation/next_step.py",
+            ".claude/automation/next_step_test.py",
+            ".claude/automation/testdata/pr123.json",
+            ".claude/agents/auto-review.md",
+            ".claude/skills/pre-pr-check/SKILL.md",
+            "CLAUDE.md", "docs/development.md", "scripts/README.md",
+            "LICENSE"))
+
+    def test_scripts_workflows_and_sources_are_code(self):
+        for path in ("scripts/format.sh", "scripts/measure/judge_benchmark.py",
+                     "scripts/only_docs_changed.sh",
+                     ".github/workflows/ci.yml",
+                     ".github/workflows/benchmark.yml",
+                     "server/db/db.cpp", "integration/commands/key_test.cpp",
+                     "CMakeLists.txt", "CMakePresets.json", ".clang-tidy",
+                     "third_party/mimalloc", ".agents/skills",
+                     # Only the .claude directory at the root is docs.
+                     ".claude", ".claude-old/run.py", "fuzz/.claude/fuzz.cpp"):
+            with self.subTest(path=path):
+                self.assertFalse(self.docs(path))
+                self.assertFalse(self.docs(
+                    ".claude/automation/next_step.py", path, "README.md"))
+
+    def test_no_paths_are_code(self):
+        self.assertFalse(self.docs())
+        for text in ("", "\n", "\n\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_script(text), 1)
+
+    def test_last_line_without_a_newline_counts(self):
+        self.assertEqual(self.run_script("README.md"), 0)
+        self.assertEqual(self.run_script("README.md\nserver/db/db.cpp"), 1)
+
+    def test_built_code_is_code_outside_claude(self):
+        # Outside .claude/, BUILT_CODE, which decides review rounds, is a
+        # subset of the code CI runs its whole matrix for.
+        for path in ("server/db/db.cpp", "utils/check.h", "fuzz/parser.cc",
+                     "third_party/vendored.c", "containers/dict.hpp",
+                     "CMakeLists.txt", "fuzz/CMakeLists.txt",
+                     "CMakePresets.json", "cmake/warnings.cmake",
+                     "third_party/mimalloc"):
+            with self.subTest(path=path):
+                self.assertTrue(next_step.BUILT_CODE.search(path))
+                self.assertFalse(self.docs(path))
+        # Under it nothing is built, so a source file there is docs, though
+        # BUILT_CODE still gives its pull request three review rounds.
+        self.assertTrue(next_step.BUILT_CODE.search(".claude/tools/probe.cpp"))
+        self.assertTrue(self.docs(".claude/tools/probe.cpp"))
 
 
 if __name__ == "__main__":

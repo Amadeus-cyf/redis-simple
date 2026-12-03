@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -16,22 +17,14 @@
 
 #include "logging/logger.h"
 #include "tcp/tcp.h"
+#include "tcp/tcp_test_util.h"
 
 namespace redis_simple {
 namespace {
 constexpr std::string_view kRequest = "ping";
 constexpr std::string_view kResponse = "pong";
-
-ssize_t ReadWithTimeout(int fd, char* buffer, size_t length) {
-  pollfd pfd{};
-  pfd.fd = fd;
-  pfd.events = POLLIN;
-  pfd.revents = 0;
-  if (poll(&pfd, 1, 1000) <= 0) {
-    return -1;
-  }
-  return read(fd, buffer, length);
-}
+using tcp::tcp_test::BecomesReady;
+using tcp::tcp_test::kTimeout;
 }  // namespace
 
 int Run(std::string_view port_file) {
@@ -74,6 +67,15 @@ int Run(std::string_view port_file) {
     return EXIT_FAILURE;
   }
 
+  // It accepts once poll() sees the client and reads once poll() sees the
+  // request, polling in short steps (BecomesReady), so neither call waits
+  // for a single wakeup.
+  if (!BecomesReady(listen_fd, POLLIN)) {
+    std::cerr << "no TCP integration client connected in " << kTimeout.count()
+              << " s\n";
+    close(listen_fd);
+    return EXIT_FAILURE;
+  }
   tcp::TcpAddress remote_address;
   const int remote_fd = tcp::TcpAccept(listen_fd, &remote_address);
   if (remote_fd < 0) {
@@ -85,19 +87,41 @@ int Run(std::string_view port_file) {
   RS_LOG_DEBUG("accept connection from %s:%d\n", remote_address.ip.c_str(),
                remote_address.port);
 
-  std::array<char, 16> buffer{};
-  const ssize_t nread =
-      ReadWithTimeout(remote_fd, buffer.data(), buffer.size());
-  if (std::cmp_not_equal(nread, kRequest.size()) ||
-      std::string_view(buffer.data(), nread) != kRequest) {
-    RS_LOG_DEBUG("unexpected tcp request: %s\n", buffer.data());
+  if (!BecomesReady(remote_fd, POLLIN)) {
+    std::cerr << "no TCP integration request in " << kTimeout.count() << " s\n";
     close(remote_fd);
     close(listen_fd);
     return EXIT_FAILURE;
   }
-  if (write(remote_fd, kResponse.data(), kResponse.size()) !=
-      static_cast<ssize_t>(kResponse.size())) {
-    RS_LOG_DEBUG("failed to write tcp integration response\n");
+  std::array<char, 16> buffer{};
+  const ssize_t nread = read(remote_fd, buffer.data(), buffer.size());
+  if (nread < 0) {
+    // Read before anything else can change errno.
+    const char* const cause = std::strerror(errno);
+    std::cerr << "failed to read TCP integration request: " << cause << '\n';
+    close(remote_fd);
+    close(listen_fd);
+    return EXIT_FAILURE;
+  }
+  if (nread == 0) {
+    std::cerr
+        << "TCP integration client closed the connection without a request\n";
+    close(remote_fd);
+    close(listen_fd);
+    return EXIT_FAILURE;
+  }
+  if (const std::string_view request(buffer.data(), static_cast<size_t>(nread));
+      request != kRequest) {
+    std::cerr << "unexpected TCP integration request: \"" << request << "\"\n";
+    close(remote_fd);
+    close(listen_fd);
+    return EXIT_FAILURE;
+  }
+  const ssize_t written = write(remote_fd, kResponse.data(), kResponse.size());
+  if (std::cmp_not_equal(written, kResponse.size())) {
+    const char* const cause =
+        written < 0 ? std::strerror(errno) : "short write";
+    std::cerr << "failed to write TCP integration response: " << cause << '\n';
     close(remote_fd);
     close(listen_fd);
     return EXIT_FAILURE;

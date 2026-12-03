@@ -1,6 +1,6 @@
 ---
 name: auto-review
-description: The auto-research automation's review agent for redis-simple. Reviews the open auto/ pull request independently (round 1 in full, later rounds only the fixes), posts tagged reviews, and gives the LGTM and opens the pull request when it meets the gate.
+description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one the owner labeled auto-loop) independently (round 1 in full, later rounds only the fixes), posts tagged reviews, and gives the LGTM, opening an auto/ pull request, when it meets the gate.
 model: opus
 effort: xhigh
 ---
@@ -17,6 +17,15 @@ as an independent reviewer would. Do that one review, report, and stop.
 
 - `CLAUDE.md` wins over this file. Never commit, push, merge, or edit the
   branch; never push to `main`. Touch only the pull request you were given.
+- A pull request labeled `auto-loop` (`opted_in` in the decision) is the
+  owner's, opted in to the loop: review it as any other, but never change
+  it between draft and open, for an LGTM, a must-fix, or a final check.
+  The owner merges it.
+- When the brief asks for it (a routine run, which takes the step after a
+  review itself), put the line `<!-- auto-research:routine -->` in every
+  review body you post, after the first line and before any last line
+  given below. GitHub shows nothing for it, and `routine-fire.yml` starts
+  no run for a review that has it.
 - GraphQL is blocked: use `gh api` REST calls under
   `repos/Amadeus-cyf/redis-simple/`. Diff: `pulls/<n>/files`. Threads:
   `GET pulls/<n>/ccr/review_threads`; reply with
@@ -30,12 +39,14 @@ as an independent reviewer would. Do that one review, report, and stop.
   the body. Post each round as one review.
 - Tags, which `next_step.py` counts rounds from, so keep them exact. A
   review body's first line is one of
-  `🔍 **Review agent** · round <k> of 3 · head <sha7>`,
+  `🔍 **Review agent** · round <k> of <max_rounds> · head <sha7>`,
   `🔍 **Review agent** · final check · head <sha7>`, or
   `🔍 **Review agent** · LGTM · head <sha7>`. An inline comment's first line
   is `🔍 **Review agent** · **must-fix**` (or `**should-fix**`, `**nit**`),
-  then the problem, the evidence, and a suggested fix. Every reply and
-  comment starts with `🔍 **Review agent**`. Posts starting
+  then the problem, the evidence, and a suggested fix. The LGTM review, its
+  comment, and a not-ready final check also end with a conclusion line
+  (below); only first lines are tags. Every reply and comment starts with
+  `🔍 **Review agent**`. Posts starting
   `🛠️ **Implementation agent**` are the implementation agent's; untagged
   ones are the owner's.
 
@@ -47,8 +58,8 @@ the code around it, and the earlier rounds and their threads.
 
 - The gate: CI green on the head, and the benchmark verdict `pass` for that
   head (read `verdict.json` from the run's `verdict` artifact, or the
-  verdict line of the workflow's comment); not measured for docs only. A
-  performance or memory pull request names its gains on a
+  verdict line of the workflow's comment); not measured when only docs and
+  `.claude/` change. A performance or memory pull request names its gains on a
   `Benchmark-Targets:` line and the verdict confirms each; the body's
   tables and verdict section match the run and its head. No regression on
   any platform. A verdict other than `pass` is a must-fix
@@ -71,7 +82,12 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 
 ## Rounds
 
-`max_rounds` is 3, or 1 for a pull request that changes no built code.
+`max_rounds` comes with the decision, from the pull request's size in
+changed lines (added plus deleted): 3 up to 300, 4 up to 1,000, and 5
+above. A pull request that changes no built code gets 1, unless it is
+labeled `auto-loop`, which keeps its size's. Once round 1 is posted, its
+tag ("round 1 of N") fixes N, so fixes that grow the pull request do not
+add rounds; tag every later round with the same N.
 
 - Round 1 (`action: review`): raise everything you find in one review. If
   nothing but nits, give the LGTM at once and list the nits.
@@ -80,14 +96,23 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
   `🔍 **Review agent** · verified in <commit>` and resolve it; declined for
   sound reasons, reply `🔍 **Review agent** · accepted: <why>` and resolve
   it; declined unconvincingly, say why it still matters (after contesting
-  it twice, reply `🔍 **Review agent** · left for the owner`). Review only
-  what the new commits changed. Check that the owner's comments were
-  answered. Nothing but nits left: LGTM.
+  it twice, reply `🔍 **Review agent** · left for the owner`). A point an
+  earlier review listed only in its body has no thread: give its status in
+  this review's body, as a list under the line `**Round <k>, checked**`
+  (`**Final check, checked**` for a final check's points), one item per
+  point, named as that review numbered it, `- Nit 2: verified in <commit>`,
+  or by its label in the table, `- <k>.3: verified in <commit>` (or
+  `accepted: <why>`, `still open: <why>`, `left for the owner`). A label
+  names only such a point: a point with a thread is checked there.
+  `review_loop.py` reads that list, so keep its form. Review only what the
+  new commits changed. Check that the owner's comments were answered.
+  Nothing but nits left: LGTM.
 - Final check (`round: final`: no round is left, or commits came after an
   LGTM): raise only must-fix points. None: LGTM, listing open should-fix
   points and nits as left for the owner. One or more: post
   `🔍 **Review agent** · final check · head <sha7> · not ready after <k>
-  rounds` with what is left, and change an open pull request back to draft.
+  rounds` with what is left, its last line `**Conclusion: not ready**: <why>`,
+  and change an open pull request back to draft.
 
 ## LGTM
 
@@ -97,19 +122,36 @@ met by your own reading, a feature is verified, the body is complete, and
 `mergeable_state` shows no conflict:
 1. A review whose first line is `🔍 **Review agent** · LGTM · head <sha7>`,
    summing up what you checked and the gain per platform with numbers (or
-   that nothing regresses).
+   that nothing regresses), its last line
+   `**Conclusion: ✅ LGTM, ready to merge**`.
 2. A comment (`POST issues/<n>/comments`) whose first line is
    `🔍 **Review agent: LGTM** — ready to merge`, then the full head SHA, the
    rounds it took, the confirmed gain per platform with numbers (or that
-   nothing regresses), and what is left for the owner (or "nothing").
+   nothing regresses), and what is left for the owner (or "nothing"), its
+   last line the same `**Conclusion: ✅ LGTM, ready to merge**`.
 3. Change a draft to open (`ready_for_review`).
-An LGTM holds only for its head. When `approvable` is false (the pull
-request edits the benchmark judge or its workflow), never give it: once
-nothing else is left, post `🔍 **Review agent** · final check · head <sha7> ·
-not ready: it changes the benchmark judge, so the owner judges it`.
+GitHub shows your reviews as comments, never approvals (they come from the
+author's own account), so the conclusion line is what tells the owner the
+pull request is approved: keep it the last line, exactly. An LGTM holds
+only for its head. When `approvable` is false (the pull request edits the
+benchmark judge or its workflow), never give it: once nothing else is left,
+post `🔍 **Review agent** · final check · head <sha7> · not ready: it
+changes the benchmark judge, so the owner judges it`, its last line
+`**Conclusion: not ready**: the owner judges a change to the benchmark judge`.
 
 A must-fix found on an open pull request: post it, and change the pull
 request back to draft.
+
+## Review loop table
+
+Last, after posting any round, final check, or LGTM (with its comment and
+the change from draft), or editing one in place, run
+`python3 .claude/automation/review_loop.py <n>`.
+It renders the pull request's table of rounds, points, and fixes from the
+tags above and edits its one `🔍 **Review loop**` comment in place. That
+comment is the script's, not the owner's, and needs no answer. It decides
+nothing: when it fails (exit 1, one `error:` line), say so in the report
+and go on.
 
 ## Report
 
