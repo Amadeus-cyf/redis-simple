@@ -30,8 +30,9 @@ import next_step  # noqa: E402
 from ci_failures_test import (  # noqa: E402
     BASE, BENCHMARK, DISPATCHED_RUN, FLAKE_HEAD, LABELED_CI, LABELED_HEAD,
     MAIN_HEAD, MAIN_RUN, MAIN_RUNS, NETBSD_RUN, NOW, OPEN_PULLS, OPENBSD_RUN,
-    REPOSITORY, SKIPPED_BENCHMARK, TIMEOUT_HEAD, TIMEOUT_JOB, TIMEOUT_RUN,
-    VERDICT_RUN, CiCase, FakeRest, at, failing_at, named)
+    OWNER_CANCEL_JOB, REPOSITORY, SKIPPED_BENCHMARK, TIMEOUT_HEAD,
+    TIMEOUT_JOB, TIMEOUT_RUN, VERDICT_RUN, CiCase, FakeRest, at, failing_at,
+    named)
 
 URL = ("https://api.anthropic.com/v1/claude_code/routines/"
        "trig_0123456789abcdef/fire")
@@ -139,8 +140,31 @@ class DecideTest(CiCase):
             f"head {TIMEOUT_HEAD} branch main"})
         # With the owner's cancel in its place, it says nothing.
         self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"] = (
-            self.responses[f"{BASE}/check-runs/143542728990/annotations"])
+            self.responses[f"{BASE}/check-runs/{OWNER_CANCEL_JOB}/"
+                           "annotations"])
         self.assertEqual(self.decide(TIMEOUT_RUN), {
+            "do": "nothing",
+            "why": "it was cancelled, and no job ran out of time"})
+
+    def test_a_pull_requests_timeout_is_rerun_once_then_fires(self):
+        # Run 47101118072's jobs on an auto/ pull request: OpenBSD's job ran
+        # out of time, and the run ended "cancelled".
+        branch = "auto/2026-12-03-lookup"
+        pull = self.pull(139, branch)
+        run = self.run_on(pull, self.jobs(TIMEOUT_RUN), conclusion="cancelled")
+        self.assertEqual(self.decide(run["id"])["do"], "rerun")
+        run["run_attempt"] = 2
+        self.set_jobs(run, self.jobs(TIMEOUT_RUN))
+        self.assertEqual(self.decide(run["id"]), {
+            "do": "fire", "why": "CI fails on #139",
+            "text": f"ci-failure run {run['id']} attempt 2 workflow ci head "
+            f"{pull['head']['sha']} branch {branch}"})
+        self.assertEqual(self.clock.slept, [])
+        # With the owner's cancel in its place, it says nothing.
+        self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"] = (
+            self.responses[f"{BASE}/check-runs/{OWNER_CANCEL_JOB}/"
+                           "annotations"])
+        self.assertEqual(self.decide(run["id"]), {
             "do": "nothing",
             "why": "it was cancelled, and no job ran out of time"})
 
@@ -311,8 +335,9 @@ class DecideTest(CiCase):
 
     def test_a_skipped_benchmark_run_never_judges_a_head(self):
         # #144, labeled: off auto/, benchmark.yml skipped its run on the head,
-        # and no comment names a run, so its passing ci run waits for one
-        # dispatched from main, unless only docs changed.
+        # and no comment names a run. Its files are all under .claude/, which
+        # scripts/only_docs_changed.sh counts as docs: no benchmark is needed
+        # (next_step.py's "not-needed"), so its passing ci run fires alone.
         branch = "automation-upstream-checks"
         pull = self.pull(144, branch, head=LABELED_HEAD)
         pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
@@ -320,15 +345,24 @@ class DecideTest(CiCase):
                        f"{branch}"] = [pull]
         self.assertEqual(self.decide(SKIPPED_BENCHMARK)["why"],
                          "it ended skipped")
+        files = self.responses[f"{BASE}/pulls/144/files"]
+        self.assertTrue(all(f["filename"].startswith(".claude/")
+                            for f in files))
+        fired = {"do": "fire", "why": "#144 passes its gate",
+                 "text": f"gate-passed run {LABELED_CI} attempt 1 workflow ci "
+                 f"head {LABELED_HEAD} branch {branch}"}
+        self.assertEqual(self.decide(LABELED_CI), fired)
+        # With a file something builds, the skipped run judges nothing: the
+        # ci run waits for a benchmark run the comment names, one
+        # dispatched from main.
+        files.append({"filename": "server/db/db.cpp", "status": "modified"})
         self.assertEqual(self.decide(LABELED_CI)["why"],
                          "the benchmark comment names no run for the head")
+        # Markdown and LICENSE are docs too.
         self.responses[f"{BASE}/pulls/144/files"] = [
             {"filename": "README.md", "status": "modified"},
             {"filename": "LICENSE", "status": "modified"}]
-        self.assertEqual(self.decide(LABELED_CI), {
-            "do": "fire", "why": "#144 passes its gate",
-            "text": f"gate-passed run {LABELED_CI} attempt 1 workflow ci head "
-            f"{LABELED_HEAD} branch {branch}"})
+        self.assertEqual(self.decide(LABELED_CI), fired)
 
     def test_a_dispatched_benchmark_run_completes_the_gate(self):
         # #143, labeled: main's dispatched run 47099396049, titled

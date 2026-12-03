@@ -49,14 +49,16 @@ MAIN_HEAD = "fb6bf27e8aa1e54a756e5ab999c528772da7eef8"
 # integration tests failed.
 OPENBSD_RUN = 47099341441
 FLAKE_HEAD = "b795c10c9f413603c6ed87381aea1116a1917e02"
-OWNER_CANCEL_RUN = 46904443945  # the owner cancelled OpenBSD's job
+# A run of main: the owner cancelled OpenBSD's job, OWNER_CANCEL_JOB.
+OWNER_CANCEL_RUN = 46904443945
+OWNER_CANCEL_JOB = 143542728990
 # main at 39b977c, attempt 1: OpenBSD's unit tests ran out of time, and the
 # run ended cancelled.
 TIMEOUT_RUN = 47101118072
 TIMEOUT_JOB = 144234915765
 TIMEOUT_HEAD = "39b977c9991f1a5e58c31ca3e602c1c4476d46de"
 # #144 (branch automation-upstream-checks at c4c1369), labeled: ci passed,
-# and benchmark.yml skipped its run, off auto/.
+# and benchmark.yml skipped its run, off auto/. It changes only .claude/.
 LABELED_HEAD = "c4c1369e275edcc2390ae3446bcce93b81628c27"
 LABELED_CI = 47101880368
 SKIPPED_BENCHMARK = 47101880652
@@ -228,7 +230,8 @@ class ClassifyTest(CiCase):
         # time did, at the step that was running.
         cancelled = self.jobs(OWNER_CANCEL_RUN)
         self.assertEqual(ci_failures.failures(cancelled), [])
-        [late] = ci_failures.failures(cancelled, timed_out={143542728990})
+        [late] = ci_failures.failures(cancelled,
+                                      timed_out={OWNER_CANCEL_JOB})
         self.assertEqual((late["kind"], late["step"], late["timed_out"]),
                          ("step", "Run unit test suites", True))
         self.assertTrue(ci_failures.rerun_may_fix([late]))
@@ -435,7 +438,8 @@ class MainTest(CiCase):
         self.assertIn("rerun.yml reruns it once", decision["reason"])
         # The owner's cancel says nothing: main's run is the one before.
         self.responses[f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"] = (
-            self.responses[f"{BASE}/check-runs/143542728990/annotations"])
+            self.responses[f"{BASE}/check-runs/{OWNER_CANCEL_JOB}/"
+                           "annotations"])
         older = {**run, "id": TIMEOUT_RUN - 1, "conclusion": "success",
                  "created_at": "2026-12-03T10:00:00Z"}
         self.responses[MAIN_RUNS] = {"workflow_runs": [run, older]}
@@ -569,6 +573,54 @@ class PullRequestTest(CiCase):
         # A fix for something else stands.
         stale = {**fix, "ci": {"state": "pending"}}
         self.assertEqual(self.decide(stale)["action"], "fix")
+
+    def scan_pull(self, pull):
+        scan = ci_failures.Scan(FakeRest(self.responses), REPOSITORY)
+        target = ci_failures.scan_pull(scan, pull)
+        self.assertEqual(scan.errors, [])
+        return target
+
+    def test_a_timeout_on_a_pull_request_is_a_failure(self):
+        # Main's run 47101118072's jobs on an auto/ pull request: OpenBSD's
+        # unit tests ran out of time, and the run ended "cancelled".
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        run = self.run_on(pull, self.jobs(TIMEOUT_RUN), conclusion="cancelled")
+        target = self.scan_pull(pull)
+        self.assertEqual((target["target"], target["run"], target["attempt"]),
+                         ("auto", run["id"], 1))
+        [failure] = target["failed"]
+        self.assertEqual((failure["job"], failure["id"], failure["kind"],
+                          failure["step"], failure["timed_out"]),
+                         ("Build & Test / OpenBSD 8.0", TIMEOUT_JOB, "step",
+                          "Run unit test suites", True))
+        # rerun.yml reruns it first: a faster runner may finish in time.
+        run["updated_at"] = at(5)
+        decision = self.decide({"action": "none", "pr": 139})
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("rerun.yml reruns it once",
+                      decision["ci_waiting"][0]["why"])
+        # Its rerun ran out of time too: fixed.
+        run["run_attempt"] = 2
+        self.set_jobs(run, self.jobs(TIMEOUT_RUN))
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["pr"],
+                          decision["failure"]["attempt"]), ("fix-ci", 139, 2))
+        self.assertTrue(decision["failure"]["failed"][0]["timed_out"])
+
+    def test_an_owner_cancel_on_a_pull_request_says_nothing(self):
+        # Run 46904443945's jobs on an auto/ pull request: the owner
+        # cancelled OpenBSD's job while it ran its unit tests.
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        self.run_on(pull, self.jobs(OWNER_CANCEL_RUN), conclusion="cancelled")
+        self.assertIsNone(self.scan_pull(pull))
+        self.assertEqual(self.gather()["pulls"], [])
+        # Its job ran out of time instead: a failure.
+        notes = f"{BASE}/check-runs/{OWNER_CANCEL_JOB}/annotations"
+        self.responses[notes] = self.responses[
+            f"{BASE}/check-runs/{TIMEOUT_JOB}/annotations"]
+        [failure] = self.scan_pull(pull)["failed"]
+        self.assertEqual((failure["id"], failure["timed_out"]),
+                         (OWNER_CANCEL_JOB, True))
 
     def test_a_scan_error_never_stops_the_step(self):
         pull = self.pull(139, "auto/2026-12-03-lookup")

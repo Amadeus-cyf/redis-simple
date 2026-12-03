@@ -95,14 +95,15 @@ both workflows' logic, and `ci_failures.py` finds the failures to fix:
     did the benchmark run that `next_step.py` reads, the one the benchmark
     comment names for the head. A run `benchmark.yml` skipped (it runs by
     itself only on `auto/` branches) judges nothing, and a pull request that
-    changes only docs needs no benchmark, so its ci run fires alone. A run
-    dispatched from main for a labeled pull request is titled `benchmark`
-    and runs on main's commit, so only the comment, which its Report job
-    posts before the run ends, maps it to the pull request. A passing ci run
-    of main after a failing one fires `ci-failure` for the first pull
-    request that main's failure held back. A passing run takes a runner only
-    once the owner has set the `ROUTINE_FIRE_ENABLED` variable ("Owner
-    setup"), since starting the routine is all it can do.
+    changes only docs (Markdown, `LICENSE`, and `.claude/`, by
+    `scripts/only_docs_changed.sh`) needs no benchmark, so its ci run fires
+    alone. A run dispatched from main for a labeled pull request is titled
+    `benchmark` and runs on main's commit, so only the comment, which its
+    Report job posts before the run ends, maps it to the pull request. A
+    passing ci run of main after a failing one fires `ci-failure` for the
+    first pull request that main's failure held back. A passing run takes a
+    runner only once the owner has set the `ROUTINE_FIRE_ENABLED` variable
+    ("Owner setup"), since starting the routine is all it can do.
 - `routine-fire.yml`, on a review, a review comment, or a comment on a pull
   request the automation drives, or the `auto-loop` label
   (`routine_fire.py post`): fires `pr-event` for the owner's untagged posts,
