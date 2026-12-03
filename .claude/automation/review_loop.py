@@ -29,6 +29,10 @@ the implementation agent fixed or declined: in their threads, or in its
 comment on the pull request by name (`nit 2: fixed`) or as numbered items
 under a severity heading.
 
+The `Now:` line says what the loop waits for, from the reviews and answers
+alone (CI, the benchmark, and a conflict are next_step.py's), then what the
+review agent has checked so far for its next review.
+
 The table is only a summary. next_step.py decides each step from the same
 tags, never from this comment, so a failure here blocks nothing: it exits 1
 with one line starting `error:`. The comment starts with 🔍, so next_step.py
@@ -62,8 +66,11 @@ STAMP = ("<sub>Edited in place by `.claude/automation/review_loop.py` from "
 REVIEW_PREFIXES = ("🔍", "[review agent]", "Automated review")
 IMPLEMENTATION_PREFIXES = ("🛠", "[implementation agent]")
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
-DEFAULT_ROUNDS = 3
 SEVERITIES = ("must-fix", "should-fix", "nit")
+# What the review agent's check says (checked_status), and how an answer
+# begins (answer_status), in the order the table lists them.
+CHECKS = ("verified", "accepted", "left for the owner", "still open")
+ANSWERS = ("fixed", "declined", "answered", "no reply")
 WRITE_TIMEOUT_SECONDS = 120
 
 # The review agent's tags (.claude/agents/auto-review.md). next_step.py reads
@@ -323,6 +330,9 @@ class Loop:
                                       key=lambda c: c["id"])
         self.events = self._events(data["reviews"])
         self.points = {}  # inline root comment id -> point
+        # The review agent's thread replies after its last review: checks
+        # for the review it has not posted yet.
+        self.pending = {}
         if self.events:
             self._points()
             self.posts = self._posts(data["reviews"])
@@ -336,7 +346,6 @@ class Loop:
                 events.append({**tag, "id": review["id"],
                                "time": review["submitted_at"],
                                "url": review.get("html_url"),
-                               "commit": review.get("commit_id") or "",
                                "body": review.get("body") or "",
                                "points": [], "checked": {}})
         seen = {}
@@ -387,7 +396,8 @@ class Loop:
             for i, point in enumerate(event["points"], 1):
                 point["label"] = f"{event['prefix']}.{i}"
         # The review agent checks earlier points in the run that posts its
-        # next review: a reply belongs to the nearest later event.
+        # next review: a reply belongs to the nearest later event, or waits
+        # for that review when it is not posted yet.
         for comment in self.review_comments:
             point = self.points.get(comment.get("in_reply_to_id"))
             if not point or poster(comment.get("body"),
@@ -395,6 +405,7 @@ class Loop:
                 continue
             later = range(point["event"] + 1, len(self.events))
             if not later:
+                self.pending[point["label"]] = checked_status(comment["body"])
                 continue
             index = min(later, key=lambda i: abs(
                 _seconds(self.events[i]["time"]) -
@@ -490,9 +501,7 @@ class Loop:
         elif event["kind"] == "round" and not checked:
             parts.append("none")
         if checked:
-            parts.append(by_status(checked, ("verified", "accepted",
-                                             "left for the owner",
-                                             "still open")))
+            parts.append(by_status(self._sorted(checked), CHECKS))
         review = f"[review]({event['url']})" if event.get("url") else ""
         return [event["label"], self.commit_link(event["head"]), verdict,
                 "; ".join(parts), review]
@@ -543,8 +552,6 @@ class Loop:
         if event["kind"] != "lgtm":
             for point in event["points"]:
                 statuses.setdefault(point["label"], "no reply")
-        statuses = dict(sorted(statuses.items(), key=lambda item:
-                               self._order(item[0])))
         if pushed is None:
             verdict = "rewrote the branch"
             head = following["head"] if following else self.head
@@ -556,8 +563,7 @@ class Loop:
             verdict, head = "answered, no push", None
         return ["fix" if answers else "push",
                 self.commit_link(head) if head else "", verdict,
-                by_status(statuses, ("fixed", "declined", "answered",
-                                     "no reply")), ""]
+                by_status(self._sorted(statuses), ANSWERS), ""]
 
     def _order(self, label):
         for i, event in enumerate(self.events):
@@ -565,6 +571,11 @@ class Loop:
                 if point["label"] == label:
                     return (i, j)
         return (len(self.events), 0)
+
+    def _sorted(self, statuses):
+        """{label: status} in the points' order, so runs of labels join."""
+        return dict(sorted(statuses.items(),
+                           key=lambda item: self._order(item[0])))
 
     def rows(self):
         rows = []
@@ -575,12 +586,21 @@ class Loop:
         return rows
 
     def now(self):
-        """One line: what the loop waits for."""
+        """One line: what the loop waits for, and what the review agent has
+        checked for its next review so far."""
         pull = self.pull
         if pull.get("merged") or pull.get("merged_at"):
             return "merged"
         if pull.get("state") == "closed":
             return "closed without merging"
+        line = self._waiting()
+        if self.pending:
+            line += ("; checked so far: " +
+                     by_status(self._sorted(self.pending), CHECKS))
+        return line
+
+    def _waiting(self):
+        pull = self.pull
         last = self.events[-1]
         latest = {}
         for time, who, _, _ in self.posts:
@@ -599,8 +619,8 @@ class Loop:
             if not current:
                 return (f"commits after the LGTM on {short}: waiting for the "
                         "final check" + draft)
-            finished = any(c["body"].startswith(LGTM_COMMENT) and
-                           self.head in c["body"]
+            finished = any((c.get("body") or "").startswith(LGTM_COMMENT)
+                           and self.head in c["body"]
                            for c in self.issue_comments)
             if finished and not pull.get("draft"):
                 return f"LGTM on {short}, ready to merge"
@@ -623,10 +643,6 @@ class Loop:
             return f"waiting for review round {last['round'] + 1}" + draft
         return "waiting for the final check" + draft
 
-    def rounds(self):
-        rounds = [e["of"] for e in self.events if e["kind"] == "round"]
-        return rounds[-1] if rounds else DEFAULT_ROUNDS
-
 
 def _seconds(text):
     return datetime.datetime.fromisoformat(
@@ -644,13 +660,12 @@ def render(data, repository, now):
         return None
     lines = [
         TITLE, "",
-        "The review agent reviews this pull request, the implementation "
-        "agent answers its points, and the fixes are reviewed again, in "
-        f"rounds 1 to {loop.rounds()} and then a final check; each round is "
-        "one comment-only review with its points inline, which the "
-        "implementation agent answers in their threads; in fix rows, `k.i` "
-        "is point i of round k (its inline points in order, then those only "
-        "the review's body lists).", "",
+        "The review agent reviews this pull request in rounds, then a final "
+        "check. Each round is one comment-only review with its points "
+        "inline, which the implementation agent answers in their threads. "
+        "`k.i` is point i of round k: its inline points in order, then those "
+        "only the review's body lists. `Now:` follows the reviews and "
+        "answers, not CI or the benchmark.", "",
         "| Round | Head | Verdict | Points | Review |",
         "|---|---|---|---|---|"]
     for row in loop.rows():
@@ -684,9 +699,9 @@ class Writer:
             raise RestError(f"gh api -X {method} {path}: no answer in "
                             f"{WRITE_TIMEOUT_SECONDS} s") from error
         if result.returncode != 0:
-            message = result.stderr.decode(errors="replace").strip()
+            lines = result.stderr.decode(errors="replace").strip().splitlines()
             raise RestError(f"gh api -X {method} {path}: "
-                            f"{message.splitlines()[-1:]}")
+                            f"{lines[-1] if lines else 'failed'}")
         return json.loads(result.stdout)
 
 

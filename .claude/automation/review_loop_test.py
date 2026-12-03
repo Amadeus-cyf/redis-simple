@@ -184,7 +184,11 @@ class RecordedTest(unittest.TestCase):
         rows, now = table(review_loop.render(data_of(responses, 142),
                                              REPOSITORY, NOW))
         self.assertEqual([row[0] for row in rows], ["1", "fix"])
-        self.assertEqual(now, "waiting for review round 2")
+        # The thread replies came ten minutes before round 2: they wait on
+        # the Now line for it. 1.4, which has no thread, is checked in
+        # round 2's body.
+        self.assertEqual(now, "waiting for review round 2; checked so far: "
+                              "1.1–1.3 verified")
 
     def test_pull_request_144(self):
         rows, now = table(review_loop.render(data_of(recorded(144), 144),
@@ -195,7 +199,10 @@ class RecordedTest(unittest.TestCase):
                           ["pushed 1 commit", "1.1–1.6 fixed"]])
         self.assertEqual(rows[1][1],
                          link("aff407a7cae4899e1491cb6e7a126fa4d0037917"))
-        self.assertEqual(now, "waiting for review round 2")
+        # Round 2's run verified all six in their threads and stopped
+        # before posting its review.
+        self.assertEqual(now, "waiting for review round 2; checked so far: "
+                              "1.1–1.6 verified")
 
     def test_pull_request_141(self):
         rows, now = table(review_loop.render(data_of(recorded(141), 141),
@@ -353,6 +360,36 @@ class SyntheticTest(unittest.TestCase):
             ["fix", link(B), "pushed 1 commit", "1.1, 1.2 fixed; 1.3 declined"],
             ["2", link(B), "points to fix",
              "1 nit; 1.2 verified; 1.3 still open"]])
+
+    def test_checks_out_of_order(self):
+        pull = Synthetic(A)
+        points = pull.review("🔍 **Review agent** · round 1 of 3 · head "
+                             "aaaaaaa", ["nit", "nit", "nit", "nit"])
+        pull.push(B)
+        for point in points:
+            pull.reply(point, "🛠️ **Implementation agent** · fixed in "
+                              "bbbbbbb")
+        for point in (points[2], points[0], points[3], points[1]):
+            pull.reply(point, "🔍 **Review agent** · verified in bbbbbbb")
+        self.assertEqual(pull.table()[1], "waiting for review round 2; "
+                         "checked so far: 1.1–1.4 verified")
+        pull.reply(points[1], "🔍 **Review agent** · still wrong: x")
+        pull.review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb")
+        rows, now = pull.table()
+        self.assertEqual(rows[2][2:4], ["points to fix", "1.1, 1.3, 1.4 "
+                                        "verified; 1.2 still open"])
+        self.assertEqual(now, "waiting for the implementation agent to "
+                              "answer round 2")
+
+    def test_lgtm_at_once(self):
+        pull = Synthetic(A)
+        pull.review("🔍 **Review agent** · LGTM · head aaaaaaa")
+        pull.comment(None)
+        pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{A}")
+        body = pull.render()
+        self.assertNotIn("rounds 1 to", body)
+        self.assertIn("in rounds, then a final check.", body)
+        self.assertEqual(table(body)[1], "LGTM on aaaaaaa, ready to merge")
 
     def test_rewritten_branch(self):
         pull = Synthetic(A)
@@ -604,6 +641,25 @@ class UpdateTest(unittest.TestCase):
         self.responses[f"{BASE}/pulls/142/reviews"] = []
         self.assertIn("no tagged review yet", self.update())
         self.assertEqual(self.writer.calls, [])
+
+    def test_write_error_is_its_last_line(self):
+        class Result:
+            returncode = 1
+            stdout = b""
+
+        def run(stderr):
+            Result.stderr = stderr
+            return lambda *args, **kwargs: Result
+
+        original = review_loop.subprocess.run
+        self.addCleanup(setattr, review_loop.subprocess, "run", original)
+        for stderr, last in ((b"x\ngh: Not Found (HTTP 404)\n",
+                              "gh: Not Found (HTTP 404)"), (b"", "failed")):
+            review_loop.subprocess.run = run(stderr)
+            with self.assertRaises(RestError) as raised:
+                review_loop.Writer().send("PATCH", "a/b", {"body": "x"})
+            self.assertEqual(str(raised.exception),
+                             f"gh api -X PATCH a/b: {last}")
 
     def test_failure_is_one_error_line(self):
         del self.responses[f"{BASE}/pulls/142/commits"]

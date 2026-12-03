@@ -72,8 +72,8 @@ python3 -m unittest discover -s .claude/automation -p '*_test.py'
 ```
 
 `review_loop.py <n> [--dry-run]` is the one script that writes. It keeps one
-`🔍 **Review loop**` comment on pull request `<n>`, as the agents run it after
-each round and each answer:
+`🔍 **Review loop**` comment on pull request `<n>`, as the review agent runs it
+after each round and the implementation agent after each answer:
 
 - a table with a row for each round, final check and LGTM (its head, its
   verdict, its points by severity, the points it verified, and a link to the
@@ -83,7 +83,10 @@ each round and each answer:
   verified in their threads; a point only a body lists, in a later review's
   body, under `**Round <k>, checked**` (the form `auto-review.md` gives);
 - a `Now:` line saying what the loop waits for, such as the answer to a round,
-  the next round, the owner, or the merge.
+  the next round, the owner, or the merge, then the points the review agent
+  has checked so far for its next review. It follows the reviews and answers
+  only: CI, the benchmark, and a conflict, which `next_step.py` checks first,
+  are not in it.
 
 It reads the tags `next_step.py` reads, and creates the comment (found by its
 `<!-- auto-research:review-loop -->` marker) once; later runs edit it only

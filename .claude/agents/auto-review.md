@@ -86,8 +86,8 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
   one item per point, named as round <k> numbered it:
   `- Nit 2: verified in <commit>` (or `accepted: <why>`,
   `still open: <why>`, `left for the owner`). `review_loop.py` reads that
-  list, so keep its form. Review only what the new commits changed. Check that the owner's comments were
-  answered. Nothing but nits left: LGTM.
+  list, so keep its form. Review only what the new commits changed. Check
+  that the owner's comments were answered. Nothing but nits left: LGTM.
 - Final check (`round: final`: no round is left, or commits came after an
   LGTM): raise only must-fix points. None: LGTM, listing open should-fix
   points and nits as left for the owner. One or more: post

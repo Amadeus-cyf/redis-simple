@@ -664,9 +664,10 @@ Before committing, run the relevant build and tests.
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, and effort, and the schedule and run-log lines
   `.claude/automation/README.md` describes.
-  `.claude/automation/review_loop.py`, which the agents run after each round
-  and answer, keeps a pull request's review loop table from the same tags;
-  its tests check that it reads them as `next_step.py` does.
+  `.claude/automation/review_loop.py`, which the review agent runs after
+  each round and the implementation agent after each answer, keeps a pull
+  request's review loop table from the same tags; its tests check that it
+  reads them as `next_step.py` does.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
