@@ -76,25 +76,40 @@ never approved by the automation; avoid mixing that into another change.
 
 Move what `upgrade` names to its latest release, and fix every
 incompatibility it brings; never pin the old version.
-- When its `detail` says it came from git tags, the tag may have no
-  published release: confirm one first. `curl -sI
-  https://github.com/<owner>/<repo>/releases/latest` names the latest
-  published release in its `location`; for LLVM, both Linux archives and
-  their `.jsonl` attestations must exist under
-  `releases/download/llvmorg-<version>/`. An item whose release is not out
-  stays `behind` with no pull request covering it, so `next_step.py` picks
-  the same `upgrade` on every run, and upstream may never publish the tag
-  (mimalloc's `v3.5.4`). What to do then depends on the tag's age, its
-  commit date, read in a scratch repository so this one takes in nothing:
-  `git init -q --bare <scratch>`, `git -C <scratch> fetch -q --depth=1
-  https://github.com/<owner>/<repo>.git refs/tags/<tag>`, and
-  `git -C <scratch> log -1 --format=%cI FETCH_HEAD`.
+- Confirm the release is out first. LLVM, however its release was read,
+  needs both Linux archives and their `.jsonl` attestations under
+  `releases/download/llvmorg-<version>/`: they come out after the tag. An
+  item whose `detail` says it came from git tags may be a tag with no
+  published release: `curl -sI
+  https://github.com/<repository>/releases/latest` (the item's
+  `repository`) names the latest published release in its `location`.
+  When that is the tag, the release is out. Another release of the tag's
+  major version means the tag is not published; when that release is newer
+  than what is pinned, it is the upgrade to make: make it now, naming that
+  release. Compare as `check_upstream.py` does: LLVM by version, an Action
+  by major version, and a submodule, whose `current` is a commit, by the
+  two commits' dates, never by version (googletest's pinned commit is newer
+  than its latest release). A release of another major version says
+  nothing about the tag (an Action publishes releases of older majors after
+  newer ones: actions/checkout v5.1.0 after v7.0.0): the check failed.
+
+  Commit dates are read in a scratch repository, so this one takes in
+  nothing: `git init -q --object-format=sha1 <scratch>`,
+  `git -C <scratch> fetch -q --depth=1 https://github.com/<repository>.git
+  refs/tags/<tag>:refs/tags/<tag>`, with a submodule's pinned commit (the
+  full id `git ls-tree HEAD <path>` prints) added when comparing the two,
+  and `git -C <scratch> log -1 --format=%ct <tag or commit>`, in seconds.
+
+  A release that is not out, with no newer one to take, leaves the item
+  `behind` with no pull request covering it, so `next_step.py` picks the
+  same `upgrade` on every run, and upstream may never publish the tag
+  (mimalloc's `v3.5.4`). The tag's age, its commit date, decides:
   - Under a week old: the release may be on its way, as LLVM's archives
     follow its tag. Open nothing and report it; the next run checks again.
   - Older: report that upstream has not published it, then take the next
-    item in the decision's `upstream` whose `covered_by` is empty,
-    confirming it the same way, or do the `implement` step when none is
-    left.
+    item in the decision's `upstream` that no pull request covers or gave
+    up (`covered_by` empty, and `rejected_by` empty or absent), confirming
+    it the same way, or do the `implement` step when none is left.
   - A check that fails (`curl` cannot reach github.com, or the fetch
     fails): the release is unconfirmed, which the report says, and the run
     goes on as for an older tag.
