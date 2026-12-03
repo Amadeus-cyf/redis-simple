@@ -76,4 +76,5 @@ wait "$server_pid"
 status=$?
 trap - EXIT INT TERM
 rm -rf "$work_dir"
+report_server_exit "$status"
 exit "$status"
