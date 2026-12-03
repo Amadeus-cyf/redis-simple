@@ -592,9 +592,15 @@ Before committing, run the relevant build and tests.
   `ServerTest`'s `GatedFileOps::ReleaseAll` does. A failed `ASSERT_*` returns
   before the test releases it, and the server's next write or sync, such as
   the AOF's at shutdown, would then wait forever, and the test with it.
-- A unit test that connects to a server it started connects without
-  blocking, reads the socket's state instead of waiting for a wakeup, and
-  gives up on an attempt that has not connected in a second, as
+  When the held object is a local of the test, `TearDown` runs too late:
+  the local's destructor, which waits for the held job, runs first. Release
+  through a guard declared after the object instead, as
+  `BackgroundJobsTest`'s `SlowFileOps::Hold` returns one.
+- A test never calls a blocking `connect()`. It connects without blocking
+  and reads the socket's state instead of waiting for a single wakeup: in
+  short `poll()` steps (`TcpTest` and `integration/tcp/client_test.cpp`),
+  or, against a server that may not be listening yet, by giving up on an
+  attempt that has not connected in a second and trying again, as
   `ServerTest`'s `TestClient` does. A blocking `connect()` can sleep forever
   on OpenBSD 8.0 after its handshake has ended, refused or connected.
 - In tests, compare a time with one read of the clock: pin it
