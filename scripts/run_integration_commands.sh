@@ -30,7 +30,7 @@ wait_for_server "$server_pid" 8080 || exit $?
 
 status=0
 for client in "$@"; do
-  "$client"
+  run_client "$client"
   client_status=$?
   if [ "$client_status" -ne 0 ]; then
     status="$client_status"
@@ -47,4 +47,4 @@ kill -TERM "$server_pid"
 wait "$server_pid"
 server_status=$?
 server_pid=""
-exit "$server_status"
+report_server_exit "$server_status"

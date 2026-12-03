@@ -21,8 +21,10 @@ env:
   CMAKE_BUILD_PARALLEL_LEVEL: 4
 
 jobs:
-  # A pull request that changes only documentation runs the Quality job alone.
-  # A push to main runs everything.
+  # A pull request whose paths nothing builds (Markdown, LICENSE, and
+  # .claude/, all "docs" to scripts/only_docs_changed.sh) runs the Quality job
+  # alone, which runs for every change and tests the automation's scripts. A
+  # push to main runs everything.
   changes:
     name: Find what changed
     runs-on: ubuntu-26.04
