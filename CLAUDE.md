@@ -667,7 +667,10 @@ Before committing, run the relevant build and tests.
   `.claude/automation/review_loop.py`, which the review agent runs after
   each round and the implementation agent after each answer, keeps a pull
   request's review loop table from the same tags; its tests check that it
-  reads them as `next_step.py` does.
+  reads them as `next_step.py` does. The tags are first lines: the review
+  agent's LGTM review and comment, and a not-ready final check, also end with
+  a `**Conclusion: …**` line, since its posts from the owner's account can
+  comment but never approve.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

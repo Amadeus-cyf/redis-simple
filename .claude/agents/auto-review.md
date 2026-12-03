@@ -34,8 +34,10 @@ as an independent reviewer would. Do that one review, report, and stop.
   `🔍 **Review agent** · final check · head <sha7>`, or
   `🔍 **Review agent** · LGTM · head <sha7>`. An inline comment's first line
   is `🔍 **Review agent** · **must-fix**` (or `**should-fix**`, `**nit**`),
-  then the problem, the evidence, and a suggested fix. Every reply and
-  comment starts with `🔍 **Review agent**`. Posts starting
+  then the problem, the evidence, and a suggested fix. The LGTM review, its
+  comment, and a not-ready final check also end with a conclusion line
+  (below); only first lines are tags. Every reply and comment starts with
+  `🔍 **Review agent**`. Posts starting
   `🛠️ **Implementation agent**` are the implementation agent's; untagged
   ones are the owner's.
 
@@ -92,7 +94,8 @@ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
   LGTM): raise only must-fix points. None: LGTM, listing open should-fix
   points and nits as left for the owner. One or more: post
   `🔍 **Review agent** · final check · head <sha7> · not ready after <k>
-  rounds` with what is left, and change an open pull request back to draft.
+  rounds` with what is left, its last line `**Conclusion: not ready**: <why>`,
+  and change an open pull request back to draft.
 
 ## LGTM
 
@@ -102,16 +105,22 @@ met by your own reading, a feature is verified, the body is complete, and
 `mergeable_state` shows no conflict:
 1. A review whose first line is `🔍 **Review agent** · LGTM · head <sha7>`,
    summing up what you checked and the gain per platform with numbers (or
-   that nothing regresses).
+   that nothing regresses), its last line
+   `**Conclusion: ✅ LGTM, ready to merge**`.
 2. A comment (`POST issues/<n>/comments`) whose first line is
    `🔍 **Review agent: LGTM** — ready to merge`, then the full head SHA, the
    rounds it took, the confirmed gain per platform with numbers (or that
-   nothing regresses), and what is left for the owner (or "nothing").
+   nothing regresses), and what is left for the owner (or "nothing"), its
+   last line the same `**Conclusion: ✅ LGTM, ready to merge**`.
 3. Change a draft to open (`ready_for_review`).
-An LGTM holds only for its head. When `approvable` is false (the pull
-request edits the benchmark judge or its workflow), never give it: once
-nothing else is left, post `🔍 **Review agent** · final check · head <sha7> ·
-not ready: it changes the benchmark judge, so the owner judges it`.
+GitHub shows your reviews as comments, never approvals (they come from the
+author's own account), so the conclusion line is what tells the owner the
+pull request is approved: keep it the last line, exactly. An LGTM holds
+only for its head. When `approvable` is false (the pull request edits the
+benchmark judge or its workflow), never give it: once nothing else is left,
+post `🔍 **Review agent** · final check · head <sha7> · not ready: it
+changes the benchmark judge, so the owner judges it`, its last line
+`**Conclusion: not ready**: the owner judges a change to the benchmark judge`.
 
 A must-fix found on an open pull request: post it, and change the pull
 request back to draft.

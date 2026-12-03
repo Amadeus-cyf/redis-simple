@@ -268,9 +268,9 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual([row[:4] for row in rows], [
             ["1", link(A), "points to fix", "1 should-fix, 1 nit"],
             ["fix", link(C), "pushed 2 commits", "1.1 fixed; 1.2 declined"],
-            ["LGTM", link(C), "LGTM",
+            ["LGTM", link(C), "✅ **LGTM**",
              "1 nit left for the owner; 1.1 verified; 1.2 accepted"]])
-        self.assertEqual(now, "LGTM on ccccccc, ready to merge")
+        self.assertEqual(now, "✅ **LGTM** at ccccccc, ready to merge")
 
     def test_final_check_not_ready(self):
         pull = Synthetic(A, draft=True)
@@ -323,7 +323,7 @@ class SyntheticTest(unittest.TestCase):
         pull.push(D)
         rows, now = pull.table()
         self.assertEqual([row[:4] for row in rows], [
-            ["LGTM", link(B), "LGTM", "nothing left for the owner"],
+            ["LGTM", link(B), "✅ **LGTM**", "nothing left for the owner"],
             ["push", link(D), "pushed 2 commits", ""]])
         self.assertEqual(now, "commits after the LGTM on bbbbbbb: waiting "
                               "for the final check")
@@ -389,7 +389,31 @@ class SyntheticTest(unittest.TestCase):
         body = pull.render()
         self.assertNotIn("rounds 1 to", body)
         self.assertIn("in rounds, then a final check.", body)
-        self.assertEqual(table(body)[1], "LGTM on aaaaaaa, ready to merge")
+        self.assertEqual(table(body)[1],
+                         "✅ **LGTM** at aaaaaaa, ready to merge")
+
+    def test_lgtm_is_unmistakable(self):
+        # The review agent cannot approve its own account's pull request,
+        # so the table marks its LGTM, and only a finished one is ready.
+        pull = Synthetic(A, B, draft=True)
+        pull.review("🔍 **Review agent** · round 1 of 3 · head aaaaaaa",
+                    ["should-fix"])
+        pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{A}")
+        pull.review("🔍 **Review agent** · LGTM · head bbbbbbb")
+        body = pull.render()
+        self.assertIn("| LGTM | " + link(B) + " | ✅ **LGTM** | ", body)
+        rows, now = table(body)
+        self.assertEqual([row[2] for row in rows],
+                         ["points to fix", "pushed 1 commit", "✅ **LGTM**"])
+        # A comment on another head, or a draft, leaves it unfinished.
+        self.assertEqual(now, "LGTM on bbbbbbb: waiting for the review agent "
+                              "to finish it (its LGTM comment, or the change "
+                              "from draft)")
+        pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{B}")
+        self.assertTrue(table(pull.render())[1].startswith("LGTM on bbbbbbb:"))
+        pull.data["pull"]["draft"] = False
+        self.assertEqual(table(pull.render())[1],
+                         "✅ **LGTM** at bbbbbbb, ready to merge")
 
     def test_rewritten_branch(self):
         pull = Synthetic(A)
@@ -571,6 +595,30 @@ class TagsTest(unittest.TestCase):
             self.assertEqual(review_loop.body_checks(
                 f"{heading}\n- Nit 2: {other.replace('<why>', 'fair')}"),
                 {(2, "nit", 2): status}, other)
+
+    def test_auto_review_md_conclusions(self):
+        """The LGTM's and a not-ready final check's last lines: the tags
+        and the counts read as before."""
+        lgtm = "**Conclusion: ✅ LGTM, ready to merge**"
+        self.assertEqual(auto_review_md().count(f"`{lgtm}`"), 2)
+        not_ready = doc_spans(r"\*\*Conclusion: not ready\*\*: ")
+        self.assertEqual(len(not_ready), 2)
+        for first, last in (
+                ("🔍 **Review agent** · LGTM · head abc1234", lgtm),
+                (next_step.LGTM_COMMENT + " — ready to merge", lgtm),
+                ("🔍 **Review agent** · final check · head abc1234 · not "
+                 "ready after 3 rounds", not_ready[0]),
+                ("🔍 **Review agent** · final check · head abc1234 · not "
+                 "ready: it changes the benchmark judge, so the owner judges "
+                 "it", not_ready[1])):
+            body = f"{first}\n\n**Nits**\n1. a\n2. b\n\n{last}"
+            self.assertEqual(review_loop.parse_tag(body),
+                             review_loop.parse_tag(first), first)
+            self.assertEqual(review_loop.body_points(body)["nit"], 2, first)
+            self.assertEqual(review_loop.body_checks(
+                f"**Round 1, checked**\n- Nit 1: verified in abc1234\n\n"
+                f"{last}\n- Nit 2: verified in abc1234"),
+                {(1, "nit", 1): "verified"}, first)
 
     def test_table_is_never_an_owner_comment(self):
         body = review_loop.render(data_of(recorded(142), 142), REPOSITORY,

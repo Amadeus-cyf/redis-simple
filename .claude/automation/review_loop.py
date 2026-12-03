@@ -31,7 +31,10 @@ under a severity heading.
 
 The `Now:` line says what the loop waits for, from the reviews and answers
 alone (CI, the benchmark, and a conflict are next_step.py's), then what the
-review agent has checked so far for its next review.
+review agent has checked so far for its next review. The review agent posts
+from the owner's account, so GitHub shows no approval: an LGTM row's verdict
+is `✅ **LGTM**`, and `Now:` reads `✅ **LGTM** at <sha7>, ready to merge`
+once the LGTM comment names the head and the pull request is open.
 
 The table is only a summary. next_step.py decides each step from the same
 tags, never from this comment, so a failure here blocks nothing: it exits 1
@@ -66,6 +69,9 @@ STAMP = ("<sub>Edited in place by `.claude/automation/review_loop.py` from "
 REVIEW_PREFIXES = ("🔍", "[review agent]", "Automated review")
 IMPLEMENTATION_PREFIXES = ("🛠", "[implementation agent]")
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+# The review agent posts as the pull request's author, so GitHub lets it
+# comment but never approve: the table marks its LGTM unmistakably.
+LGTM_VERDICT = "✅ **LGTM**"
 SEVERITIES = ("must-fix", "should-fix", "nit")
 # What the review agent's check says (checked_status), and how an answer
 # begins (answer_status), in the order the table lists them.
@@ -479,7 +485,7 @@ class Loop:
                            if status == "still open"}
         severities = {p["severity"] for p in points} | open_severities
         if event["kind"] == "lgtm":
-            verdict = "LGTM"
+            verdict = LGTM_VERDICT
         elif event["kind"] == "final":
             verdict = ("owner judges" if event["judge"] else
                        "not ready" if event["not_ready"] else "must-fix")
@@ -623,7 +629,7 @@ class Loop:
                            and self.head in c["body"]
                            for c in self.issue_comments)
             if finished and not pull.get("draft"):
-                return f"LGTM on {short}, ready to merge"
+                return f"{LGTM_VERDICT} at {short}, ready to merge"
             return (f"LGTM on {short}: waiting for the review agent to "
                     "finish it (its LGTM comment, or the change from draft)")
         if last["kind"] == "final":

@@ -97,3 +97,12 @@ writes nothing, and a failure prints one `error:` line and exits 1, blocking
 nothing. Its tests use responses recorded from #136, #141, #142 and #144, and
 check that it reads every tag line in `auto-review.md` as `next_step.py`
 does, and the form of a body's checks as `auto-review.md` gives it.
+
+The review agent posts from the owner's account, so GitHub shows its reviews
+as comments, never approvals, and the table marks an LGTM instead: its row's
+verdict is `✅ **LGTM**`, and `Now:` reads `✅ **LGTM** at <sha7>, ready to
+merge` once the LGTM comment names the head and the pull request is open.
+The LGTM review and LGTM comment end with the line
+`**Conclusion: ✅ LGTM, ready to merge**`, and a not-ready final check with
+`**Conclusion: not ready**: <why>`. Only first lines are tags: neither script
+reads the conclusion lines.
