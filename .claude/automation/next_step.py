@@ -54,6 +54,12 @@ MAX_ROUNDS = 3
 JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
                          r"|\.github/workflows/benchmark\.yml$)")
 # What the compilers build: a pull request without it gets one review round.
+# Narrower than the code that only_docs() asks about, which also counts
+# what CI runs or reads (scripts/, .github/): a pull request that changes
+# only scripts gets one round, but still CI's whole matrix and a benchmark.
+# Outside .claude/, every path this matches is code to only_docs() too
+# (next_step_test.py). Nothing builds what is under .claude/, so the script
+# counts all of it as docs, even a .claude/tools/probe.cpp this matches.
 BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
                         r"|^CMakePresets\.json$|^cmake/|^third_party/)")
 CI_WORKFLOW = ".github/workflows/ci.yml"
@@ -238,7 +244,10 @@ def benchmark_state(rest, repository, head, runs, dispatched, issue_comments):
 
 
 def only_docs(names, root):
-    """scripts/only_docs_changed.sh's answer for these files."""
+    """scripts/only_docs_changed.sh's answer for these files. "Docs" there,
+    and in the docs_only key, means the paths nothing is built from:
+    Markdown, LICENSE, and .claude/. CI then runs only its Quality job, and
+    the benchmark measures nothing."""
     script = os.path.join(root, "scripts", "only_docs_changed.sh")
     result = subprocess.run([script], input="\n".join(names) + "\n",
                             text=True, capture_output=True, check=False)
