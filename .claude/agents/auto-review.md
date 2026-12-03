@@ -110,7 +110,7 @@ the head ends the loop.
 A round that raises no must-fix or should-fix point and leaves none open,
 but cannot conclude because CI or the benchmark is still running, ends its
 tag with ` · no points`, inline nits or not:
-`🔍 **Review agent** · round <k> of 3 · head <sha7> · no points`.
+`🔍 **Review agent** · round <k> of <max_rounds> · head <sha7> · no points`.
 `next_step.py` then waits for the gate instead of sending the implementation
 agent, and sends you back to the same head once it is known. It reads a
 round so only when each of your must-fix and should-fix threads ends in

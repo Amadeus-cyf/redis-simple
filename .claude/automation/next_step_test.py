@@ -1328,18 +1328,21 @@ class NextStepTest(unittest.TestCase):
                 self.assertEqual(self.decide()["action"], "fix")
 
     def test_no_points_tag_in_auto_review_md(self):
-        # The tag auto-review.md gives a round that raised no points.
+        # The tag auto-review.md gives a round that raised no points, with
+        # the decision's max_rounds as its N, as every round tag has.
         path = os.path.join(DIRECTORY, "..", "agents", "auto-review.md")
         with open(path) as file:
             text = " ".join(file.read().split())
-        lines = [line.replace("<k>", "2").replace("<sha7>", "abc1234")
+        lines = [line.replace("<k>", "2").replace("<max_rounds>", "5")
+                 .replace("<sha7>", "abc1234")
                  for line in re.findall(r"`(🔍 [^`]*· no points)`", text)]
         self.assertEqual(len(lines), 1)
         events = next_step.review_events([{
             "body": lines[0] + "\n\nSummary.", "commit_id": "abc1234",
             "submitted_at": "2026-12-01T20:00:00Z"}])
-        self.assertEqual([(e["kind"], e["round"], e["head"], e["no_points"])
-                          for e in events], [("round", 2, "abc1234", True)])
+        self.assertEqual([(e["kind"], e["round"], e["of"], e["head"],
+                           e["no_points"]) for e in events],
+                         [("round", 2, 5, "abc1234", True)])
 
     def test_pr_option_decides_for_any_pull_request(self):
         # With no open pull request listed, only --pr reaches the recorded
