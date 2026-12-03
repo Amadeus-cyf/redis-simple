@@ -181,7 +181,10 @@ Do what `reason` says, on the same pull request:
      then one line per such hunk with both sides' intent. The automation
      leaves that merge to the owner until the head moves or the owner
      posts after it (a push, or a comment that hands it back), and moves on
-     to the other pull requests meanwhile. Stop there.
+     to the other pull requests meanwhile. Answer nothing else `also`
+     lists: the run that makes the merge does. Stop there, and say in your
+     report that the merge was left to the owner, so the coordinator starts
+     the next one.
   4. Run the checks for what the merge touched (`pre-pr-check`): build and
      `ctest` for C++, and both unittest suites
      (`python3 -m unittest discover -s .claude/automation -p '*_test.py'`,

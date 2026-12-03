@@ -455,6 +455,16 @@ class DecideTest(ScanCase):
         self.assertEqual(self.decide(ci["id"]),
                          {"do": "nothing", "why": "the branch has moved on"})
 
+    def test_a_rerun_waits_for_its_end_before_the_next_merge(self):
+        # A run it reruns is decided again when the rerun ends, so the next
+        # merge does not take its place.
+        pull = self.pull(139, "auto/2026-12-03-lookup")
+        failed = self.run_on(pull, self.jobs(NETBSD_RUN))
+        other = self.pull(144, "automation-upstream-checks")
+        other.update(labels=[{"name": ci_failures.OPT_IN_LABEL}],
+                     mergeable=False, mergeable_state="dirty")
+        self.assertEqual(self.decide(failed["id"])["do"], "rerun")
+
     def test_main_passing_again_fires_for_a_pull_request_it_held_back(self):
         red = self.red_main(minutes_ago=90, attempt=2)
         pull = self.pull(139, "auto/2026-12-03-lookup")
@@ -770,9 +780,8 @@ class MainMovedTest(CiCase):
                                          "head": {"ref": "ci-autofix",
                                                   "sha": "b" * 40},
                                          "base": {"ref": "main"}}]
-        self.responses[f"{BASE}/compare/{'b' * 40}..."
-                       f"{self.pulls[144]['head']['sha']}?per_page=1"] = {
-            "status": "ahead"}
+        self.responses[f"{BASE}/git/matching-refs/heads/ci-autofix"] = [
+            {"ref": "refs/heads/ci-autofix", "object": {"sha": "b" * 40}}]
         self.assertEqual(self.decide()["text"],
                          self.text(144, "automation-upstream-checks"))
 

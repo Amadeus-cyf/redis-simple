@@ -152,29 +152,28 @@ one.
 
 - **Conflicts:** scripts find them, the implementation agent fixes them, and
   the review agent checks only the resolution. A merge comes before every
-  other step, on any pull request the automation drives: the first one
-  that needs a merge, in `next_step.py`'s order, gets `fix` before any
-  other pull request's step, and before `fix-ci` for any pull request, its
-  own failure included, which the merge's `fix` lists (no CI runs on a
-  conflicted pull request, and a fix pushed onto one runs none either);
-  only main's `fix-ci` comes first. The others that need one are listed
-  (`merges_waiting`) and follow (`main-moved`, above). `next_step.py` finds
-  a conflict from GitHub's `mergeable` field, exact and free, where a
-  review costs an Opus run and runs only when a round is due, while a
-  conflict appears whenever main moves; `main-moved` starts the run then. A
-  draft's `mergeable_state` says `draft`, not `dirty`, so `mergeable` false
-  counts too. The `fix` reason (`the branch conflicts with main: merge
-  origin/main`, or `with its base <branch>` for a stacked one) and its
-  `merge` field (`branch`, the base to merge) also list what the pull
-  request owes besides (`also`: an unanswered review round, the owner's
-  comment, a CI failure), so one run merges `origin/<branch>` (never a
-  rebase or force-push), runs the checks for the files it touched, answers
-  those, pushes once, and posts a comment with one line per conflicted
-  file. When the commits since the head the review agent last read are
-  only merges of the base, it checks only the resolution (`git show
-  --remerge-diff`) and the gate, and gives an LGTM that held there again
-  for the new head. Its LGTM comment names the other open pull requests the
-  automation drives that this one conflicts with (`git merge-tree`), and a
+  other step, on any pull request the automation drives: the first one that
+  needs a merge, in `next_step.py`'s order, gets `fix` before any other pull
+  request's step, and before `fix-ci` for any pull request, its own failure
+  included, which the merge's `fix` lists (no CI runs on a conflicted pull
+  request, and a fix pushed onto one runs none either); only main's `fix-ci`
+  comes first. The others that need one are listed (`merges_waiting`) and
+  follow (`main-moved`, above). `next_step.py` finds a conflict from GitHub's
+  `mergeable` field, exact and free, where a review costs an Opus run and runs
+  only when a round is due, while a conflict appears whenever main moves;
+  `main-moved` starts the run then. A draft's `mergeable_state` may say
+  `draft` or `unstable`, not `dirty`, so `mergeable` false counts too. The
+  `fix` reason (`the branch conflicts with main: merge origin/main`, or `with
+  its base <branch>` for a stacked one) and its `merge` field (`branch`, the
+  base to merge) also list what the pull request owes besides (`also`: an
+  unanswered review round, the owner's comment, a CI failure), so one run
+  merges `origin/<branch>` (never a rebase or force-push), runs the checks for
+  the files it touched, answers those, pushes once, and posts a comment with
+  one line per conflicted file. When the commits since the head the review
+  agent last read are only merges of the base, it checks only the resolution
+  (`git show --remerge-diff`) and the gate, and gives an LGTM that held there
+  again for the new head. Its LGTM comment names the other open pull requests
+  the automation drives that this one conflicts with (`git merge-tree`), and a
   merge order.
 - **A merge the agent cannot make:** when it cannot merge keeping both
   sides' intent, the implementation agent pushes nothing and posts a
@@ -182,14 +181,22 @@ one.
   head moves or the owner posts after it, that merge is the owner's: the
   pull request gets `none` (`merges_left`), `main-moved` and the chain skip
   it, its `fix-ci` waits, and the next pull request's merge or step comes
-  first, so one stuck merge does not hold up the rest. The owner's push or
-  comment hands it back.
+  first. The comment answers nothing the pull request owes, so once the
+  owner hands the merge back (a push, or a comment), the run that makes it
+  still answers an open review round. With no push, no CI run ends to start
+  the next merge, and `routine-fire.yml` drops 🛠 comments, so the run
+  that started the agent runs `next_step.py` again and starts the next
+  merge as its second agent (the prompt's step 3). When the agent was
+  already the run's second, the next merge waits for the next fire or
+  scheduled run.
 - **Stacked pull requests:** one whose base is another pull request's
   branch is checked against that base. When the base's pull request merged
   and its branch was kept, `fix` says so, with `merge.retarget`: retarget
   to the base that pull request merged into, then merge it. It is the
-  merged pull request whose head the branch contains, newest first, so a
-  branch name used again by a later pull request is not mistaken for it.
+  merged pull request whose head the kept branch still points at, so an
+  older one from a branch of the same name, or a branch used again since
+  (its new commits move it), is not mistaken for it, and commits that pull
+  request got after this branch last merged it do not hide it.
   When the branch was deleted (this repository squash-merges and deletes
   merged branches), GitHub retargets the pull request itself (the
   `automatic_base_change_succeeded` issue event), but a squash merge leaves
@@ -281,8 +288,9 @@ since the chain fires only while a merge is left. Two fires close together
 (a push to main and a CI run ending) can each start a run for the same
 merge; the second run sees the first one's start line and defers, or
 reads the merge already pushed from GitHub, unless the log race above
-loses that line. A
-merge the implementation agent leaves to the owner waits for the owner.
+loses that line. A merge the implementation agent leaves to the owner
+waits for the owner, and the next one starts in the same run only when
+that agent was the run's first.
 A pull request from this repository's branches can change its own
 copy of `routine-fire.yml`, which its review events then run with the secrets;
 only accounts with write access can push such a branch, and they can read the

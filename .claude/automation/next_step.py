@@ -60,11 +60,13 @@ not ("mergeable" null, or "unknown") it is asked again a few times
 says so in a comment (MERGE_LEFT) and pushes nothing; until the head
 moves or the owner posts after it, that merge is left to the owner
 (merge_left): the pull request gets "none", it is listed in
-"merges_left", and the next pull request's merge or step comes first, so
-one stuck merge does not hold up the rest. routine_fire.py starts the
-routine for a pull request that needs a merge when main moves, and again
-when CI ends on a pull request it drives, so the merges a push to main
-calls for follow each other.
+"merges_left", and the next pull request's merge or step comes first (the
+routine's run asks again and starts it as its second agent, since no push
+follows). That comment answers nothing (posts), so what the pull request
+owes still waits for the run that makes the merge. routine_fire.py starts
+the routine for a pull request that needs a merge when main moves, and
+again when CI ends on a pull request it drives, so the merges a push to
+main calls for follow each other.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
 handled and the others are listed. Pull request state always comes from
@@ -208,13 +210,19 @@ def review_events(reviews):
 
 
 def posts(reviews, issue_comments, review_comments):
-    """(time, who) for every post on the pull request, oldest first."""
+    """(time, who) for every post on the pull request, oldest first, but
+    the implementation agent's word that it cannot make a merge
+    (MERGE_LEFT): that answers nothing it owes, so a review round or the
+    owner's comment still waits for the run that makes the merge once the
+    owner hands it back (merge_left reads it on its own)."""
     found = []
     for review in reviews:
         who = poster(review.get("body"), review["user"]["login"])
         if who and review.get("submitted_at"):
             found.append((review["submitted_at"], who))
     for comment in issue_comments + review_comments:
+        if (comment.get("body") or "").startswith(MERGE_LEFT):
+            continue
         who = poster(comment.get("body"), comment["user"]["login"])
         if who:
             found.append((comment["created_at"], who))
@@ -359,22 +367,28 @@ def base_merged(rest, repository, pull):
     when the branch is still there, as {"number", "into": its base}, else
     None. A base whose pull request merged is usually gone, and GitHub then
     moves its pull requests on itself (delete_branch_on_merge; retargeted
-    below). Only one the branch is built on counts, the newest that merged:
-    its head is in the branch's history, so an older pull request from a
-    branch of the same name is not taken for it."""
+    below). Only the one whose head the branch still points at counts, so
+    an older pull request from a branch of the same name, or one before
+    the branch was used again (its new commits move it), is not taken for
+    it, while commits the base's pull request got after this branch last
+    merged it do not hide it."""
     branch = pull["base"]["ref"]
     if branch == MAIN:
         return None
+    base = f"repos/{repository}"
+    quoted = urllib.parse.quote(branch, safe="/")
     owner = repository.split("/")[0]
     merged = [p for p in rest.get_all(
-        f"repos/{repository}/pulls?state=closed&head={owner}:"
-        f"{urllib.parse.quote(branch, safe='/')}")
+        f"{base}/pulls?state=closed&head={owner}:{quoted}")
         if p.get("merged_at") and p["head"]["ref"] == branch]
-    for each in sorted(merged, key=lambda p: p["merged_at"], reverse=True):
-        if contains(rest, repository, pull["head"]["sha"],
-                    each["head"]["sha"]):
-            return {"number": each["number"], "into": each["base"]["ref"]}
-    return None
+    if not merged:
+        return None
+    tip = next((ref["object"]["sha"] for ref in rest.get_all(
+        f"{base}/git/matching-refs/heads/{quoted}")
+        if ref.get("ref") == f"refs/heads/{branch}"), None)
+    found = next((p for p in merged if p["head"]["sha"] == tip), None)
+    return found and {"number": found["number"],
+                      "into": found["base"]["ref"]}
 
 
 def retargeted(rest, repository, pull):

@@ -676,9 +676,9 @@ Before committing, run the relevant build and tests.
   `mergeable`, drafts too, or a base branch whose pull request merged) and
   come before every other pull request's step, made by the implementation
   agent, and only the resolution is reviewed; keep `auto-implement.md`'s
-  and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep `routine_fire.py`'s payloads
-  and `ci_failures.py`'s CI fix rules in step with the prompt's steps 0 and
-  2 and `auto-implement.md`.
+  and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
+  `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
+  with the prompt's steps 0, 2 and 3 and `auto-implement.md`.
 - The auto-research automation (a cloud routine that opens and reviews one
   `auto/` pull request at a time) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
