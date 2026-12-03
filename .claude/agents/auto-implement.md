@@ -217,8 +217,10 @@ Do what `reason` says, on the same pull request, then mark it ready when
   (`POST actions/runs/<ci.run>/cancel`) and, once it shows `completed`,
   rerun it (`POST actions/runs/<ci.run>/rerun`). No CI run on the head:
   nothing exists to rerun and `ci.yml` cannot be dispatched, so push an
-  empty commit (`git commit --allow-empty`), which starts one. Cancel only
-  a run of this pull request.
+  empty commit (`git commit --allow-empty`), which starts one. That holds
+  only for a pull request into main: `ci.yml` runs on no other, so one into
+  another branch gets `none` and waits for its base branch's pull request
+  to merge. Cancel only a run of this pull request.
 - A merge (`reason` starts "the branch conflicts", "the base branch's
   PR", or "GitHub moved the pull request"): the merge comes first,
   since no CI runs on a conflicted pull request, and `also` lists the

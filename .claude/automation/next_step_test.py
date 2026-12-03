@@ -835,6 +835,26 @@ class NextStepTest(unittest.TestCase):
         self.assertIn("empty commit", decision["reason"])
         self.assertNotIn("rerun", decision["reason"])
 
+    def test_missing_ci_on_a_stacked_pull_request_waits_for_its_base(self):
+        # ci.yml runs on pull requests into main only, so no commit starts
+        # CI on one into another branch: an empty commit would only move
+        # the head, and the same fix would come back 12 hours later.
+        runs = self.responses[f"{BASE}/actions/runs?head_sha={HEAD}"]
+        runs["workflow_runs"].remove(self.ci_run())
+        self.pull()["base"] = {"ref": "ci-autofix"}
+        self.responses[
+            f"{BASE}/pulls?state=closed&head=Amadeus-cyf:ci-autofix"] = []
+        self.responses[f"{BASE}/git/commits/{HEAD}"]["committer"]["date"] = (
+            "2026-11-20T00:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.step_reason(decision)), (
+            "none", "no CI runs on a pull request into ci-autofix (ci.yml "
+            "runs only on pull requests into main): it waits for its base "
+            "branch's pull request to merge"))
+        # Moved to main, it gets the empty commit again.
+        self.pull()["base"] = {"ref": "main"}
+        self.assertIn("empty commit", self.decide()["reason"])
+
     def test_reasons_name_no_section_that_does_not_exist(self):
         self.build_code()
         self.verdict["status"] = "no-gain"
