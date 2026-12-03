@@ -81,26 +81,36 @@ to it, check that no build, test, or CI job but Quality reads it.
 
 GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS and on
 Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on both
-CPU architectures, are built and tested. macOS runs on Intel
-(`macos-26-intel`) by default since 2026-12-03, when GitHub ran short of
-arm64 macOS runners: `macos-latest` jobs waited hours for one, Intel jobs
-minutes. The repository variable `CI_MACOS` picks another: `arm64` (or `on`)
-for `macos-latest`, `off` for none (`gh variable set CI_MACOS --body arm64`;
-`gh variable delete CI_MACOS` goes back to Intel). The account runs at most
-five macOS jobs at once, two of them the benchmark's, so a pull request runs
-only the debug build and its tests on macOS, and a push to `main` runs all
-three. The `changes` job picks these runners. While `CI_MACOS` is `off`,
-nothing in CI builds with Apple Clang and Apple's linker or runs Apple
-`leaks` (the `bsd` job still tests the `kqueue` poller), so check a change
-to macOS-only code on a Mac. macOS also runs Apple `leaks`;
+CPU architectures, are built and tested. macOS also runs Apple `leaks`;
 Ubuntu runs LeakSanitizer on both architectures, and on x86_64
-ThreadSanitizer, clang-format 23,
-clang-tidy 23, and bounded libFuzzer smoke tests built with Clang 23. The last
-three come from the LLVM release `scripts/install_llvm.sh` pins, cached
-between runs. A separate Ubuntu job builds the latest
-stable Redis release (`scripts/build_latest_redis.sh`) and compares
-supported behavior with it: replies, change counts and `WATCH`, and AOF and
-RDB files in both directions.
+ThreadSanitizer, clang-format 23, clang-tidy 23, and bounded libFuzzer smoke
+tests built with Clang 23. The last three come from the LLVM release
+`scripts/install_llvm.sh` pins, cached between runs. A separate Ubuntu job
+builds the latest stable Redis release (`scripts/build_latest_redis.sh`) and
+compares supported behavior with it: replies, change counts and `WATCH`, and
+AOF and RDB files in both directions.
+
+macOS runs on Intel (`macos-26-intel`) by default since 2026-12-03, when
+GitHub ran short of arm64 macOS runners: `macos-latest` jobs waited hours
+for one, Intel jobs minutes. The repository variable `CI_MACOS`, in any
+case, picks another: `arm64` (or `on`) for `macos-latest`, `off` for none
+(`gh variable set CI_MACOS --body arm64`; `gh variable delete CI_MACOS` goes
+back to Intel). The account runs at most five macOS jobs at once, and a
+benchmark run asks for four of them (cpu and memory on each Mac), so a pull
+request runs only the debug build and its tests on macOS, and a push to
+`main` runs all three. The `changes` job picks these runners.
+
+So a pull request's CI never builds the release or sanitizer preset on
+macOS, whatever `CI_MACOS` says, and Linux and the BSDs do not catch what
+only Apple's toolchain does: LTO with Apple's linker (which once dropped
+mimalloc 3's `operator delete`; see `redis_simple_export_new_and_delete` in
+`CMakeLists.txt`) or macOS's ASan. A pull request that changes Apple-specific
+release or sanitizer behavior (LTO with Apple's linker, the `APPLE` branches
+in `CMakeLists.txt`, the mimalloc pin) says so, and that change is checked
+on a Mac or waits for `main`'s run. While `CI_MACOS` is `off`, nothing in CI
+builds with Apple Clang and Apple's linker or runs Apple `leaks` (the `bsd`
+job still tests the `kqueue` poller), so the same goes for every macOS-only
+change.
 
 GitHub has no BSD runners, so the `bsd` job builds the debug and release
 presets and runs their unit and integration tests in a virtual machine on a

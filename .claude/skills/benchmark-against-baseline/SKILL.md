@@ -122,12 +122,13 @@ gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/di
   -f ref=main -f 'inputs[pr]=<number>'
 ```
 
-While GitHub is short of arm64 macOS runners (CI runs macOS on Intel then;
-see "CI" in `docs/development.md`), add `-f 'inputs[platforms]=linux'` so
-the run does not wait on that queue; its verdict is then `pass-partial` at best, which does not let a pull
-request go ahead. Never do that for an `auto/` pull request, or while another
-benchmark run for the same pull request is queued or running: the dispatch
-shares that run's concurrency group and cancels it.
+While GitHub is short of arm64 macOS runners (the benchmark measures
+`macos-latest` whatever CI's `CI_MACOS` says; see "Benchmarks" in
+`docs/development.md`), add `-f 'inputs[platforms]=linux'` so the run does
+not wait on that queue; its verdict is then `pass-partial` at best, which
+does not let a pull request go ahead. Never do that for an `auto/` pull
+request, or while another benchmark run for the same pull request is queued
+or running: the dispatch shares that run's concurrency group and cancels it.
 
 It compares the commit the branch was cut from with the head, alternating
 base, head, and the base again for five rounds (ten for macOS's server

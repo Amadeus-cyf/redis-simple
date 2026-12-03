@@ -41,18 +41,19 @@ jobs:
       # macOS runs on Intel (macos-26-intel) by default: since 2026-12-03
       # GitHub has been short of arm64 macOS runners, and macos-latest jobs
       # waited hours for one while Intel ones started in minutes. The
-      # repository variable CI_MACOS picks another: `arm64` (or `on`) is
-      # macos-latest, `off` leaves macOS out (`gh variable set CI_MACOS
-      # --body arm64`, `gh variable delete CI_MACOS` for Intel again). The
-      # account runs at most 5 macOS jobs at once, which the benchmark's two
-      # share, so a pull request runs only Build & Test on macOS; Release and
-      # Sanitizers add it on pushes to main.
+      # repository variable CI_MACOS, in any case, picks another: `arm64` (or
+      # `on`) is macos-latest, `off` leaves macOS out (`gh variable set
+      # CI_MACOS --body arm64`, `gh variable delete CI_MACOS` for Intel
+      # again). The account runs at most 5 macOS jobs at once, and a
+      # benchmark run asks for 4 of them (cpu and memory on each Mac), so a
+      # pull request runs only Build & Test on macOS; Release and Sanitizers
+      # add it on pushes to main.
       - id: runners
         env:
           CI_MACOS: ${{ vars.CI_MACOS }}
           EVENT: ${{ github.event_name }}
         run: |
-          case "${CI_MACOS}" in
+          case "${CI_MACOS,,}" in
             off) macos='' ;;
             on | arm64) macos='"macos-latest", ' ;;
             *) macos='"macos-26-intel", ' ;;
