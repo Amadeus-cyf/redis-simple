@@ -574,9 +574,15 @@ reads `✅ **LGTM** at <sha7>, ready to merge`, or on a draft (which the owner
 made, since an LGTM leaves the pull request ready) `✅ **LGTM** at <sha7>,
 ready to merge once the owner marks it ready (draft)`. A review that is due
 on a draft reads `waiting for the implementation agent to mark it ready for
-review round <k>` (or `for the final check`). After `Now:`, a `Caps:` line
-gives the rounds, reviews, and fixes used of the N, N+1, and N the loop
-gets, counted as `next_step.py` counts them.
+review round <k>` (or `for the final check`). A round that raised no points
+and left no must-fix or should-fix thread open (`asks_fix`) waits for no
+answer: `Now:` reads `round <k> raised no points: waiting for review round
+<k+1>` (or `for the final check`), on its head or after a later push, and
+adds ` once the owner marks it ready (draft)` on a draft, which such a round
+leaves to the owner. A thread the review agent reopens makes it `waiting for
+the implementation agent to answer round <k>` again. After `Now:`, a
+`Caps:` line gives the rounds, reviews, and fixes used of the N, N+1, and N
+the loop gets, counted as `next_step.py` counts them.
 The LGTM review and LGTM comment end with the line
 `**Conclusion: ✅ LGTM, ready to merge**`, and a not-ready final check with
 `**Conclusion: not ready**: <why>`. Only first lines are tags: neither script

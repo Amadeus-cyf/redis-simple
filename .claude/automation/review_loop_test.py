@@ -176,10 +176,11 @@ class RecordedTest(unittest.TestCase):
             ["2", link("6131558e8ab6a8ba31fd5b703202bfe4bc1e9d2a"),
              "no points", "1.1–1.4 verified",
              f"[review]({second['html_url']})"]])
-        # As next_step.py reads it: a round on the head stays unanswered
-        # until the implementation agent posts after it.
-        self.assertEqual(now, "waiting for the implementation agent to "
-                              "answer round 2")
+        # As next_step.py reads it: round 2 raised no points ("raises no
+        # new point", its threads all verified), so it waits for no answer
+        # but for the gate, then the next round.
+        self.assertEqual(now, "round 2 raised no points: waiting for review "
+                              "round 3")
 
     def test_pull_request_142_before_round_two(self):
         responses = recorded(142)
@@ -349,6 +350,47 @@ class SyntheticTest(unittest.TestCase):
         pull.comment("🛠️ **Implementation agent** · fixed in ddddddd")
         self.assertIn("\nCaps: 2 of 3 rounds used; 2 of 4 reviews, 2 of 3 "
                       "fixes\n", pull.render())
+
+    def test_a_round_with_no_points_waits_for_no_answer(self):
+        # As next_step.py decides (idle_round): no answer is due, only the
+        # gate and then the next round. Such a round leaves the pull request
+        # ready, so a draft is the owner's.
+        pull = Synthetic(A)
+        point, = pull.review("🔍 **Review agent** · round 1 of 3 · head "
+                             "aaaaaaa", ["should-fix"])
+        pull.push(B)
+        pull.reply(point, "🛠️ **Implementation agent** · fixed in bbbbbbb")
+        pull.reply(point, "🔍 **Review agent** · verified in bbbbbbb")
+        pull.review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb · no "
+                    "points")
+        self.assertEqual(pull.table()[1], "round 2 raised no points: "
+                         "waiting for review round 3")
+        pull.data["pull"]["draft"] = True
+        self.assertEqual(pull.table()[1], "round 2 raised no points: "
+                         "waiting for review round 3 once the owner marks it "
+                         "ready (draft)")
+        # A thread the review agent reopened holds it.
+        pull.data["pull"]["draft"] = False
+        pull.reply(point, "🔍 **Review agent** · still wrong: x")
+        self.assertEqual(pull.table()[1], "waiting for the implementation "
+                         "agent to answer round 2")
+        # Once the thread is verified again and the branch moves on (a
+        # merge), round 3 is due on the new head, and a draft is still the
+        # owner's.
+        pull.reply(point, "🔍 **Review agent** · verified in bbbbbbb")
+        pull.push(C)
+        pull.comment("🛠️ **Implementation agent** · merged main (ccccccc) "
+                     "in ccccccc")
+        pull.data["pull"]["draft"] = True
+        self.assertEqual(pull.table()[1], "round 2 raised no points: "
+                         "waiting for review round 3 once the owner marks it "
+                         "ready (draft)")
+        # The last round leaves the final check.
+        pull = Synthetic(A)
+        pull.review("🔍 **Review agent** · round 3 of 3 · head aaaaaaa · no "
+                    "points")
+        self.assertEqual(pull.table()[1], "round 3 raised no points: "
+                         "waiting for the final check")
 
     def test_fixes_then_lgtm(self):
         pull = Synthetic(A)

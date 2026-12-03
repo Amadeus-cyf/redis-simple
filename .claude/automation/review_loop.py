@@ -738,12 +738,23 @@ class Loop:
                 return "left to the owner" + draft
             return ("waiting for the implementation agent to fix the final "
                     "check's must-fix" + draft)
-        if not answered:
+        asks = next_step.last_asks_fix(self.pr)
+        if not answered and asks:
             return ("waiting for the implementation agent to answer round "
                     f"{last['round']}" + draft)
-        if last["round"] < max(last["of"], self.rounds):
-            return due(f"review round {last['round'] + 1}")
-        return due("the final check")
+        ahead = (f"review round {last['round'] + 1}"
+                 if last["round"] < max(last["of"], self.rounds)
+                 else "the final check")
+        if not asks:
+            # The round raised no points and no thread is open (asks_fix):
+            # next_step.py waits for no answer, only for the gate and then
+            # the review agent's next check (idle_round), on this head or a
+            # later one. It leaves the pull request ready, so a draft is the
+            # owner's (automation_draft), answered or not.
+            owners = " once the owner marks it ready" + draft if draft else ""
+            return (f"round {last['round']} raised no points: waiting for "
+                    f"{ahead}" + owners)
+        return due(ahead)
 
 
 def _seconds(text):
