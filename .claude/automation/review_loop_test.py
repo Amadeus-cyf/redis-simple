@@ -219,7 +219,8 @@ class RecordedTest(unittest.TestCase):
         self.assertEqual([row[2:4] for row in rows],
                          [["must-fix", "2 must-fix, 1 should-fix, 3 nit"],
                           ["pushed 1 commit", "1.1–1.6 fixed"]])
-        self.assertEqual(now, "waiting for review round 2 (draft)")
+        self.assertEqual(now, "waiting for the implementation agent to "
+                              "mark it ready for review round 2")
 
     def test_pull_request_141_final_check_edited_to_lgtm(self):
         """#141's final check (not ready), then the same review edited in
@@ -245,7 +246,8 @@ class RecordedTest(unittest.TestCase):
         self.assertEqual(rows[-2][2:4],
                          ["not ready", "1 must-fix; 3.1 verified"])
         self.assertEqual(rows[-1][3], "final.1 fixed")
-        self.assertEqual(now, "waiting for the final check (draft)")
+        # A draft a not-ready final check left: the owner's to mark ready.
+        self.assertEqual(now, "left to the owner, who marks it ready (draft)")
         data["issue_comments"].append({"id": 7380082543,
                                        "user": {"login": OWNER}, "body": body,
                                        "created_at": "2026-12-03T13:36:32Z"})
@@ -282,7 +284,8 @@ class RecordedTest(unittest.TestCase):
                                    "1.2–1.4 fixed; 1.1 answered", ""])
         self.assertEqual(rows[0][2:4],
                          ["must-fix", "1 must-fix, 1 should-fix, 2 nit"])
-        self.assertEqual(now, "waiting for review round 2 (draft)")
+        self.assertEqual(now, "waiting for the implementation agent to "
+                              "mark it ready for review round 2")
 
 
 class SyntheticTest(unittest.TestCase):
@@ -301,6 +304,27 @@ class SyntheticTest(unittest.TestCase):
                                  "1001)"]])
         self.assertEqual(now, "waiting for the implementation agent to "
                               "answer round 1 (draft)")
+
+    def test_a_due_review_on_a_draft_waits_for_ready(self):
+        # A draft is the implementation agent's turn: once it answered the
+        # round, it marks the pull request ready for the next one.
+        pull = Synthetic(A, draft=True)
+        point, = pull.review("🔍 **Review agent** · round 1 of 3 · head "
+                             "aaaaaaa", ["must-fix"])
+        pull.push(B)
+        pull.reply(point, "🛠️ **Implementation agent** · fixed in bbbbbbb")
+        body = pull.render()
+        self.assertEqual(table(body)[1], "waiting for the implementation "
+                         "agent to mark it ready for review round 2")
+        # The caps next_step.py counts: N = 3 up to 300 changed lines.
+        self.assertIn("\nCaps: 1 of 3 rounds used; 1 of 4 reviews, 1 of 3 "
+                      "fixes\n", body)
+        pull.data["pull"]["draft"] = False
+        self.assertEqual(pull.table()[1], "waiting for review round 2")
+        # 600 lines: N is 5, though round 1 said 3.
+        pull.data["pull"].update(additions=500, deletions=100)
+        self.assertIn("\nCaps: 1 of 5 rounds used; 1 of 6 reviews, 1 of 5 "
+                      "fixes\n", pull.render())
 
     def test_fixes_then_lgtm(self):
         pull = Synthetic(A)
@@ -339,7 +363,28 @@ class SyntheticTest(unittest.TestCase):
         rows, now = pull.table()
         self.assertEqual(rows[2][:4], ["final", link(B), "not ready",
                                        "1.1 still open"])
-        self.assertEqual(now, "left to the owner (draft)")
+        # The tag's one round is the old rule for no built code: every pull
+        # request gets 3 or more now, so round 2 comes once the
+        # implementation agent marks it ready.
+        self.assertEqual(now, "waiting for the implementation agent to mark "
+                              "it ready for review round 2")
+        # With N's rounds used, it is the owner's.
+        for review in pull.data["reviews"]:
+            review["body"] = review["body"].replace("round 1 of 1",
+                                                    "round 3 of 3")
+        self.assertEqual(pull.table()[1], "left to the owner (draft)")
+        # 600 lines: N is 5, so round 4 comes.
+        pull.data["pull"].update(additions=500, deletions=100)
+        self.assertEqual(pull.table()[1], "waiting for the implementation "
+                         "agent to mark it ready for review round 4")
+        # Answered or not: an answer to the final check does not make it
+        # the owner's, or another final check (next_step.py's grown_past
+        # comes first).
+        pull.comment("🛠️ **Implementation agent** · fixed in bbbbbbb")
+        self.assertEqual(pull.table()[1], "waiting for the implementation "
+                         "agent to mark it ready for review round 4")
+        pull.data["pull"]["draft"] = False
+        self.assertEqual(pull.table()[1], "waiting for review round 4")
 
     def test_judge_change_left_to_the_owner(self):
         pull = Synthetic(A)
@@ -462,7 +507,8 @@ class SyntheticTest(unittest.TestCase):
                          ["points to fix", "pushed 1 commit", "✅ **LGTM**"])
         # A comment on another head leaves it unfinished.
         self.assertEqual(now, "LGTM on bbbbbbb: waiting for the review "
-                              "agent's LGTM comment (draft)")
+                              "agent's LGTM comment once the owner marks it "
+                              "ready (draft)")
         # Finished on a draft, it waits only for the owner to mark it ready.
         pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{B}")
         self.assertEqual(table(pull.render())[1],
@@ -472,23 +518,20 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(table(pull.render())[1],
                          "✅ **LGTM** at bbbbbbb, ready to merge")
 
-    def test_lgtm_on_an_auto_draft_waits_for_the_review_agent(self):
-        # On the automation's own branches the review agent, not the owner,
-        # changes a draft to open (auto-review.md's LGTM, step 3).
+    def test_lgtm_on_an_auto_draft_waits_for_the_owner(self):
+        # An LGTM leaves a pull request ready, so a draft after it is the
+        # owner's, on the automation's own branches too.
         pull = Synthetic(A, draft=True, branch="auto/2026-12-03-lookup")
         pull.review("🔍 **Review agent** · LGTM · head aaaaaaa")
         self.assertEqual(pull.table()[1], "LGTM on aaaaaaa: waiting for the "
-                         "review agent's LGTM comment (draft)")
+                         "review agent's LGTM comment once the owner marks "
+                         "it ready (draft)")
         pull.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{A}")
-        self.assertEqual(pull.table()[1], "LGTM on aaaaaaa: waiting for the "
-                         "review agent to change it from draft")
         pull.data["pull"]["draft"] = False
         self.assertEqual(pull.table()[1],
                          "✅ **LGTM** at aaaaaaa, ready to merge")
-        # A branch merely named like one, or none (a deleted fork), is the
-        # owner's to open.
         pull.data["pull"]["draft"] = True
-        for ref in ("autoresearch", None):
+        for ref in ("auto/2026-12-03-lookup", "autoresearch", None):
             pull.data["pull"]["head"]["ref"] = ref
             self.assertEqual(pull.table()[1],
                              "✅ **LGTM** at aaaaaaa, ready to merge once the "

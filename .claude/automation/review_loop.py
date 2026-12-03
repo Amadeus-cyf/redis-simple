@@ -40,9 +40,12 @@ review agent has checked so far for its next review. The review agent posts
 from the owner's account, so GitHub shows no approval: an LGTM row's verdict
 is `✅ **LGTM**`, and once the LGTM comment names the head `Now:` reads
 `✅ **LGTM** at <sha7>, ready to merge`, with `once the owner marks it ready
-(draft)` after it while the pull request is a draft. A draft on an `auto/`
-branch is the review agent's to open after its LGTM, so there `Now:` reads
-`LGTM on <sha7>: waiting for the review agent to change it from draft`.
+(draft)` after it while the pull request is a draft. A draft is the
+implementation agent's turn and a pull request ready for review the review
+agent's (next_step.py): where a review is due on a draft, `Now:` reads
+`waiting for the implementation agent to mark it ready for review round
+<k>` (or `for the final check`); after an LGTM, a draft is the owner's, so
+there it waits for the owner to mark it ready.
 
 The review agent may edit a review in place, as when a not-ready final check
 becomes the LGTM. GitHub's REST API keeps neither the earlier body nor the
@@ -79,15 +82,13 @@ import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import next_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 from review_body import (CHECKS, HEADING, SEVERITIES,  # noqa: E402
                          TAGGED_ITEM, body_checks, body_points,
                          severity_name)
 
 REPOSITORY = "Amadeus-cyf/redis-simple"
-# The automation's own branches (next_step.py's BRANCH_PREFIX): on these the
-# review agent, not the owner, changes a draft to open after its LGTM.
-BRANCH_PREFIX = "auto/"
 # Not the agent kit's `<!-- review-loop -->`: a session's own loop may keep
 # that comment on the same pull request, and neither must edit the other's.
 MARKER = "<!-- auto-research:review-loop -->"
@@ -365,6 +366,10 @@ class Loop:
         # The review agent's thread replies after its last review: checks
         # for the review it has not posted yet.
         self.pending = {}
+        # The pull request as next_step.py reads it, and N, which grows past
+        # a tag's `of` with the size (rounds_for).
+        self.pr = facts(data)
+        self.rounds = (counts(data) or (0, 0))[1]
         if self.events:
             self._points()
             self.posts = self._posts(data["reviews"])
@@ -682,6 +687,15 @@ class Loop:
             latest[who] = time
         owner = latest.get("owner", "")
         draft = " (draft)" if pull.get("draft") else ""
+
+        def due(review):
+            """A review is due: on a draft, the implementation agent marks
+            it ready first."""
+            if pull.get("draft"):
+                return ("waiting for the implementation agent to mark it "
+                        f"ready for {review}")
+            return f"waiting for {review}"
+
         if owner > max(latest.get("implementation", ""),
                        self.events[0]["time"]):
             return ("waiting for the implementation agent to answer the "
@@ -691,26 +705,32 @@ class Loop:
             last["time"])
         short = last["head"][:7]
         if last["kind"] == "lgtm":
+            # After an LGTM, only the owner makes it a draft.
+            owners = " once the owner marks it ready" + draft if draft else ""
             if not current:
                 return (f"commits after the LGTM on {short}: waiting for the "
-                        "final check" + draft)
+                        "final check" + owners)
             finished = any((c.get("body") or "").startswith(LGTM_COMMENT)
                            and self.head in c["body"]
                            for c in self.issue_comments)
             if not finished:
                 return (f"LGTM on {short}: waiting for the review agent's "
-                        "LGTM comment" + draft)
-            ref = pull["head"].get("ref") or ""
-            if pull.get("draft") and ref.startswith(BRANCH_PREFIX):
-                return (f"LGTM on {short}: waiting for the review agent to "
-                        "change it from draft")
+                        "LGTM comment" + owners)
             if pull.get("draft"):
                 return (f"{LGTM_VERDICT} at {short}, ready to merge once the "
                         "owner marks it ready (draft)")
             return f"{LGTM_VERDICT} at {short}, ready to merge"
         if last["kind"] == "final":
+            if next_step.grown_past(self.pr, self.rounds):
+                # N grew since the final check ended the rounds: the next
+                # round comes, answered or not (as next_step.py decides).
+                used = max(e["round"] for e in self.pr["reviews"]
+                           if e["kind"] == "round")
+                return due(f"review round {used + 1}")
+            if answered and last["not_ready"] and draft:
+                return "left to the owner, who marks it ready" + draft
             if answered:
-                return "waiting for the final check" + draft
+                return due("the final check")
             if last["judge"]:
                 return ("left to the owner, who judges a change to the "
                         "benchmark judge" + draft)
@@ -721,9 +741,9 @@ class Loop:
         if not answered:
             return ("waiting for the implementation agent to answer round "
                     f"{last['round']}" + draft)
-        if last["round"] < last["of"]:
-            return f"waiting for review round {last['round'] + 1}" + draft
-        return "waiting for the final check" + draft
+        if last["round"] < max(last["of"], self.rounds):
+            return due(f"review round {last['round'] + 1}")
+        return due("the final check")
 
 
 def _seconds(text):
@@ -733,6 +753,40 @@ def _seconds(text):
 
 def _cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def facts(data):
+    """The pull request as next_step.py reads it: its tagged reviews, its
+    posts, its commits and its changed lines."""
+    pull = data["pull"]
+    return {"reviews": next_step.review_events(data["reviews"]),
+            "posts": next_step.posts(data["reviews"], data["issue_comments"],
+                                     data["review_comments"]),
+            "commits": next_step.branch_commits(data["commits"]),
+            "changed": (pull.get("additions") or 0) + (
+                pull.get("deletions") or 0)}
+
+
+def counts(data):
+    """The caps next_step.py counts (rounds_for, counted), as (rounds used,
+    N, reviews used, fixes used), or None with no tagged review."""
+    pr = facts(data)
+    if not pr["reviews"]:
+        return None
+    rounds = next_step.rounds_for(pr)
+    reviews, fixes = next_step.counted(pr, rounds)
+    used = max(e.get("round", 0) for e in pr["reviews"])
+    return used, rounds, reviews, fixes
+
+
+def caps(data):
+    """The line on the caps: the rounds used of N, the reviews of N + 1,
+    the fixes of N."""
+    if not (found := counts(data)):
+        return None
+    used, rounds, reviews, fixes = found
+    return (f"Caps: {used} of {rounds} rounds used; {reviews} of "
+            f"{rounds + 1} reviews, {fixes} of {rounds} fixes")
 
 
 def render(data, repository, now):
@@ -753,7 +807,10 @@ def render(data, repository, now):
         "|---|---|---|---|---|"]
     for row in loop.rows():
         lines.append("| " + " | ".join(_cell(cell) for cell in row) + " |")
-    lines += ["", f"Now: {loop.now()}", "",
+    lines += ["", f"Now: {loop.now()}"]
+    if line := caps(data):
+        lines.append(line)
+    lines += ["",
               STAMP.format(time=now.strftime("%Y-%m-%d %H:%M")),
               VERSIONS + json.dumps(loop.versions, sort_keys=True,
                                     separators=(",", ":")) + " -->", MARKER]

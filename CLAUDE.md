@@ -686,7 +686,8 @@ Before committing, run the relevant build and tests.
   run that fails (a job that ran out of time included, though its run ends
   "cancelled"), or that completes the gate of a pull request the
   automation drives, and `.github/workflows/routine-fire.yml` for a review,
-  a comment, or the `auto-loop` label on one, or for a push to main that
+  a comment, the `auto-loop` label, or a change to ready for review on one,
+  or for a push to main that
   leaves one needing a merge (its `main-moved` job, which fires once per
   push; `rerun.yml` fires for the next one as each merge's CI run ends),
   once the owner sets the `ROUTINE_FIRE_ENABLED` variable.
@@ -707,7 +708,8 @@ Before committing, run the relevant build and tests.
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
   with the prompt's steps 0, 2 and 3 and `auto-implement.md`.
 - The auto-research automation (a cloud routine that opens and reviews one
-  `auto/` pull request at a time) starts the agents defined in
+  `auto/` pull request at a time, each titled
+  `[autoresearch] Area: what changes`) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
   at `xhigh` effort and point to this file and the skills instead of
   copying them. `.claude/automation/next_step.py` decides each run's step
@@ -715,6 +717,15 @@ Before committing, run the relevant build and tests.
   `auto-review.md`), its judge-changed paths (benchmark.yml's), and the
   name it knows a dispatched benchmark run by (benchmark.yml's `run-name`)
   in step.
+  The draft state is the turn: the implementation agent opens a draft and
+  marks it ready for review when its work or fix is done (`ready`,
+  `mark_ready`), the review agent reviews only ready pull requests and
+  changes one back to draft after a review with points, and an LGTM leaves
+  it ready; a draft the owner made is never reviewed. Every pull request it
+  drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7), never fewer
+  than the largest N a round was tagged with, with at most N+1 counted
+  reviews and N counted fixes; keep `auto-review.md`, `auto-implement.md`,
+  and the README's counting rules in step with `next_step.py`'s.
   `.claude/automation/routine-prompt.md` is the routine's prompt, and the
   routine keeps its own copy: change the file by pull request, then replace
   the routine's text with the merged file's. Keep the file in step with

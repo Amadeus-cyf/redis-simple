@@ -28,6 +28,9 @@ from gh_rest import RestError  # noqa: E402
 REPOSITORY = "Amadeus-cyf/redis-simple"
 BASE = f"repos/{REPOSITORY}"
 HEAD = "5505e7a95b77bf3657d794910ce6a542378b62e9"
+# The commits the recorded reviews are on, before HEAD.
+ROUND_1 = "545095aba8b33fe214a9b6f00d300beb380dc0e3"
+ROUND_2 = "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
 BENCHMARK_RUN = 46666557301
 VERDICT_ARTIFACT = 99
 NOW = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
@@ -85,6 +88,11 @@ class NextStepTest(unittest.TestCase):
         self.responses[f"{BASE}/pulls?state=open"] = [pull]
         self.responses[f"{BASE}/pulls?state=closed"] = []
         self.responses[f"{BASE}/issues/123/events"] = []
+        # The branch's commits that main lacks, oldest first.
+        self.responses[f"{BASE}/pulls/123/commits"] = [
+            {"sha": ROUND_1, "parents": [{"sha": "0" * 40}]},
+            {"sha": ROUND_2, "parents": [{"sha": ROUND_1}]},
+            {"sha": HEAD, "parents": [{"sha": ROUND_2}]}]
         self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"] = {
             "artifacts": [{"id": VERDICT_ARTIFACT, "name": "verdict",
                            "expired": False}]}
@@ -218,15 +226,19 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertIn("owner", decision["reason"])
         # Docs only: no benchmark; the review agent's round 2 (on 46ca30a)
-        # was answered by later commits, and a pull request without built
-        # code gets one round, so only the final check is left.
+        # was answered by later commits, and every pull request gets rounds
+        # by its size (three up to 300 lines), so round 3 is next.
         self.comment("🛠️ **Implementation agent** · answered",
                      time="2026-12-01T22:00:00Z")
         decision = self.decide()
         self.assertEqual(decision["action"], "final-check")
-        self.assertEqual(decision["round"], "final")
-        self.assertEqual(decision["max_rounds"], 1)
+        self.assertEqual(decision["round"], 3)
+        self.assertEqual(decision["max_rounds"], 3)
         self.assertEqual(decision["rounds_used"], 2)
+        self.assertEqual((decision["reviews_used"], decision["max_reviews"],
+                          decision["fixes_used"], decision["max_fixes"]),
+                         (2, 4, 2, 3))
+        self.assertFalse(decision["mark_ready"])
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
         self.assertEqual(decision["ci"]["state"], "success")
         self.assertTrue(decision["docs_only"])
@@ -237,13 +249,13 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertTrue(decision["docs_only"])
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
-        self.assertEqual(decision["max_rounds"], 1)
+        self.assertEqual(decision["max_rounds"], 3)
         # A script CI runs is measured, though no compiler builds it.
         self.files().append({"filename": "scripts/format.sh"})
         decision = self.decide()
         self.assertFalse(decision["docs_only"])
         self.assertEqual(decision["benchmark"]["status"], "pass")
-        self.assertEqual(decision["max_rounds"], 1)
+        self.assertEqual(decision["max_rounds"], 3)
 
     def test_a_rename_counts_its_old_path(self):
         # A script moved from scripts/ into .claude/ takes a path CI runs
@@ -279,33 +291,279 @@ class NextStepTest(unittest.TestCase):
     def test_rounds_grow_with_the_size(self):
         # Two rounds are used, so a third is left at every size.
         self.build_code()
-        for changed, rounds in ((300, 3), (301, 4), (1000, 4), (1001, 5)):
+        for changed, rounds in ((300, 3), (301, 5), (1000, 5), (1001, 7)):
             self.pull().update(additions=changed - 20, deletions=20)
             decision = self.decide()
             self.assertEqual((decision["changed"], decision["max_rounds"],
                               decision["round"]), (changed, rounds, 3))
-        # Without built code, only an opted-in pull request gets them.
-        self.files().pop()
-        self.assertEqual(self.decide()["max_rounds"], 1)
         self.opt_in()
-        self.assertEqual(self.decide()["max_rounds"], 5)
+        self.assertEqual(self.decide()["max_rounds"], 7)
 
-    def test_round_1_fixes_the_count(self):
-        # Fixes grew the pull request past 1,000 lines after round 1 said 3.
-        self.build_code()
-        self.pull().update(additions=1100, deletions=20)
+    def test_every_pull_request_gets_rounds_by_size(self):
+        # No built code (docs only here) gets them as well, not one round.
+        for changed, rounds in ((200, 3), (600, 5), (1200, 7)):
+            self.pull().update(additions=changed, deletions=0)
+            decision = self.decide()
+            self.assertTrue(decision["docs_only"])
+            self.assertEqual((decision["max_rounds"], decision["max_reviews"],
+                              decision["max_fixes"]),
+                             (rounds, rounds + 1, rounds))
+
+    def tagged_rounds(self, rounds, of, head="46ca30a"):
+        """Only rounds 1 to `rounds`, tagged "of `of`" on head, an hour
+        apart from 2026-12-01T10:00, each answered by the implementation
+        agent half an hour later."""
         self.reviews().clear()
-        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
-                    time="2026-12-01T19:00:00Z")
-        self.review("🔍 **Review agent** · round 2 of 3 · head 5505e7a")
-        self.comment("🛠️ **Implementation agent** · fixed in 5505e7a")
+        for k in range(1, rounds + 1):
+            self.review(f"🔍 **Review agent** · round {k} of {of} · head "
+                        f"{head}", time=f"2026-12-01T{9 + k:02d}:00:00Z")
+            self.comment(f"🛠️ **Implementation agent** · fixed {k}",
+                         time=f"2026-12-01T{9 + k:02d}:30:00Z")
+
+    def test_round_1_never_shrinks_the_count(self):
+        # Fixes shrank the pull request below 300 lines after round 1 said
+        # 5: it keeps 5.
+        self.pull().update(additions=180, deletions=20)
+        self.tagged_rounds(2, 5)
         decision = self.decide()
-        self.assertEqual((decision["max_rounds"], decision["round"]),
-                         (3, 3))
+        self.assertEqual((decision["max_rounds"], decision["action"],
+                          decision["round"]), (5, "final-check", 3))
         # A tag past MAX_ROUNDS counts as MAX_ROUNDS.
+        self.tagged_rounds(2, 9)
+        self.assertEqual(self.decide()["max_rounds"], 7)
+
+    def test_a_grown_count_never_shrinks(self):
+        # Round 1 said 3, the pull request grew past 300 lines, so rounds 2
+        # and 3 said 5; fixes then shrank it to 250 lines: the largest tag
+        # holds.
+        self.pull().update(additions=230, deletions=20)
+        self.tagged_rounds(3, 5)
         self.reviews()[0]["body"] = self.reviews()[0]["body"].replace(
-            "of 3", "of 9")
-        self.assertEqual(self.decide()["max_rounds"], 5)
+            "round 1 of 5", "round 1 of 3")
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["action"],
+                          decision["round"]), (5, "final-check", 4))
+
+    def test_an_old_tag_grows_with_the_size(self):
+        # Round 1 said 3 (an older table, or fewer lines then); the pull
+        # request now has 600 lines, so it gets 5.
+        self.pull().update(additions=580, deletions=20)
+        self.tagged_rounds(3, 3)
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["max_reviews"],
+                          decision["max_fixes"], decision["action"],
+                          decision["round"]), (5, 6, 5, "final-check", 4))
+
+    def test_a_loop_left_at_an_old_cap_goes_on(self):
+        # Round 3 of 3, answered, then a final check that left it to the
+        # owner: with N = 3 it waits for them.
+        self.tagged_rounds(3, 3)
+        self.review("🔍 **Review agent** · final check · head 5505e7a · not "
+                    "ready after 3 rounds", time="2026-12-01T15:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertTrue(decision["reason"].startswith(
+            "the final check left it to the owner"))
+        # At 600 lines N is 5: the review agent posts round 4, and the
+        # final check that round 4 replaces does not count.
+        self.pull().update(additions=580, deletions=20)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["max_rounds"], decision["reviews_used"]),
+                         ("final-check", 4, 5, 4))
+        # The final check made it a draft: the implementation agent marks
+        # it ready for round 4.
+        self.pull()["draft"] = True
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["mark_ready"]), ("ready", 4, True))
+        self.pull()["draft"] = False
+        self.review("🔍 **Review agent** · round 4 of 5 · head 5505e7a",
+                    time="2026-12-01T16:00:00Z")
+        self.assertEqual(self.decide()["reviews_used"], 4)
+
+    def test_a_draft_is_never_reviewed(self):
+        # The implementation agent opened it as a draft: once CI and the
+        # benchmark pass, it marks it ready; the review agent waits.
+        self.pull()["draft"] = True
+        self.reviews().clear()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["mark_ready"]), ("ready", 1, True))
+        self.assertIn("mark it ready", decision["reason"])
+        # A round asked for fixes and changed it to draft: the fix marks it
+        # ready, and so does a ready step once the fix is in.
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
+                    time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", True))
+        self.comment("🛠️ **Implementation agent** · fixed 1",
+                     time="2026-12-01T22:30:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("ready", 2))
+        # A draft the owner made (an opted-in one before its first review,
+        # or any after an LGTM) waits for them, and so does one a not-ready
+        # final check left to them.
+        for line in ("🔍 **Review agent** · LGTM · head 46ca30a",
+                     "🔍 **Review agent** · final check · head 5505e7a · "
+                     "not ready after 3 rounds"):
+            self.tagged_rounds(3, 3)
+            self.review(line, time="2026-12-01T15:00:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["mark_ready"]),
+                             ("none", False))
+        self.reviews().clear()
+        self.opt_in()
+        decision = self.decide()
+        self.assertEqual(decision["action"], "implement")
+        self.assertIn("reviewed once they mark it ready",
+                      decision["prs_waiting"][0]["reason"])
+        # The owner's comment on it is answered, but it stays a draft.
+        self.comment("Please rename it.", time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", False))
+
+    def test_the_caps_follow_the_rounds(self):
+        for changed, x in ((200, 3), (600, 5), (1200, 7)):
+            self.pull().update(additions=changed, deletions=0)
+            # All x rounds answered: the final check is the last review.
+            self.tagged_rounds(x, x)
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["round"],
+                              decision["reviews_used"],
+                              decision["fixes_used"]),
+                             ("final-check", "final", x, x))
+            # It asks for more fixes: past the x it gets, the owner's.
+            self.review("🔍 **Review agent** · final check · head 5505e7a",
+                        time="2026-12-01T23:00:00Z")
+            decision = self.decide()
+            self.assertEqual(decision["action"], "none")
+            self.assertIn(f"than the {x} it gets", decision["reason"])
+            self.comment("🛠️ **Implementation agent** · fixed",
+                         time="2026-12-01T23:30:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["fixes_used"]),
+                             ("none", x))
+            # An LGTM instead, then a commit: x + 1 reviews are used.
+            self.tagged_rounds(x, x)
+            self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                        time="2026-12-01T23:00:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["reviews_used"]),
+                             ("none", x + 1))
+            self.assertIn(f"the {x + 1} reviews it gets", decision["reason"])
+            # An early LGTM leaves reviews for a later change.
+            self.tagged_rounds(1, x)
+            self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                        time="2026-12-01T12:00:00Z")
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["round"],
+                              decision["reviews_used"]),
+                             ("final-check", "final", 2))
+
+    def test_only_fixes_of_reviews_count(self):
+        # Two answers to one round count once, and posts after an LGTM
+        # (a merge, a CI fix, the owner's comment) count none.
+        self.tagged_rounds(1, 3)
+        self.comment("🛠️ **Implementation agent** · CI fixed",
+                     time="2026-12-01T10:45:00Z")
+        self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                    time="2026-12-01T12:00:00Z")
+        self.comment("🛠️ **Implementation agent** · merged main",
+                     time="2026-12-01T12:30:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["reviews_used"], decision["fixes_used"]),
+                         (2, 1))
+
+    def test_a_fix_counts_for_the_review_it_answers(self):
+        # Round 1 asked for fixes and the owner pushed instead, so round 2
+        # came on the new head with no answer between: the one answer after
+        # round 2 is its fix, not round 1's too.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 46ca30a",
+                    time="2026-12-01T15:00:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 5505e7a",
+                    time="2026-12-01T16:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed 2",
+                     time="2026-12-01T16:30:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["reviews_used"], decision["fixes_used"],
+                          decision["action"], decision["round"]),
+                         (2, 1, "final-check", 3))
+
+    def test_a_draft_at_a_cap_stays_the_owners(self):
+        # At either cap, a fix that is still made (a merge, here) leaves the
+        # draft as it is: no review comes after it.
+        self.pull().update(draft=True, mergeable_state="dirty",
+                           mergeable=False)
+        self.reviews().clear()
+        answered = [("round 1 of 3 · head 46ca30a", "15"),
+                    ("round 2 of 3 · head 46ca30a", "16")]
+        # The fix cap alone: three fixes were made, one for a final check a
+        # round followed (it does not count as a review), and round 3 asks
+        # for a fourth.
+        for tag, hour in answered + [("final check · head 46ca30a", "17")]:
+            self.review(f"🔍 **Review agent** · {tag}",
+                        time=f"2026-12-01T{hour}:00:00Z")
+            self.comment("🛠️ **Implementation agent** · fixed",
+                         time=f"2026-12-01T{hour}:30:00Z")
+        self.review("🔍 **Review agent** · round 3 of 3 · head 5505e7a",
+                    time="2026-12-01T18:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"],
+                          decision["fixes_used"], decision["mark_ready"]),
+                         ("fix", 3, 3, False))
+        self.assertIn("merge", decision)
+        # The review cap alone: the owner pushed instead of answering round
+        # 2, so the final check's must-fix is only the third fix, and gets
+        # made, but the four reviews are used.
+        self.reviews().clear()
+        del self.responses[f"{BASE}/issues/123/comments"][-3:]
+        self.review("🔍 **Review agent** · round 1 of 3 · head 545095a",
+                    time="2026-12-01T15:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed",
+                     time="2026-12-01T15:30:00Z")
+        self.review("🔍 **Review agent** · round 2 of 3 · head 545095a",
+                    time="2026-12-01T16:00:00Z")
+        self.review("🔍 **Review agent** · round 3 of 3 · head 46ca30a",
+                    time="2026-12-01T17:00:00Z")
+        self.comment("🛠️ **Implementation agent** · fixed",
+                     time="2026-12-01T17:30:00Z")
+        self.review("🔍 **Review agent** · final check · head 5505e7a",
+                    time="2026-12-01T18:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"],
+                          decision["fixes_used"], decision["mark_ready"]),
+                         ("fix", 4, 2, False))
+        self.assertIn("the final check left a must-fix", decision["reason"])
+
+    def test_a_merge_only_recheck_is_not_counted(self):
+        # Three rounds and an LGTM used the four reviews; the head only
+        # merges the base since, so its re-check is still due.
+        self.tagged_rounds(3, 3)
+        self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                    time="2026-12-01T15:00:00Z")
+        commits = self.responses[f"{BASE}/pulls/123/commits"]
+        commits[-1]["parents"].append({"sha": "1" * 40})
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"],
+                          decision["reviews_used"]),
+                         ("final-check", "final", 4))
+        # Its LGTM does not count either, nor would the next re-check's.
+        self.review("🔍 **Review agent** · LGTM · head 5505e7a",
+                    time="2026-12-01T16:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"]),
+                         ("final-check", 4))
+        # A commit of its own is a change to review: past the cap.
+        commits[-1]["parents"].pop()
+        self.reviews().pop()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["reviews_used"]),
+                         ("none", 4))
 
     def test_verdict_other_than_pass_needs_a_fix(self):
         self.build_code()
@@ -1094,11 +1352,11 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "none")
         self.assertIn("merge", decision["reason"])
-        # An auto/ pull request still a draft is not finished; the
-        # automation leaves an opted-in pull request's draft to the owner,
-        # and with no auto/ pull request open, work starts.
+        # An LGTM leaves it ready: one the owner made a draft since waits
+        # for them too, and with no auto/ pull request open, work starts.
         self.pull()["draft"] = True
-        self.assertEqual(self.decide()["action"], "final-check")
+        self.assertTrue(self.decide()["reason"].startswith(
+            "LGTM on the head: waits for the owner to merge"))
         self.opt_in()
         decision = self.decide()
         self.assertEqual((decision["action"], decision["prs_waiting"]), (
