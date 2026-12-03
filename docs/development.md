@@ -73,11 +73,11 @@ avoiding duplicate branch-push runs and work on superseded commits.
 The Quality job (clang-format, clang-tidy, and the unit tests of the
 benchmark judge and of the automation's scripts) runs for every change. A
 pull request whose paths nothing builds runs it alone:
-`scripts/only_unbuilt_changed.sh` counts Markdown, `LICENSE`, and `.claude/`
-(the agents, the skills, and the automation's Python scripts) as unbuilt,
-and everything else as code: scripts, workflows, CMake files, sources,
-tests, and submodules. Before adding a path to it, check that no build,
-test, or CI job but Quality reads it.
+`scripts/only_docs_changed.sh` counts Markdown, `LICENSE`, and `.claude/`
+(the agents, the skills, and the automation's Python scripts) as docs,
+meaning nothing is built from them, and everything else as code: scripts,
+workflows, CMake files, sources, tests, and submodules. Before adding a path
+to it, check that no build, test, or CI job but Quality reads it.
 
 GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS arm64 and
 on Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on

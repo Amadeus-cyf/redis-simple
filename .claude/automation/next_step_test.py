@@ -143,21 +143,31 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["rounds_used"], 2)
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
         self.assertEqual(decision["ci"]["state"], "success")
-        self.assertTrue(decision["unbuilt_only"])
+        self.assertTrue(decision["docs_only"])
         self.assertTrue(decision["approvable"])
 
     def test_automation_scripts_are_not_measured(self):
         self.files().append({"filename": ".claude/automation/next_step.py"})
         decision = self.decide()
-        self.assertTrue(decision["unbuilt_only"])
+        self.assertTrue(decision["docs_only"])
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
         self.assertEqual(decision["max_rounds"], 1)
         # A script CI runs is measured, though no compiler builds it.
         self.files().append({"filename": "scripts/format.sh"})
         decision = self.decide()
-        self.assertFalse(decision["unbuilt_only"])
+        self.assertFalse(decision["docs_only"])
         self.assertEqual(decision["benchmark"]["status"], "pass")
         self.assertEqual(decision["max_rounds"], 1)
+
+    def test_a_rename_counts_its_old_path(self):
+        # A script moved from scripts/ into .claude/ takes a path CI runs
+        # away, so its old path makes the pull request code.
+        self.files().append({"filename": ".claude/automation/check.sh"})
+        self.assertTrue(self.decide()["docs_only"])
+        self.files()[-1]["previous_filename"] = "scripts/check.sh"
+        decision = self.decide()
+        self.assertFalse(decision["docs_only"])
+        self.assertEqual(decision["benchmark"]["status"], "pass")
 
     def test_legacy_reviews_on_one_head_count_once(self):
         events = next_step.review_events(self.reviews())
@@ -346,22 +356,24 @@ class NextStepTest(unittest.TestCase):
         self.assertIsNone(next_step.poster("", "a"))
 
 
-class OnlyUnbuiltTest(unittest.TestCase):
-    """scripts/only_unbuilt_changed.sh, by which ci.yml skips every job but
-    Quality and benchmark.yml skips measuring, as next_step.py calls it."""
+class OnlyDocsTest(unittest.TestCase):
+    """scripts/only_docs_changed.sh, by which ci.yml skips every job but
+    Quality and benchmark.yml skips measuring, as next_step.py calls it.
+    Its "docs" are the paths nothing is built from: Markdown, LICENSE, and
+    .claude/."""
 
-    SCRIPT = os.path.join(next_step.ROOT, "scripts", "only_unbuilt_changed.sh")
+    SCRIPT = os.path.join(next_step.ROOT, "scripts", "only_docs_changed.sh")
 
-    def unbuilt(self, *names):
-        return next_step.only_unbuilt(list(names), next_step.ROOT)
+    def docs(self, *names):
+        return next_step.only_docs(list(names), next_step.ROOT)
 
     def run_script(self, text):
         return subprocess.run([self.SCRIPT], input=text, text=True,
                               capture_output=True, check=False).returncode
 
-    def test_automation_and_docs_are_unbuilt(self):
+    def test_automation_and_markdown_are_docs(self):
         # What #144 and #149, which change only the automation, touch.
-        self.assertTrue(self.unbuilt(
+        self.assertTrue(self.docs(
             ".claude/automation/next_step.py",
             ".claude/automation/next_step_test.py",
             ".claude/automation/testdata/pr123.json",
@@ -372,26 +384,21 @@ class OnlyUnbuiltTest(unittest.TestCase):
 
     def test_scripts_workflows_and_sources_are_code(self):
         for path in ("scripts/format.sh", "scripts/measure/judge_benchmark.py",
-                     "scripts/only_unbuilt_changed.sh",
+                     "scripts/only_docs_changed.sh",
                      ".github/workflows/ci.yml",
                      ".github/workflows/benchmark.yml",
                      "server/db/db.cpp", "integration/commands/key_test.cpp",
                      "CMakeLists.txt", "CMakePresets.json", ".clang-tidy",
                      "third_party/mimalloc", ".agents/skills",
-                     # Only the .claude directory at the root is unbuilt.
+                     # Only the .claude directory at the root is docs.
                      ".claude", ".claude-old/run.py", "fuzz/.claude/fuzz.cpp"):
             with self.subTest(path=path):
-                self.assertFalse(self.unbuilt(path))
-                self.assertFalse(self.unbuilt(
+                self.assertFalse(self.docs(path))
+                self.assertFalse(self.docs(
                     ".claude/automation/next_step.py", path, "README.md"))
 
-    def test_a_rename_counts_its_old_path(self):
-        # The callers list a renamed file's old path too.
-        self.assertFalse(self.unbuilt(".claude/automation/check.sh",
-                                      "scripts/check.sh"))
-
     def test_no_paths_are_code(self):
-        self.assertFalse(self.unbuilt())
+        self.assertFalse(self.docs())
         for text in ("", "\n", "\n\n"):
             with self.subTest(text=text):
                 self.assertEqual(self.run_script(text), 1)
@@ -400,9 +407,9 @@ class OnlyUnbuiltTest(unittest.TestCase):
         self.assertEqual(self.run_script("README.md"), 0)
         self.assertEqual(self.run_script("README.md\nserver/db/db.cpp"), 1)
 
-    def test_built_code_is_code(self):
-        # BUILT_CODE, which decides review rounds, is a subset of the code
-        # CI runs its whole matrix for.
+    def test_built_code_is_code_outside_claude(self):
+        # Outside .claude/, BUILT_CODE, which decides review rounds, is a
+        # subset of the code CI runs its whole matrix for.
         for path in ("server/db/db.cpp", "utils/check.h", "fuzz/parser.cc",
                      "third_party/vendored.c", "containers/dict.hpp",
                      "CMakeLists.txt", "fuzz/CMakeLists.txt",
@@ -410,7 +417,11 @@ class OnlyUnbuiltTest(unittest.TestCase):
                      "third_party/mimalloc"):
             with self.subTest(path=path):
                 self.assertTrue(next_step.BUILT_CODE.search(path))
-                self.assertFalse(self.unbuilt(path))
+                self.assertFalse(self.docs(path))
+        # Under it nothing is built, so a source file there is docs, though
+        # BUILT_CODE still gives its pull request three review rounds.
+        self.assertTrue(next_step.BUILT_CODE.search(".claude/tools/probe.cpp"))
+        self.assertTrue(self.docs(".claude/tools/probe.cpp"))
 
 
 if __name__ == "__main__":

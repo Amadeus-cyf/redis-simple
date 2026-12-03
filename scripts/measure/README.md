@@ -198,9 +198,9 @@ lines until one is opened. The measure jobs are named `Measure
 (PLATFORM, PART)`: the matrix holds only those two values, and the setup
 job's `runners` output maps each platform to its runner. A newer run for the same pull request cancels an older one.
 
-A pull request whose files nothing builds (`scripts/only_unbuilt_changed.sh`:
-Markdown, `LICENSE`, and `.claude/`) is not measured. The scripts that
-measure and judge come from `main`, never from the pull request.
+A pull request whose files are all documentation (`scripts/only_docs_changed.sh`)
+is not measured. The scripts that measure and judge come from `main`, never
+from the pull request.
 
 ### The verdict
 

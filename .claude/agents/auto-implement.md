@@ -49,7 +49,7 @@ verdict") says `pass` for its head: no regression on any platform. A
 performance or memory pull request names its claimed gains on one body line,
 `Benchmark-Targets: instructions/<workload>; bytes-per-key/<n>;
 memory/<case>`, and needs `pass` with them. A pull request that changes only
-docs and `.claude/` is not measured (`scripts/only_unbuilt_changed.sh`), and
+docs and `.claude/` is not measured (`scripts/only_docs_changed.sh`), and
 CI runs only its Quality job. One that edits `scripts/measure/`,
 `scripts/build_latest_redis.sh`, or `benchmark.yml` (`judge-changed`) is
 never approved by the automation; avoid mixing that into another change.
