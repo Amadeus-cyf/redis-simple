@@ -54,6 +54,10 @@ MAX_ROUNDS = 3
 JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
                          r"|\.github/workflows/benchmark\.yml$)")
 # What the compilers build: a pull request without it gets one review round.
+# Narrower than the code that only_unbuilt() asks about, which also counts
+# what CI runs or reads (scripts/, .github/): a pull request that changes
+# only scripts gets one round, but still CI's whole matrix and a benchmark.
+# Every path this matches is code to only_unbuilt() too (next_step_test.py).
 BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
                         r"|^CMakePresets\.json$|^cmake/|^third_party/)")
 CI_WORKFLOW = ".github/workflows/ci.yml"
@@ -237,9 +241,11 @@ def benchmark_state(rest, repository, head, runs, dispatched, issue_comments):
     return {"status": "missing"}
 
 
-def only_docs(names, root):
-    """scripts/only_docs_changed.sh's answer for these files."""
-    script = os.path.join(root, "scripts", "only_docs_changed.sh")
+def only_unbuilt(names, root):
+    """scripts/only_unbuilt_changed.sh's answer for these files: whether
+    nothing is built from them (Markdown, LICENSE, .claude/), so CI runs only
+    its Quality job and the benchmark measures nothing."""
+    script = os.path.join(root, "scripts", "only_unbuilt_changed.sh")
     result = subprocess.run([script], input="\n".join(names) + "\n",
                             text=True, capture_output=True, check=False)
     return result.returncode == 0
@@ -263,7 +269,7 @@ def pr_state(rest, repository, number, root):
         f"{base}/actions/workflows/benchmark.yml/runs"
         "?event=workflow_dispatch&per_page=20")["workflow_runs"]
     commit = rest.get(f"{base}/git/commits/{head}")
-    docs_only = only_docs(names, root)
+    unbuilt_only = only_unbuilt(names, root)
     targets = re.search(r"^Benchmark-Targets: *(.*)$",
                         (pull.get("body") or "").replace("\r", ""),
                         re.MULTILINE)
@@ -279,13 +285,13 @@ def pr_state(rest, repository, number, root):
         "mergeable_state": pull.get("mergeable_state"),
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
-        "docs_only": docs_only,
+        "unbuilt_only": unbuilt_only,
         "targets": targets[1].strip() if targets else "",
         "reviews": review_events(reviews),
         "posts": posts(reviews, issue_comments, review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
-        "benchmark": ({"status": "not-needed"} if docs_only else
+        "benchmark": ({"status": "not-needed"} if unbuilt_only else
                       benchmark_state(rest, repository, head, runs,
                                       dispatched, issue_comments)),
     }
@@ -429,7 +435,7 @@ def decide(state, now):
                 **extra, "url": pr["url"], "title": pr["title"],
                 "head": pr["head"], "draft": pr["draft"],
                 "judge_changed": not extra["approvable"],
-                "docs_only": pr["docs_only"], "targets": pr["targets"],
+                "unbuilt_only": pr["unbuilt_only"], "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),
                                    default=0)}

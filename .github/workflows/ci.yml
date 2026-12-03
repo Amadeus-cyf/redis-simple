@@ -21,8 +21,10 @@ env:
   CMAKE_BUILD_PARALLEL_LEVEL: 4
 
 jobs:
-  # A pull request that changes only documentation runs the Quality job alone.
-  # A push to main runs everything.
+  # A pull request whose paths nothing builds (scripts/only_unbuilt_changed.sh:
+  # Markdown, LICENSE, and .claude/) runs the Quality job alone, which runs
+  # for every change and tests the automation's scripts. A push to main runs
+  # everything.
   changes:
     name: Find what changed
     runs-on: ubuntu-26.04
@@ -46,7 +48,7 @@ jobs:
           if [[ -n "${PR}" ]]; then
             files="$(gh api "repos/${REPOSITORY}/pulls/${PR}/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)')"
-            if scripts/only_docs_changed.sh <<< "${files}"; then
+            if scripts/only_unbuilt_changed.sh <<< "${files}"; then
               code=false
             fi
           fi

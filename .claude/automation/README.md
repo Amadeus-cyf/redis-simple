@@ -65,7 +65,10 @@ GraphQL is blocked in the cloud sandbox:
   function cannot is dropped before an agent spends anything on it.
 
 Their tests use recorded GitHub responses and a callgrind file in
-`testdata/`, and run in CI's Quality job:
+`testdata/`, and run in CI's Quality job. For a pull request that changes
+only `.claude/` and Markdown, Quality is the only CI job that runs
+(`scripts/only_unbuilt_changed.sh`), so these tests are all that checks
+such a change to the scripts:
 
 ```sh
 python3 -m unittest discover -s .claude/automation -p '*_test.py'

@@ -70,6 +70,15 @@ CI runs for pull requests targeting `main` and for pushes to `main`. A new run
 for the same pull request or branch cancels any older run still in progress,
 avoiding duplicate branch-push runs and work on superseded commits.
 
+The Quality job (clang-format, clang-tidy, and the unit tests of the
+benchmark judge and of the automation's scripts) runs for every change. A
+pull request whose paths nothing builds runs it alone:
+`scripts/only_unbuilt_changed.sh` counts Markdown, `LICENSE`, and `.claude/`
+(the agents, the skills, and the automation's Python scripts) as unbuilt,
+and everything else as code: scripts, workflows, CMake files, sources,
+tests, and submodules. Before adding a path to it, check that no build,
+test, or CI job but Quality reads it.
+
 GitHub Actions runs debug, release, and ASan/UBSan matrices on macOS arm64 and
 on Ubuntu 26.04 x86_64 and arm64, so both event-loop pollers, and Linux on
 both CPU architectures, are built and tested. macOS also runs Apple `leaks`;
@@ -121,6 +130,5 @@ change counts only when it is larger than both its own A/A change and that
 band, and the base's and head's ranges do not overlap. `judge_benchmark.py`
 applies those rules, and the workflow's `report` job fails unless its verdict
 is `pass`. The scripts that measure and judge come from `main`, not from the
-pull request. In both workflows, a pull request that changes only
-documentation skips what it cannot affect: the benchmarks, and every CI job
-but Quality.
+pull request. A pull request whose paths nothing builds, by the rule CI
+skips its jobs by (see "CI"), is not measured.

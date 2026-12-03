@@ -11,6 +11,7 @@ import datetime
 import io
 import json
 import os
+import subprocess
 import sys
 import unittest
 import zipfile
@@ -142,8 +143,21 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["rounds_used"], 2)
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
         self.assertEqual(decision["ci"]["state"], "success")
-        self.assertTrue(decision["docs_only"])
+        self.assertTrue(decision["unbuilt_only"])
         self.assertTrue(decision["approvable"])
+
+    def test_automation_scripts_are_not_measured(self):
+        self.files().append({"filename": ".claude/automation/next_step.py"})
+        decision = self.decide()
+        self.assertTrue(decision["unbuilt_only"])
+        self.assertEqual(decision["benchmark"], {"status": "not-needed"})
+        self.assertEqual(decision["max_rounds"], 1)
+        # A script CI runs is measured, though no compiler builds it.
+        self.files().append({"filename": "scripts/format.sh"})
+        decision = self.decide()
+        self.assertFalse(decision["unbuilt_only"])
+        self.assertEqual(decision["benchmark"]["status"], "pass")
+        self.assertEqual(decision["max_rounds"], 1)
 
     def test_legacy_reviews_on_one_head_count_once(self):
         events = next_step.review_events(self.reviews())
@@ -330,6 +344,73 @@ class NextStepTest(unittest.TestCase):
                          "implementation")
         self.assertEqual(next_step.poster("Looks good", "a"), "owner")
         self.assertIsNone(next_step.poster("", "a"))
+
+
+class OnlyUnbuiltTest(unittest.TestCase):
+    """scripts/only_unbuilt_changed.sh, by which ci.yml skips every job but
+    Quality and benchmark.yml skips measuring, as next_step.py calls it."""
+
+    SCRIPT = os.path.join(next_step.ROOT, "scripts", "only_unbuilt_changed.sh")
+
+    def unbuilt(self, *names):
+        return next_step.only_unbuilt(list(names), next_step.ROOT)
+
+    def run_script(self, text):
+        return subprocess.run([self.SCRIPT], input=text, text=True,
+                              capture_output=True, check=False).returncode
+
+    def test_automation_and_docs_are_unbuilt(self):
+        # What #144 and #149, which change only the automation, touch.
+        self.assertTrue(self.unbuilt(
+            ".claude/automation/next_step.py",
+            ".claude/automation/next_step_test.py",
+            ".claude/automation/testdata/pr123.json",
+            ".claude/agents/auto-review.md",
+            ".claude/skills/pre-pr-check/SKILL.md",
+            "CLAUDE.md", "docs/development.md", "scripts/README.md",
+            "LICENSE"))
+
+    def test_scripts_workflows_and_sources_are_code(self):
+        for path in ("scripts/format.sh", "scripts/measure/judge_benchmark.py",
+                     "scripts/only_unbuilt_changed.sh",
+                     ".github/workflows/ci.yml",
+                     ".github/workflows/benchmark.yml",
+                     "server/db/db.cpp", "integration/commands/key_test.cpp",
+                     "CMakeLists.txt", "CMakePresets.json", ".clang-tidy",
+                     "third_party/mimalloc", ".agents/skills",
+                     # Only the .claude directory at the root is unbuilt.
+                     ".claude", ".claude-old/run.py", "fuzz/.claude/fuzz.cpp"):
+            with self.subTest(path=path):
+                self.assertFalse(self.unbuilt(path))
+                self.assertFalse(self.unbuilt(
+                    ".claude/automation/next_step.py", path, "README.md"))
+
+    def test_a_rename_counts_its_old_path(self):
+        # The callers list a renamed file's old path too.
+        self.assertFalse(self.unbuilt(".claude/automation/check.sh",
+                                      "scripts/check.sh"))
+
+    def test_no_paths_are_code(self):
+        self.assertFalse(self.unbuilt())
+        for text in ("", "\n", "\n\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_script(text), 1)
+
+    def test_last_line_without_a_newline_counts(self):
+        self.assertEqual(self.run_script("README.md"), 0)
+        self.assertEqual(self.run_script("README.md\nserver/db/db.cpp"), 1)
+
+    def test_built_code_is_code(self):
+        # BUILT_CODE, which decides review rounds, is a subset of the code
+        # CI runs its whole matrix for.
+        for path in ("server/db/db.cpp", "utils/check.h", "fuzz/parser.cc",
+                     "third_party/vendored.c", "containers/dict.hpp",
+                     "CMakeLists.txt", "fuzz/CMakeLists.txt",
+                     "CMakePresets.json", "cmake/warnings.cmake",
+                     "third_party/mimalloc"):
+            with self.subTest(path=path):
+                self.assertTrue(next_step.BUILT_CODE.search(path))
+                self.assertFalse(self.unbuilt(path))
 
 
 if __name__ == "__main__":

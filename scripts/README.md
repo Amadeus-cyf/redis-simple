@@ -18,6 +18,10 @@ Run every script from the repository root.
   with a real Redis.
 - `make_rdb_fixture.py`: writes the RDB files in `server/rdb/testdata/` with
   a real Redis.
+- `only_unbuilt_changed.sh`: reads a pull request's changed paths and
+  succeeds when nothing is built from any of them (Markdown, `LICENSE`, and
+  `.claude/`). `ci.yml` then runs its Quality job alone, and the benchmark
+  workflow measures nothing.
 - [`measure/`](measure/README.md): performance and memory measurement,
   not used by CTest or `ci.yml`; the benchmark workflow runs some of them.
 

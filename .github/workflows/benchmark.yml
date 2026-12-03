@@ -165,9 +165,11 @@ jobs:
           if [[ -n "${PR}" ]]; then
             files="$(gh api "repos/${REPOSITORY}/pulls/${PR}/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)')"
-            # A dispatch asks for the measurement, whatever changed.
+            # A dispatch asks for the measurement, whatever changed. Without
+            # one, a pull request whose paths nothing builds is not measured,
+            # by the rule ci.yml skips its jobs by.
             if [[ "${EVENT}" == pull_request ]] &&
-              scripts/only_docs_changed.sh <<< "${files}"; then
+              scripts/only_unbuilt_changed.sh <<< "${files}"; then
               measure=false
             fi
             if grep -qE '^(scripts/measure/|scripts/build_latest_redis\.sh$|\.github/workflows/benchmark\.yml$)' \
