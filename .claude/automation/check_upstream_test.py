@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Tests of check_upstream.py, on GitHub responses and command output
 recorded on 2026-12-02 (testdata/upstream.json), with a made-up checkout
-holding only the lines the script reads, and git output recorded on
-2026-12-03 (GIT_COMMANDS) for when the API refuses. No test reaches the
-network.
+holding only the lines the script reads, and tags git listed on 2026-12-03
+(GIT_COMMANDS) for when the API refuses. No test reaches the network: the
+one that runs git fetches from a repository it makes.
 
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
@@ -53,7 +55,7 @@ def ls_remote(*tags):
 def compare_over_git(repository, tag, commit, released, committed):
     """The commands released_after runs, in its scratch repository."""
     return {
-        "[scratch] git init --quiet --bare": "",
+        "[scratch] git init --quiet --object-format=sha1": "",
         f"[scratch] git fetch --quiet --depth=1 https://github.com/"
         f"{repository}.git refs/tags/{tag}:refs/tags/{tag} {commit}": "",
         f"[scratch] git log -1 --format=%ct refs/tags/{tag}": released,
@@ -61,11 +63,12 @@ def compare_over_git(repository, tag, commit, released, committed):
     }
 
 
-# What git answered on 2026-12-03, trimmed to a few tags per repository.
+# Tags git listed on 2026-12-03, a few per repository. The object ids
+# (ls_remote's) are made up: the script does not read them.
 GIT_COMMANDS = {
     "git ls-remote --tags --refs https://github.com/llvm/llvm-project.git":
         ls_remote("llvmorg-23.1.6", "llvmorg-23.1.7", "llvmorg-24-init",
-                  "llvmorg-24.1.0-rc1"),
+                  "llvmorg-23.1.0-rc1"),
     "git ls-remote --tags --refs https://github.com/google/googletest.git":
         ls_remote("v1.17.0", "v1.18.0", "release-1.8.1"),
     "git ls-remote --tags --refs https://github.com/google/benchmark.git":
@@ -75,7 +78,7 @@ GIT_COMMANDS = {
     "git ls-remote --tags --refs https://github.com/actions/checkout.git":
         ls_remote("v6.1.0", "v7", "v7.0.0", "v7.0.1"),
     "git ls-remote --tags --refs https://github.com/actions/cache.git":
-        ls_remote("v6", "v6.0.1"),
+        ls_remote("v6", "v6.0.0"),
     "git ls-remote --tags --refs "
     "https://github.com/actions/upload-artifact.git":
         ls_remote("v7", "v7.0.0"),
@@ -266,6 +269,166 @@ class CheckUpstreamTest(unittest.TestCase):
         # A failed comparison over git names both failures as well.
         self.assertIn("comparing over git failed",
                       items["googletest"]["error"])
+
+    def test_compare_over_git_when_only_the_compare_is_refused(self):
+        del self.responses["repos/microsoft/mimalloc/compare/v3.7.2..."
+                           + MIMALLOC]
+        self.commands.update(compare_over_git(
+            "microsoft/mimalloc", "v3.7.2", MIMALLOC, "1796086473",
+            "1795553330"))
+        _, items = self.check()
+        self.assertTrue(items["mimalloc"]["behind"])
+        # The release itself came from the API, so it is a published one.
+        self.assertEqual(items["mimalloc"]["detail"], "v3.7.2 is newer than "
+                         "1c84276 by commit date, over git")
+
+    def test_items_name_their_repository(self):
+        _, items = self.check()
+        self.assertEqual(
+            {name: item.get("repository") for name, item in items.items()},
+            {"redis": None, "llvm": "llvm/llvm-project",
+             "googletest": "google/googletest",
+             "benchmark": "google/benchmark",
+             "mimalloc": "microsoft/mimalloc",
+             "actions/checkout": "actions/checkout",
+             "actions/cache": "actions/cache",
+             "actions/upload-artifact": "actions/upload-artifact",
+             "actions/download-artifact": "actions/download-artifact"})
+
+    def test_command_that_cannot_run_or_hangs_stops_only_its_item(self):
+        # googletest's release has no date: `git log` printed nothing.
+        self.refuse_api([compare_over_git(
+            "google/googletest", "v1.18.0", GOOGLETEST, "", "1795903834")])
+        ls_remote_of = "git ls-remote --tags --refs https://github.com/{}.git"
+        self.commands[ls_remote_of.format("llvm/llvm-project")] = (
+            FileNotFoundError(2, "No such file or directory: 'git'"))
+        hung = ls_remote_of.format("actions/cache").split()
+        # A timeout leaves what the command printed as bytes.
+        self.commands[" ".join(hung)] = subprocess.TimeoutExpired(
+            hung, check_upstream.TIMEOUT_SECONDS,
+            stderr=b"remote: Enumerating objects\n")
+        script = "scripts/build_latest_redis.sh --print-version"
+        self.commands[script] = subprocess.TimeoutExpired(
+            script.split(), check_upstream.TIMEOUT_SECONDS)
+        _, items = self.check()
+        self.assertIn("git ls-remote failed", items["llvm"]["error"])
+        self.assertIn("No such file or directory", items["llvm"]["error"])
+        self.assertIn("timed out after 120 seconds",
+                      items["actions/cache"]["error"])
+        self.assertIn("remote: Enumerating objects",
+                      items["actions/cache"]["error"])
+        self.assertIn("timed out after 120 seconds", items["redis"]["error"])
+        self.assertIn("comparing over git failed",
+                      items["googletest"]["error"])
+        self.assertIn("invalid literal", items["googletest"]["error"])
+        for name in ("llvm", "actions/cache", "redis", "googletest"):
+            self.assertIsNone(items[name]["behind"])
+        # The others are still checked.
+        self.assertEqual(items["actions/checkout"]["latest"], "v7.0.1")
+        self.assertNotIn("error", items["actions/checkout"])
+
+    def test_response_the_check_cannot_read_stops_only_its_item(self):
+        self.responses["repos/microsoft/mimalloc/releases?per_page=100"] = [
+            {"draft": False, "prerelease": False}]
+
+        class NotJson(FakeRest):
+            def get(self, path):
+                if path.startswith("repos/llvm/"):
+                    return json.loads("<html>")
+                return super().get(path)
+
+        result = check_upstream.check_all(NotJson(self.responses), self.root,
+                                          self.run_command)
+        items = {item["name"]: item for item in result["items"]}
+        self.assertEqual(items["mimalloc"]["error"], "KeyError: 'tag_name'")
+        self.assertIn("JSONDecodeError", items["llvm"]["error"])
+        self.assertEqual([item["name"] for item in result["items"]
+                          if item.get("error")], ["llvm", "mimalloc"])
+
+    def test_command_that_does_not_answer_is_stopped(self):
+        with unittest.mock.patch.object(check_upstream, "TIMEOUT_SECONDS",
+                                        0.2):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                check_upstream.run_command(["sleep", "30"], self.root)
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class ReleasedAfterTest(unittest.TestCase):
+    """released_after's own git commands, fetching from a repository made
+    here: the fixtures above only repeat what the script runs."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.upstream = os.path.join(self.directory.name, "upstream")
+        os.mkdir(self.upstream)
+        # Only this test's settings: the user's git configuration (signing,
+        # hooks, URL rewrites) stays out of it.
+        environment = unittest.mock.patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "test@example.com"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.git("init", "--quiet", "--object-format=sha1")
+        # A commit that no branch or tag points at can still be fetched,
+        # as GitHub allows.
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        url = unittest.mock.patch.object(
+            check_upstream, "git_url",
+            return_value=f"file://{self.upstream}")
+        url.start()
+        self.addCleanup(url.stop)
+
+    def git(self, *arguments, date=None):
+        dates = ({"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+                 if date else {})
+        return subprocess.run(
+            ["git", *arguments], cwd=self.upstream, capture_output=True,
+            text=True, check=True, env=os.environ | dates).stdout.strip()
+
+    def commit(self, date):
+        self.git("commit", "--quiet", "--allow-empty", "-m", "change",
+                 date=f"{date}T00:00:00+0000")
+        return self.git("rev-parse", "HEAD")
+
+    def released_after(self, tag, commit):
+        return check_upstream.released_after(
+            check_upstream.run_command, "owner/repository", tag, commit)
+
+    def test_dates_of_the_release_and_the_commit_decide(self):
+        first = self.commit("2026-01-01")
+        self.git("tag", "v1.0.0")
+        second = self.commit("2026-02-01")
+        # Releases are often annotated tags: the date is the commit's.
+        self.git("tag", "--annotate", "v1.1.0", "-m", "release",
+                 date="2026-03-01T00:00:00+0000")
+        third = self.commit("2026-04-01")
+        self.assertTrue(self.released_after("v1.1.0", first))
+        self.assertFalse(self.released_after("v1.1.0", second))
+        self.assertFalse(self.released_after("v1.0.0", second))
+        # Past every tag, as a submodule that follows a main branch is.
+        self.assertFalse(self.released_after("v1.1.0", third))
+
+    def test_users_git_defaults_do_not_decide(self):
+        first = self.commit("2026-01-01")
+        self.commit("2026-02-01")
+        self.git("tag", "v1.1.0")
+        # Settings a user may have that a scratch repository would take.
+        with unittest.mock.patch.dict(os.environ, {
+                "GIT_DEFAULT_HASH": "sha256", "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "safe.bareRepository",
+                "GIT_CONFIG_VALUE_0": "explicit"}):
+            self.assertTrue(self.released_after("v1.1.0", first))
+
+    def test_missing_tag_or_commit_fails(self):
+        commit = self.commit("2026-01-01")
+        self.git("tag", "v1.0.0")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.released_after("v9.9.9", commit)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.released_after("v1.0.0", "0" * 39 + "1")
 
 
 if __name__ == "__main__":

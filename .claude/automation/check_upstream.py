@@ -24,11 +24,14 @@ refuses the others. When it does, the releases are read as the
 repository's tags over git (`git ls-remote`), and a submodule is compared
 with its release by the two commits' dates. Git cannot tell a release from
 a tag: every tag without a suffix counts, including one upstream never
-published as a release (mimalloc's v3.5.4) and a draft's, so each item read
-that way says in its detail that the tag may have no release yet.
+published as a release (mimalloc's v3.5.4), a draft's, and a prerelease's,
+so each item read that way says in its detail that the tag may have no
+release yet.
 
 Usage: .claude/automation/check_upstream.py [--json]
-Exits 0 whatever it finds; an item it could not check carries "error".
+Exits 0 whatever it finds; an item it could not check carries "error". A
+command that has not answered in TIMEOUT_SECONDS counts as failed: nothing
+watches an unattended run.
 """
 
 import argparse
@@ -46,6 +49,7 @@ from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 STYLE_GUIDE = "https://google.github.io/styleguide/cppguide.html"
+TIMEOUT_SECONDS = 120
 # The detail of every item whose release was read as a git tag.
 FROM_GIT = "from git tags: the tag may have no published release yet"
 _VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)$")
@@ -69,8 +73,28 @@ def git_url(repository):
 def command_error(error):
     """A failed command's message, with what it printed on stderr (git's
     reason: DNS, a proxy, a repository not found) on the same line."""
-    stderr = " ".join((getattr(error, "stderr", None) or "").split())
+    stderr = getattr(error, "stderr", None) or ""
+    if isinstance(stderr, bytes):
+        # What a timeout leaves, even from a command run in text mode.
+        stderr = stderr.decode(errors="replace")
+    stderr = " ".join(stderr.split())
     return f"{error} {stderr}" if stderr else str(error)
+
+
+def error_text(error):
+    """An item's "error": the failure, named by its type when the message
+    alone (a missing key, a bad index) would not say what went wrong."""
+    if isinstance(error, (RestError, subprocess.SubprocessError, OSError)):
+        return command_error(error)
+    return f"{type(error).__name__}: {error}"
+
+
+def tags_over_git(run, root, repository):
+    """Every tag of a repository, read over git."""
+    output = run(["git", "ls-remote", "--tags", "--refs",
+                  git_url(repository)], root)
+    return [line.split("refs/tags/", 1)[1]
+            for line in output.splitlines() if "refs/tags/" in line]
 
 
 def release_tags(rest, run, root, repository):
@@ -78,21 +102,19 @@ def release_tags(rest, run, root, repository):
     From the API, the newest 100 releases are enough: LLVM has thousands of
     tags. When the API refuses, every tag is read over git, and the version
     patterns reject only tags with a suffix (rc, init, node20): a tag
-    upstream never published as a release, or a draft's, still counts."""
+    upstream never published as a release, a draft's, or a prerelease's
+    still counts."""
     try:
         releases = rest.get(f"repos/{repository}/releases?per_page=100")
     except RestError as api_error:
         try:
-            output = run(["git", "ls-remote", "--tags", "--refs",
-                          git_url(repository)], root)
-        except (subprocess.CalledProcessError, OSError) as git_error:
+            return tags_over_git(run, root, repository), True
+        except (subprocess.SubprocessError, OSError) as git_error:
             raise RestError(f"{api_error}; git ls-remote failed: "
                             f"{command_error(git_error)}") from git_error
-        return [line.split("refs/tags/", 1)[1]
-                for line in output.splitlines() if "refs/tags/" in line], True
-    return [release["tag_name"] for release in releases
-            if not release.get("draft") and not release.get("prerelease")], \
-        False
+    return ([release["tag_name"] for release in releases
+             if not release.get("draft") and not release.get("prerelease")],
+            False)
 
 
 def latest_release(rest, run, root, repository, pattern=_VERSION):
@@ -112,9 +134,15 @@ def released_after(run, repository, tag, commit):
     when GitHub's compare API refuses. Both are fetched, one commit deep,
     into a scratch repository. A release in the commit's history is older
     than it, and one on a side branch is behind only when newer, so the
-    dates decide what the compare does."""
+    dates decide what the compare does. One case differs: a release made
+    from a later commit in the same second as the pinned one is not newer
+    by date, where the compare says behind.
+
+    The scratch repository is not bare and names its object format, so the
+    user's `safe.bareRepository` and `init.defaultObjectFormat` settings
+    cannot make the fetch fail."""
     with tempfile.TemporaryDirectory() as scratch:
-        run(["git", "init", "--quiet", "--bare"], scratch)
+        run(["git", "init", "--quiet", "--object-format=sha1"], scratch)
         run(["git", "fetch", "--quiet", "--depth=1", git_url(repository),
              f"refs/tags/{tag}:refs/tags/{tag}", commit], scratch)
         released, committed = (
@@ -125,9 +153,10 @@ def released_after(run, repository, tag, commit):
 
 def run_command(arguments, root):
     """A command's output. Git never prompts for credentials, so a renamed
-    or private repository fails instead of waiting for an answer."""
+    or private repository fails instead of waiting for an answer, and a
+    command that has not answered in TIMEOUT_SECONDS is stopped."""
     return subprocess.run(arguments, cwd=root, capture_output=True,
-                          text=True, check=True,
+                          text=True, check=True, timeout=TIMEOUT_SECONDS,
                           env=os.environ | {"GIT_TERMINAL_PROMPT": "0"}
                           ).stdout.strip()
 
@@ -164,7 +193,8 @@ def check_llvm(rest, root, run):
     tag, latest, from_git = latest_release(
         rest, run, root, "llvm/llvm-project",
         re.compile(r"^llvmorg-(\d+\.\d+\.\d+)$"))
-    item = {"name": "llvm", "current": current, "latest": latest,
+    item = {"name": "llvm", "repository": "llvm/llvm-project",
+            "current": current, "latest": latest,
             "behind": version_key(latest) > version_key(current),
             "keywords": ["llvm", f"clang {latest.split('.')[0]}"],
             "how": f"bump scripts/install_llvm.sh to {tag}, with both "
@@ -189,7 +219,8 @@ def submodules(root):
 def check_submodule(rest, root, run, name, path, repository):
     commit = run(["git", "ls-tree", "HEAD", path], root).split()[2]
     tag, _, from_git = latest_release(rest, run, root, repository)
-    item = {"name": name, "current": commit[:7], "latest": tag,
+    item = {"name": name, "repository": repository,
+            "current": commit[:7], "latest": tag,
             "keywords": KEYWORDS.get(name, [name]),
             "how": f"move {path} to {tag}"}
     try:
@@ -197,7 +228,7 @@ def check_submodule(rest, root, run, name, path, repository):
     except RestError as api_error:
         try:
             behind = released_after(run, repository, tag, commit)
-        except (subprocess.CalledProcessError, OSError,
+        except (subprocess.SubprocessError, OSError,
                 ValueError) as git_error:
             raise RestError(f"{api_error}; comparing over git failed: "
                             f"{command_error(git_error)}") from git_error
@@ -233,7 +264,8 @@ def actions_used(root):
 
 def check_action(rest, root, run, repository, major):
     tag, latest, from_git = latest_release(rest, run, root, repository)
-    item = {"name": repository, "current": f"v{major}", "latest": tag,
+    item = {"name": repository, "repository": repository,
+            "current": f"v{major}", "latest": tag,
             "behind": version_key(latest)[0] > major,
             "keywords": [repository],
             "how": f"move every {repository}@v{major} in .github/workflows"}
@@ -255,10 +287,12 @@ def check_all(rest, root=ROOT, run=run_command):
     for name, check in checks:
         try:
             items.append(check())
-        except (RestError, subprocess.CalledProcessError, OSError,
-                TypeError, IndexError) as error:
+        # A command that fails or hangs, and a response or output that is
+        # not what the check reads (ValueError, KeyError and the like).
+        except (RestError, subprocess.SubprocessError, OSError, TypeError,
+                IndexError, ValueError, KeyError) as error:
             items.append({"name": name, "behind": None,
-                          "error": str(error) or type(error).__name__})
+                          "error": error_text(error)})
     standard = re.search(r"CMAKE_CXX_STANDARD (\d+)",
                          read(root, "CMakeLists.txt"))[1]
     return {"items": items,
