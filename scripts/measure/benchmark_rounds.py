@@ -213,8 +213,12 @@ def run_memory_per_key(binary):
                             stdout=subprocess.PIPE, text=True,
                             check=True).stdout
     # Columns: build, value size, idle KiB, loaded KiB, keys, bytes per key.
-    return {int(fields[1]): float(fields[5])
-            for fields in map(str.split, output.splitlines()[1:])}
+    rows = [line.split() for line in output.splitlines()[1:]]
+    # The table keeps only the last column; the log keeps what it came from.
+    for fields in rows:
+        log(f"  {fields[1]}-byte values: idle {fields[2]} KiB, loaded "
+            f"{fields[3]} KiB, {fields[4]} keys")
+    return {int(fields[1]): float(fields[5]) for fields in rows}
 
 
 def measure_bytes_per_key(comparison):
