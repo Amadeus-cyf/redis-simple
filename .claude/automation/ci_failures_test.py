@@ -761,6 +761,8 @@ class NextStepTest(CiCase):
         pull.update(mergeable_state="clean", mergeable=True)
         self.responses[OPEN_PULLS] = [pull]
         self.responses[f"{BASE}/issues/123/events"] = []
+        self.responses[f"{BASE}/pulls/123/commits"] = [
+            {"sha": PR123_HEAD, "parents": [{"sha": "0" * 40}]}]
         for run in self.runs(PR123_HEAD):
             run["head_branch"] = pull["head"]["ref"]
 

@@ -20,13 +20,21 @@ The cloud routine runs this first, then starts the one agent it names:
                 fails, the benchmark verdict is not "pass", it needs a
                 merge (it conflicts with its base, or its base branch's
                 pull request merged), a review round or the owner's comment
-                is unanswered
-  review        the open pull request is ready for its first review
-  final-check   the open pull request answered a review round, or changed
-                after an LGTM: the review agent checks the fixes ("round" is
-                the round it posts, or "final" once no round is left)
+                is unanswered ("mark_ready": it marks the draft ready once
+                done)
+  ready         a review is due, but the pull request is a draft the
+                automation made (mark_ready): the implementation agent
+                marks it ready for review
+  review        the open pull request, ready for review (not a draft), is
+                ready for its first review
+  final-check   the open pull request, ready for review, answered a review
+                round, or changed after an LGTM: the review agent checks the
+                fixes ("round" is the round it posts, or "final" once no
+                round is left)
   none          nothing to do: CI or the benchmark is still running, or the
-                pull request waits for the owner
+                pull request waits for the owner (an LGTM, a draft the
+                owner made, a final check that left it to them, or the
+                review and fix caps)
 
 The pull requests the automation drives are its auto/ ones from this
 repository, and any other from this repository that the owner labeled
@@ -36,10 +44,29 @@ opted-in one do not count toward the one auto/ pull request below. They
 are handled first (fixes, then opted-in pull requests, oldest first),
 then the auto/ pull request, each when the ones before it have nothing to
 do; with no auto/ pull request open and nothing to do on them, the step
-is upgrade or implement. A pull request gets review rounds by its size
-(ROUNDS_BY_SIZE: its added and deleted lines) when it changes built code
-or is opted in, and one round otherwise; once round 1 is posted, the
-count its tag gives ("round 1 of N") holds as fixes grow it.
+is upgrade or implement.
+
+A draft is the implementation agent's turn, and a pull request ready for
+review the review agent's: review and final-check are only for one that
+is not a draft, and a draft gets fix and ready steps only. The
+implementation agent opens its pull request as a draft and marks it ready
+once its step is done; the review agent changes it back to draft when a
+review leaves points to fix, and leaves it ready with an LGTM. A draft the
+automation did not make (mark_ready false: an opted-in one before its
+first review or after an LGTM, which the owner made a draft, or one a
+not-ready final check or the caps left to the owner) waits until the
+owner marks it ready.
+
+A pull request gets review rounds N by its size (ROUNDS_BY_SIZE: its added
+and deleted lines), whatever it changes; once round 1 is posted, N is never
+less than its tag's ("round 1 of N"), so it never shrinks, but grows with
+the size or a larger table (rounds_for), and a loop the rounds of a smaller
+N ended goes on (grown_past). With N rounds, it gets at most N + 1 reviews
+(N rounds and the final check) and N fixes of what reviews asked for
+(counted); past them, it is left to the owner. A review that only
+re-checks merges of the base after an LGTM (merge_only) does not count,
+nor does a fix that only merges the base, fixes CI or the benchmark, or
+answers the owner's comment. An LGTM on the head ends the loop.
 
 A merge comes before every other step, on any pull request: the first one
 in that order that needs a merge (merge_fix) is handled before the others'
@@ -102,16 +129,17 @@ ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 REPOSITORY = "Amadeus-cyf/redis-simple"
 BRANCH_PREFIX = "auto/"
 # Review rounds by changed lines (additions plus deletions): 3 up to 300,
-# 4 up to 1000, and MAX_ROUNDS above.
-ROUNDS_BY_SIZE = ((300, 3), (1000, 4))
-MAX_ROUNDS = 5
+# 5 up to 1000, and MAX_ROUNDS above. With N rounds, a pull request gets at
+# most N + 1 reviews and N fixes (counted()).
+ROUNDS_BY_SIZE = ((300, 3), (1000, 5))
+MAX_ROUNDS = 7
 # The files benchmark.yml's setup job treats as editing the judge.
 JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
                          r"|\.github/workflows/benchmark\.yml$)")
-# What the compilers build: a pull request without it gets one review round.
-# Narrower than the code that only_docs() asks about, which also counts
-# what CI runs or reads (scripts/, .github/): a pull request that changes
-# only scripts gets one round, but still CI's whole matrix and a benchmark.
+# What the compilers build ("built_code" in the decision). Narrower than
+# the code that only_docs() asks about, which also counts what CI runs or
+# reads (scripts/, .github/): a pull request that changes only scripts
+# builds nothing, but still gets CI's whole matrix and a benchmark.
 # Outside .claude/, every path this matches is code to only_docs() too
 # (next_step_test.py). Nothing builds what is under .claude/, so the script
 # counts all of it as docs, even a .claude/tools/probe.cpp this matches.
@@ -190,7 +218,8 @@ def review_events(reviews):
                            "time": time})
         elif match := _FINAL.match(line):
             events.append({"kind": "final", "head": match[1], "time": time,
-                           "not_ready": "not ready" in match[2]})
+                           "not_ready": "not ready" in match[2],
+                           "out_of_rounds": "not ready after" in match[2]})
         elif match := _LGTM.match(line):
             events.append({"kind": "lgtm", "head": match[1], "time": time})
         elif line.startswith(_LEGACY):
@@ -450,6 +479,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
                         re.MULTILINE)
     lgtm_comments = [c for c in issue_comments
                      if (c.get("body") or "").startswith(LGTM_COMMENT)]
+    commits = rest.get_all(f"{base}/pulls/{number}/commits")
     branch = pull["head"]["ref"]
     return {
         "number": number,
@@ -471,6 +501,8 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "docs_only": docs_only,
         "targets": targets[1].strip() if targets else "",
         "reviews": review_events(reviews),
+        # Its commits that its base lacks, for merge_only.
+        "commits": branch_commits(commits),
         "posts": posts(reviews, issue_comments, review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
@@ -548,13 +580,147 @@ def hours_since(text, now):
     return (now - parse_time(text)).total_seconds() / 3600
 
 
+def branch_commits(commits):
+    """pulls/<n>/commits as merge_only reads them: each one's sha and its
+    parents' shas."""
+    return [{"sha": c["sha"],
+             "parents": [p["sha"] for p in c.get("parents") or []]}
+            for c in commits]
+
+
+def asks_fix(event):
+    """Whether a review asks the implementation agent for fixes: a round,
+    or a final check that did not leave the pull request to the owner."""
+    return event["kind"] == "round" or (event["kind"] == "final" and
+                                        not event["not_ready"])
+
+
+def merge_only(commits, since, head):
+    """Whether head adds only merge commits (two parents or more) to since,
+    or nothing, among the pull request's commits that its base lacks
+    (pr_state's "commits"): the ones head reaches and since does not. A
+    commit missing from them (a force-push dropped it, or GitHub lists
+    only 250) adds more than merges."""
+    parents = {c["sha"]: c["parents"] for c in commits}
+
+    def reached(short):
+        start = next((sha for sha in parents if same_commit(short, sha)),
+                     None)
+        seen, stack = set(), [start] if start else []
+        while stack:
+            sha = stack.pop()
+            if sha in parents and sha not in seen:
+                seen.add(sha)
+                stack.extend(parents[sha])
+        return seen if start else None
+
+    old, new = reached(since), reached(head)
+    if old is None or new is None:
+        return False
+    return all(len(parents[sha]) > 1 for sha in new - old)
+
+
+def rechecks_merge(pr, before, head):
+    """Whether a review of head after the review before it only re-checks
+    merges of the base after an LGTM (merge_only), or finishes an LGTM on
+    its head: such a review does not count toward the cap."""
+    return bool(before) and before["kind"] == "lgtm" and merge_only(
+        pr["commits"], before["head"], head)
+
+
+def tally(pr, max_rounds):
+    """For each review, whether it counts toward the N + 1 reviews, and
+    whether the fix it asked for counts toward the N fixes (N: max_rounds).
+    A review counts unless it re-checks only merges after an LGTM
+    (rechecks_merge), or it is a final check a later round follows (the
+    end of the rounds of a smaller N: grown_past). A fix counts for a
+    review that asked for one (asks_fix) and that the implementation agent
+    posted after before the next review, up to N: past them, the
+    automation answers no review (fix_capped), so a later post (a merge's,
+    or a CI fix's) answers none."""
+    events = pr["reviews"]
+    answers = [when for when, who in pr["posts"] if who == "implementation"]
+    marks, fixes = [], 0
+    for index, event in enumerate(events):
+        before = events[index - 1] if index else None
+        after = events[index + 1] if index + 1 < len(events) else None
+        review = not rechecks_merge(pr, before, event["head"]) and not (
+            event["kind"] == "final" and after and after["kind"] == "round")
+        fix = (asks_fix(event) and fixes < max_rounds and
+               any(event["time"] < when and
+                   (not after or when < after["time"]) for when in answers))
+        fixes += fix
+        marks.append((review, fix))
+    return marks
+
+
+def counted(pr, max_rounds):
+    """(reviews, fixes) the pull request has used of its caps (tally)."""
+    marks = tally(pr, max_rounds)
+    return sum(r for r, _ in marks), sum(f for _, f in marks)
+
+
+def fix_capped(pr, max_rounds):
+    """Whether the last review asks for a fix past the N the pull request
+    gets: it is then left to the owner, whatever comes after it."""
+    events = pr["reviews"]
+    if not events or not asks_fix(events[-1]):
+        return False
+    return sum(f for _, f in tally(pr, max_rounds)[:-1]) >= max_rounds
+
+
+def grown_past(pr, max_rounds):
+    """Whether the last review is a not-ready final check that ended the
+    rounds of a smaller N ("not ready after <k> rounds", once round k of k
+    was posted), and N has grown since (rounds_for): the loop then goes on
+    with round k + 1, which raises what that check left."""
+    events = pr["reviews"]
+    if not events or not events[-1].get("out_of_rounds"):
+        return False
+    rounds = [e for e in events if e["kind"] == "round"]
+    if not rounds or not rounds[-1].get("of"):
+        return False
+    used = max(e["round"] for e in rounds)
+    return rounds[-1]["of"] <= used < max_rounds
+
+
+def review_capped(pr, max_rounds):
+    """Whether the pull request had the N + 1 reviews it gets (counted), and
+    the next one would count (it does not only re-check merges after an
+    LGTM: rechecks_merge)."""
+    events = pr["reviews"]
+    if not events:
+        return False
+    reviews, _ = counted(pr, max_rounds)
+    return reviews >= max_rounds + 1 and not rechecks_merge(
+        pr, events[-1], pr["head"])
+
+
+def automation_draft(pr, max_rounds):
+    """Whether the pull request, as a draft, is one the automation made, so
+    the implementation agent marks it ready: an auto/ one before its first
+    review (opened as a draft), or one whose last review asked for fixes
+    (the review agent changed it to draft), or ended the rounds of a
+    smaller N (grown_past). Never one the owner made a draft (an opted-in
+    one before its first review, or any after an LGTM), or one a not-ready
+    final check or the fix cap left to the owner."""
+    events = pr["reviews"]
+    if not events:
+        return pr["branch"].startswith(BRANCH_PREFIX)
+    if grown_past(pr, max_rounds):
+        return True
+    return asks_fix(events[-1]) and not fix_capped(pr, max_rounds)
+
+
 def review_answer(pr, posts_by):
     """The fix the review agent's last post on the head asks for, while the
     implementation agent has not answered it, else None. A final check that
-    left the pull request to the owner asks for none."""
+    left the pull request to the owner asks for none, nor does a review
+    past the fix cap (fix_capped)."""
     events = pr["reviews"]
     last = events[-1] if events else None
-    if (not last or last["kind"] == "lgtm" or
+    if (not last or last["kind"] == "lgtm" or fix_capped(pr, rounds_for(pr))
+            or
             not same_commit(last["head"], pr["head"]) or
             posts_by.get("implementation", "") > last["time"]):
         return None
@@ -637,7 +803,12 @@ def decide_pr(pr, now):
     approvable = not pr["judge_changed"] and benchmark["status"] != (
         "judge-changed")
     max_rounds = rounds_for(pr)
-    extra = {"approvable": approvable, "max_rounds": max_rounds}
+    reviews, fixes = counted(pr, max_rounds)
+    extra = {"approvable": approvable, "max_rounds": max_rounds,
+             "max_reviews": max_rounds + 1, "max_fixes": max_rounds,
+             "reviews_used": reviews, "fixes_used": fixes,
+             "mark_ready": (pr["draft"] and automation_draft(pr, max_rounds)
+                            and not review_capped(pr, max_rounds))}
     posts_by = last_posts(pr)
     stale = hours_since(pr["head_time"], now) > STALE_HOURS
 
@@ -677,33 +848,46 @@ def decide_pr(pr, now):
 
     events = pr["reviews"]
     if not events:
-        return "review", "ready for its first review", {**extra, "round": 1}
-    last = events[-1]
-    current = same_commit(last["head"], pr["head"])
-    answered = not current or posts_by.get("implementation", "") > (
-        last["time"])
-    if last["kind"] == "lgtm":
-        # The automation never changes an opted-in pull request's draft.
-        if current and pr["lgtm_comment"] and (not pr["draft"] or
-                                               pr["opted_in"]):
-            return "none", "LGTM on the head: waits for the owner to merge", \
-                extra
-        if current:
-            return ("final-check", "the LGTM on the head is not finished "
-                    "(its comment, or the change from draft)",
-                    {**extra, "round": "final"})
-        return ("final-check", "new commits since the LGTM",
-                {**extra, "round": "final"})
-    rounds = max((e.get("round", 0) for e in events), default=0)
-    if last["kind"] == "final" and not answered and last["not_ready"]:
-        return "none", "the final check left it to the owner", extra
-    if answer := review_answer(pr, posts_by):
-        return "fix", answer, extra
-    if last["kind"] == "round" and rounds < max_rounds:
-        return ("final-check", f"round {rounds} was answered",
-                {**extra, "round": rounds + 1})
-    return ("final-check", f"round {rounds} of {max_rounds} was answered: "
-            "only the final check is left", {**extra, "round": "final"})
+        due = "review", "ready for its first review", 1
+    else:
+        last = events[-1]
+        current = same_commit(last["head"], pr["head"])
+        answered = not current or posts_by.get("implementation", "") > (
+            last["time"])
+        rounds = max((e.get("round", 0) for e in events), default=0)
+        if last["kind"] == "lgtm":
+            if current and pr["lgtm_comment"]:
+                return ("none", "LGTM on the head: waits for the owner to "
+                        "merge", extra)
+            due = ("final-check", "the LGTM on the head is not finished (its "
+                   "comment)" if current else "new commits since the LGTM",
+                   "final")
+        elif fix_capped(pr, max_rounds):
+            return ("none", f"left to the owner: the last review asks for "
+                    f"more fixes than the {max_rounds} it gets", extra)
+        elif grown_past(pr, max_rounds):
+            due = ("final-check", f"the final check ended its {rounds} "
+                   f"rounds, and it now gets {max_rounds}", rounds + 1)
+        elif last["kind"] == "final" and not answered and last["not_ready"]:
+            return "none", "the final check left it to the owner", extra
+        elif answer := review_answer(pr, posts_by):
+            return "fix", answer, extra
+        elif last["kind"] == "round" and rounds < max_rounds:
+            due = "final-check", f"round {rounds} was answered", rounds + 1
+        else:
+            due = ("final-check", f"round {rounds} of {max_rounds} was "
+                   "answered: only the final check is left", "final")
+    action, reason, round_ = due
+    if review_capped(pr, max_rounds):
+        return ("none", f"left to the owner: it had the {max_rounds + 1} "
+                "reviews it gets", extra)
+    if pr["draft"]:
+        if extra["mark_ready"]:
+            return ("ready", f"{reason}, but it is a draft: mark it ready for "
+                    "review", {**extra, "round": round_})
+        return ("none", "a draft the owner made, or one left to them: "
+                "reviewed once they mark it ready", extra)
+    return action, reason, {**extra, "round": round_}
 
 
 def needs_merge(pr):
@@ -749,17 +933,15 @@ def decide(state, now):
 
 
 def rounds_for(pr):
-    """Review rounds: the N of round 1's tag ("round 1 of N") once it is
-    posted, so the count holds as fixes grow the pull request; before it,
-    by size for built code or an opted-in pull request, else one."""
-    first = next((e["of"] for e in pr["reviews"] if e["kind"] == "round"
-                  and e["round"] == 1 and e.get("of")), None)
-    if first:
-        return min(first, MAX_ROUNDS)
-    if not (pr["built_code"] or pr["opted_in"]):
-        return 1
-    return next((rounds for most, rounds in ROUNDS_BY_SIZE
+    """Review rounds, by changed lines (ROUNDS_BY_SIZE, MAX_ROUNDS), for
+    every pull request; once round 1 is posted, never fewer than the N of
+    its tag ("round 1 of N"): N never shrinks as fixes change the pull
+    request, but grows with it, or with a larger table."""
+    size = next((rounds for most, rounds in ROUNDS_BY_SIZE
                  if pr["changed"] <= most), MAX_ROUNDS)
+    first = next((e["of"] for e in pr["reviews"] if e["kind"] == "round"
+                  and e["round"] == 1 and e.get("of")), 0)
+    return min(max(first, size), MAX_ROUNDS)
 
 
 def decide_step(state, now):

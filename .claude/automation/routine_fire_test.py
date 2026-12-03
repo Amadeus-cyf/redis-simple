@@ -651,7 +651,36 @@ class PostTest(CiCase):
         for event in ({**labeled, "label": {"name": "bug"}},
                       {**labeled, "action": "unlabeled"}):
             self.assertEqual(self.decide(name="pull_request", event=event),
-                             {"do": "nothing", "why": "not the opt-in label"})
+                             {"do": "nothing", "why": "not the opt-in label, "
+                              "nor a change to ready for review"})
+
+    def test_ready_for_review_starts_the_review(self):
+        ready = {"action": "ready_for_review", "pull_request": {"number": 139}}
+        runs = f"{BASE}/actions/runs?head_sha={self.head}"
+        self.responses[runs] = {"workflow_runs": [
+            {"path": ".github/workflows/ci.yml", "status": "completed"},
+            {"path": ".github/workflows/rerun.yml", "status": "in_progress"}]}
+        self.assertEqual(self.decide(name="pull_request", event=ready), {
+            "do": "fire", "why": "#139: ready",
+            "text": self.fires.format("ready")})
+        self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS])
+        # A push just before it runs CI or the benchmark: gate-passed fires
+        # at its end.
+        for path in (".github/workflows/ci.yml",
+                     ".github/workflows/benchmark.yml"):
+            self.responses[runs]["workflow_runs"].append(
+                {"path": path, "status": "queued"})
+            self.assertIn("its end starts the routine", self.decide(
+                name="pull_request", event=ready)["why"])
+            self.responses[runs]["workflow_runs"].pop()
+        # A draft again, or one the automation does not drive.
+        self.open["draft"] = True
+        self.assertEqual(self.decide(name="pull_request", event=ready)["why"],
+                         "#139 is a draft again")
+        self.open.update(draft=False)
+        self.open["head"]["ref"] = "feature"
+        self.assertIn("does not drive it", self.decide(
+            name="pull_request", event=ready)["why"])
 
     def test_a_branch_name_never_reaches_the_payload_unchecked(self):
         self.open["head"]["ref"] = "auto/x;curl$(id)"
@@ -1157,7 +1186,7 @@ class WorkflowTest(unittest.TestCase):
             "  issue_comment:", "    types: [created]",
             "  pull_request_review:", "    types: [submitted]",
             "  pull_request_review_comment:", "    types: [created]",
-            "  pull_request:", "    types: [labeled]",
+            "  pull_request:", "    types: [labeled, ready_for_review]",
             "  push:", "    branches: [main]"])
         self.assertEqual(self.block("permissions:", 0), [
             "  contents: read", "  issues: read", "  pull-requests: read"])
