@@ -24,7 +24,7 @@ cmake --build --preset debug
 Presets build into `build/<preset>`. The release preset uses link-time
 optimization (`-O3 -flto`), as Redis' release build does. The server
 allocates with the bundled [mimalloc](https://github.com/microsoft/mimalloc)
-(`third_party/mimalloc`, v2.5.2), which replaces global `operator new` and
+(`third_party/mimalloc`, v3.7.2), which replaces global `operator new` and
 `delete` in the server executable only; sanitizer builds keep the default
 allocator, and `-DREDIS_SIMPLE_USE_MIMALLOC=OFF` selects the system one.
 
