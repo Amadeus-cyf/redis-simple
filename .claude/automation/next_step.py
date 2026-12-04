@@ -19,24 +19,42 @@ The cloud routine runs this first, then starts the one agent it names:
   fix           the open pull request needs its implementation agent: CI
                 fails, the benchmark verdict is not "pass", it needs a
                 merge (it conflicts with its base, or its base branch's
-                pull request merged), a review round or the owner's comment
-                is unanswered ("mark_ready": it marks the draft ready once
-                done)
+                pull request merged), a review round with points or the
+                owner's comment is unanswered ("mark_ready": it marks the
+                draft ready once done)
   ready         a review is due, but the pull request is a draft the
                 automation made (mark_ready): the implementation agent
                 marks it ready for review
   review        the open pull request, ready for review (not a draft), is
                 ready for its first review
   final-check   the open pull request, ready for review, answered a review
-                round, or changed after an LGTM: the review agent checks the
-                fixes ("round" is the round it posts, or "final" once no
-                round is left)
-  none          nothing to do: CI or the benchmark is still running, no CI
-                runs on the pull request (one into another branch than
-                main waits for its base branch's pull request to merge),
-                or it waits for the owner (an LGTM, a draft the owner made,
-                a final check that left it to them, or the review and fix
-                caps)
+                round, its round raised no points and the gate is known, or
+                it changed after an LGTM: the review agent checks the fixes
+                ("round" is the round it posts, or "final" once no round is
+                left)
+  none          nothing to do: CI or the benchmark is still running (after a
+                round that raised no points too), no CI runs on the pull
+                request (one into another branch than main waits for its
+                base branch's pull request to merge), or it waits for the
+                owner (an LGTM, a draft the owner made, a final check that
+                left it to them, or the review and fix caps)
+
+A round raised no points when it left the implementation agent nothing to
+answer: its tag ends " · no points" (a round posted before that suffix
+existed: its body says "no new point"), its body lists no must-fix or
+should-fix point and none still open, and none of the review agent's
+must-fix or should-fix inline threads is open (a nit's thread never holds a
+round). The body is read with review_body.py, as review_loop.py's table
+reads it; a check that names an earlier point by its label (`- 1.3: still
+open`) takes the severity of the point the table labels so, and one that
+names no known point counts. A thread is open until the review agent's
+latest reply in it is "verified in", "accepted", or "left for the owner".
+Such a round is not answered by a fix: it waited only for CI and the
+benchmark, so the review agent checks the head again once they are done,
+and a merge's "also" does not list it (idle_round). It asks for no fix
+(asks_fix), so it leaves the pull request ready: a draft after it is the
+owner's, and a post after it (a merge's, a CI fix's) is not one of the N
+fixes.
 
 The pull requests the automation drives are its auto/ ones from this
 repository, and any other from this repository that the owner labeled
@@ -105,9 +123,13 @@ again when CI ends on a pull request it drives, so the merges a push to
 main calls for follow each other.
 
 At most one auto/ pull request is open at a time; with more, the oldest is
-handled and the others are listed. Pull request state always comes from
-GitHub, never from notes. Only REST calls (`gh api`) are made, since
-GraphQL is blocked in the cloud sandbox. The script only reads.
+handled and the others are listed; --pr decides for one given pull request,
+on any branch, instead of the driven ones (the CI scan still runs).
+benchmark.yml skips a branch that is not an auto/ one, so there a change
+that is not docs only reads "missing" until a dispatch measures it. Pull
+request state always comes from GitHub, never from notes. Only REST calls
+(`gh api`) are made, since GraphQL is blocked in the cloud sandbox. The
+script only reads.
 
 JSON is always printed. When the step cannot be decided (GitHub refuses, a
 response has an unexpected shape), the action is "none", the reason starts
@@ -132,6 +154,7 @@ closes one whose regression it cannot fix) marks that release rejected, and
 the dependency is named again when upstream releases a newer one.
 
 Usage: .claude/automation/next_step.py [--upstream FILE] [--repository R]
+                                       [--pr N]
 """
 
 import argparse
@@ -150,6 +173,7 @@ import zipfile
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import ci_failures  # noqa: E402
+import review_body  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -201,10 +225,34 @@ FAILED = {"failure", "timed_out", "cancelled", "action_required",
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
 
 _ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
-                    r" · head ([0-9a-f]{7,40})")
+                    r" · head ([0-9a-f]{7,40})(.*)")
 _FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
 _LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
+# What follows a round tag's head when the round raised no points.
+_NO_POINTS = re.compile(r"^ · no points\b")
+# How a round posted before that suffix existed said it, in the paragraph
+# after its tag ("The new commit raises no new point.").
+_NO_POINTS_TEXT = re.compile(r"\bno new points?\b", re.IGNORECASE)
+# What a review body lists and checks is review_body.py's reading, the one
+# review_loop.py's table uses too. A check whose status is one of these
+# answered its point.
+_DONE = ("verified", "accepted", "left for the owner")
+# The first line of the review agent's inline comment that raises a point,
+# any severity, as review_loop.py's _POINT reads it: to number a review's
+# points as its table labels them (review_points()).
+_POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit)"
+                    r"\*\*", re.IGNORECASE)
+# The first line of the review agent's inline comment that raises a point
+# worth a round (auto-review.md; review_loop.py's _POINT reads the same),
+# or of one posted before 2026-12-02 (`[review agent] should-fix: ...`). A
+# nit's thread never holds a round: the final check lists it.
+_BLOCKING_THREAD = re.compile(r"^(?:🔍 \*\*Review agent\*\* · \*\*"
+                              r"|\[review agent\] )(must-fix|should-fix)\b",
+                              re.IGNORECASE)
+# The review agent's reply that closes one of its inline threads.
+_CLOSED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
+                     r"|left for the owner)")
 _VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
 # Reviews posted before 2026-12-02.
 _LEGACY = "Automated review (daily automation, review agent)"
@@ -243,9 +291,82 @@ def poster(body, login):
     return "owner"
 
 
-def review_events(reviews):
-    """The review agent's tagged reviews, oldest first."""
+def review_points(body, inline):
+    """The severities of a review's points in the order review_loop.py's
+    table labels them (<k>.1, <k>.2, ...): its inline points (`inline`,
+    oldest first), then the ones only its body lists, must-fix first."""
+    listed = review_body.body_points(body)
+    points = list(inline)
+    for severity in review_body.SEVERITIES:
+        points += [severity] * (listed[severity] - inline.count(severity))
+    return points
+
+
+def open_points(body, earlier=None):
+    """How many must-fix and should-fix points a review's body leaves open,
+    read with review_body.py: those it lists itself, and those of earlier
+    reviews it checks (under `**Round <k>, checked**` or `**Final check,
+    checked**`) as not verified, accepted, or left for the owner. Nits do
+    not count: they are never a round by themselves. A check that names
+    its point by its label (`- 2.3: still open`, `- final.1: ...`) gives no
+    severity: `earlier` maps a round's number, or "final", to the points of
+    the latest such review (review_points()), and a label that names none
+    of them counts."""
+    listed = review_body.body_points(body)
+    count = listed["must-fix"] + listed["should-fix"]
+    for (review, severity, number), status in review_body.body_checks(
+            body).items():
+        if status in _DONE:
+            continue
+        if severity is None:
+            points = (earlier or {}).get(review, [])
+            severity = (points[number - 1] if 0 < number <= len(points)
+                        else None)
+        count += severity != "nit"
+    return count
+
+
+def raised_no_points(rest, body, earlier=None):
+    """Whether a round left nothing to answer in its review: its tag ends
+    " · no points" (an older round: the paragraph after its tag says "no
+    new point"), and its body lists no point still open (open_points())."""
+    if not _NO_POINTS.match(rest):
+        paragraph = (body or "").replace("\r", "").strip().split(
+            "\n", 1)[-1].strip().split("\n\n", 1)[0]
+        if not _NO_POINTS_TEXT.search(paragraph):
+            return False
+    return open_points(body, earlier) == 0
+
+
+def open_threads(review_comments):
+    """How many of the review agent's must-fix and should-fix threads are
+    open: those whose latest reply from the review agent does not close
+    them. Replies from anyone else leave a thread as it is. A thread's
+    replies name its first comment in in_reply_to_id."""
+    threads = {}
+    for index, comment in enumerate(sorted(
+            review_comments, key=lambda c: c.get("created_at") or "")):
+        if poster(comment.get("body"), comment["user"]["login"]) != "review":
+            continue
+        root = comment.get("in_reply_to_id")
+        if root is None:
+            if _BLOCKING_THREAD.match(first_line(comment["body"])):
+                threads[comment.get("id", f"#{index}")] = False
+        elif root in threads:
+            threads[root] = bool(_CLOSED.match(first_line(comment["body"])))
+    return sum(not closed for closed in threads.values())
+
+
+def review_events(reviews, review_comments=()):
+    """The review agent's tagged reviews, oldest first. A round says whether
+    it raised no points (raised_no_points()). A tagged review lists its
+    "points" (review_points()), so a check by label in a later body finds
+    the point review_loop.py's table labels so: the review agent's inline
+    points (review_comments) count toward the review whose
+    pull_request_review_id they carry, or else the latest tagged one
+    posted by then."""
     events = []
+    tagged = []  # (event, review, what its round tag has after the head)
     legacy_rounds = 0
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
         line = first_line(review.get("body"))
@@ -256,12 +377,15 @@ def review_events(reviews):
             events.append({"kind": "round", "round": int(match[1]),
                            "of": int(match[2]), "head": match[3],
                            "time": time})
+            tagged.append((events[-1], review, match[4]))
         elif match := _FINAL.match(line):
             events.append({"kind": "final", "head": match[1], "time": time,
                            "not_ready": "not ready" in match[2],
                            "out_of_rounds": "not ready after" in match[2]})
+            tagged.append((events[-1], review, None))
         elif match := _LGTM.match(line):
             events.append({"kind": "lgtm", "head": match[1], "time": time})
+            tagged.append((events[-1], review, None))
         elif line.startswith(_LEGACY):
             head = review["commit_id"][:7]
             if "LGTM" in line:
@@ -275,6 +399,27 @@ def review_events(reviews):
             legacy_rounds += 1
             events.append({"kind": "round", "round": legacy_rounds,
                            "head": head, "time": time})
+    inline = [[] for _ in tagged]
+    by_id = {review["id"]: i for i, (_, review, _) in enumerate(tagged)
+             if "id" in review}
+    for comment in sorted(review_comments, key=lambda c: c.get("id") or 0):
+        match = _POINT.match(first_line(comment.get("body")))
+        if not match or comment.get("in_reply_to_id") or not tagged:
+            continue
+        index = by_id.get(comment.get("pull_request_review_id"))
+        if index is None:
+            index = max((i for i, (event, _, _) in enumerate(tagged)
+                         if event["time"] <= comment["created_at"]),
+                        default=0)
+        inline[index].append(review_body.severity_name(match[1]))
+    earlier = {}  # a round's number, or "final": its latest review's points
+    for (event, review, rest), points in zip(tagged, inline):
+        if rest is not None:
+            event["no_points"] = raised_no_points(rest, review.get("body"),
+                                                  earlier)
+        event["points"] = review_points(review.get("body"), points)
+        if event["kind"] != "lgtm":
+            earlier[event.get("round", "final")] = event["points"]
     return events
 
 
@@ -396,7 +541,8 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                     issue_comments):
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
-    pending, or missing."""
+    pending, or missing. A pull_request run that benchmark.yml skipped (on
+    a branch that is not this repository's auto/ one) is no verdict."""
     # The pull_request run on the head. A dispatch on the head's commit
     # (from the pull request's branch) is not one: it judges with the
     # branch's scripts.
@@ -590,10 +736,11 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
         "targets": targets[1].strip() if targets else "",
-        "reviews": review_events(reviews),
+        "reviews": review_events(reviews, review_comments),
         # Its commits that its base lacks, for merge_only.
         "commits": branch_commits(commits),
         "posts": posts(reviews, issue_comments, review_comments),
+        "open_threads": open_threads(review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
         "benchmark": ({"status": "not-needed"} if docs_only else
@@ -671,17 +818,26 @@ def handled(pulls, repository):
     return fixes + opted + auto[:1], auto
 
 
-def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep):
+def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
+           number=None):
+    """What the decision reads: the driven pull requests' states, in the
+    order they are handled (handled()), or with number, that pull
+    request's alone (any branch's)."""
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
     order, auto = handled(pulls, repository)
     # "auto" counts toward the one auto/ pull request; "prs" is the order
-    # the pull requests are handled in.
-    state = {"auto": [p["number"] for p in auto],
+    # the pull requests are handled in. With number, that pull request is
+    # both, alone, so no upgrade or implement step follows it.
+    counted = [p["number"] for p in auto]
+    numbers = [p["number"] for p in order]
+    if number is not None:
+        counted, numbers = [number], [number]
+    state = {"auto": counted,
              "upstream": mark_covered(upstream, pulls),
              "unchecked": unchecked(upstream),
-             "prs": [pr_state(rest, repository, p["number"], root, sleep)
-                     for p in order]}
-    if not auto:
+             "prs": [pr_state(rest, repository, n, root, sleep)
+                     for n in numbers]}
+    if not counted:
         state["main_ci"] = main_ci(rest, repository)
         if any(not item["covered_by"] for item in state["upstream"]):
             mark_rejected(state["upstream"], rest.get_all(
@@ -709,6 +865,17 @@ def claimed_targets(line):
     return sorted(part.strip() for part in line.split(";") if part.strip())
 
 
+def idle_round(pr):
+    """Whether the head's latest review is a round that left nothing to
+    answer (its no_points, and no thread open): it waits only for the gate,
+    and then for the review agent's next check, not for a fix."""
+    events = pr["reviews"]
+    last = events[-1] if events else None
+    return bool(last and last["kind"] == "round" and last.get("no_points") and
+                same_commit(last["head"], pr["head"]) and
+                not pr["open_threads"])
+
+
 def branch_commits(commits):
     """pulls/<n>/commits as merge_only reads them: each one's sha and its
     parents' shas."""
@@ -717,11 +884,22 @@ def branch_commits(commits):
             for c in commits]
 
 
-def asks_fix(event):
-    """Whether a review asks the implementation agent for fixes: a round,
-    or a final check that did not leave the pull request to the owner."""
-    return event["kind"] == "round" or (event["kind"] == "final" and
-                                        not event["not_ready"])
+def asks_fix(event, open_threads=0):
+    """Whether a review asks the implementation agent for fixes: a round
+    that raised points (not its no_points), or a final check that did not
+    leave the pull request to the owner. A round that raised none asks for
+    one too while one of the review agent's must-fix or should-fix threads
+    is open (open_threads, the pull request's count, given for its last
+    review only), as review_answer() then asks for its answer (idle_round)."""
+    if event["kind"] == "round":
+        return not event.get("no_points") or open_threads > 0
+    return event["kind"] == "final" and not event["not_ready"]
+
+
+def last_asks_fix(pr):
+    """Whether the pull request's last review asks for fixes (asks_fix)."""
+    events = pr["reviews"]
+    return bool(events) and asks_fix(events[-1], pr["open_threads"])
 
 
 def merge_only(commits, since, head):
@@ -766,7 +944,8 @@ def tally(pr, max_rounds):
     review that asked for one (asks_fix) and that the implementation agent
     posted after before the next review, up to N: past them, the
     automation answers no review (fix_capped), so a later post (a merge's,
-    or a CI fix's) answers none."""
+    or a CI fix's) answers none. Nor does one after a round that raised no
+    points, which asked for none."""
     events = pr["reviews"]
     answers = [when for when, who in pr["posts"] if who == "implementation"]
     marks, fixes = [], 0
@@ -775,7 +954,8 @@ def tally(pr, max_rounds):
         after = events[index + 1] if index + 1 < len(events) else None
         review = not rechecks_merge(pr, before, event["head"]) and not (
             event["kind"] == "final" and after and after["kind"] == "round")
-        fix = (asks_fix(event) and fixes < max_rounds and
+        asks = asks_fix(event, 0 if after else pr["open_threads"])
+        fix = (asks and fixes < max_rounds and
                any(event["time"] < when and
                    (not after or when < after["time"]) for when in answers))
         fixes += fix
@@ -792,8 +972,7 @@ def counted(pr, max_rounds):
 def fix_capped(pr, max_rounds):
     """Whether the last review asks for a fix past the N the pull request
     gets: it is then left to the owner, whatever comes after it."""
-    events = pr["reviews"]
-    if not events or not asks_fix(events[-1]):
+    if not last_asks_fix(pr):
         return False
     return sum(f for _, f in tally(pr, max_rounds)[:-1]) >= max_rounds
 
@@ -829,10 +1008,11 @@ def automation_draft(pr, max_rounds):
     """Whether the pull request, as a draft, is one the automation made, so
     the implementation agent marks it ready: an auto/ one before its first
     review (opened as a draft), or one whose last review asked for fixes
-    (the review agent changed it to draft), or ended the rounds of a
-    smaller N (grown_past). Never one the owner made a draft (an opted-in
-    one before its first review, or any after an LGTM), or one a not-ready
-    final check or the fix cap left to the owner. A draft the owner made
+    (asks_fix: the review agent changed it to draft), or ended the rounds
+    of a smaller N (grown_past). Never one the owner made a draft (an
+    opted-in one before its first review, or any after an LGTM or a round
+    that raised no points, which leave it ready), or one a not-ready final
+    check or the fix cap left to the owner. A draft the owner made
     while the last review asks for fixes counts as the automation's, so it
     is marked ready again: the owner pauses a pull request by closing it,
     or by removing the label from an opted-in one."""
@@ -841,20 +1021,22 @@ def automation_draft(pr, max_rounds):
         return pr["branch"].startswith(BRANCH_PREFIX)
     if grown_past(pr, max_rounds):
         return True
-    return asks_fix(events[-1]) and not fix_capped(pr, max_rounds)
+    return last_asks_fix(pr) and not fix_capped(pr, max_rounds)
 
 
 def review_answer(pr, posts_by):
     """The fix the review agent's last post on the head asks for, while the
     implementation agent has not answered it, else None. A final check that
-    left the pull request to the owner asks for none, nor does a review
-    past the fix cap (fix_capped)."""
+    left the pull request to the owner asks for none, nor does a round that
+    raised no points (idle_round), or a review past the fix cap
+    (fix_capped)."""
     events = pr["reviews"]
     last = events[-1] if events else None
     if (not last or last["kind"] == "lgtm" or fix_capped(pr, rounds_for(pr))
             or
             not same_commit(last["head"], pr["head"]) or
-            posts_by.get("implementation", "") > last["time"]):
+            posts_by.get("implementation", "") > last["time"] or
+            idle_round(pr)):
         return None
     if last["kind"] == "final":
         return None if last["not_ready"] else "the final check left a must-fix"
@@ -942,6 +1124,18 @@ def decide_pr(pr, now):
              "mark_ready": (pr["draft"] and automation_draft(pr, max_rounds)
                             and not review_capped(pr, max_rounds))}
     posts_by = last_posts(pr)
+    events = pr["reviews"]
+    last = events[-1] if events else None
+    # The head's latest review is a round that left nothing to answer: it
+    # waits only for the gate, and then for the review agent's next check.
+    idle = idle_round(pr)
+
+    def wait(what, otherwise):
+        if not idle:
+            return "none", otherwise, extra
+        return ("none", f"round {last['round']} raised no points; waiting "
+                f"for {what} on {pr['head'][:7]} before the final check",
+                extra)
 
     if fix := merge_fix(pr, posts_by):
         reason, also, merge = fix
@@ -960,7 +1154,7 @@ def decide_pr(pr, now):
         if hours_since(ci["started"], now) > STALE_HOURS:
             return ("fix", f"the CI run has not finished in {STALE_HOURS} "
                     "hours: cancel it and rerun it", extra)
-        return "none", "CI is pending on the head", extra
+        return wait("CI", "CI is pending on the head")
     if ci["state"] == "missing":
         # ci.yml runs on pull requests into main only: on one into another
         # branch no commit starts CI, and an empty commit would only move
@@ -977,14 +1171,14 @@ def decide_pr(pr, now):
             return ("fix", f"no CI run on the head {STALE_HOURS}+ hours "
                     "after it was committed: start one with an empty commit",
                     extra)
-        return "none", "CI is missing on the head", extra
+        return wait("CI", "CI is missing on the head")
     status = benchmark["status"]
     if status == "pending":
         if hours_since(benchmark["started"], now) > STALE_HOURS:
             return ("fix", "the benchmark run has not finished in "
                     f"{STALE_HOURS} hours: cancel it and dispatch a full "
                     "run for the head", extra)
-        return "none", "the benchmark is still running", extra
+        return wait("the benchmark", "the benchmark is still running")
     if status == "missing":
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return ("fix", f"no benchmark verdict for the head{detail}: dispatch "
@@ -1012,15 +1206,17 @@ def decide_pr(pr, now):
         return ("fix", f"the benchmark verdict is {status}{detail}: find "
                 "out why", extra)
 
-    events = pr["reviews"]
     if not events:
         due = "review", "ready for its first review", 1
     else:
-        last = events[-1]
         current = same_commit(last["head"], pr["head"])
         answered = not current or posts_by.get("implementation", "") > (
             last["time"])
         rounds = max((e.get("round", 0) for e in events), default=0)
+        # Not answered, yet no fix is due: the round raised no points
+        # (idle_round), and the gate it waited for is known.
+        done = "was answered" if answered else (
+            "raised no points and the gate is known")
         if last["kind"] == "lgtm":
             if current and pr["lgtm_comment"]:
                 return ("none", "LGTM on the head: waits for the owner to "
@@ -1039,10 +1235,10 @@ def decide_pr(pr, now):
         elif answer := review_answer(pr, posts_by):
             return "fix", answer, extra
         elif last["kind"] == "round" and rounds < max_rounds:
-            due = "final-check", f"round {rounds} was answered", rounds + 1
+            due = "final-check", f"round {rounds} {done}", rounds + 1
         else:
-            due = ("final-check", f"round {rounds} of {max_rounds} was "
-                   "answered: only the final check is left", "final")
+            due = ("final-check", f"round {rounds} of {max_rounds} {done}: "
+                   "only the final check is left", "final")
     action, reason, round_ = due
     if review_capped(pr, max_rounds):
         return ("none", f"left to the owner: it had the {max_rounds + 1} "
@@ -1158,6 +1354,7 @@ def decide_step(state, now):
                 "judge_changed": not extra["approvable"],
                 "docs_only": pr["docs_only"], "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
+                "open_threads": pr["open_threads"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),
                                    default=0)}
     if pr["mergeable_unknown"]:
@@ -1191,6 +1388,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--upstream", help="check_upstream.py --json output")
     parser.add_argument("--repository", default=REPOSITORY)
+    parser.add_argument("--pr", type=int, help="decide for this pull "
+                        "request (any branch) instead of the oldest open "
+                        "auto/ one")
     arguments = parser.parse_args()
     upstream, upstream_error = None, None
     if arguments.upstream:
@@ -1198,7 +1398,8 @@ def main():
     # The routine reads this output to choose its agent, so whatever goes
     # wrong still prints a decision: one that starts nothing.
     try:
-        state = gather(Rest(), arguments.repository, upstream)
+        state = gather(Rest(), arguments.repository, upstream,
+                       number=arguments.pr)
         decision = decide(state, datetime.datetime.now(datetime.timezone.utc))
     except Exception as error:  # pylint: disable=broad-except
         if not isinstance(error, RestError):

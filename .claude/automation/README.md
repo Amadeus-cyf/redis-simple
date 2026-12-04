@@ -184,7 +184,8 @@ one.
   `fix` reason (`the branch conflicts with main: merge origin/main`, or `with
   its base <branch>` for a stacked one) and its `merge` field (`branch`, the
   base to merge) also list what the pull request owes besides (`also`: an
-  unanswered review round, the owner's comment, a CI failure), so one run
+  unanswered review round with points, the owner's comment, a CI failure),
+  so one run
   merges `origin/<branch>` (never a rebase or force-push), runs the checks for
   the files it touched, answers those, pushes once, and posts a comment with
   one line per conflicted file. When the commits since the head the review
@@ -401,10 +402,10 @@ request's head, but the prompt checks out main.
 These scripts only read; they call GitHub's REST API through `gh api`, since
 GraphQL is blocked in the cloud sandbox:
 
-- `next_step.py [--upstream FILE]` prints the run's step as JSON: `upgrade`,
-  `implement`, `fix`, `ready`, `review`, `final-check`, or `none`, with the
-  pull request and why (`ready`: a draft whose fix is done, to mark ready for
-  review). It counts review rounds from the review agent's tagged reviews, reads
+- `next_step.py [--upstream FILE] [--pr N]` prints the run's step as JSON:
+  `upgrade`, `implement`, `fix`, `ready`, `review`, `final-check`, or `none`,
+  with the pull request and why (`ready`: a draft whose fix is done, to mark
+  ready for review). It counts review rounds from the review agent's tagged reviews, reads
   CI and the benchmark verdict (the `verdict` artifact) for the head, waits
   while either still runs, and keeps one `auto/` pull request open at a time. It
   checks the changed files itself for edits to the benchmark judge, since a pull
@@ -420,6 +421,33 @@ GraphQL is blocked in the cloud sandbox:
     run gets `fix` (an empty commit) 12 hours after its commit, but only on
     a pull request into main: `ci.yml` runs on no other, so a stacked one
     gets `none` until its base branch's pull request merges.
+  - A round on the head that raised no points (its tag ends ` · no points`,
+    its body lists no must-fix or should-fix point still open, and each of
+    the review agent's must-fix and should-fix inline threads ends in its
+    `verified in`, `accepted`, or `left for the owner` reply; a nit's
+    thread holds nothing, and the final check lists it) leaves the
+    implementation agent nothing to answer: the step is `none` while CI or
+    the benchmark runs ("round k raised no points; waiting for CI on <sha7>
+    before the final check"), then `final-check` on the same head, and a
+    merge's `fix` does not list it in `also`. It asks for no fix
+    (`asks_fix`), so it leaves the pull request ready: a draft after it is
+    the owner's (`mark_ready` false), and a merge or CI fix after it is not
+    one of the N fixes. A gate
+    that fails or has no verdict is still `fix`. An older round without the
+    suffix counts when the paragraph after its tag says "no new point".
+    The body is read with `review_body.py`, as `review_loop.py`'s table
+    reads it, checks under `**Final check, checked**` included; a check
+    by label (`- 1.3: still open`) takes the severity of the point the
+    table labels so, and one that names no known point counts.
+  - `--pr N` decides for that pull request, on any branch, instead of the
+    pull requests the automation drives (the CI fixes, the labeled ones,
+    and the oldest open `auto/` one): for checking a decision by hand. The
+    CI scan still runs, so a `fix-ci` names the pull request's own step in
+    `step`. The gate is
+    the same on every branch. `benchmark.yml` skips the `pull_request` run
+    of a branch that is not `auto/`, which is no verdict, so a change that
+    is not docs only reads `missing` (`fix`: dispatch the benchmark) until a
+    dispatch from `main` measures it.
   - A dispatched benchmark run is waited for only when it was dispatched
     from `main` and its name says it is for this pull request
     (`benchmark.yml`'s `run-name`, "Benchmark pull request #N"), and it
@@ -541,7 +569,8 @@ gives them.
 `review_body.py` is the one reading of how a review body lists its points
 and checks an earlier review's. `review_loop.py` reads bodies with it, and
 `next_step.py` imports it rather than keep a copy: a test fails when
-`next_step.py` holds a copy that differs.
+`next_step.py` holds a copy that differs, or numbers a review's points
+otherwise than the table labels them.
 
 The review agent posts from the owner's account, so GitHub shows its reviews
 as comments, never approvals, and the table marks an LGTM instead: its row's
@@ -550,9 +579,15 @@ reads `✅ **LGTM** at <sha7>, ready to merge`, or on a draft (which the owner
 made, since an LGTM leaves the pull request ready) `✅ **LGTM** at <sha7>,
 ready to merge once the owner marks it ready (draft)`. A review that is due
 on a draft reads `waiting for the implementation agent to mark it ready for
-review round <k>` (or `for the final check`). After `Now:`, a `Caps:` line
-gives the rounds, reviews, and fixes used of the N, N+1, and N the loop
-gets, counted as `next_step.py` counts them.
+review round <k>` (or `for the final check`). A round that raised no points
+and left no must-fix or should-fix thread open (`asks_fix`) waits for no
+answer: `Now:` reads `round <k> raised no points: waiting for review round
+<k+1>` (or `for the final check`), on its head or after a later push, and
+adds ` once the owner marks it ready (draft)` on a draft, which such a round
+leaves to the owner. A thread the review agent reopens makes it `waiting for
+the implementation agent to answer round <k>` again. After `Now:`, a
+`Caps:` line gives the rounds, reviews, and fixes used of the N, N+1, and N
+the loop gets, counted as `next_step.py` counts them.
 The LGTM review and LGTM comment end with the line
 `**Conclusion: ✅ LGTM, ready to merge**`, and a not-ready final check with
 `**Conclusion: not ready**: <why>`. Only first lines are tags: neither script

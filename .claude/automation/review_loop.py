@@ -738,12 +738,23 @@ class Loop:
                 return "left to the owner" + draft
             return ("waiting for the implementation agent to fix the final "
                     "check's must-fix" + draft)
-        if not answered:
+        asks = next_step.last_asks_fix(self.pr)
+        if not answered and asks:
             return ("waiting for the implementation agent to answer round "
                     f"{last['round']}" + draft)
-        if last["round"] < max(last["of"], self.rounds):
-            return due(f"review round {last['round'] + 1}")
-        return due("the final check")
+        ahead = (f"review round {last['round'] + 1}"
+                 if last["round"] < max(last["of"], self.rounds)
+                 else "the final check")
+        if not asks:
+            # The round raised no points and no thread is open (asks_fix):
+            # next_step.py waits for no answer, only for the gate and then
+            # the review agent's next check (idle_round), on this head or a
+            # later one. It leaves the pull request ready, so a draft is the
+            # owner's (automation_draft), answered or not.
+            owners = " once the owner marks it ready" + draft if draft else ""
+            return (f"round {last['round']} raised no points: waiting for "
+                    f"{ahead}" + owners)
+        return due(ahead)
 
 
 def _seconds(text):
@@ -756,10 +767,14 @@ def _cell(text):
 
 
 def facts(data):
-    """The pull request as next_step.py reads it: its tagged reviews, its
-    posts, its commits and its changed lines."""
+    """The pull request as next_step.py reads it: its tagged reviews (with
+    their inline points, so a round's no_points is read as next_step.py
+    reads it), its open threads, its posts, its commits and its changed
+    lines."""
     pull = data["pull"]
-    return {"reviews": next_step.review_events(data["reviews"]),
+    return {"reviews": next_step.review_events(data["reviews"],
+                                               data["review_comments"]),
+            "open_threads": next_step.open_threads(data["review_comments"]),
             "posts": next_step.posts(data["reviews"], data["issue_comments"],
                                      data["review_comments"]),
             "commits": next_step.branch_commits(data["commits"]),

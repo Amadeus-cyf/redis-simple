@@ -305,6 +305,11 @@ Do what `reason` says, on the same pull request, then mark it ready when
 - A review round or the owner's comments: weigh every point on its merits;
   fix what is right, decline with reasons what is wrong, out of scope, or
   against `CLAUDE.md` or the numbers. Answer a whole round in one update.
+  A round that raised no points (its tag ends ` · no points`, every
+  must-fix and should-fix thread closed) never comes to you: it waits for
+  the gate, then for the review agent, and a merge's `also` does not list
+  it. It leaves the pull request ready, so a draft after it is the
+  owner's (`mark_ready: false`).
   Reply in each thread (what changed and the commit, or why not); do not
   resolve threads. Keep `## Review` current: each point, how it was
   handled, and anything left for the owner. After two contested answers on

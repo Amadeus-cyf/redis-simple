@@ -107,6 +107,18 @@ it to the owner.
 A re-check of only merges after an LGTM (below) does not count. An LGTM on
 the head ends the loop.
 
+A round that raises no must-fix or should-fix point and leaves none open,
+but cannot conclude because CI or the benchmark is still running, ends its
+tag with ` · no points`, inline nits or not:
+`🔍 **Review agent** · round <k> of <max_rounds> · head <sha7> · no points`.
+`next_step.py` then waits for the gate instead of sending the implementation
+agent, and sends you back to the same head once it is known. It reads a
+round so only when each of your must-fix and should-fix threads ends in
+your `verified in`, `accepted`, or `left for the owner` reply and the body
+lists no must-fix or should-fix point still open; a nit's thread does not
+hold it (the final check lists it for the owner), and any other round
+waits for its answer.
+
 - Round 1 (`action: review`): raise everything you find in one review. If
   nothing but nits, give the LGTM at once and list the nits.
 - Later rounds (`action: final-check` with a number): check only the fixes.

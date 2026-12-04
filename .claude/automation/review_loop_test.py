@@ -176,10 +176,11 @@ class RecordedTest(unittest.TestCase):
             ["2", link("6131558e8ab6a8ba31fd5b703202bfe4bc1e9d2a"),
              "no points", "1.1–1.4 verified",
              f"[review]({second['html_url']})"]])
-        # As next_step.py reads it: a round on the head stays unanswered
-        # until the implementation agent posts after it.
-        self.assertEqual(now, "waiting for the implementation agent to "
-                              "answer round 2")
+        # As next_step.py reads it: round 2 raised no points ("raises no
+        # new point", its threads all verified), so it waits for no answer
+        # but for the gate, then the next round.
+        self.assertEqual(now, "round 2 raised no points: waiting for review "
+                              "round 3")
 
     def test_pull_request_142_before_round_two(self):
         responses = recorded(142)
@@ -325,6 +326,71 @@ class SyntheticTest(unittest.TestCase):
         pull.data["pull"].update(additions=500, deletions=100)
         self.assertIn("\nCaps: 1 of 5 rounds used; 1 of 6 reviews, 1 of 5 "
                       "fixes\n", pull.render())
+
+    def test_caps_after_a_round_with_no_points(self):
+        # As next_step.py counts them: a round that raised no points asks
+        # for no fix, so a merge after it is not one. Its body's check by
+        # label names round 1's inline nit, which holds nothing.
+        pull = Synthetic(A)
+        should_fix, _ = pull.review("🔍 **Review agent** · round 1 of 3 · "
+                                    "head aaaaaaa", ["should-fix", "nit"])
+        pull.push(B)
+        pull.reply(should_fix,
+                   "🛠️ **Implementation agent** · fixed in bbbbbbb")
+        pull.reply(should_fix, "🔍 **Review agent** · verified in bbbbbbb")
+        pull.review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb · no "
+                    "points", body="**Round 1, checked**\n- 1.2: still open")
+        pull.comment("🛠️ **Implementation agent** · merged origin/main "
+                     "(ccccccc) in ddddddd")
+        self.assertIn("\nCaps: 2 of 3 rounds used; 2 of 4 reviews, 1 of 3 "
+                      "fixes\n", pull.render())
+        # A thread the review agent reopened asks for a fix again, and the
+        # answer after it is one.
+        pull.reply(should_fix, "🔍 **Review agent** · still wrong: x")
+        pull.comment("🛠️ **Implementation agent** · fixed in ddddddd")
+        self.assertIn("\nCaps: 2 of 3 rounds used; 2 of 4 reviews, 2 of 3 "
+                      "fixes\n", pull.render())
+
+    def test_a_round_with_no_points_waits_for_no_answer(self):
+        # As next_step.py decides (idle_round): no answer is due, only the
+        # gate and then the next round. Such a round leaves the pull request
+        # ready, so a draft is the owner's.
+        pull = Synthetic(A)
+        point, = pull.review("🔍 **Review agent** · round 1 of 3 · head "
+                             "aaaaaaa", ["should-fix"])
+        pull.push(B)
+        pull.reply(point, "🛠️ **Implementation agent** · fixed in bbbbbbb")
+        pull.reply(point, "🔍 **Review agent** · verified in bbbbbbb")
+        pull.review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb · no "
+                    "points")
+        self.assertEqual(pull.table()[1], "round 2 raised no points: "
+                         "waiting for review round 3")
+        pull.data["pull"]["draft"] = True
+        self.assertEqual(pull.table()[1], "round 2 raised no points: "
+                         "waiting for review round 3 once the owner marks it "
+                         "ready (draft)")
+        # A thread the review agent reopened holds it.
+        pull.data["pull"]["draft"] = False
+        pull.reply(point, "🔍 **Review agent** · still wrong: x")
+        self.assertEqual(pull.table()[1], "waiting for the implementation "
+                         "agent to answer round 2")
+        # Once the thread is verified again and the branch moves on (a
+        # merge), round 3 is due on the new head, and a draft is still the
+        # owner's.
+        pull.reply(point, "🔍 **Review agent** · verified in bbbbbbb")
+        pull.push(C)
+        pull.comment("🛠️ **Implementation agent** · merged main (ccccccc) "
+                     "in ccccccc")
+        pull.data["pull"]["draft"] = True
+        self.assertEqual(pull.table()[1], "round 2 raised no points: "
+                         "waiting for review round 3 once the owner marks it "
+                         "ready (draft)")
+        # The last round leaves the final check.
+        pull = Synthetic(A)
+        pull.review("🔍 **Review agent** · round 3 of 3 · head aaaaaaa · no "
+                    "points")
+        self.assertEqual(pull.table()[1], "round 3 raised no points: "
+                         "waiting for the final check")
 
     def test_fixes_then_lgtm(self):
         pull = Synthetic(A)
@@ -986,7 +1052,7 @@ class TagsTest(unittest.TestCase):
 
 class SharedBodyTest(unittest.TestCase):
     """review_body.py is the one reading of how a review body lists and
-    checks points. next_step.py imports it; a copy there (#151 keeps one
+    checks points. next_step.py imports it; a copy there (#151 kept one
     under these names) fails here once it differs."""
 
     # The name a copy in next_step.py has: the name in review_body.py.
@@ -1013,6 +1079,28 @@ class SharedBodyTest(unittest.TestCase):
         self.assertIs(review_loop.body_points, review_body.body_points)
         self.assertIs(review_loop.body_checks, review_body.body_checks)
         self.assertIs(review_loop.CHECKS, review_body.CHECKS)
+
+    def test_next_step_numbers_points_as_the_table_does(self):
+        # A check by label (`- 1.3: still open`) names the point the table
+        # labels so; next_step.py finds its severity in review_events()'s
+        # "points" (next_step_test.py's BodyPointsTest checks an inline
+        # point without its review's id).
+        self.assertEqual(
+            (next_step._POINT.pattern, next_step._POINT.flags),
+            (review_loop._POINT.pattern, review_loop._POINT.flags))
+        for number in (136, 141, 142, 144):
+            data = data_of(recorded(number), number)
+            loop = review_loop.Loop(data, REPOSITORY, NOW)
+            theirs = [(event["time"], [point["severity"]
+                                       for point in event["points"]])
+                      for event in loop.events]
+            mine = [(event["time"], event["points"]) for event in
+                    next_step.review_events(data["reviews"],
+                                            data["review_comments"])
+                    if "points" in event]
+            with self.subTest(number=number):
+                self.assertTrue(any(points for _, points in theirs))
+                self.assertEqual(mine, theirs)
 
 
 class UpdateTest(unittest.TestCase):
