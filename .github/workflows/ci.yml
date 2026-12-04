@@ -225,7 +225,15 @@ jobs:
           - name: NetBSD
             system: netbsd
             version: '11.1'
-            install: sudo pkgin -y install cmake gcc14
+            # The image's pkgin reads ftp.NetBSD.org, a single server, over
+            # FTP; on 2026-12-02 it timed out for every NetBSD job for 13
+            # minutes while the other BSDs, reading other servers, installed.
+            # pkgsrc's CDN serves the same repository over HTTPS. PKG_REPOS
+            # replaces pkgin's repositories.conf, and -f reads the new one's
+            # summary.
+            install: >-
+              sudo env PKG_REPOS="https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/$(uname -r)/All"
+              pkgin -fy install cmake gcc14
             cc: /usr/pkg/gcc14/bin/gcc
             cxx: /usr/pkg/gcc14/bin/g++
             ldflags: -Wl,-R/usr/pkg/gcc14/lib

@@ -132,7 +132,10 @@ presets and runs their unit and integration tests in a virtual machine on a
 Linux runner, through `cross-platform-actions/action`: FreeBSD 15.1 and
 OpenBSD 8.0 with their base clang, and NetBSD 11.1 (GCC 14 from pkgsrc) and
 DragonFly BSD 6.4.2 (GCC 16 from dports), whose base GCC is older than the
-project needs. Each takes the newest release the action offers.
+project needs. Each takes the newest release the action offers. NetBSD's
+packages come from pkgsrc's CDN (`cdn.NetBSD.org`, over HTTPS), not the
+image's `ftp.NetBSD.org`, a single server that timed out every NetBSD job
+for 13 minutes on 2026-12-02.
 
 Locally, the debug build and its tests are:
 
