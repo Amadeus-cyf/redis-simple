@@ -192,7 +192,38 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
               "replaced it, and measure idle clients and 4 KiB values again")
     endif()
   endforeach()
-  set(MI_EXTRA_CPPDEFS "${REDIS_SIMPLE_MIMALLOC_LAYOUT}" CACHE STRING "" FORCE)
+  # An allocation that finds no free block in the first page of its size
+  # class searches the class's queue of pages. mimalloc 3 leaves two full
+  # pages of each class up to 10 KiB in that queue (up to ten while other
+  # threads' frees keep reviving them), where later searches visit them
+  # again, and abandons the other full pages for any thread to take over.
+  # mimalloc 2 moved each full page to its thread's queue of full pages,
+  # which MI_DEFAULT_PAGE_FULL_RETAIN=-1 sets back. mimalloc 3 also adds
+  # one block at a time to a page of 5 KiB blocks, where mimalloc 2 added
+  # four, so every 4 KiB value searches. Against
+  # 3.7.2's default, -1 took 0.5% off large-values' instructions on Linux
+  # arm64 and changed no other row beyond its noise. The one-block steps,
+  # most of the rest of that workload's gap to mimalloc 2, are constants in
+  # src/alloc/page.c that no definition reaches. MIMALLOC_PAGE_FULL_RETAIN
+  # in the environment still overrides the default. mimalloc does not
+  # document the definition either, so a version that stops reading it
+  # fails here too.
+  set(REDIS_SIMPLE_MIMALLOC_DEFAULTS "MI_DEFAULT_PAGE_FULL_RETAIN=-1")
+  file(READ "third_party/mimalloc/src/util/options.c"
+       REDIS_SIMPLE_MIMALLOC_OPTIONS)
+  foreach(definition IN LISTS REDIS_SIMPLE_MIMALLOC_DEFAULTS)
+    string(REGEX REPLACE "=.*" "" name "${definition}")
+    string(FIND "${REDIS_SIMPLE_MIMALLOC_OPTIONS}" "#ifndef ${name}"
+           REDIS_SIMPLE_MIMALLOC_READS_NAME)
+    if(REDIS_SIMPLE_MIMALLOC_READS_NAME EQUAL -1)
+      message(FATAL_ERROR
+              "third_party/mimalloc no longer reads ${name}: find what "
+              "replaced it, and measure the large-values workload again")
+    endif()
+  endforeach()
+  set(MI_EXTRA_CPPDEFS
+      "${REDIS_SIMPLE_MIMALLOC_LAYOUT};${REDIS_SIMPLE_MIMALLOC_DEFAULTS}"
+      CACHE STRING "" FORCE)
   # mimalloc 3 defaults to FULL on Linux, which purges nothing smaller than a
   # 2 MiB transparent huge page: 3,000 idle clients' freed buffers stayed
   # resident, 2.7 MiB grew to 6.7 MiB. ON still lets the kernel back large

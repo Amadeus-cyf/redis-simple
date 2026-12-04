@@ -819,7 +819,19 @@ Before committing, run the relevant build and tests.
   held one block fewer (a 4 KiB value took 6.6% more memory). Keep
   `MI_PAGE_LARGE_CACHE_OFFSET` at its default: 0 saves another 0.1 to 0.3%
   of a loaded server's memory, but doubled the first-level cache misses of
-  the `list-edits` workload in callgrind's cache simulation. When updating
+  the `list-edits` workload in callgrind's cache simulation.
+  `CMakeLists.txt` also sets `MI_DEFAULT_PAGE_FULL_RETAIN=-1`: mimalloc 3
+  leaves two full pages of each class up to 10 KiB (more while other
+  threads' frees revive them) in the queue that every search of the class
+  visits, and abandons the others to any thread, where
+  -1 moves each full page to its thread's queue of full pages, as mimalloc
+  2 did. That took 0.5% off the `large-values` workload's instructions,
+  whose 4 KiB values search on nearly every allocation, since mimalloc 3
+  adds one 5 KiB block at a time to a page where mimalloc 2 added four.
+  Those steps
+  (`MI_MIN_EXTEND` and `MI_MAX_EXTEND_SIZE` in `src/alloc/page.c`) are most
+  of what that workload still costs over mimalloc 2; no definition reaches
+  them, and the submodule stays unpatched. When updating
   mimalloc, measure idle clients and values of 4 KiB as well as the
   benchmark's rows, whose values stop at 100 bytes.
   mimalloc keeps its default purge delay, so a busy server reuses freed
