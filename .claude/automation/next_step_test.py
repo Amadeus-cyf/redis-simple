@@ -33,11 +33,29 @@ ROUND_1 = "545095aba8b33fe214a9b6f00d300beb380dc0e3"
 ROUND_2 = "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
 BENCHMARK_RUN = 46666557301
 VERDICT_ARTIFACT = 99
-# The benchmark runs that succeeded since #123 was opened: where an earlier
-# head's "pass" is looked for on a "no-gain".
-HISTORY = (f"repos/{REPOSITORY}/actions/workflows/benchmark.yml/runs"
-           "?status=success&created=%3E%3D2026-12-01")
+# The jobs of the head's benchmark run, which measured every platform.
+JOBS = f"{BASE}/actions/runs/{BENCHMARK_RUN}/jobs?filter=all"
+FULL_RUN_JOBS = [{"name": "Setup"}, {"name": "Report"}] + [
+    {"name": f"Measure ({platform}, {part})"}
+    for platform in ("Linux x86_64", "Linux arm64", "macOS arm64",
+                     "macOS x86_64")
+    for part in ("cpu", "memory")]
 NOW = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
+
+
+def history(branch):
+    """The benchmark runs on `branch` that succeeded since #123 was opened:
+    where an earlier head's "pass" is looked for on a "no-gain", with the
+    ones dispatched from main (DISPATCHES)."""
+    return (f"repos/{REPOSITORY}/actions/workflows/benchmark.yml/runs"
+            f"?status=success&event=pull_request&branch={branch}"
+            "&created=%3E%3D2026-12-01")
+
+
+HISTORY = history("auto/2026-12-01-docs-match-tree")
+DISPATCHES = (f"repos/{REPOSITORY}/actions/workflows/benchmark.yml/runs"
+              "?status=success&event=workflow_dispatch&branch=main"
+              "&created=%3E%3D2026-12-01")
 
 
 def testdata(name):
@@ -103,6 +121,8 @@ class NextStepTest(unittest.TestCase):
         self.verdict = json.loads(testdata("verdict-pass-partial.json"))
         self.verdict["status"] = "pass"
         self.responses[HISTORY] = {"workflow_runs": []}
+        self.responses[DISPATCHES] = {"workflow_runs": []}
+        self.responses[JOBS] = {"jobs": copy.deepcopy(FULL_RUN_JOBS)}
         # Artifacts to download besides the head's verdict, by path.
         self.downloads = {}
         # The recorded pull request ends with an untagged reply, which
@@ -292,6 +312,7 @@ class NextStepTest(unittest.TestCase):
         """#123 as the owner's pull request, labeled to opt it in."""
         self.pull()["head"]["ref"] = "docs-match-tree"
         self.pull()["labels"] = [{"name": "auto-loop"}]
+        self.responses[history("docs-match-tree")] = self.responses[HISTORY]
         # With no auto/ pull request open, main's CI is read too.
         self.responses[f"{BASE}/actions/workflows/ci.yml/runs?branch=main"
                        "&event=push&per_page=10"] = {"workflow_runs": []}
@@ -797,7 +818,8 @@ class NextStepTest(unittest.TestCase):
         else:
             run.update(event="pull_request", head_sha=head,
                        head_branch=self.pull()["head"]["ref"])
-        self.responses[HISTORY]["workflow_runs"].append(run)
+        self.responses[DISPATCHES if dispatched_for else HISTORY][
+            "workflow_runs"].append(run)
         self.responses[f"{BASE}/actions/runs/{run_id}/artifacts"] = {
             "artifacts": artifacts}
 
@@ -817,8 +839,11 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual((decision["action"], decision["opted_in"]),
                          ("close", True))
-        # Earlier heads are looked up only for that "no-gain".
+        # Earlier heads, and the platforms measured, are looked up only for
+        # that "no-gain".
         del self.responses[HISTORY]
+        del self.responses[DISPATCHES]
+        del self.responses[JOBS]
         self.verdict = self.passing()
         self.assertEqual(self.decide()["action"], "final-check")
         self.verdict["status"] = "regression"
@@ -845,6 +870,34 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual((decision["action"], self.own_reason(decision)), (
             "fix", "the no-gain verdict's targets could not be read (its "
             "verdict artifact): dispatch a full run for the head"))
+
+    def test_a_linux_only_no_gain_needs_a_full_run(self):
+        # A run that measured Linux alone (--platforms linux) is a quick
+        # look, as its "pass-partial" is: a full run's verdict decides.
+        self.no_gain()
+        self.opt_in()
+        self.responses[JOBS]["jobs"] = [
+            job for job in FULL_RUN_JOBS if "macOS" not in job["name"]]
+        # Earlier heads are not looked up for it.
+        listed = {path: self.responses.pop(path)
+                  for path in (history("docs-match-tree"), DISPATCHES)}
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.own_reason(decision)), (
+            "fix", "the benchmark verdict is no-gain (instructions/list-edits"
+            " not met) from a run that measured Linux alone: dispatch a full"
+            " run for the head"))
+        self.assertEqual(decision["benchmark"]["platforms"], "linux")
+        self.assertNotIn("passed_before", decision)
+        # A run whose jobs name no platform counts as a full one.
+        self.responses.update(listed)
+        self.responses[JOBS]["jobs"] = [{"name": "Setup"}, {"name": "Measure"}]
+        decision = self.decide()
+        self.assertEqual(decision["action"], "close")
+        self.assertNotIn("platforms", decision["benchmark"])
+        # GitHub's failure leaves the step undecided.
+        self.responses[JOBS] = RestError("HTTP 502")
+        with self.assertRaises(RestError):
+            self.decide()
 
     def test_an_earlier_pass_drops_the_commit_that_lost_it(self):
         self.no_gain()
@@ -904,10 +957,13 @@ class NextStepTest(unittest.TestCase):
         self.earlier_run(660, head=ROUND_1, dispatched_for=123)
         self.assertEqual(self.decide()["passed_before"], {
             "head": ROUND_1, "run": 660, "time": "2026-12-01T12:00:00Z"})
-        # GitHub's failure leaves the step undecided.
-        self.responses[HISTORY] = RestError("HTTP 502")
-        with self.assertRaises(RestError):
-            self.decide()
+        # GitHub's failure on either list leaves the step undecided.
+        for path in (HISTORY, DISPATCHES):
+            listed = self.responses[path]
+            self.responses[path] = RestError("HTTP 502")
+            with self.assertRaises(RestError):
+                self.decide()
+            self.responses[path] = listed
 
     def test_comment_must_name_a_benchmark_run_of_the_pull_request(self):
         # Any workflow's job can post as github-actions[bot] and upload an

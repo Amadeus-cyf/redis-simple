@@ -18,16 +18,17 @@ The cloud routine runs this first, then starts the one agent it names:
                 opens one (fixes main first when its CI is red)
   fix           the open pull request needs its implementation agent: CI
                 fails, the benchmark verdict is not "pass" (a "no-gain"
-                only when an earlier head passed: "passed_before"), it
-                needs a merge (it conflicts with its base, or its base
-                branch's pull request merged), a review round with points
-                or the owner's comment is unanswered ("mark_ready": it
-                marks the draft ready once done)
-  close         the benchmark verdict on the open pull request's head is
-                "no-gain" on the targets its body names, and no earlier
-                head passed on them (or one did, and a commit was dropped
-                or reverted for it since): the implementation agent closes
-                it, an auto/ one or a labeled one
+                only when it measured Linux alone, or an earlier head
+                passed: "passed_before"), it needs a merge (it conflicts
+                with its base, or its base branch's pull request merged),
+                a review round with points or the owner's comment is
+                unanswered ("mark_ready": it marks the draft ready once
+                done)
+  close         a full benchmark run's verdict on the open pull request's
+                head is "no-gain" on the targets its body names, and no
+                earlier head passed on them (or one did, and a commit was
+                dropped or reverted for it since): the implementation agent
+                closes it, an auto/ one or a labeled one
   ready         a review is due, but the pull request is a draft whose turn
                 is the implementation agent's (mark_ready: before its first
                 review, an opted-in one's too, or after a review that asks
@@ -160,26 +161,29 @@ Benchmark-Targets line starts no run, so a "pass" or "no-gain" that judged
 other targets than the body now names needs a new run, and so does a
 "no-gain" whose targets are unknown (only the comment was read).
 
-A "no-gain" on the targets the body names closes the pull request (close),
-whoever opened it: the change does not pay off, and nothing is tried to
-make it. A run that measured Linux alone (--platforms linux) is judged as
-well and can say "no-gain", which closes too: a full run judges every
-target on Linux as well (an instruction or bytes-per-key target there
-alone), and a target is met only where it is met on every platform. A run
+A full run's "no-gain" on the targets the body names closes the pull
+request (close), whoever opened it: the change does not pay off, and
+nothing is tried to make it. A run that measured Linux alone (--platforms
+linux; linux_only, from its Measure jobs) is judged as well and can say
+"no-gain", but it is a quick look, not the gate's evidence: like its
+"pass-partial", it needs a full run (fix), whose own verdict decides. A run
 narrowed to some workloads gives no verdict ("none"). The one exception is
 a gain a later commit lost: when an earlier head still on the branch had a
 "pass" on the same targets (passed_before, the newest such head; looked up
-only on a "no-gain"), the step is fix, which drops that commit (reverts it
-on a labeled pull request), once per passing head: a post of the
-implementation agent's that it dropped or reverted a commit (LOST_GAIN),
-after that head's run, spends it, and the next "no-gain" closes. When the
-commit cannot be dropped (the owner's, or a merge of main), the agent
-closes the pull request instead. A pull_request run's head is on the run;
-one dispatched from main has main's commit there, so its head is read from
-its report artifact ("against head `<sha7>`"). The workflow's
-comment counts only when the run it names is a benchmark run of this pull
-request: the pull_request run on its head, or one dispatched from main for
-it. A dispatch from another ref measures and judges with that ref's scripts.
+only on a "no-gain" that closes), the step is fix, which drops that commit
+(reverts it on a labeled pull request), once per passing head: a post of
+the implementation agent's that it dropped or reverted a commit
+(LOST_GAIN), after that head's run, spends it, and the next "no-gain"
+closes. When the commit cannot be dropped (the owner's, a merge of main, or
+a correctness fix: one that answers a review's must-fix, fixes a bug its
+message names, or adds a test that fails without it, so the gain was never
+real), the agent closes the pull request instead, and says what that commit
+costs. A pull_request run's head is on the run; one dispatched from main
+has main's commit there, so its head is read from its report artifact
+("against head `<sha7>`"). The workflow's comment counts only when the run
+it names is a benchmark run of this pull request: the pull_request run on
+its head, or one dispatched from main for it. A dispatch from another ref
+measures and judges with that ref's scripts.
 
 An upgrade is named once per release: a pull request closed without merging
 that names the dependency and its latest release (the implementation agent
@@ -296,6 +300,9 @@ _VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
 # The head a benchmark job's report names (benchmark.yml's "Write the
 # report"): the only place a run dispatched from main keeps it.
 _REPORT_HEAD = re.compile(r"against head `([0-9a-f]{7,40})`")
+# A benchmark Measure job's platform: GitHub names the job for its matrix
+# values, as in "Measure (Linux x86_64, cpu)" (benchmark.yml's measure job).
+_MEASURE_JOB = re.compile(r"^Measure \(([^,]+), ")
 # Reviews posted before 2026-12-02.
 _LEGACY = "Automated review (daily automation, review agent)"
 _LEGACY_MERGE_SECONDS = 600
@@ -577,6 +584,19 @@ def report_head(rest, repository, artifacts):
     return None
 
 
+def linux_only(rest, repository, run_id):
+    """Whether a benchmark run measured Linux alone (--platforms linux,
+    which the API does not show): every platform its Measure jobs name, in
+    any attempt, is a Linux one. A run whose jobs name none counts as a
+    full one, so its "no-gain" is not measured again and again. A REST
+    failure is raised, so the step is not decided on it."""
+    platforms = {match[1] for job in rest.get_all(
+        f"repos/{repository}/actions/runs/{run_id}/jobs?filter=all",
+        key="jobs") if (match := _MEASURE_JOB.match(job.get("name") or ""))}
+    return bool(platforms) and all(platform.startswith("Linux ")
+                                   for platform in platforms)
+
+
 def passed_before(rest, repository, pull, commits, line):
     """The newest earlier head of the pull request whose benchmark verdict
     was "pass" on the targets the body names (line): {"head", "run",
@@ -585,14 +605,19 @@ def passed_before(rest, repository, pull, commits, line):
     (a "pass", "pass-partial", or narrowed run) since the pull request was
     opened: the pull_request runs on its branch, whose head is on the run,
     and the dispatches from main for it (dispatched_from_main_for), whose
-    head is the one their report names. Artifacts GitHub has deleted (after
-    90 days) say nothing; a REST failure is raised, so the step is not
-    decided on it."""
+    head is the one their report names. Each is asked of GitHub narrowed to
+    its event and branch, and checked again here. Artifacts GitHub has
+    deleted (after 90 days) say nothing; a REST failure is raised, so the
+    step is not decided on it."""
     base = f"repos/{repository}"
-    runs = rest.get_all(
-        f"{base}/actions/workflows/benchmark.yml/runs?status=success"
-        f"&created=%3E%3D{pull['created_at'][:10]}", key="workflow_runs")
     number, branch = pull["number"], pull["head"]["ref"]
+    since = f"&created=%3E%3D{pull['created_at'][:10]}"
+    runs = [run for event, ref in (("pull_request", branch),
+                                   ("workflow_dispatch", DISPATCH_BRANCH))
+            for run in rest.get_all(
+                f"{base}/actions/workflows/benchmark.yml/runs?status=success"
+                f"&event={event}&branch={urllib.parse.quote(ref, safe='/')}"
+                f"{since}", key="workflow_runs")]
     head = pull["head"]["sha"]
     earlier = [commit["sha"] for commit in commits if commit["sha"] != head]
     ours = [run for run in runs
@@ -831,6 +856,12 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
     benchmark = ({"status": "not-needed"} if docs_only else
                  benchmark_state(rest, repository, number, head, runs,
                                  dispatched, issue_comments))
+    # A "no-gain" from a run that measured Linux alone needs a full run
+    # (no_gain), so earlier heads are looked up only for a full run's.
+    closing = closes(benchmark, line)
+    if closing and linux_only(rest, repository, benchmark["run"]):
+        benchmark = {**benchmark, "platforms": "linux"}
+        closing = False
     return {
         "number": number,
         "title": pull["title"],
@@ -860,7 +891,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "benchmark": benchmark,
         # Looked up only for the "no-gain" that closes (no_gain).
         "passed_before": (passed_before(rest, repository, pull, commits, line)
-                          if closes(benchmark, line) else None),
+                          if closing else None),
         "lost_gain": max((c["created_at"] for c in issue_comments
                           if (c.get("body") or "").startswith(LOST_GAIN)),
                          default=None),
@@ -993,7 +1024,8 @@ def judged_targets(benchmark):
 
 def closes(benchmark, line):
     """Whether the verdict is a "no-gain" on the targets the body's
-    Benchmark-Targets line names, the one that closes the pull request."""
+    Benchmark-Targets line names, the one that closes the pull request
+    when a full run gave it (pr_state asks linux_only)."""
     return (benchmark["status"] == "no-gain" and
             judged_targets(benchmark) == claimed_targets(line))
 
@@ -1251,8 +1283,9 @@ def no_gain(pr, benchmark, extra):
     """The step for a "no-gain" on the targets the body names: close, or
     fix when an earlier head passed on them (passed_before) and no commit
     was dropped or reverted for it since its run (lost_gain): a later
-    commit lost the gain, and is dropped. One whose targets are unknown is
-    measured again."""
+    commit lost the gain, and is dropped. One whose targets are unknown,
+    or from a run that measured Linux alone, is measured again by a full
+    run."""
     if judged_targets(benchmark) is None:
         return ("fix", "the no-gain verdict's targets could not be read (its "
                 "verdict artifact): dispatch a full run for the head", extra)
@@ -1260,6 +1293,9 @@ def no_gain(pr, benchmark, extra):
                        if not target.get("met"))
     verdict = "the benchmark verdict is no-gain" + (
         f" ({missed} not met)" if missed else "")
+    if benchmark.get("platforms") == "linux":
+        return ("fix", f"{verdict} from a run that measured Linux alone: "
+                "dispatch a full run for the head", extra)
     passed = pr.get("passed_before")
     if not passed:
         return "close", f"{verdict}: close it", extra

@@ -88,8 +88,8 @@ A pull request is ready only when CI is green and the benchmark judge
 verdict") says `pass` for its head: no regression on any platform. A
 performance or memory pull request names its claimed gains on one body line,
 `Benchmark-Targets: instructions/<workload>; bytes-per-key/<n>;
-memory/<case>`, and needs `pass` with them; a `no-gain` on them closes it
-("close"). A pull request that changes only
+memory/<case>`, and needs `pass` with them; a full run's `no-gain` on them
+closes it ("close"). A pull request that changes only
 docs and `.claude/` is not measured (`scripts/only_docs_changed.sh`), and
 CI runs only its Quality job. One that edits `scripts/measure/`,
 `scripts/build_latest_redis.sh`, or `benchmark.yml` (`judge-changed`) is
@@ -293,21 +293,26 @@ Do what `reason` says, on the same pull request, then mark it ready when
   says the body's `Benchmark-Targets` line is not what the verdict judged:
   the line changed after the run (editing the body starts none), so check
   the line names what the change claims, then dispatch. `reason` says a
-  `no-gain` verdict's targets could not be read (only its comment was):
-  dispatch. `error`: the judge failed, and `benchmark.detail` has its
-  message.
-  `no-gain` comes to `fix` only with `passed_before` (otherwise the step is
+  `no-gain` verdict's targets could not be read (only its comment was), or
+  that it came from a run that measured Linux alone (`benchmark.platforms`
+  is `linux`: like its `pass-partial`, a quick look, not the gate's
+  evidence): dispatch. `error`: the judge failed, and `benchmark.detail`
+  has its message.
+  `no-gain` comes to `fix` with `passed_before` (otherwise the step is
   `close`): the earlier head `passed_before.head` passed on the same
   targets (run `passed_before.run`), so a commit after it lost the gain.
   Find that commit among those after it (`git log
   <passed_before.head>..HEAD`; with more than one, measure them as
   `benchmark-against-baseline` says) and drop it as below; try nothing
-  else. When it cannot be dropped (the owner's, or a merge of main), close
-  the pull request as "close" says, and say in the comment what that
-  commit costs.
+  else. When it cannot be dropped, close the pull request as "close" says,
+  and say in the comment what that commit costs: the owner's, a merge of
+  main, or a correctness fix (it answers a review's must-fix or a
+  correctness should-fix, fixes a bug its message names, or adds a test
+  that fails without it). Dropping a correctness fix brings the bug back to
+  win the `pass`: that gain was never real.
   `regression`: find out why before closing anything.
   - If an earlier head passed, find the commit that lost it, and drop it as
-    below.
+    below; a correctness fix is not dropped: go on as the next point says.
   - Otherwise check the measurement (base, head, a workload that reaches the
     change), the platform (compare callgrind on both builds), and the change
     itself. Fix what can be fixed, at most two rounds per pull request.
@@ -321,9 +326,9 @@ Do what `reason` says, on the same pull request, then mark it ready when
   dropped <sha> (<subject>): it lost the gain`, with the numbers. On a
   labeled pull request revert it (`git revert`) and post
   `🛠️ **Implementation agent** · reverted <sha> (<subject>): it lost the
-  gain`. The owner's commit is never dropped or reverted: say what it
-  costs. Either post spends the earlier head's pass: `next_step.py` reads
-  it, and the next `no-gain` closes the pull request.
+  gain`. The owner's commit and a correctness fix are never dropped or
+  reverted: say what it costs. Either post spends the earlier head's pass:
+  `next_step.py` reads it, and the next `no-gain` closes the pull request.
   Keep `## Benchmark CI verdict` current: per platform, the targets' change
   against the noise band, any regression, and "go ahead",
   "investigating: <what>", or "no gain".
@@ -349,14 +354,15 @@ Do what `reason` says, on the same pull request, then mark it ready when
 
 ## close
 
-The benchmark verdict on the head is `no-gain` on the targets the body's
-`Benchmark-Targets` line names (any target: `instructions/`,
+A full benchmark run's verdict on the head is `no-gain` on the targets the
+body's `Benchmark-Targets` line names (any target: `instructions/`,
 `bytes-per-key/`, or `memory/`), and no earlier head passed on them, or
-one did and a commit was dropped or reverted for it since (`reason`). The
-owner's rule: a pull request whose run shows no gain is given up on its
-first `no-gain`, an `auto/` one or one labeled `auto-loop`, whoever wrote
-it. Investigate nothing, fix nothing, push nothing, and measure nothing
-again.
+one did and a commit was dropped or reverted for it since (`reason`), or
+the commit that lost the gain cannot be dropped (`fix`). The owner's rule:
+a pull request whose run shows no gain is given up on its first full-run
+`no-gain`, an `auto/` one or one labeled `auto-loop`, whoever wrote it (a
+run that measured Linux alone comes to `fix` for a full run). Investigate
+nothing, fix nothing, push nothing, and measure nothing again.
 1. On an `auto/` pull request, make `## Benchmark CI verdict` say what the
    comment below says, ending "no gain: closed". Leave a labeled one's
    title and body as the owner wrote them.
@@ -367,8 +373,8 @@ again.
    it needs, the A/A change of each, and the run (`benchmark.run`,
    linked). With `passed_before` in the decision, also name the head that
    passed and its run, and the commit dropped or reverted since, or the
-   commit that lost the gain and what it costs (the owner's, or a merge of
-   main).
+   commit that lost the gain and what it costs (the owner's, a merge of
+   main, or a correctness fix and the bug it fixes).
 3. Close it: `gh api -X PATCH repos/Amadeus-cyf/redis-simple/pulls/<n> -f
    state=closed`.
 
@@ -386,7 +392,7 @@ comments. It stays the owner's:
   conflict. Never force-push (so never drop a commit: revert it, or leave
   it to the owner), never rebase, and never open a branch or pull request
   for it.
-- Never close it, but on its `no-gain` verdict ("close": the owner's rule
+- Never close it, but on a full run's `no-gain` ("close": the owner's rule
   covers it too), and never change it to draft. Mark it ready only when
   `mark_ready` is true: before its first review (the label is the owner's
   go-ahead, so a draft then is an initial implementation left unmarked), or

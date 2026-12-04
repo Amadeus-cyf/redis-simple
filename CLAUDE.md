@@ -710,10 +710,11 @@ Before committing, run the relevant build and tests.
   and open ones from this repository's branches labeled `auto-loop`, which
   it answers on their own branch, never force-pushing, rebasing, or
   merging. A pull request it drives that names `Benchmark-Targets` is
-  closed on its first `no-gain` verdict on them, a labeled one too
-  (`next_step.py`'s `close`), with no investigation; only a gain an earlier
-  head had is won back, by dropping (or, on a labeled one, reverting) the
-  commit that lost it; keep `auto-implement.md`'s `close` and `fix` in step
+  closed on a full run's first `no-gain` verdict on them, a labeled one too
+  (`next_step.py`'s `close`; a Linux-only run's gets a full run), with no
+  investigation; only a gain an earlier head had is won back, by dropping
+  (or, on a labeled one, reverting) the commit that lost it, unless that
+  commit fixes a bug; keep `auto-implement.md`'s `close` and `fix` in step
   with it. Merges are found by `next_step.py` from GitHub (a conflict from
   `mergeable`, drafts too, or a base branch whose pull request merged) and
   come before every other pull request's step, made by the implementation
