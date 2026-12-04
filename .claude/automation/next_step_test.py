@@ -33,6 +33,10 @@ ROUND_1 = "545095aba8b33fe214a9b6f00d300beb380dc0e3"
 ROUND_2 = "46ca30a9c21d1f24dd095cde2ac4ed1ef27dde56"
 BENCHMARK_RUN = 46666557301
 VERDICT_ARTIFACT = 99
+# The benchmark runs that succeeded since #123 was opened: where an earlier
+# head's "pass" is looked for on a "no-gain".
+HISTORY = (f"repos/{REPOSITORY}/actions/workflows/benchmark.yml/runs"
+           "?status=success&created=%3E%3D2026-12-01")
 NOW = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
 
 
@@ -98,6 +102,9 @@ class NextStepTest(unittest.TestCase):
                            "expired": False}]}
         self.verdict = json.loads(testdata("verdict-pass-partial.json"))
         self.verdict["status"] = "pass"
+        self.responses[HISTORY] = {"workflow_runs": []}
+        # Artifacts to download besides the head's verdict, by path.
+        self.downloads = {}
         # The recorded pull request ends with an untagged reply, which
         # counts as the owner's (test_recorded_pull_request); the other
         # cases start from it tagged as the review agent's.
@@ -195,6 +202,7 @@ class NextStepTest(unittest.TestCase):
         files = ({"verdict_md": verdict_md} if verdict_md else
                  {"verdict_json": json.dumps(self.verdict)})
         return FakeRest(self.responses, {
+            **self.downloads,
             f"{BASE}/actions/artifacts/{VERDICT_ARTIFACT}/zip":
                 verdict_zip(**files)}, changing)
 
@@ -585,13 +593,15 @@ class NextStepTest(unittest.TestCase):
                          ("none", 4))
 
     def test_verdict_other_than_pass_needs_a_fix(self):
+        # "no-gain" closes instead (test_no_gain_closes_the_pull_request).
         self.build_code()
-        for status in ("pass-partial", "no-gain", "regression", "incomplete",
-                       "error"):
+        for status in ("pass-partial", "regression", "incomplete", "error"):
             self.verdict["status"] = status
             decision = self.decide()
             self.assertEqual(decision["action"], "fix", status)
             self.assertIn(status, decision["reason"])
+        self.verdict["status"] = "regression"
+        self.assertIn("is regression: find out why", self.decide()["reason"])
 
     def test_narrowed_run_has_no_verdict(self):
         self.build_code()
@@ -743,7 +753,161 @@ class NextStepTest(unittest.TestCase):
                       "(instructions/collections): dispatch a full run",
                       decision["reason"])
         self.verdict["targets"][0]["target"] = "instructions/list-edits"
-        self.assertIn("is no-gain: find out why", self.decide()["reason"])
+        self.assertEqual(self.decide()["action"], "close")
+
+    def no_gain(self, target="instructions/list-edits"):
+        """The head's verdict: "no-gain" on the target the body names."""
+        self.build_code()
+        self.pull()["body"] += f"\n\nBenchmark-Targets: {target}\n"
+        self.verdict.update(status="no-gain", targets=[
+            {"target": target, "needed": -2.0, "met": False, "platforms": {
+                "Linux x86_64": {"change": -0.42, "met": False},
+                "Linux arm64": {"change": -2.6, "met": True}}}])
+
+    def passing(self):
+        """The head's verdict as a "pass" on the same targets."""
+        verdict = copy.deepcopy(self.verdict)
+        verdict["status"] = "pass"
+        for target in verdict["targets"]:
+            target["met"] = True
+        return verdict
+
+    def earlier_run(self, run_id, head=ROUND_2, verdict=None,
+                    dispatched_for=None, created="2026-12-01T12:00:00Z"):
+        """A benchmark run that succeeded, on an earlier head unless `head`
+        says otherwise, with its verdict artifact (passing() unless
+        `verdict`): the pull_request run on the branch, or one dispatched
+        from main for `dispatched_for`, whose report names the head."""
+        run = {"id": run_id, "path": next_step.BENCHMARK_WORKFLOW,
+               "status": "completed", "conclusion": "success",
+               "created_at": created}
+        artifacts = [{"id": run_id + 1, "name": "verdict", "expired": False}]
+        self.downloads[f"{BASE}/actions/artifacts/{run_id + 1}/zip"] = (
+            verdict_zip(verdict_json=json.dumps(verdict or self.passing())))
+        if dispatched_for:
+            run.update(event="workflow_dispatch", head_branch="main",
+                       head_sha="a" * 40, display_title=(
+                           f"Benchmark pull request #{dispatched_for}"))
+            artifacts.append({"id": run_id + 2, "name": "report-1-cpu.md",
+                              "expired": False})
+            self.downloads[f"{BASE}/actions/artifacts/{run_id + 2}/zip"] = (
+                verdict_zip(**{"report-1-cpu_md": (
+                    "## Linux x86_64: CPU\n\nBase `241e3bf` against head "
+                    f"`{head[:7]}`. `ubuntu-26.04`, 4 × CPU.\n")}))
+        else:
+            run.update(event="pull_request", head_sha=head,
+                       head_branch=self.pull()["head"]["ref"])
+        self.responses[HISTORY]["workflow_runs"].append(run)
+        self.responses[f"{BASE}/actions/runs/{run_id}/artifacts"] = {
+            "artifacts": artifacts}
+
+    def test_no_gain_closes_the_pull_request(self):
+        # The change does not pay off: closed on the first "no-gain", with
+        # nothing tried to make it pay.
+        self.no_gain()
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.own_reason(decision)), (
+            "close", "the benchmark verdict is no-gain "
+            "(instructions/list-edits not met): close it"))
+        self.assertNotIn("passed_before", decision)
+        self.assertEqual(decision["benchmark"]["targets"][0]["platforms"][
+            "Linux x86_64"]["change"], -0.42)
+        # A labeled pull request too.
+        self.opt_in()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["opted_in"]),
+                         ("close", True))
+        # Earlier heads are looked up only for that "no-gain".
+        del self.responses[HISTORY]
+        self.verdict = self.passing()
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.verdict["status"] = "regression"
+        self.assertIn("is regression: find out why", self.decide()["reason"])
+
+    def test_no_gain_closes_only_on_the_targets_the_body_names(self):
+        self.no_gain()
+        # The line names another target: the claim was never judged.
+        self.pull()["body"] = self.pull()["body"].replace(
+            "instructions/list-edits", "instructions/collections")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("not what the no-gain verdict judged "
+                      "(instructions/list-edits): dispatch a full run",
+                      decision["reason"])
+        # Read from the comment alone, the verdict's targets are unknown.
+        self.pull()["body"] = self.pull()["body"].replace(
+            "instructions/collections", "instructions/list-edits")
+        self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"] = {
+            "artifacts": []}
+        self.benchmark_comment()["body"] += "\n\n**Verdict: no-gain** (90 rows)"
+        decision = self.decide()
+        self.assertEqual(decision["benchmark"]["source"], "comment")
+        self.assertEqual((decision["action"], self.own_reason(decision)), (
+            "fix", "the no-gain verdict's targets could not be read (its "
+            "verdict artifact): dispatch a full run for the head"))
+
+    def test_an_earlier_pass_drops_the_commit_that_lost_it(self):
+        self.no_gain()
+        self.earlier_run(500)
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.own_reason(decision)), (
+            "fix", "the benchmark verdict is no-gain (instructions/list-edits"
+            " not met), but the earlier head 46ca30a passed (run 500): drop "
+            "the commit that lost the gain"))
+        self.assertEqual(decision["passed_before"], {
+            "head": ROUND_2, "run": 500, "time": "2026-12-01T12:00:00Z"})
+        # The newest earlier pass is the one named.
+        self.earlier_run(510, head=ROUND_1, created="2026-12-01T11:00:00Z")
+        self.assertEqual(self.decide()["passed_before"]["run"], 500)
+        # A dropped (or reverted) commit since that run spends it: the next
+        # "no-gain" closes.
+        self.comment("🛠️ **Implementation agent** · dropped 1234567 "
+                     "(Unroll the loop): it lost the gain",
+                     time="2026-12-01T11:30:00Z")
+        self.assertEqual(self.decide()["action"], "fix")
+        self.comment("🛠️ **Implementation agent** · reverted 2345678 "
+                     "(Unroll the loop): it lost the gain",
+                     time="2026-12-01T13:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.own_reason(decision)), (
+            "close", "the benchmark verdict is no-gain "
+            "(instructions/list-edits not met), and a commit was dropped or "
+            "reverted since 46ca30a passed (run 500): close it"))
+        self.assertEqual(decision["passed_before"]["head"], ROUND_2)
+
+    def test_an_earlier_pass_counts_only_on_the_same_targets_and_branch(self):
+        self.no_gain()
+        other = self.passing()
+        other["targets"][0]["target"] = "instructions/collections"
+        partial = self.passing()
+        partial["status"] = "pass-partial"
+        self.earlier_run(500, verdict=other)
+        self.earlier_run(520, verdict=partial)
+        # The head itself, and a commit no longer on the branch.
+        self.earlier_run(540, head=HEAD)
+        self.earlier_run(560, head="f" * 40)
+        # Another branch's run on the same commit.
+        self.earlier_run(580)
+        self.responses[HISTORY]["workflow_runs"][-1]["head_branch"] = "other"
+        # A dispatch from main for another pull request, and one that
+        # measured the head.
+        self.earlier_run(600, dispatched_for=124)
+        self.earlier_run(620, head=HEAD, dispatched_for=123)
+        # An artifact GitHub has deleted.
+        self.earlier_run(640)
+        self.responses[f"{BASE}/actions/runs/640/artifacts"]["artifacts"][0][
+            "expired"] = True
+        decision = self.decide()
+        self.assertEqual(decision["action"], "close")
+        self.assertNotIn("passed_before", decision)
+        # A dispatch from main for this one names its head in its report.
+        self.earlier_run(660, head=ROUND_1, dispatched_for=123)
+        self.assertEqual(self.decide()["passed_before"], {
+            "head": ROUND_1, "run": 660, "time": "2026-12-01T12:00:00Z"})
+        # GitHub's failure leaves the step undecided.
+        self.responses[HISTORY] = RestError("HTTP 502")
+        with self.assertRaises(RestError):
+            self.decide()
 
     def test_comment_must_name_a_benchmark_run_of_the_pull_request(self):
         # Any workflow's job can post as github-actions[bot] and upload an
@@ -876,8 +1040,10 @@ class NextStepTest(unittest.TestCase):
 
     def test_reasons_name_no_section_that_does_not_exist(self):
         self.build_code()
-        self.verdict["status"] = "no-gain"
-        self.assertNotIn("When the gain is missing", self.decide()["reason"])
+        for status in ("no-gain", "regression"):
+            self.verdict["status"] = status
+            self.assertNotIn("When the gain is missing",
+                             self.decide()["reason"])
 
     def test_conflict_needs_a_merge(self):
         self.pull()["mergeable_state"] = "dirty"

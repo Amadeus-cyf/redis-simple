@@ -79,7 +79,11 @@ the code around it, and the earlier rounds and their threads.
   tables and verdict section match the run and its head. No regression on
   any platform. A verdict other than `pass` is a must-fix
   ("no confirmed gain"), with the numbers: the implementation agent
-  investigates it on this pull request, never in a new one.
+  investigates it on this pull request, never in a new one. A `no-gain` on
+  the targets the body names seldom reaches a review: `next_step.py` makes
+  it a `close` step, and the implementation agent closes the pull request
+  (an `auto/` one or a labeled one), or drops the commit that lost an
+  earlier head's pass.
 - Correctness: edge cases, error paths, ownership and lifetimes, threads,
   `fork` safety.
 - Redis parity: for a feature, verify it yourself: run the differential
