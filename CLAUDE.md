@@ -883,12 +883,20 @@ Before committing, run the relevant build and tests.
   conventions.
 - Keep CI branch pushes limited to `main`; validate feature branches through
   pull requests targeting `main`, and cancel superseded runs for the same ref.
-- CI's Build & Test, Release, and Sanitizers matrices leave out macOS
-  (`macos-latest`) unless the repository variable `CI_MACOS` is `on`
-  (`gh variable set CI_MACOS --body on`): off since 2026-12-03, when GitHub's
-  macOS arm64 queue held every run. Until it is back, check a change to
-  macOS-only code (the `APPLE` branches in `CMakeLists.txt`, the leak check's
-  `leaks` path) on a Mac. The benchmark workflow still measures macOS. For
+- CI's macOS jobs run on Intel (`macos-26-intel`) unless the repository
+  variable `CI_MACOS` says otherwise: `arm64` (or `on`) for `macos-latest`,
+  `off` for none. Intel since 2026-12-03, when GitHub ran short of arm64
+  macOS runners and `macos-latest` jobs waited hours. The account runs at
+  most five macOS jobs at once and a benchmark run asks for four, so a pull
+  request runs only Build & Test on macOS; Release and Sanitizers add it on
+  pushes to `main`. The `changes` job picks the runners. A pull request's CI
+  therefore builds only the debug preset on macOS: a pull request that
+  changes Apple-specific release or sanitizer behavior (LTO with Apple's
+  linker, the `APPLE` branches in `CMakeLists.txt`, the mimalloc pin) says
+  so, and that change is checked on a Mac or waits for `main`'s run. While
+  `CI_MACOS` is `off`, the same goes for every macOS-only change (the leak
+  check's `leaks` path too). The benchmark workflow measures macOS arm64
+  whatever `CI_MACOS` says, so its runs still wait on that queue. For
   a pull request outside the automation, whose run is only for its numbers,
   `gh workflow run benchmark.yml -f pr=<n> -f platforms=linux` measures
   Linux alone (verdict `pass-partial` at best). Never dispatch that for an
