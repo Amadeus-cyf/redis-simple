@@ -17,11 +17,18 @@ The cloud routine runs this first, then starts the one agent it names:
   implement     no auto/ pull request is open: the implementation agent
                 opens one (fixes main first when its CI is red)
   fix           the open pull request needs its implementation agent: CI
-                fails, the benchmark verdict is not "pass", it needs a
-                merge (it conflicts with its base, or its base branch's
-                pull request merged), a review round with points or the
-                owner's comment is unanswered ("mark_ready": it marks the
-                draft ready once done)
+                fails, the benchmark verdict is not "pass" (a "no-gain"
+                only when it measured Linux alone, or an earlier head
+                passed: "passed_before"), it needs a merge (it conflicts
+                with its base, or its base branch's pull request merged),
+                a review round with points or the owner's comment is
+                unanswered ("mark_ready": it marks the draft ready once
+                done)
+  close         a full benchmark run's verdict on the open pull request's
+                head is "no-gain" on the targets its body names, and no
+                earlier head passed on them (or one did, and a commit was
+                dropped or reverted for it since): the implementation agent
+                closes it, an auto/ one or a labeled one
   ready         a review is due, but the pull request is a draft whose turn
                 is the implementation agent's (mark_ready: before its first
                 review, an opted-in one's too, or after a review that asks
@@ -151,14 +158,37 @@ changed files itself, from main's code: a pull request that touches the
 measurement scripts or the workflow is never approvable by the automation.
 A verdict holds only for what it judged: editing the body's
 Benchmark-Targets line starts no run, so a "pass" or "no-gain" that judged
-other targets than the body now names needs a new run. The workflow's
-comment counts only when the run it names is a benchmark run of this pull
-request: the pull_request run on its head, or one dispatched from main for
-it. A dispatch from another ref measures and judges with that ref's scripts.
+other targets than the body now names needs a new run, and so does a
+"no-gain" whose targets are unknown (only the comment was read).
+
+A full run's "no-gain" on the targets the body names closes the pull
+request (close), whoever opened it: the change does not pay off, and
+nothing is tried to make it. A run that measured Linux alone (--platforms
+linux; linux_only, from its Measure jobs) is judged as well and can say
+"no-gain", but it is a quick look, not the gate's evidence: like its
+"pass-partial", it needs a full run (fix), whose own verdict decides. A run
+narrowed to some workloads gives no verdict ("none"). The one exception is
+a gain a later commit lost: when an earlier head still on the branch had a
+"pass" on the same targets (passed_before, the newest such head; looked up
+only on a "no-gain" that closes), the step is fix, which drops that commit
+(reverts it on a labeled pull request), once per passing head: a post of
+the implementation agent's that it dropped or reverted a commit
+(LOST_GAIN), after that head's run, spends it, and the next "no-gain"
+closes. When the commit cannot be dropped (the owner's, a merge of main, or
+a correctness fix: one that answers a review's must-fix, fixes a bug its
+message names, or adds a test that fails without it, so the gain was never
+real), the agent closes the pull request instead, and says what that commit
+costs. A pull_request run's head is on the run; one dispatched from main
+has main's commit there, so its head is read from its report artifact
+("against head `<sha7>`"). The workflow's comment counts only when the run
+it names is a benchmark run of this pull request: the pull_request run on
+its head, or one dispatched from main for it. A dispatch from another ref
+measures and judges with that ref's scripts.
 
 An upgrade is named once per release: a pull request closed without merging
 that names the dependency and its latest release (the implementation agent
-closes one whose regression it cannot fix) marks that release rejected, and
+closes one whose regression it cannot fix, or on a "no-gain" when it claims
+a gain) marks that release rejected, and
 the dependency is named again when upstream releases a newer one.
 
 Usage: .claude/automation/next_step.py [--upstream FILE] [--repository R]
@@ -228,6 +258,11 @@ RETARGETED = "automatic_base_change_succeeded"
 # How the implementation agent's comment starts when it cannot make a merge
 # keeping both sides' intent: the merge is then the owner's.
 MERGE_LEFT = "🛠️ **Implementation agent** · cannot merge"
+# How the implementation agent's comment starts when it drops (or, on a
+# labeled pull request, reverts) the commit that lost an earlier head's
+# gain: it spends that head's pass (passed_before).
+LOST_GAIN = ("🛠️ **Implementation agent** · dropped ",
+             "🛠️ **Implementation agent** · reverted ")
 FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
@@ -262,6 +297,12 @@ _BLOCKING_THREAD = re.compile(r"^(?:🔍 \*\*Review agent\*\* · \*\*"
 _CLOSED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
                      r"|left for the owner)")
 _VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
+# The head a benchmark job's report names (benchmark.yml's "Write the
+# report"): the only place a run dispatched from main keeps it.
+_REPORT_HEAD = re.compile(r"against head `([0-9a-f]{7,40})`")
+# A benchmark Measure job's platform: GitHub names the job for its matrix
+# values, as in "Measure (Linux x86_64, cpu)" (benchmark.yml's measure job).
+_MEASURE_JOB = re.compile(r"^Measure \(([^,]+), ")
 # Reviews posted before 2026-12-02.
 _LEGACY = "Automated review (daily automation, review agent)"
 _LEGACY_MERGE_SECONDS = 600
@@ -492,31 +533,117 @@ def read_verdict(rest, repository, run_id):
     {"status": "none"} when the run was narrowed. A run keeps the artifacts
     of all its attempts, so the newest one is read."""
     try:
-        artifacts = rest.get_all(
+        return verdict_in(rest, repository, rest.get_all(
             f"repos/{repository}/actions/runs/{run_id}/artifacts",
-            key="artifacts")
-        verdicts = [a for a in artifacts if a["name"] == "verdict" and
-                    not a.get("expired")]
-        if not verdicts:
-            return None
-        artifact = max(verdicts, key=lambda a: (a.get("created_at") or "",
-                                                a["id"]))
+            key="artifacts"))
+    except (RestError, zipfile.BadZipFile, KeyError, ValueError):
+        return None
+
+
+def verdict_in(rest, repository, artifacts):
+    """read_verdict's verdict from a run's list of artifacts; None when it
+    has no verdict artifact. Raises what reading it raises."""
+    verdicts = [a for a in artifacts if a["name"] == "verdict" and
+                not a.get("expired")]
+    if not verdicts:
+        return None
+    artifact = max(verdicts, key=lambda a: (a.get("created_at") or "",
+                                            a["id"]))
+    data = rest.download(
+        f"repos/{repository}/actions/artifacts/{artifact['id']}/zip")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = archive.namelist()
+        if "verdict.json" in names:
+            verdict = json.loads(archive.read("verdict.json"))
+            return verdict if isinstance(verdict, dict) else None
+        if "verdict.md" in names:
+            line = first_line(archive.read("verdict.md").decode(
+                errors="replace"))
+            status = _VERDICT_LINE.search(line)
+            if status:
+                return {"status": status[1], "detail": line}
+            return {"status": "none"}
+    return None
+
+
+def report_head(rest, repository, artifacts):
+    """The head a run's report artifacts name (_REPORT_HEAD), at least its
+    first 7 characters; None when none does."""
+    for artifact in artifacts:
+        if not artifact["name"].startswith("report-") or artifact.get(
+                "expired"):
+            continue
         data = rest.download(
             f"repos/{repository}/actions/artifacts/{artifact['id']}/zip")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            names = archive.namelist()
-            if "verdict.json" in names:
-                verdict = json.loads(archive.read("verdict.json"))
-                return verdict if isinstance(verdict, dict) else None
-            if "verdict.md" in names:
-                line = first_line(archive.read("verdict.md").decode(
-                    errors="replace"))
-                status = _VERDICT_LINE.search(line)
-                if status:
-                    return {"status": status[1], "detail": line}
-                return {"status": "none"}
-    except (RestError, zipfile.BadZipFile, KeyError, ValueError):
-        return None
+            for name in archive.namelist():
+                head = _REPORT_HEAD.search(
+                    archive.read(name).decode(errors="replace"))
+                if head:
+                    return head[1]
+    return None
+
+
+def linux_only(rest, repository, run_id):
+    """Whether a benchmark run measured Linux alone (--platforms linux,
+    which the API does not show): every platform its Measure jobs name, in
+    any attempt, is a Linux one. A run whose jobs name none counts as a
+    full one, so its "no-gain" is not measured again and again. A REST
+    failure is raised, so the step is not decided on it."""
+    platforms = {match[1] for job in rest.get_all(
+        f"repos/{repository}/actions/runs/{run_id}/jobs?filter=all",
+        key="jobs") if (match := _MEASURE_JOB.match(job.get("name") or ""))}
+    return bool(platforms) and all(platform.startswith("Linux ")
+                                   for platform in platforms)
+
+
+def passed_before(rest, repository, pull, commits, line):
+    """The newest earlier head of the pull request whose benchmark verdict
+    was "pass" on the targets the body names (line): {"head", "run",
+    "time"} (the run's creation), or None. Only a head still on the branch
+    (commits) counts, not the head itself, and only a run that succeeded
+    (a "pass", "pass-partial", or narrowed run) since the pull request was
+    opened: the pull_request runs on its branch, whose head is on the run,
+    and the dispatches from main for it (dispatched_from_main_for), whose
+    head is the one their report names. Each is asked of GitHub narrowed to
+    its event and branch, and checked again here. Artifacts GitHub has
+    deleted (after 90 days) say nothing; a REST failure is raised, so the
+    step is not decided on it."""
+    base = f"repos/{repository}"
+    number, branch = pull["number"], pull["head"]["ref"]
+    since = f"&created=%3E%3D{pull['created_at'][:10]}"
+    runs = [run for event, ref in (("pull_request", branch),
+                                   ("workflow_dispatch", DISPATCH_BRANCH))
+            for run in rest.get_all(
+                f"{base}/actions/workflows/benchmark.yml/runs?status=success"
+                f"&event={event}&branch={urllib.parse.quote(ref, safe='/')}"
+                f"{since}", key="workflow_runs")]
+    head = pull["head"]["sha"]
+    earlier = [commit["sha"] for commit in commits if commit["sha"] != head]
+    ours = [run for run in runs
+            if (run.get("event") == "pull_request" and
+                run.get("head_branch") == branch) or
+            dispatched_from_main_for(run, number)]
+    for run in sorted(ours, key=lambda r: (r["created_at"], r["id"]),
+                      reverse=True):
+        dispatched = run.get("event") == "workflow_dispatch"
+        if not dispatched and run.get("head_sha") not in earlier:
+            continue
+        artifacts = rest.get_all(f"{base}/actions/runs/{run['id']}/artifacts",
+                                 key="artifacts")
+        try:
+            measured = (report_head(rest, repository, artifacts)
+                        if dispatched else run["head_sha"])
+            sha = next((sha for sha in earlier
+                        if same_commit(measured, sha)), None)
+            verdict = sha and verdict_in(rest, repository, artifacts)
+            passed = bool(verdict) and verdict.get("status") == "pass" and (
+                sorted(t["target"] for t in verdict.get("targets") or [])
+                == claimed_targets(line))
+        except (zipfile.BadZipFile, KeyError, TypeError, ValueError):
+            continue
+        if passed:
+            return {"head": sha, "run": run["id"], "time": run["created_at"]}
     return None
 
 
@@ -723,8 +850,18 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
                         re.MULTILINE)
     lgtm_comments = [c for c in issue_comments
                      if (c.get("body") or "").startswith(LGTM_COMMENT)]
-    commits = rest.get_all(f"{base}/pulls/{number}/commits")
+    commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
     branch = pull["head"]["ref"]
+    line = targets[1].strip() if targets else ""
+    benchmark = ({"status": "not-needed"} if docs_only else
+                 benchmark_state(rest, repository, number, head, runs,
+                                 dispatched, issue_comments))
+    # A "no-gain" from a run that measured Linux alone needs a full run
+    # (no_gain), so earlier heads are looked up only for a full run's.
+    closing = closes(benchmark, line)
+    if closing and linux_only(rest, repository, benchmark["run"]):
+        benchmark = {**benchmark, "platforms": "linux"}
+        closing = False
     return {
         "number": number,
         "title": pull["title"],
@@ -743,17 +880,21 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
-        "targets": targets[1].strip() if targets else "",
+        "targets": line,
         "reviews": review_events(reviews, review_comments),
         # Its commits that its base lacks, for merge_only.
-        "commits": branch_commits(commits),
+        "commits": commits,
         "posts": posts(reviews, issue_comments, review_comments),
         "open_threads": open_threads(review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
-        "benchmark": ({"status": "not-needed"} if docs_only else
-                      benchmark_state(rest, repository, number, head, runs,
-                                      dispatched, issue_comments)),
+        "benchmark": benchmark,
+        # Looked up only for the "no-gain" that closes (no_gain).
+        "passed_before": (passed_before(rest, repository, pull, commits, line)
+                          if closing else None),
+        "lost_gain": max((c["created_at"] for c in issue_comments
+                          if (c.get("body") or "").startswith(LOST_GAIN)),
+                         default=None),
     }
 
 
@@ -871,6 +1012,22 @@ def claimed_targets(line):
     """The targets a Benchmark-Targets line names, as the judge names them
     in its verdict (judge_benchmark.py's --targets)."""
     return sorted(part.strip() for part in line.split(";") if part.strip())
+
+
+def judged_targets(benchmark):
+    """The targets the verdict judged, as claimed_targets names them; None
+    when they are unknown (only the comment was read)."""
+    if "targets" not in benchmark:
+        return None
+    return sorted(target["target"] for target in benchmark["targets"])
+
+
+def closes(benchmark, line):
+    """Whether the verdict is a "no-gain" on the targets the body's
+    Benchmark-Targets line names, the one that closes the pull request
+    when a full run gave it (pr_state asks linux_only)."""
+    return (benchmark["status"] == "no-gain" and
+            judged_targets(benchmark) == claimed_targets(line))
 
 
 def idle_round(pr):
@@ -1122,6 +1279,36 @@ def merge_left(pr, posts_by):
                 left >= posts_by.get("owner", ""))
 
 
+def no_gain(pr, benchmark, extra):
+    """The step for a "no-gain" on the targets the body names: close, or
+    fix when an earlier head passed on them (passed_before) and no commit
+    was dropped or reverted for it since its run (lost_gain): a later
+    commit lost the gain, and is dropped. One whose targets are unknown,
+    or from a run that measured Linux alone, is measured again by a full
+    run."""
+    if judged_targets(benchmark) is None:
+        return ("fix", "the no-gain verdict's targets could not be read (its "
+                "verdict artifact): dispatch a full run for the head", extra)
+    missed = "; ".join(target["target"] for target in benchmark["targets"]
+                       if not target.get("met"))
+    verdict = "the benchmark verdict is no-gain" + (
+        f" ({missed} not met)" if missed else "")
+    if benchmark.get("platforms") == "linux":
+        return ("fix", f"{verdict} from a run that measured Linux alone: "
+                "dispatch a full run for the head", extra)
+    passed = pr.get("passed_before")
+    if not passed:
+        return "close", f"{verdict}: close it", extra
+    extra = {**extra, "passed_before": passed}
+    if (pr.get("lost_gain") or "") > passed["time"]:
+        return ("close", f"{verdict}, and a commit was dropped or reverted "
+                f"since {passed['head'][:7]} passed (run {passed['run']}): "
+                "close it", extra)
+    return ("fix", f"{verdict}, but the earlier head {passed['head'][:7]} "
+            f"passed (run {passed['run']}): drop the commit that lost the "
+            "gain", extra)
+
+
 def decide_pr(pr, now):
     """The action for the open pull request, and why."""
     ci, benchmark = pr["ci"], pr["benchmark"]
@@ -1205,13 +1392,15 @@ def decide_pr(pr, now):
                 "a full run for the head", extra)
     # Both depend on the targets the judge was given: one that judged others
     # than the body now names says nothing about the claim.
-    if status in ("pass", "no-gain") and "targets" in benchmark:
-        judged = sorted(target["target"] for target in benchmark["targets"])
-        if judged != claimed_targets(pr["targets"]):
-            return ("fix", "the body's Benchmark-Targets line is not what "
-                    f"the {status} verdict judged "
-                    f"({'; '.join(judged) or 'no target'}): dispatch a full "
-                    "run for the head", extra)
+    judged = judged_targets(benchmark)
+    if (status in ("pass", "no-gain") and judged is not None and
+            judged != claimed_targets(pr["targets"])):
+        return ("fix", "the body's Benchmark-Targets line is not what "
+                f"the {status} verdict judged "
+                f"({'; '.join(judged) or 'no target'}): dispatch a full "
+                "run for the head", extra)
+    if status == "no-gain":
+        return no_gain(pr, benchmark, extra)
     if status not in ("pass", "not-needed", "judge-changed"):
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return ("fix", f"the benchmark verdict is {status}{detail}: find "

@@ -56,12 +56,12 @@ Until the owner's setup below is done, GitHub starts nothing.
   `gate`, `pr`, or `conflict`:
   `<kind> <time> started: <hint>` first, `<kind> <time> agent <action> #<n>`
   before its first agent, and a `<kind> <time> finished` or `stopped` line at
-  its end. It starts an agent only for `fix-ci`, or for `fix`, `ready`,
-  `review`, or `final-check` on an open pull request; for any other step it
-  writes `<kind> <time> finished: no agent: <action>: <reason>` and ends,
-  and a new pull request waits for a scheduled run. Once today's entry has
-  12 `agent` lines, the next event run adds `capped <time>`, notifies once,
-  and ends; the scheduled runs are not capped ("Cost and limits").
+  its end. It starts an agent only for `fix-ci`, or for `fix`, `close`,
+  `ready`, `review`, or `final-check` on an open pull request; for any other
+  step it writes `<kind> <time> finished: no agent: <action>: <reason>` and
+  ends, and a new pull request waits for a scheduled run. Once today's entry
+  has 12 `agent` lines, the next event run adds `capped <time>`, notifies
+  once, and ends; the scheduled runs are not capped ("Cost and limits").
 - **Prompt:** `routine-prompt.md` is the routine's prompt. The routine keeps its
   own copy, and nothing compares the two, so change them together: edit the
   file in a pull request, then replace the routine's whole text with the merged
@@ -236,6 +236,9 @@ one.
   the owner marks it ready. The
   implementation agent dispatches its benchmark after a push that changes
   built code, since `benchmark.yml` runs by itself only on `auto/` branches.
+  The agents never close it, but for one rule, the owner's: its first
+  `no-gain` verdict closes it, as it closes an `auto/` one (`close`,
+  "Scripts").
 - **Draft and ready turns:** the draft state says whose turn it is.
   Whoever implements a pull request (the implementation agent, or an agent
   another session starts, `CLAUDE.md`) opens it as a draft and marks it
@@ -412,15 +415,15 @@ These scripts only read; they call GitHub's REST API through `gh api`, since
 GraphQL is blocked in the cloud sandbox:
 
 - `next_step.py [--upstream FILE] [--pr N]` prints the run's step as JSON:
-  `upgrade`, `implement`, `fix`, `ready`, `review`, `final-check`, or `none`,
-  with the pull request and why (`ready`: a draft whose review is due,
-  before its first review or once its fix is done, to mark ready for
-  review). It counts review rounds from the review agent's tagged reviews,
-  reads CI and the benchmark verdict (the `verdict` artifact) for the head,
-  waits while either still runs, and keeps one `auto/` pull request open at
-  a time. It checks the changed files itself for edits to the benchmark
-  judge, since a pull request's benchmark run uses its own copy of the
-  workflow.
+  `upgrade`, `implement`, `fix`, `close`, `ready`, `review`, `final-check`,
+  or `none`, with the pull request and why (`ready`: a draft whose review
+  is due, before its first review or once its fix is done, to mark ready
+  for review; `close`: a full run's `no-gain` verdict, below). It counts
+  review rounds from the review agent's tagged reviews, reads CI and the
+  benchmark verdict (the `verdict` artifact) for the head, waits while
+  either still runs, and keeps one `auto/` pull request open at a time. It
+  checks the changed files itself for edits to the benchmark judge, since a
+  pull request's benchmark run uses its own copy of the workflow.
   A merge comes before every other step, on any pull request, and before
   any `fix-ci` but main's: the first pull request that conflicts with its
   base (a draft too) or whose base branch's pull request merged gets `fix`,
@@ -470,7 +473,35 @@ GraphQL is blocked in the cloud sandbox:
     but "not found"), the step is not decided.
   - A `pass` or `no-gain` holds only for the targets it judged: when the
     body's `Benchmark-Targets` line names others, the step is `fix` (a new
-    run).
+    run), and so it is for a `no-gain` whose targets are unknown (only the
+    workflow's comment could be read).
+  - A full run's `no-gain` on the targets the body names closes the pull
+    request on that first verdict (`close`), an `auto/` one or a labeled
+    one, whatever the targets (`instructions/`, `bytes-per-key/`,
+    `memory/`): the implementation agent investigates nothing, posts the
+    targets' change per platform against the noise band, the A/A, and the
+    run, and closes it. A `regression` is still investigated (`fix`, at most
+    two rounds). It comes after the steps every verdict waits for: a merge,
+    the owner's comment, a CI failure or a run still going, and a full run
+    that `incomplete`, `pass-partial`, `none`, `missing`, or a changed
+    targets line needs. A run that measured Linux alone
+    (`--platforms linux`; no `Measure (macOS …)` job among its jobs) can say
+    `no-gain`, but it is a quick look, not the gate's evidence: like its
+    `pass-partial`, the step is `fix`, a full run, whose own verdict
+    decides. A run narrowed to some workloads says `none`. The one exception
+    is a gain a later commit lost: when an earlier head still on the branch
+    passed on the same targets (`passed_before`, read from the
+    `pull_request` runs on the branch and the dispatches from main for the
+    pull request, whose head their report artifact names), the step is
+    `fix`, and the agent drops that commit (reverts it on a labeled pull
+    request). It closes instead, naming what the commit costs, when the
+    commit is the owner's, a merge of main, or a correctness fix (it answers
+    a review's must-fix, fixes a bug its message names, or adds a test that
+    fails without it): dropping that one brings the bug back, so the gain
+    was never real. Its `dropped` or `reverted` post spends that head's
+    pass, so the next `no-gain` closes. A failed benchmark run fires no
+    event run (`rerun.yml`), so the close waits for the next scheduled run,
+    or for another event on the pull request.
   - The reason names the rows an `incomplete` verdict lacks, and the judge's
     message when it failed (`error`).
   - A pull request closed without merging that names a dependency and its
