@@ -431,6 +431,20 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual((decision["action"], decision["mark_ready"]),
                          ("fix", True))
 
+    def test_a_sessions_unlabeled_draft_is_marked_ready(self):
+        # --pr decides for any pull request: a session's unlabeled draft
+        # before its first review (#161, #162) is the implementation
+        # agent's turn too.
+        self.pull()["draft"] = True
+        self.pull()["head"]["ref"] = "next-step-fix"
+        self.reviews().clear()
+        decision = self.run_main("--pr", "123")[1]
+        # A none decision has no round: get() makes that a failure, not an
+        # error.
+        self.assertEqual((decision["action"], decision.get("round"),
+                          decision["opted_in"], decision["mark_ready"]),
+                         ("ready", 1, False, True))
+
     def test_the_caps_follow_the_rounds(self):
         for changed, x in ((200, 3), (600, 5), (1200, 7)):
             self.pull().update(additions=changed, deletions=0)

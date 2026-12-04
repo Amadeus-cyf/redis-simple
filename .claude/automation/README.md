@@ -381,7 +381,9 @@ on main, in this order:
    ```
 
 4. Create the label once, then put it on each pull request to drive; labeling
-   starts a run, and removing the label stops the driving:
+   starts a run, and removing the label stops the driving. A labeled draft
+   is marked ready for review once its gate passes, so label one only when
+   its initial implementation is done:
 
    ```sh
    gh label create auto-loop --repo Amadeus-cyf/redis-simple \
@@ -411,12 +413,14 @@ GraphQL is blocked in the cloud sandbox:
 
 - `next_step.py [--upstream FILE] [--pr N]` prints the run's step as JSON:
   `upgrade`, `implement`, `fix`, `ready`, `review`, `final-check`, or `none`,
-  with the pull request and why (`ready`: a draft whose fix is done, to mark
-  ready for review). It counts review rounds from the review agent's tagged reviews, reads
-  CI and the benchmark verdict (the `verdict` artifact) for the head, waits
-  while either still runs, and keeps one `auto/` pull request open at a time. It
-  checks the changed files itself for edits to the benchmark judge, since a pull
-  request's benchmark run uses its own copy of the workflow.
+  with the pull request and why (`ready`: a draft whose review is due,
+  before its first review or once its fix is done, to mark ready for
+  review). It counts review rounds from the review agent's tagged reviews,
+  reads CI and the benchmark verdict (the `verdict` artifact) for the head,
+  waits while either still runs, and keeps one `auto/` pull request open at
+  a time. It checks the changed files itself for edits to the benchmark
+  judge, since a pull request's benchmark run uses its own copy of the
+  workflow.
   A merge comes before every other step, on any pull request, and before
   any `fix-ci` but main's: the first pull request that conflicts with its
   base (a draft too) or whose base branch's pull request merged gets `fix`,

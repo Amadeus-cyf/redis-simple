@@ -38,8 +38,9 @@ The cloud routine runs this first, then starts the one agent it names:
                 round that raised no points too), no CI runs on the pull
                 request (one into another branch than main waits for its
                 base branch's pull request to merge), or it waits for the
-                owner (an LGTM, a draft the owner made, a final check that
-                left it to them, or the review and fix caps)
+                owner (an LGTM, a draft the owner made after an LGTM or a
+                round that raised no points, a final check that left it to
+                them, or the review and fix caps)
 
 A round raised no points when it left the implementation agent nothing to
 answer: its tag ends " · no points" (a round posted before that suffix
@@ -72,13 +73,14 @@ A draft is the implementation agent's turn, and a pull request ready for
 review the review agent's: review and final-check are only for one that
 is not a draft, and a draft gets fix and ready steps only. Whoever
 implements a pull request (the implementation agent, or another session
-that opened an opted-in one) opens it as a draft and marks it ready once
-the initial implementation is done, never waiting for CI, and the
+that opened it, labeled or not) opens it as a draft and marks it ready
+once the initial implementation is done, never waiting for CI, and the
 implementation agent marks it ready after each fix; the review agent
 changes it back to draft when a review leaves points to fix, and leaves it
 ready with an LGTM. So a draft before its first review is always the
-implementation agent's turn, an opted-in one's too (mark_ready: the
-label is the owner's go-ahead). A draft after an LGTM or a round that
+implementation agent's turn: an auto/ one's, an opted-in one's
+(mark_ready: the label is the owner's go-ahead), or any other draft --pr
+names, such as a session's. A draft after an LGTM or a round that
 raised no points, which the owner made a draft, or one a not-ready final
 check or the caps left to the owner (mark_ready false) waits until the
 owner marks it ready. Making a draft does not pause one whose last review
@@ -1013,17 +1015,18 @@ def review_capped(pr, max_rounds):
 def automation_draft(pr, max_rounds):
     """Whether the pull request, as a draft, is the implementation agent's
     turn, so it marks it ready: any one before its first review (an auto/
-    one opened as a draft, or an opted-in one: whoever implemented it, the
-    automation or another session, marks it ready once the initial
-    implementation is done, and the label is the owner's go-ahead), or one
-    whose last review asked for fixes (asks_fix: the review agent changed
-    it to draft), or ended the rounds of a smaller N (grown_past). Never
-    one the owner made a draft after an LGTM or a round that raised no
-    points, which leave it ready, or one a not-ready final check or the fix
-    cap left to the owner. A draft the owner made while the last review
-    asks for fixes counts as the automation's, so it is marked ready again:
-    the owner pauses a pull request by closing it, or by removing the label
-    from an opted-in one."""
+    one opened as a draft, an opted-in one, or any other draft --pr names,
+    such as a session's: whoever implemented it, the automation or another
+    session, marks it ready once the initial implementation is done, and
+    the label is the owner's go-ahead), or one whose last review asked for
+    fixes (asks_fix: the review agent changed it to draft), or ended the
+    rounds of a smaller N (grown_past). Never one the owner made a draft
+    after an LGTM or a round that raised no points, which leave it ready,
+    or one a not-ready final check or the fix cap left to the owner. A
+    draft the owner made while the last review asks for fixes counts as the
+    automation's, so it is marked ready again: the owner pauses a pull
+    request by closing it, or by removing the label from an opted-in
+    one."""
     events = pr["reviews"]
     if not events:
         return True
