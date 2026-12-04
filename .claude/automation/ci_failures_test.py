@@ -291,6 +291,30 @@ class ClassifyTest(CiCase):
         self.assertEqual((failure["step"], failure["deterministic"]),
                          ("startup", True))
 
+    def test_the_verdict_step_has_its_old_and_new_names(self):
+        # The recorded run is from before the rename.
+        jobs = self.jobs(VERDICT_RUN)
+        report = next(j for j in jobs if j["name"] == "Report")
+        old = next(s["name"] for s in report["steps"]
+                   if s["conclusion"] == "failure")
+        self.assertNotEqual(old, ci_failures.VERDICT_STEP)
+        self.assertEqual(ci_failures.VERDICT_STEPS,
+                         {old, ci_failures.VERDICT_STEP})
+        for step in report["steps"]:
+            if step["name"] == old:
+                step["name"] = ci_failures.VERDICT_STEP
+        failed = ci_failures.run_failures(self.recorded(VERDICT_RUN), jobs)
+        self.assertEqual([(f["job"], f["kind"], f["step"]) for f in failed],
+                         [("Report", "verdict", ci_failures.VERDICT_STEP)])
+        self.assertEqual(ci_failures.step_failures(failed), [])
+        # Another step of the Report job is a failure like any other.
+        for step in report["steps"]:
+            if step["name"] == ci_failures.VERDICT_STEP:
+                step["name"] = "Post the verdict check"
+        [failure] = ci_failures.run_failures(self.recorded(VERDICT_RUN), jobs)
+        self.assertEqual((failure["kind"], failure["deterministic"]),
+                         ("step", False))
+
     def test_deterministic_steps_are_the_workflows(self):
         names = set()
         for workflow in ("ci.yml", "benchmark.yml"):
@@ -304,6 +328,12 @@ class ClassifyTest(CiCase):
                                   for preset in ("debug", "release")}
         self.assertEqual(ci_failures.DETERMINISTIC_STEPS - names, set())
         self.assertIn(ci_failures.VERDICT_STEP, names)
+        # The old name is only for runs from before the rename.
+        self.assertEqual(ci_failures.VERDICT_STEPS & names,
+                         {ci_failures.VERDICT_STEP})
+        with open(os.path.join(ROOT, ".github", "workflows",
+                               "benchmark.yml")) as file:
+            self.assertIn(f'name: "{ci_failures.VERDICT_CHECK}"', file.read())
 
 
 class MainTest(CiCase):

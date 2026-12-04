@@ -100,7 +100,13 @@ both workflows' logic, and `ci_failures.py` finds the failures to fix:
     request the automation drives, so the review or the final check starts
     without waiting for the schedule: the head's latest ci run passed, and so
     did the benchmark run that `next_step.py` reads, the one the benchmark
-    comment names for the head. A run `benchmark.yml` skipped (it runs by
+    comment names for the head, with a verdict of `pass`, `pass-partial`, or
+    `none` (`GATE_VERDICTS`), read as `next_step.py` reads it (its verdict
+    artifact, else the comment's verdict line). Its Report job passes on
+    `incomplete` too, since rows a slow runner left out say nothing against
+    the change, so that run passes but does not meet the gate:
+    `next_step.py` dispatches a full run on its schedule, as it did when the
+    job failed on it. A run `benchmark.yml` skipped (it runs by
     itself only on `auto/` branches) judges nothing, and a pull request that
     changes only docs (Markdown, `LICENSE`, and `.claude/`, by
     `scripts/only_docs_changed.sh`) needs no benchmark, so its ci run fires

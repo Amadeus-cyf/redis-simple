@@ -165,10 +165,14 @@ PART)`. `scripts/measure/README.md` describes the
 scripts and the workflow's inputs, and lists each platform's noise band: a
 change counts only when it is larger than both its own A/A change and that
 band, and the base's and head's ranges do not overlap. `judge_benchmark.py`
-applies those rules, and the workflow's `report` job fails unless its verdict
-is `pass`. The scripts that measure and judge come from `main`, not from the
-pull request. A pull request whose paths nothing builds, by the rule CI
-skips its jobs by (see "CI"), is not measured.
+applies those rules. The workflow's `report` job posts its verdict as a
+`Benchmark verdict` check on the head, and fails only on a verdict against the
+change (`no-gain`, `regression`, `judge-changed`, or `error`): an `incomplete`
+one, where a slow runner left rows out, passes with a warning and a neutral
+check, and the automation's gate still waits for a full run's verdict. The
+scripts that measure and judge come from `main`, not from the pull request. A
+pull request whose paths nothing builds, by the rule CI skips its jobs by (see
+"CI"), is not measured.
 
 The benchmark workflow measures macOS arm64 whatever CI's `CI_MACOS` says
 (see "CI"), so while GitHub is short of arm64 macOS runners an `auto/` pull

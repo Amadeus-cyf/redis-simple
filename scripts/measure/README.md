@@ -230,19 +230,34 @@ from the pull request.
 
 ### The verdict
 
-`judge_benchmark.py` decides from every job's `--json` file, and the `report`
-job puts its summary above the tables, uploads `verdict.json`, and fails unless
-the status is `pass`:
+`judge_benchmark.py` decides from every job's `--json` file. The `report` job
+puts its summary above the tables, uploads `verdict.json`, posts the status as
+a `Benchmark verdict` check on the head (not for the scan, which judges no
+change), and fails only on a verdict against the change:
 
-| Status | Meaning |
-| --- | --- |
-| `pass` | nothing is worse, and every target shows its gain |
-| `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead |
-| `no-gain` | a target does not show its gain |
-| `regression` | a row is worse by a change that counts (an instruction count, by more than 1%; bytes per key, by more than 0.25%, two steps of the precision it is printed with) |
-| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds |
-| `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it |
-| `error` | the judge could not run, such as on a target it cannot read |
+| Status | Meaning | `report` job | Check |
+| --- | --- | --- | --- |
+| `pass` | nothing is worse, and every target shows its gain | passes | success |
+| `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead | passes | success |
+| `no-gain` | a target does not show its gain | fails | failure |
+| `regression` | a row is worse by a change that counts (an instruction count, by more than 1%; bytes per key, by more than 0.25%, two steps of the precision it is printed with) | fails | failure |
+| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds | passes, with a warning that names what is missing | neutral |
+| `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | fails | failure |
+| `error` | the judge could not run, such as on a target it cannot read | fails | failure |
+| `none` | no verdict: the workflow's, for the scan and a run narrowed with `workloads` | passes | neutral (the scan posts no check) |
+
+`incomplete` says nothing against the change: a slow runner, such as macOS
+x86_64's, left rows out, and the rows that were measured are in the comment.
+So the `report` job passes, and the check's title says how many entries are
+missing and whether the rows measured have a regression; its summary lists
+them all. It is still no verdict to merge on: the automation's gate needs `pass`,
+`pass-partial`, or `none` (`routine_fire.py`'s `GATE_VERDICTS`, the statuses
+the job passed on before it passed on `incomplete`), and `next_step.py`
+dispatches a full run for it. The workflow's token posts the check, so GitHub
+may list it under another workflow's run on the same commit, and a failure to
+post it is only a warning. `.claude/automation/ci_failures.py` knows the
+failing step by its name (`VERDICT_STEPS`, which keeps the name it had before
+2026-12-04 for older runs), so rename the step there too.
 
 A pull request names what it claims to improve on one line of its body, and
 needs the gain on every target. An instruction or bytes-per-key target needs

@@ -15,7 +15,10 @@ run-name: >-
 # main against the latest Redis release. Each job writes its tables to its
 # summary and its log; the report job gathers them, folded under the
 # verdict, into one comment on the pull request, which later runs update in
-# place, and fails unless judge_benchmark.py's verdict on them is "pass".
+# place, posts judge_benchmark.py's verdict on them as a "Benchmark verdict"
+# check on the head, and fails on a verdict against the change. An
+# incomplete verdict (rows a slow runner left out) says nothing against it:
+# the job warns, and the check is neutral.
 #
 # The scripts that measure and judge come from main (from the dispatched ref
 # for a dispatch), never from the pull request, so a change cannot be judged
@@ -69,7 +72,7 @@ concurrency:
     github.run_id }}
   cancel-in-progress: true
 
-# Only the report job writes, to post its comment.
+# Only the report job writes, to post its comment and its check.
 permissions:
   contents: read
 
@@ -406,6 +409,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
+      checks: write
       contents: read
       pull-requests: write
 
@@ -523,9 +527,100 @@ jobs:
             gh api -X POST "repos/${REPOSITORY}/issues/${PR}/comments" \
               -F body=@comment.md --jq .html_url
           fi
-      - name: Fail unless the verdict is "pass"
+      # Every verdict reaches the head as a check, so the job's own result
+      # only has to say whether the verdict is against the change. Not for
+      # the scan, which judges no change and has no pull request head.
+      - name: Post the verdict check
+        if: >-
+          ${{ !cancelled() && steps.judge.outcome == 'success' &&
+          needs.setup.outputs.head != '' &&
+          needs.setup.outputs.base != 'redis-server' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BASE: ${{ needs.setup.outputs.base }}
+          HEAD: ${{ needs.setup.outputs.head }}
+          STATUS: ${{ steps.judge.outputs.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          status="${STATUS:-error}"
+          case "${status}" in
+            pass | pass-partial) conclusion=success ;;
+            incomplete | none) conclusion=neutral ;;
+            *) conclusion=failure ;;
+          esac
+          missing=0
+          regressions=0
+          if [[ -f verdict.json ]]; then
+            missing="$(jq '.missing | length' verdict.json || echo 0)"
+            regressions="$(jq '.regressions | length' verdict.json || echo 0)"
+          fi
+          title="${status}"
+          if [[ "${status}" == incomplete ]]; then
+            title+=": ${missing} missing"
+            if [[ "${regressions}" == 0 ]]; then
+              title+=", no regression in the rows measured"
+            else
+              title+=", regressions in the rows measured: ${regressions}"
+            fi
+          fi
+          # The judge lists four missing entries; the check lists them all.
+          {
+            grep -v '^- Missing: ' verdict.md || true
+            if [[ "${missing}" != 0 ]]; then
+              echo
+              echo "Missing (${missing}):"
+              jq -r '.missing[] | "- " + .' verdict.json || true
+            fi
+            echo
+            echo "From [run ${GITHUB_RUN_ID}](${RUN_URL}) (attempt ${GITHUB_RUN_ATTEMPT}): base \`${BASE:0:7}\`, head \`${HEAD:0:7}\`."
+          } > check.md
+          # A check's summary holds at most 65,535 characters.
+          if [[ "$(wc -c < check.md)" -gt 60000 ]]; then
+            head -c 60000 check.md > short.md
+            printf '\n\n**Cut short; the whole verdict is in the verdict artifact.**\n' >> short.md
+            mv short.md check.md
+          fi
+          jq -n --arg head "${HEAD}" --arg conclusion "${conclusion}" \
+            --arg url "${RUN_URL}" --arg id "${GITHUB_RUN_ID}" \
+            --arg title "${title}" --rawfile summary check.md \
+            '{name: "Benchmark verdict", head_sha: $head, status: "completed",
+              conclusion: $conclusion, details_url: $url, external_id: $id,
+              output: {title: $title, summary: $summary}}' > check.json
+          echo "Benchmark verdict: ${conclusion}: ${title}"
+          # The comment and the next step still carry the verdict.
+          if ! gh api -X POST "repos/${REPOSITORY}/check-runs" \
+            --input check.json --jq .html_url; then
+            echo "::warning title=Benchmark verdict check::Could not post the check on ${HEAD:0:7}"
+          fi
+      # Passes on pass, pass-partial, none (no verdict was asked for) and
+      # incomplete, which says nothing against the change: a slow runner
+      # left rows out, and the rows measured are in the comment. Fails on
+      # no-gain and regression, judge-changed (a person judges a change to
+      # the judge) and error (no verdict). .claude/automation/ci_failures.py
+      # knows the step by its name (VERDICT_STEPS), so rename it there too.
+      - name: Fail on a verdict against the change
         env:
           STATUS: ${{ steps.judge.outputs.status }}
         run: |
           cat verdict.md
-          [[ "${STATUS}" =~ ^(pass|pass-partial|none)$ ]]
+          case "${STATUS}" in
+            pass | pass-partial | none) ;;
+            incomplete)
+              regressions="$(jq '.regressions | length' verdict.json || echo 0)"
+              if [[ "${regressions}" == 0 ]]; then
+                measured="no regression in the rows measured"
+              else
+                measured="regressions in the rows measured: ${regressions}"
+              fi
+              message="$(jq -r '"\(.missing | length) missing: " +
+                (.missing | join("; "))' verdict.json || echo "rows missing")"
+              message="${message}; ${measured}. Only a run that measures them all gives a verdict."
+              # Workflow commands end at a newline and decode %.
+              message="${message//'%'/%25}"
+              message="${message//$'\r'/%0D}"
+              message="${message//$'\n'/%0A}"
+              echo "::warning title=Benchmark incomplete::${message}"
+              ;;
+            *) exit 1 ;;
+          esac

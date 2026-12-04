@@ -453,7 +453,9 @@ def posts(reviews, issue_comments, review_comments):
 
 def ci_state(runs, check_runs):
     """The ci workflow's latest run on the head: success, failure, pending,
-    or missing, with the names of failed jobs."""
+    or missing, with the names of failed jobs. The benchmark's verdict
+    check is not one, though GitHub may list it in the ci run's check
+    suite."""
     ci_runs = [run for run in runs if run.get("path") == CI_WORKFLOW]
     if not ci_runs:
         return {"state": "missing"}
@@ -466,6 +468,7 @@ def ci_state(runs, check_runs):
     failed = sorted(check["name"] for check in check_runs
                     if check.get("check_suite", {}).get("id") ==
                     run.get("check_suite_id") and
+                    check.get("name") != ci_failures.VERDICT_CHECK and
                     check.get("conclusion") in FAILED)
     return {**state, "state": "failure", "conclusion": run["conclusion"],
             "failed": failed}
@@ -518,6 +521,15 @@ def read_verdict(rest, repository, run_id):
     except (RestError, zipfile.BadZipFile, KeyError, ValueError):
         return None
     return None
+
+
+def comment_verdict(rest, repository, comment):
+    """(verdict.json, status) for the run a benchmark comment names: the
+    run's verdict artifact (read_verdict; None when unreadable), and the
+    artifact's status, else the comment's verdict line, else "error"."""
+    verdict = read_verdict(rest, repository, comment["run"])
+    status = (verdict or {}).get("status") or comment["status"] or "error"
+    return verdict, status
 
 
 def dispatched_from_main_for(run, number):
@@ -579,8 +591,7 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
             return {"status": "missing", "detail":
                     f"the benchmark comment names run {comment['run']}, "
                     "which is not a benchmark run of this pull request"}
-        verdict = read_verdict(rest, repository, comment["run"])
-        status = (verdict or {}).get("status") or comment["status"] or "error"
+        verdict, status = comment_verdict(rest, repository, comment)
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
         for key in ("targets", "regressions", "missing", "detail"):

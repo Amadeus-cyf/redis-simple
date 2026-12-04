@@ -22,9 +22,11 @@ for rerun.yml and routine-fire.yml.
       open pull request the automation drives (ci_failures.driven) on its
       head, as next_step.py's benchmark state sees it: its latest ci run
       has passed, and so has the benchmark run the benchmark comment names
-      for the head (a run dispatched from main for it included), unless
-      only docs changed and no benchmark is needed. So the review or the
-      final check starts without waiting for the schedule;
+      for the head (a run dispatched from main for it included), with a
+      verdict in GATE_VERDICTS, unless only docs changed and no benchmark
+      is needed. So the review or the final check starts without waiting
+      for the schedule. An incomplete verdict passes the run but not the
+      gate: next_step.py dispatches a full run on its schedule;
     - a passing ci run of main after a failing one fires "ci-failure" for
       the first pull request that main's failure held back and that is now
       due a fix;
@@ -128,6 +130,10 @@ ROUTINE_MARKER = "<!-- auto-research:routine -->"
 # The review loop's table comment, which says nothing new.
 TABLE_MARKER = "<!-- auto-research:review-loop -->"
 POST_WAIT_SECONDS = 120
+# The benchmark verdicts that meet the gate: those benchmark.yml's Report
+# job passed on before it passed on incomplete too (2026-12-04), so the
+# gate fires as it did then. none (a narrowed run) is one.
+GATE_VERDICTS = frozenset({"pass", "pass-partial", "none"})
 POST_EVENTS = {"issue_comment": "issue-comment",
                "pull_request_review": "review",
                "pull_request_review_comment": "review-comment"}
@@ -282,8 +288,9 @@ def gate_benchmark(rest, base, pull, run, runs, comment):
     """The benchmark run that judges the pull request's head: a benchmark
     run still going on the head comes first (one benchmark.yml skips, off
     auto/, ends at once and measures nothing), then the run the benchmark
-    comment names for the head. None when only docs changed (no benchmark
-    is needed); a string says why the gate is not met yet.
+    comment names for the head, with that comment. None when only docs
+    changed (no benchmark is needed); a string says why the gate is not met
+    yet.
 
     It is not next_step.benchmark_state's choice: that one waits for the
     head's pull_request run and for a dispatch from main for this pull
@@ -302,18 +309,20 @@ def gate_benchmark(rest, base, pull, run, runs, comment):
     if not comment:
         return "the benchmark comment names no run for the head"
     if comment["run"] == run["id"]:
-        return run
+        return run, comment
     named = rest.get(f"{base}/actions/runs/{comment['run']}")
     if named.get("path") != ci_failures.BENCHMARK_WORKFLOW:
         return "the benchmark comment names a run of another workflow"
-    return named
+    return named, comment
 
 
 def gate(rest, repository, run):
     """A passing run fires once it completes the gate of an open pull
     request the automation drives, on its head: the latest ci run there
-    passed, and so did the benchmark run gate_benchmark finds, unless only
-    docs changed. The one of the two that finished last fires."""
+    passed, and so did the benchmark run gate_benchmark finds, with a
+    verdict in GATE_VERDICTS (next_step.comment_verdict reads it as
+    next_step.py does), unless only docs changed. The one of the two that
+    finished last fires."""
     base = f"repos/{repository}"
     found = gate_pull(rest, repository, run)
     if isinstance(found, str):
@@ -324,9 +333,10 @@ def gate(rest, repository, run):
                         key="workflow_runs")
     ci = ci_failures.latest(runs, ci_failures.CI_WORKFLOW, "pull_request",
                             branch)
-    benchmark = gate_benchmark(rest, base, pull, run, runs, comment)
-    if isinstance(benchmark, str):
-        return outcome("nothing", benchmark)
+    found = gate_benchmark(rest, base, pull, run, runs, comment)
+    if isinstance(found, str):
+        return outcome("nothing", found)
+    benchmark, comment = found or (None, None)
     if not ci:
         return outcome("nothing", "no ci run on the head")
     if run["path"] == ci_failures.CI_WORKFLOW:
@@ -342,6 +352,11 @@ def gate(rest, repository, run):
         if each["status"] != "completed" or each["conclusion"] != "success":
             return outcome("nothing", f"{ci_failures.WORKFLOWS[each['path']]}"
                            " has not passed on the head")
+    if benchmark:
+        _, status = next_step.comment_verdict(rest, repository, comment)
+        if status not in GATE_VERDICTS:
+            return outcome("nothing",
+                           f"the benchmark verdict on the head is {status}")
     last = max((r for r in (ci, benchmark) if r),
                key=lambda r: (r.get("updated_at") or "", r["id"]))
     if last["id"] != run["id"]:

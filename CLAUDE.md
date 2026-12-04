@@ -723,9 +723,11 @@ Before committing, run the relevant build and tests.
   at `xhigh` effort and point to this file and the skills instead of
   copying them. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
-  `auto-review.md`), its judge-changed paths (benchmark.yml's), and the
-  name it knows a dispatched benchmark run by (benchmark.yml's `run-name`)
-  in step.
+  `auto-review.md`), its judge-changed paths (benchmark.yml's), the
+  name it knows a dispatched benchmark run by (benchmark.yml's `run-name`),
+  and the name of the Report job's last step, which fails on a verdict
+  against the change (`ci_failures.VERDICT_STEPS`, old name included), in
+  step.
   The draft state is the turn. Whoever implements a pull request here (the
   implementation agent, or an agent another session starts) opens it as a
   draft and marks it ready for review as soon as the initial
@@ -874,8 +876,14 @@ Before committing, run the relevant build and tests.
   band, which `scripts/measure/README.md` lists, and the base's and head's
   ranges do not overlap: one run's A/A change does not bound a row's noise.
   `scripts/measure/judge_benchmark.py` applies those rules and gives the
-  verdict. Keep the scripts that measure and judge checked out from `main` in
-  that workflow, so no pull request is judged by its own version of them, and
+  verdict, which the workflow's Report job posts as a `Benchmark verdict`
+  check on the head. The job fails only on a verdict against the change
+  (`no-gain`, `regression`, `judge-changed`, `error`); on `incomplete`, rows
+  a slow runner left out, it passes with a warning and a neutral check, so
+  read the verdict, never the run's result, and the automation's gate
+  (`routine_fire.py`'s `GATE_VERDICTS`) still waits for a full run. Keep
+  the scripts that measure and judge checked out from `main` in that
+  workflow, so no pull request is judged by its own version of them, and
   keep `REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT` off in every build that is
   not a measurement.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,

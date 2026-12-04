@@ -34,6 +34,8 @@ from ci_failures_test import (  # noqa: E402
     OWNER_CANCEL_JOB, REPOSITORY, SKIPPED_BENCHMARK, TIMEOUT_HEAD,
     TIMEOUT_JOB, TIMEOUT_RUN, VERDICT_RUN, CiCase, FakeRest, at, failing_at,
     named)
+from next_step_test import FakeRest as DownloadingRest  # noqa: E402
+from next_step_test import verdict_zip  # noqa: E402
 
 URL = ("https://api.anthropic.com/v1/claude_code/routines/"
        "trig_0123456789abcdef/fire")
@@ -82,11 +84,13 @@ class DecideTest(ScanCase):
         super().setUp()
         self.no_flakes()
         self.clock = Clock()
+        # Verdict artifacts, by download path.
+        self.downloads = {}
 
     def decide(self, run_id):
-        return routine_fire.decide(FakeRest(self.responses), REPOSITORY,
-                                      run_id, clock=self.clock.now,
-                                      sleep=self.clock.sleep)
+        return routine_fire.decide(
+            DownloadingRest(self.responses, self.downloads), REPOSITORY,
+            run_id, clock=self.clock.now, sleep=self.clock.sleep)
 
     def test_a_possible_flake_is_rerun_once(self):
         self.red_main()
@@ -262,12 +266,12 @@ class DecideTest(ScanCase):
             routine_fire.payload("ci-failure", 1, 1, "ci", "x" * 40,
                                     "main")
 
-    def comment_benchmark(self, pull, run):
+    def comment_benchmark(self, pull, run, verdict="pass"):
         """benchmark.yml's comment on the pull request, naming the run."""
         self.responses[f"{BASE}/issues/{pull['number']}/comments"] = [{
             "user": {"login": "github-actions[bot]"},
-            "body": f"{next_step.BENCHMARK_MARKER}\n**Verdict: pass** for "
-            f"head `{pull['head']['sha'][:7]}` ([run {run['id']}](url))",
+            "body": f"{next_step.BENCHMARK_MARKER}\n**Verdict: {verdict}** "
+            f"for head `{pull['head']['sha'][:7]}` ([run {run['id']}](url))",
             "created_at": at(1)}]
 
     def test_a_passing_auto_pull_request_fires_once_its_gate_is_met(self):
@@ -301,7 +305,7 @@ class DecideTest(ScanCase):
                                updated=80)
         self.assertEqual(self.decide(older_ci["id"])["why"],
                          "a newer ci run judges the head")
-        # A verdict other than pass fails the run, which fires nothing.
+        # A verdict against the change fails the run, which fires nothing.
         benchmark["conclusion"] = "failure"
         self.assertEqual(self.decide(ci["id"])["why"],
                          "benchmark has not passed on the head")
@@ -427,6 +431,71 @@ class DecideTest(ScanCase):
         self.assertEqual(self.decide(DISPATCHED_RUN)["why"], unnamed)
         dispatched["head_branch"] = branch
         self.assertEqual(self.decide(DISPATCHED_RUN)["why"], "it passed")
+
+    def test_an_incomplete_verdict_passes_the_run_but_not_the_gate(self):
+        # benchmark.yml's Report job passes on incomplete (a slow runner left
+        # rows out), so its run succeeds; the gate still waits for a full
+        # verdict, which next_step.py dispatches a run for.
+        branch = "auto/2026-12-04-verdict"
+        pull = self.pull(139, branch)
+        ci = self.run_on(pull, conclusion="success", updated=5)
+        benchmark = self.run_on(pull, path=BENCHMARK, conclusion="success",
+                                updated=2)
+        fired = {"do": "fire", "why": "#139 passes its gate",
+                 "text": f"gate-passed run {benchmark['id']} attempt 1 "
+                 f"workflow benchmark head {pull['head']['sha']} branch "
+                 f"{branch}"}
+        waits = "the benchmark verdict on the head is incomplete"
+        self.comment_benchmark(pull, benchmark, "incomplete")
+        self.assertEqual(self.decide(benchmark["id"]),
+                         {"do": "nothing", "why": waits})
+        # Whichever run ends last, the gate reads the verdict.
+        self.assertEqual(self.decide(ci["id"])["why"], waits)
+        # The verdicts the Report job passed on before still meet it: none
+        # is a narrowed run's, whose comment has no verdict line.
+        for verdict in ("pass", "pass-partial"):
+            self.comment_benchmark(pull, benchmark, verdict)
+            self.assertEqual(self.decide(benchmark["id"]), fired)
+        self.comment_benchmark(pull, benchmark)
+        self.responses[f"{BASE}/issues/139/comments"][0]["body"] = (
+            f"{next_step.BENCHMARK_MARKER}\n**Benchmarks**: base `fb6bf27` "
+            f"against head `{pull['head']['sha'][:7]}`, from [run "
+            f"{benchmark['id']}](url) (attempt 1).\n\nNo verdict: this run "
+            "measures only a part, or no change.")
+        # Without the artifact, nothing says it is none: next_step.py reads
+        # it as an error too.
+        self.assertEqual(self.decide(benchmark["id"])["why"],
+                         "the benchmark verdict on the head is error")
+        # The run's verdict artifact, read as next_step.py reads it, comes
+        # before the comment's line.
+        self.responses[f"{BASE}/actions/runs/{benchmark['id']}/artifacts"] = {
+            "artifacts": [{"id": 98, "name": "verdict",
+                           "created_at": at(2)}]}
+        zipped = f"{BASE}/actions/artifacts/98/zip"
+        self.downloads[zipped] = verdict_zip(
+            verdict_md="No verdict: this run measures only a part, or no "
+            "change.\n")
+        self.assertEqual(self.decide(benchmark["id"]), fired)
+        self.comment_benchmark(pull, benchmark, "pass")
+        self.downloads[zipped] = verdict_zip(verdict_json=json.dumps(
+            {"status": "incomplete", "rows": 120, "regressions": [],
+             "missing": ["macOS x86_64 / cpu"]}))
+        self.assertEqual(self.decide(benchmark["id"])["why"], waits)
+        self.downloads[zipped] = verdict_zip(verdict_json=json.dumps(
+            {"status": "pass-partial", "rows": 80}))
+        self.comment_benchmark(pull, benchmark, "incomplete")
+        self.assertEqual(self.decide(benchmark["id"]), fired)
+        # Verdicts against the change fail the run before the gate reads
+        # them; were one to pass it, it would still fire nothing.
+        for verdict in ("no-gain", "regression", "judge-changed", "error"):
+            self.downloads[zipped] = verdict_zip(verdict_json=json.dumps(
+                {"status": verdict}))
+            self.assertEqual(self.decide(benchmark["id"])["why"],
+                             f"the benchmark verdict on the head is {verdict}")
+        # Only docs changed: no benchmark, so no verdict to read.
+        self.responses[f"{BASE}/pulls/139/files"] = [
+            {"filename": "README.md", "status": "modified"}]
+        self.assertEqual(self.decide(ci["id"])["do"], "fire")
 
     def test_a_driven_pull_requests_run_fires_the_next_merge(self):
         # A merge's push runs CI on its pull request: when the run fires

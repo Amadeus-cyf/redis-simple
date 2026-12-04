@@ -822,6 +822,13 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertEqual(decision["ci"]["failed"],
                          [checks["check_runs"][0]["name"]])
+        # The benchmark's verdict check is no ci job, though GitHub may list
+        # it in the ci run's check suite on the head.
+        checks["check_runs"].append({
+            **checks["check_runs"][0], "id": 1,
+            "name": next_step.ci_failures.VERDICT_CHECK})
+        self.assertEqual(self.decide()["ci"]["failed"],
+                         [checks["check_runs"][0]["name"]])
 
     def test_pending_ci_waits_until_stale(self):
         run = self.ci_run()
