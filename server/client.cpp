@@ -215,7 +215,11 @@ bool Client::CanQueueReply(size_t size) {
   return false;
 }
 
-ssize_t Client::ReadQuery() {
+ssize_t Client::ReadQuery(
+    containers::DynamicBuffer* const shared_query_buffer) {
+  if (query_buffer_.Capacity() == 0 && shared_query_buffer != nullptr) {
+    query_buffer_.TakeStorage(shared_query_buffer);
+  }
   // One read per readable event: level-triggered polling reports any bytes
   // left in the socket again, so a busy client cannot monopolize the loop.
   char* const tail = query_buffer_.WritableTail(
@@ -226,6 +230,9 @@ ssize_t Client::ReadQuery() {
   // instead of a first 16 KiB and the rest.
   const size_t room = query_buffer_.Capacity() - query_buffer_.Size();
   const ssize_t nread = connection_->Read({tail, room});
+  if (nread <= 0 && shared_query_buffer != nullptr) {
+    ReturnQueryBuffer(shared_query_buffer);
+  }
   if (nread == 0) {
     return 0;
   }
@@ -242,6 +249,14 @@ ssize_t Client::ReadQuery() {
     return -1;
   }
   return nread;
+}
+
+void Client::ReturnQueryBuffer(
+    containers::DynamicBuffer* const shared_query_buffer) {
+  // An empty query buffer holds no partial request, so nothing views it.
+  if (query_buffer_.Empty() && shared_query_buffer->Capacity() == 0) {
+    shared_query_buffer->TakeStorage(&query_buffer_);
+  }
 }
 
 bool Client::ReleaseIdleBuffers() {

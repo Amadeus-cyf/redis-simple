@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "connection/connection.h"
+#include "containers/reply_buffer.h"
 #include "event_loop/loop.h"
 #include "server/client.h"
 #include "server/db/db.h"
@@ -464,6 +465,27 @@ TEST(IoThreadTest, ReleasesAnIdleClientsBuffersOnItsThread) {
 
   Send(peer, "*1\r\n$4\r\nPING\r\n");
   EXPECT_EQ(Receive(&main, peer, 7), "+PONG\r\n");
+  thread->Stop();
+}
+
+TEST(IoThreadTest, ClientsGiveTheThreadTheirQueryBufferOnceTheirRequestsRan) {
+  MainThread main;
+  auto thread = main.StartThread();
+  ASSERT_NE(thread, nullptr);
+  auto [first, first_peer] = main.Connect(thread.get());
+  auto [second, second_peer] = main.Connect(thread.get());
+  Send(first_peer, "*1\r\n$4\r\nPING\r\n");
+  EXPECT_EQ(Receive(&main, first_peer, 7), "+PONG\r\n");
+  Send(second_peer, "*1\r\n$4\r\nPING\r\n");
+  EXPECT_EQ(Receive(&main, second_peer, 7), "+PONG\r\n");
+
+  // Each returned its query buffer to the thread with its reply, and holds
+  // at most its reply buffer, which the idle sweep may have freed too.
+  thread->Pause();
+  EXPECT_LE(first->BufferCapacity(), containers::ReplyBuffer::kFirstBufferSize);
+  EXPECT_LE(second->BufferCapacity(),
+            containers::ReplyBuffer::kFirstBufferSize);
+  thread->Resume();
   thread->Stop();
 }
 

@@ -52,8 +52,11 @@ like `Dict` it does not shrink while a snapshot child shares its pages.
 
 1. **Read.** The event loop reports a readable socket, and the client reads
    once into its query buffer (`Client::ReadQuery`). Reading once per event
-   keeps one busy client from starving the others. The read fills all the
-   room the buffer has, as in Redis, and an empty buffer keeps up to 64 KiB
+   keeps one busy client from starving the others. A client whose buffer
+   has no storage borrows its thread's shared query buffer for the read and
+   gives it back once its requests have run (see Idle clients' buffers).
+   The read fills all the room the buffer has, as in Redis, and an empty
+   buffer keeps up to 64 KiB
    between requests, so after a request that fits the next one arrives in a
    single read instead of a first 16 KiB and the rest. Redis keeps a buffer
    of any size after a large argument, until the client is idle. This
@@ -109,6 +112,44 @@ is the job of Redis' `clientsCronResizeQueryBuffer` and
 the sweeper. With it, each I/O thread runs its own, from a timer on its
 event loop, over the clients assigned to it, and skips clients the main
 thread holds, as Redis' `IOThreadClientsCron` does.
+
+Most clients do not hold a query buffer even until the sweep. Each thread
+that reads clients keeps the storage of one query buffer: the main thread
+(`Server::SharedQueryBuffer`) and each I/O thread
+(`IoThread::shared_query_buffer_`), as Redis 7.4 keeps `thread_shared_qb`.
+A client whose own buffer has no storage borrows it for its read
+(`DynamicBuffer::TakeStorage`, which moves the pointer and the capacity), and
+gives it back once the buffer holds no unparsed bytes
+(`Client::ReturnQueryBuffer`): after its requests have run, or when a read
+finds nothing or fails. A client left with a partial request
+keeps the storage, and so does one handed to the main thread, whose parsed
+arguments view it, until it is back on its I/O thread. If the thread's
+buffer has storage again by then, the client keeps its own until the sweep
+frees it. Only the thread that owns the shared buffer touches it. The reply
+buffer allocates its main buffer at the first reply, at 1 KiB
+(`ReplyBuffer::kFirstBufferSize`, Redis' `PROTO_REPLY_MIN_BYTES`), and grows
+it to its full 16 KiB the first time queued replies pass that, in an
+out-of-line `GrowBuffer`.
+
+Both are for mimalloc 3, which keeps 128 bytes of page metadata for each
+64 KiB slice of an arena it ever used, about 4 KiB per 2 MiB, and never
+returns it, where mimalloc 2 kept about 52 KiB per 32 MiB segment: below
+about 26 MiB of arena mimalloc 3 keeps less, above it more. When each
+client held a 16 KiB query buffer and a 16 KiB reply buffer until the
+sweep's second visit, 3,000 connections opened in 0.3 s spread over about
+117 MiB of arena, though only 27 MiB were resident at the peak, and the
+metadata that stayed was 208 KiB against mimalloc 2.5.2's 156 KiB. The idle
+connections took 1.71% more memory than under mimalloc 2.5.2 on Linux x86_64
+and 1.22% on arm64, and 1.07% and 0.90% after a 48 KiB GET (benchmark run
+47228662475). With the shared query buffer and the small first reply buffer,
+the metadata that stays is 20 KiB under either mimalloc, and on Linux arm64
+the idle connections take 8.6% less memory than under mimalloc 2.5.2 (8.5%
+after the GET) and 9.7% less than before. Each change was needed: with the
+small reply buffer alone, idle connections after PING still took 0.7% more
+than under mimalloc 2.5.2. The lending costs at most 0.2% of a workload's
+instructions (unpipelined, callgrind on Linux arm64); moving the whole
+buffer, its sizes included, cost 1.6%, so `TakeStorage` moves only what a
+buffer with no unparsed bytes still has.
 
 A reply buffer also keeps up to two of the 16 KiB chunks that copied
 replies overflowed into, once they are sent, for the next batch that
@@ -261,7 +302,11 @@ the client, the read callback unregisters itself, and the thread registers it
 again when the client comes back. It hands clients over only after the
 current loop iteration, since connection callbacks still use the connection
 after they return. Connections close on their I/O thread; the main thread only frees the
-`Client`.
+`Client`. Each I/O thread lends its own shared query buffer to the clients
+it reads (see Idle clients' buffers); a client it hands over keeps what it
+borrowed, which its parsed arguments view, and gives it back to the thread
+when it returns (`IoThread::ProcessInbox`), once nothing in it is left
+unparsed.
 
 ## The append-only file
 

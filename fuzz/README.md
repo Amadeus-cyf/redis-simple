@@ -54,8 +54,8 @@ similar names, so the table gives the layer.
 | `skiplist_fuzzer` | container | `Skiplist` ranks, ranges, and updates |
 | `intset_fuzzer` | container | `Intset` against `std::set`, starting from a blob in Redis' layout that may be invalid, and a blob round trip after each operation |
 | `handle_set_fuzzer` | container | `HandleSet`, the table behind the TTL index, under heavy hash collisions |
-| `dynamic_buffer_fuzzer` | container | `DynamicBuffer` append, consume, compact, and read line |
-| `reply_buffer_fuzzer` | container | `ReplyBuffer` with fuzzed main buffer and chunk sizes: append, consume, block filling, release when empty, the idle sweep's release of unused spare chunks, and a bound on the buffer capacity |
+| `dynamic_buffer_fuzzer` | container | `DynamicBuffer` append, consume, compact, read line, and lending an empty buffer's storage, as clients borrow their thread's shared query buffer |
+| `reply_buffer_fuzzer` | container | `ReplyBuffer` with fuzzed main buffer and chunk sizes: append (which grows a default-sized main buffer from its first 1 KiB), consume, block filling, release when empty, the idle sweep's release of unused spare chunks, and a bound on the buffer capacity |
 | `event_loop_fuzzer` | event loop | File event merging, deferred callbacks, and time events |
 
 `fuzz_input.h` reads values out of the fuzz input, and `sequence_model.h` holds

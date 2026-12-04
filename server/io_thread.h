@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "containers/dynamic_buffer.h"
 #include "event_loop/loop.h"
 #include "server/idle_client_sweeper.h"
 #include "server/memory_purger.h"
@@ -221,6 +222,11 @@ class IoThread {
   // I/O thread only: the clients assigned to this thread and not closed.
   // A time event on this thread's loop sweeps them.
   IdleClientSweeper idle_client_sweeper_;
+  // I/O thread only: the query buffer storage this thread lends the clients
+  // it reads (Client::ReadQuery). A client handed to the main thread keeps
+  // what it borrowed, since its parsed arguments view it, and returns it
+  // once it is back.
+  containers::DynamicBuffer shared_query_buffer_;
   // I/O thread only: returns this thread's free memory, and the loop's event
   // count at the previous cron tick.
   MemoryPurger memory_purger_;

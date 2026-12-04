@@ -22,9 +22,7 @@ void LinkInto(std::unique_ptr<ReplyChunk>& to,
 }  // namespace
 
 ReplyBuffer::ReplyBuffer(size_t buffer_size, size_t chunk_size)
-    // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
-    : buffer_(new char[buffer_size]),
-      buffer_capacity_(buffer_size),
+    : buffer_size_(std::max<size_t>(buffer_size, 1)),
       chunk_size_(std::max<size_t>(chunk_size, 1)) {}
 
 ReplyBuffer::~ReplyBuffer() {
@@ -73,14 +71,27 @@ size_t ReplyBuffer::AppendToBuffer(const char* s, size_t length) {
   if (node_count_ != 0) {
     return 0;
   }
-  if (buffer_ == nullptr) {
-    // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
-    buffer_.reset(new char[buffer_capacity_]);
+  if (length > buffer_capacity_ - size_ && buffer_capacity_ < buffer_size_) {
+    GrowBuffer(size_ + length);
   }
   const size_t nwritten = std::min(length, buffer_capacity_ - size_);
   std::memcpy(buffer_.get() + size_, s, nwritten);
   size_ += nwritten;
   return nwritten;
+}
+
+void ReplyBuffer::GrowBuffer(size_t needed) {
+  const size_t first_size = std::min(kFirstBufferSize, buffer_size_);
+  const size_t capacity =
+      buffer_capacity_ == 0 && needed <= first_size ? first_size : buffer_size_;
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
+  std::unique_ptr<char[]> grown(new char[capacity]);
+  // The sent bytes go too: sent_ counts them.
+  if (size_ > 0) {
+    std::memcpy(grown.get(), buffer_.get(), size_);
+  }
+  buffer_ = std::move(grown);
+  buffer_capacity_ = capacity;
 }
 
 void ReplyBuffer::AppendToList(const char* s, size_t length) {
@@ -166,6 +177,7 @@ void ReplyBuffer::ConsumeList(size_t nwritten) {
 void ReplyBuffer::ReleaseBuffer() {
   RS_CHECK(Empty());
   buffer_.reset();
+  buffer_capacity_ = 0;
   // At most kMaxSpareChunks are linked, so freeing them does not recurse far.
   spare_.reset();
   spare_count_ = 0;

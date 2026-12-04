@@ -12,7 +12,7 @@ namespace redis_simple::client_connection {
 namespace {
 void ReadQuery(Server* const server, Client* const client) {
   connection::Connection* const connection = client->Connection();
-  const ssize_t nread = client->ReadQuery();
+  const ssize_t nread = client->ReadQuery(server->SharedQueryBuffer());
   if (nread <= 0) {
     if (connection->State() != connection::ConnectionState::kConnected) {
       server->RemoveClient(client);
@@ -22,6 +22,7 @@ void ReadQuery(Server* const server, Client* const client) {
   if (client->ProcessInputBuffer() == ClientStatus::kError) {
     RS_LOG_DEBUG("process query buffer failed\n");
   }
+  client->ReturnQueryBuffer(server->SharedQueryBuffer());
   server->HoldReplies(client);
 }
 }  // namespace

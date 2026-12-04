@@ -180,7 +180,7 @@ TEST(DynamicBufferTest, CompactReleasesALargeBufferOnceItIsEmpty) {
 
   buffer.Consume(3);
   buffer.Compact();
-  EXPECT_LE(buffer.Capacity(), size_t{64} * 1024);
+  EXPECT_EQ(buffer.Capacity(), 0);
   EXPECT_TRUE(buffer.Empty());
 
   // It still grows again as needed.
@@ -205,6 +205,49 @@ TEST(DynamicBufferTest, ReleaseFreesAnEmptyBufferUntilTheNextWrite) {
   buffer.Append("GET\r\n", 5);
   EXPECT_EQ(buffer.Capacity(), 4096);
   EXPECT_EQ(buffer.ReadLineView(), "GET");
+}
+
+TEST(DynamicBufferTest, HoldsNoStorageUntilTheFirstWrite) {
+  DynamicBuffer buffer;
+  EXPECT_EQ(buffer.Capacity(), 0);
+  EXPECT_TRUE(buffer.Empty());
+  EXPECT_EQ(buffer.View(), "");
+  buffer.Compact();
+  EXPECT_EQ(buffer.Capacity(), 0);
+
+  buffer.Append("PING\r\n", 6);
+  EXPECT_EQ(buffer.Capacity(), 4096);
+  EXPECT_EQ(buffer.ReadLineView(), "PING");
+}
+
+TEST(DynamicBufferTest, TakeStorageMovesTheStorageAndLeavesNone) {
+  DynamicBuffer lender;
+  lender.WritableTail(16384);
+  const size_t capacity = lender.Capacity();
+  ASSERT_GE(capacity, 16384);
+
+  DynamicBuffer borrower;
+  borrower.TakeStorage(&lender);
+  EXPECT_EQ(borrower.Capacity(), capacity);
+  EXPECT_EQ(lender.Capacity(), 0);
+  EXPECT_TRUE(lender.Empty());
+  // A write that fits uses the storage taken, at the same address.
+  char* const tail = borrower.WritableTail(16);
+  std::ranges::copy(std::string_view("PING\r\n"), tail);
+  borrower.Commit(6);
+  EXPECT_EQ(borrower.Capacity(), capacity);
+  EXPECT_EQ(borrower.ReadLineView(), "PING");
+
+  // Returned once read, whatever was consumed: the bytes do not go with it.
+  ASSERT_TRUE(borrower.Empty());
+  lender.TakeStorage(&borrower);
+  EXPECT_EQ(lender.Capacity(), capacity);
+  EXPECT_TRUE(lender.Empty());
+  EXPECT_EQ(lender.View(), "");
+  EXPECT_EQ(borrower.Capacity(), 0);
+  EXPECT_TRUE(borrower.Empty());
+  EXPECT_EQ(borrower.View(), "");
+  EXPECT_EQ(lender.WritableTail(16), tail);
 }
 
 TEST(DynamicBufferTest, WritableTailAllocatesAReleasedBuffer) {

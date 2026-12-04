@@ -210,8 +210,9 @@ Guidance for AI coding agents working in this repository.
 - Reply from `Server::BeforeSleep` in the iteration that processed the
   client's input, without waiting for a writable event; install a write
   callback only while output remains unsent. Read once per readable event,
-  into all the room the query buffer has, as Redis does: an empty buffer
-  keeps up to 64 KiB between requests (`DynamicBuffer::Compact`), so a
+  into all the room the query buffer has, as Redis does: an empty buffer,
+  the thread's shared one included, keeps up to 64 KiB between requests
+  (`DynamicBuffer::Compact`), so a
   request that fits arrives in one read. A bulk argument of 32 KiB or more
   is read into exactly the room it still needs, plus 16 KiB when more
   arguments follow it (`ReadRoom`), as Redis reads one: rounding that up
@@ -226,6 +227,21 @@ Guidance for AI coding agents working in this repository.
   buffers that grow with a request or reply a release there, and keep
   `DynamicBuffer` and `ReplyBuffer` usable after `Release()` and
   `ReleaseBuffer()`.
+- Between requests a client holds no query buffer either: each thread that
+  reads clients (`Server::SharedQueryBuffer`, `IoThread`'s
+  `shared_query_buffer_`) lends one buffer's storage, as Redis 7.4's
+  `thread_shared_qb` does. A client with none borrows it for its read
+  (`Client::ReadQuery`) and gives it back once nothing in it is unparsed
+  (`Client::ReturnQueryBuffer`); one handed to the main thread keeps it,
+  since its parsed arguments view it, until it is back on its I/O thread.
+  Only the owning thread touches a shared buffer. `ReplyBuffer` allocates
+  nothing before the first reply, starts its main buffer at 1 KiB
+  (`kFirstBufferSize`), and grows it to its full size in a cold
+  `GrowBuffer`. Both keep a burst of connections from spreading over arena
+  space, whose page metadata mimalloc 3 never returns (`docs/design.md`).
+  `DynamicBuffer::TakeStorage` moves only the pointer and the capacity of a
+  buffer with no unparsed bytes: moving the whole buffer cost the
+  unpipelined workload 1.6% of its instructions.
 - `ReplyBuffer` keeps at most two sent default-sized chunks
   (`kMaxSpareChunks`) for the copied replies that next overflow its main
   buffer, never the chunk that follows a moved or shared reply nor a larger

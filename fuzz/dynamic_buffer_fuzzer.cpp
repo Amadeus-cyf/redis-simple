@@ -39,7 +39,7 @@ void RunOperations(FuzzInput* input) {
 
   for (size_t operation_count = 0; operation_count < 128 && input->HasData();
        ++operation_count) {
-    const uint8_t operation = input->ReadByte() % 7;
+    const uint8_t operation = input->ReadByte() % 8;
     std::string value = input->ReadValue(256);
     switch (operation) {
       case 0:
@@ -80,6 +80,22 @@ void RunOperations(FuzzInput* input) {
         value = PadToSize(std::move(value), 5000);
         buffer.Append(value.data(), value.size());
         model.append(value);
+        break;
+      case 7:
+        // A client giving its empty query buffer's storage to its thread's
+        // shared buffer and borrowing it back (Client::ReturnQueryBuffer and
+        // ReadQuery).
+        if (buffer.Empty()) {
+          const size_t capacity = buffer.Capacity();
+          containers::DynamicBuffer shared;
+          shared.TakeStorage(&buffer);
+          Require(buffer.Capacity() == 0);
+          Require(shared.Capacity() == capacity);
+          Require(shared.Empty());
+          buffer.TakeStorage(&shared);
+          Require(buffer.Capacity() == capacity);
+          Require(shared.Capacity() == 0);
+        }
         break;
       default:
         break;

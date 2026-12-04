@@ -7,13 +7,15 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace redis_simple::containers {
 // A growable byte buffer that is written at the end and read from the
 // front, such as a client's query buffer.
 class DynamicBuffer {
  public:
-  DynamicBuffer();
+  // Holds no storage until the first write.
+  DynamicBuffer() = default;
   size_t Capacity() const { return capacity_; }
   size_t Size() const { return size_; }
   size_t Consumed() const { return processed_; }
@@ -25,12 +27,23 @@ class DynamicBuffer {
   // with the number of bytes actually written there.
   char* WritableTail(size_t n);
   void Commit(size_t n);
-  // Moves the unread bytes to the front, making room after them, and
-  // releases a large buffer once nothing in it is unread.
+  // Moves the unread bytes to the front, making room after them, and frees
+  // a large buffer once nothing in it is unread.
   void Compact();
   // Frees the storage of a buffer with nothing unread. The next write
   // allocates it again.
   void Release();
+  // Takes the storage of `from`, which must have nothing unread, and leaves
+  // it with none, as a client borrows and returns its thread's shared query
+  // buffer (Client::ReadQuery). This buffer must hold no storage. Only the
+  // pointer and the capacity move, since both buffers are empty: it runs on
+  // every request.
+  void TakeStorage(DynamicBuffer* const from) {
+    buffer_.swap(from->buffer_);
+    capacity_ = std::exchange(from->capacity_, 0);
+    from->size_ = 0;
+    from->processed_ = 0;
+  }
   // Consumes the next line and returns it without its "\n" or "\r\n", or
   // nullopt if no whole line is unread. The view is valid until the next
   // write or Compact(). ReadLine returns a copy, empty if there is no line.
@@ -50,9 +63,9 @@ class DynamicBuffer {
   void MoveUnreadToFront();
   void Resize(size_t n);
   std::unique_ptr<char[]> buffer_;
-  size_t capacity_;
-  size_t size_;
-  size_t processed_;
+  size_t capacity_{};
+  size_t size_{};
+  size_t processed_{};
 };
 }  // namespace redis_simple::containers
 

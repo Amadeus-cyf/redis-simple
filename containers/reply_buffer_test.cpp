@@ -272,12 +272,69 @@ TEST(ReplyBufferTest, CopiesSmallMovedRepliesIntoSharedChunks) {
   EXPECT_EQ(sent, expected);
 }
 
+TEST(ReplyBufferTest, AllocatesNoMainBufferBeforeTheFirstReply) {
+  const ReplyBuffer buffer;
+  EXPECT_EQ(buffer.BufferCapacity(), 0);
+  EXPECT_TRUE(buffer.Empty());
+}
+
+TEST(ReplyBufferTest, StartsTheMainBufferSmall) {
+  ReplyBuffer buffer;
+  buffer.Append("+OK\r\n", 5);
+  EXPECT_EQ(buffer.BufferCapacity(), ReplyBuffer::kFirstBufferSize);
+
+  // Replies that fill it exactly stay in it.
+  const std::string filler(ReplyBuffer::kFirstBufferSize - 5, 'f');
+  buffer.Append(filler.data(), filler.size());
+  EXPECT_EQ(buffer.BufferCapacity(), ReplyBuffer::kFirstBufferSize);
+  EXPECT_EQ(buffer.ReplyCount(), 0);
+}
+
+TEST(ReplyBufferTest, GrowsTheMainBufferOnceTheRepliesPassItsFirstSize) {
+  ReplyBuffer buffer(4096, 1024);
+  const std::string first(600, 'a');
+  buffer.Append(first.data(), first.size());
+  ASSERT_EQ(buffer.BufferCapacity(), ReplyBuffer::kFirstBufferSize);
+  // Part of the first reply is sent before the buffer grows.
+  buffer.Consume(100);
+
+  const std::string second(600, 'b');
+  buffer.Append(second.data(), second.size());
+  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+  EXPECT_EQ(buffer.BufferSize(), 1200);
+  EXPECT_EQ(buffer.SentLength(), 100);
+  EXPECT_EQ(buffer.ReplyCount(), 0);
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 1);
+  EXPECT_EQ(BlockString(blocks[0]), std::string(500, 'a') + second);
+
+  // Once at its full size it overflows into chunks as before.
+  const std::string third(4096, 'c');
+  buffer.Append(third.data(), third.size());
+  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+  EXPECT_EQ(buffer.ReplyCount(), 1);
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 2);
+  EXPECT_EQ(BlockString(blocks[0]) + BlockString(blocks[1]),
+            std::string(500, 'a') + second + third);
+}
+
+TEST(ReplyBufferTest, GivesAFirstReplyLargerThanTheFirstSizeTheWholeBuffer) {
+  ReplyBuffer buffer(4096, 1024);
+  const std::string reply(ReplyBuffer::kFirstBufferSize + 1, 'x');
+  buffer.Append(reply.data(), reply.size());
+  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+  EXPECT_EQ(buffer.ReplyCount(), 0);
+}
+
 TEST(ReplyBufferTest, ReleaseBufferFreesTheMainBufferUntilTheNextReply) {
   ReplyBuffer buffer(4096, 1024);
-  EXPECT_EQ(buffer.BufferCapacity(), 4096);
-  buffer.Append("+OK\r\n", 5);
-  buffer.Consume(5);
+  const std::string grow(2000, 'g');
+  buffer.Append(grow.data(), grow.size());
+  buffer.Consume(grow.size());
   ASSERT_TRUE(buffer.Empty());
+  ASSERT_EQ(buffer.BufferCapacity(), 4096);
 
   buffer.ReleaseBuffer();
   EXPECT_EQ(buffer.BufferCapacity(), 0);
@@ -285,6 +342,12 @@ TEST(ReplyBufferTest, ReleaseBufferFreesTheMainBufferUntilTheNextReply) {
   std::vector<iovec> blocks;
   buffer.FillBlocks(&blocks);
   EXPECT_TRUE(blocks.empty());
+
+  // The next small reply starts the main buffer at its first size again.
+  buffer.Append("+OK\r\n", 5);
+  EXPECT_EQ(buffer.BufferCapacity(), ReplyBuffer::kFirstBufferSize);
+  buffer.Consume(5);
+  buffer.ReleaseBuffer();
 
   // A reply larger than the main buffer fills it and overflows as before.
   const std::string reply(5000, 'x');
@@ -385,7 +448,9 @@ TEST(ReplyBufferTest, DoesNotKeepTheChunkAfterAMovedOrSharedReply) {
   ASSERT_EQ(buffer.ReplyCount(), 2);
   buffer.Consume(buffer.PendingBytes());
   ASSERT_TRUE(buffer.Empty());
-  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+  // Only the header went to the main buffer, which is still at its first
+  // size.
+  EXPECT_EQ(buffer.BufferCapacity(), ReplyBuffer::kFirstBufferSize);
 
   // The same after a moved reply, while the chunk that copied replies
   // overflow into from that one is kept.
@@ -396,7 +461,7 @@ TEST(ReplyBufferTest, DoesNotKeepTheChunkAfterAMovedOrSharedReply) {
   ASSERT_EQ(buffer.ReplyCount(), 3);
   buffer.Consume(buffer.PendingBytes());
   ASSERT_TRUE(buffer.Empty());
-  EXPECT_EQ(buffer.BufferCapacity(), 4096 + 1024);
+  EXPECT_EQ(buffer.BufferCapacity(), ReplyBuffer::kFirstBufferSize + 1024);
 
   // A chunk that is first in the list again is kept, whatever was sent
   // before it.

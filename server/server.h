@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "connection/connection.h"
+#include "containers/dynamic_buffer.h"
 #include "event_loop/loop.h"
 #include "server/active_expire.h"
 #include "server/aof/aof.h"
@@ -71,6 +72,11 @@ class Server {
   // readable has run its commands, so one AOF flush covers them all, and the
   // replies are sent after it.
   void HoldReplies(Client* client);
+  // The query buffer storage this thread lends the clients it reads
+  // (Client::ReadQuery). Main thread only.
+  containers::DynamicBuffer* SharedQueryBuffer() {
+    return &shared_query_buffer_;
+  }
   // Threaded I/O, enabled when --io-threads is above 1, as in Redis 8: each
   // client belongs to one I/O thread, which reads and frames its requests and
   // writes its replies, while commands run here on the main thread. Returns
@@ -136,6 +142,7 @@ class Server {
   // The clients this thread reads and writes: all of them without threaded
   // I/O, none with it.
   IdleClientSweeper idle_client_sweeper_;
+  containers::DynamicBuffer shared_query_buffer_;
   // Shared with the I/O threads' purgers, which it outlives.
   MemoryPurger::Shared purge_state_;
   MemoryPurger memory_purger_;

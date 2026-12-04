@@ -292,6 +292,7 @@ bool IoThread::ProcessInbox() {
       // once.
       RS_CHECK(message.client->HandedToMain());
       message.client->SetHandedToMain(false);
+      message.client->ReturnQueryBuffer(&shared_query_buffer_);
       message.client->SetReadsPaused(message.client->ShouldPauseReads());
       WriteReplies(message.client);
     } else {
@@ -333,7 +334,7 @@ void IoThread::OnReadable(Client* const client) {
     client->Connection()->UnsetReadCallback();
     return;
   }
-  const ssize_t nread = client->ReadQuery();
+  const ssize_t nread = client->ReadQuery(&shared_query_buffer_);
   reads_processed_.fetch_add(1, std::memory_order_relaxed);
   if (nread <= 0) {
     if (client->Connection()->State() !=
@@ -345,6 +346,8 @@ void IoThread::OnReadable(Client* const client) {
   }
   if (client->ParseQueries()) {
     HandToMain(client, false);
+  } else {
+    client->ReturnQueryBuffer(&shared_query_buffer_);
   }
 }
 

@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "containers/dynamic_buffer.h"
 #include "containers/reply_buffer.h"
 #include "server/aof/aof.h"
 #include "server/db/db.h"
@@ -837,6 +838,105 @@ TEST(ClientTest, ReleasesBuffersOnceIdleBetweenTwoSweeps) {
   EXPECT_GT(client->BufferCapacity(), 0);
 }
 
+TEST(ClientTest, HoldsNoBuffersUntilItsFirstRequest) {
+  auto [client, peer] = CreateClient();
+  EXPECT_EQ(client->BufferCapacity(), 0);
+  // The first small reply allocates the main reply buffer at its first size.
+  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  containers::DynamicBuffer shared;
+  client->ReturnQueryBuffer(&shared);
+  EXPECT_EQ(client->BufferCapacity(),
+            containers::ReplyBuffer::kFirstBufferSize);
+}
+
+TEST(ClientTest, ReadsIntoTheSharedQueryBufferAndReturnsItOnceEmpty) {
+  auto [client, peer] = CreateClient();
+  containers::DynamicBuffer shared;
+  const std::string ping = EncodeRequest({"PING"});
+
+  // The shared buffer has no storage yet, so the client allocates its own,
+  // and gives it to the shared buffer once its request has run.
+  ASSERT_EQ(write(peer.Get(), ping.data(), ping.size()),
+            static_cast<ssize_t>(ping.size()));
+  ASSERT_EQ(client->ReadQuery(&shared), static_cast<ssize_t>(ping.size()));
+  EXPECT_EQ(shared.Capacity(), 0);
+  ASSERT_EQ(client->ProcessInputBuffer(), ClientStatus::kOk);
+  client->ReturnQueryBuffer(&shared);
+  const size_t shared_capacity = shared.Capacity();
+  EXPECT_GT(shared_capacity, 0);
+  EXPECT_EQ(client->BufferCapacity(),
+            containers::ReplyBuffer::kFirstBufferSize);
+  EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), "+PONG\r\n");
+
+  // The next request borrows it, and returns it.
+  ASSERT_EQ(write(peer.Get(), ping.data(), ping.size()),
+            static_cast<ssize_t>(ping.size()));
+  ASSERT_EQ(client->ReadQuery(&shared), static_cast<ssize_t>(ping.size()));
+  EXPECT_EQ(shared.Capacity(), 0);
+  EXPECT_EQ(client->BufferCapacity(),
+            shared_capacity + containers::ReplyBuffer::kFirstBufferSize);
+  ASSERT_EQ(client->ProcessInputBuffer(), ClientStatus::kOk);
+  client->ReturnQueryBuffer(&shared);
+  EXPECT_EQ(shared.Capacity(), shared_capacity);
+  EXPECT_TRUE(shared.Empty());
+  EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), "+PONG\r\n");
+}
+
+TEST(ClientTest, KeepsTheSharedQueryBufferWhileARequestIsPartial) {
+  auto [client, peer] = CreateClient();
+  auto [other, other_peer] = CreateClient();
+  containers::DynamicBuffer shared;
+  shared.WritableTail(16384);
+  const size_t shared_capacity = shared.Capacity();
+  constexpr std::string_view kFirst = "*2\r\n$4\r\nECHO\r\n$5\r\nhe";
+  constexpr std::string_view kSecond = "llo\r\n";
+  ASSERT_EQ(write(peer.Get(), kFirst.data(), kFirst.size()),
+            static_cast<ssize_t>(kFirst.size()));
+  ASSERT_EQ(client->ReadQuery(&shared), static_cast<ssize_t>(kFirst.size()));
+  ASSERT_EQ(client->ProcessInputBuffer(), ClientStatus::kOk);
+  client->ReturnQueryBuffer(&shared);
+  EXPECT_EQ(shared.Capacity(), 0);
+  EXPECT_EQ(client->BufferCapacity(), shared_capacity);
+
+  // Another client reads into storage of its own meanwhile, and gives that
+  // to the shared buffer.
+  EXPECT_EQ(Roundtrip(other.get(), other_peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  other->ReturnQueryBuffer(&shared);
+  const size_t returned_capacity = shared.Capacity();
+  EXPECT_GT(returned_capacity, 0);
+
+  // The rest of the request arrives in the storage the client kept, which
+  // grows for the read's room as any partial request's buffer does. The
+  // shared buffer has storage again, so the client keeps its own, which the
+  // idle sweep frees.
+  ASSERT_EQ(write(peer.Get(), kSecond.data(), kSecond.size()),
+            static_cast<ssize_t>(kSecond.size()));
+  ASSERT_EQ(client->ReadQuery(&shared), static_cast<ssize_t>(kSecond.size()));
+  ASSERT_EQ(client->ProcessInputBuffer(), ClientStatus::kOk);
+  client->ReturnQueryBuffer(&shared);
+  EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), "$5\r\nhello\r\n");
+  EXPECT_EQ(shared.Capacity(), returned_capacity);
+  EXPECT_GE(client->BufferCapacity(),
+            shared_capacity + containers::ReplyBuffer::kFirstBufferSize);
+  client->ReleaseIdleBuffers();
+  EXPECT_TRUE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), 0);
+}
+
+TEST(ClientTest, ReturnsTheSharedQueryBufferWhenAReadFindsNothing) {
+  auto [client, peer] = CreateClient();
+  containers::DynamicBuffer shared;
+  shared.WritableTail(16384);
+  const size_t shared_capacity = shared.Capacity();
+  EXPECT_EQ(client->ReadQuery(&shared), 0);
+  EXPECT_EQ(client->Connection()->State(),
+            connection::ConnectionState::kConnected);
+  EXPECT_EQ(shared.Capacity(), shared_capacity);
+  EXPECT_EQ(client->BufferCapacity(), 0);
+}
+
 namespace {
 // Queues 24,000 bytes of copied replies and reads them: 16 KiB fill the
 // main reply buffer and the rest goes to one chunk, which the client keeps
@@ -863,6 +963,13 @@ void SendOverflowingReplies(Client* const client, const int peer_fd) {
   EXPECT_EQ(response, std::string(kReplies * reply.size(), 'r'));
   ASSERT_FALSE(client->HasPendingReplies());
 }
+
+// A client's capacity once SendOverflowingReplies has grown the main reply
+// buffer from its first size, after small replies, to its full size.
+size_t GrownCapacity(size_t capacity) {
+  return capacity + containers::ReplyBuffer::kDefaultBufferSize -
+         containers::ReplyBuffer::kFirstBufferSize;
+}
 }  // namespace
 
 TEST(ClientTest, IdleSweepFreesTheReplyChunksKeptForReuse) {
@@ -871,13 +978,14 @@ TEST(ClientTest, IdleSweepFreesTheReplyChunksKeptForReuse) {
             "+PONG\r\n");
   const size_t capacity = client->BufferCapacity();
   ASSERT_NO_FATAL_FAILURE(SendOverflowingReplies(client.get(), peer.Get()));
+  const size_t grown = GrownCapacity(capacity);
   EXPECT_EQ(client->BufferCapacity(),
-            capacity + containers::ReplyBuffer::kDefaultChunkSize);
+            grown + containers::ReplyBuffer::kDefaultChunkSize);
 
   // The kept chunk was never used again, so the first sweep frees it, though
   // the client read since the previous one; the second frees the rest.
   EXPECT_TRUE(client->ReleaseIdleBuffers());
-  EXPECT_EQ(client->BufferCapacity(), capacity);
+  EXPECT_EQ(client->BufferCapacity(), grown);
   EXPECT_TRUE(client->ReleaseIdleBuffers());
   EXPECT_EQ(client->BufferCapacity(), 0);
   EXPECT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
@@ -892,8 +1000,8 @@ TEST(ClientTest, BusyClientKeepsTheReplyChunksOnlyWhileItReusesThem) {
   ASSERT_NO_FATAL_FAILURE(SendOverflowingReplies(client.get(), peer.Get()));
   // The second batch takes the kept chunk, and it is kept again.
   ASSERT_NO_FATAL_FAILURE(SendOverflowingReplies(client.get(), peer.Get()));
-  const size_t with_chunk =
-      capacity + containers::ReplyBuffer::kDefaultChunkSize;
+  const size_t grown = GrownCapacity(capacity);
+  const size_t with_chunk = grown + containers::ReplyBuffer::kDefaultChunkSize;
   EXPECT_FALSE(client->ReleaseIdleBuffers());
   EXPECT_EQ(client->BufferCapacity(), with_chunk);
 
@@ -902,11 +1010,11 @@ TEST(ClientTest, BusyClientKeepsTheReplyChunksOnlyWhileItReusesThem) {
   ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
             "+PONG\r\n");
   EXPECT_TRUE(client->ReleaseIdleBuffers());
-  EXPECT_EQ(client->BufferCapacity(), capacity);
+  EXPECT_EQ(client->BufferCapacity(), grown);
   ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
             "+PONG\r\n");
   EXPECT_FALSE(client->ReleaseIdleBuffers());
-  EXPECT_EQ(client->BufferCapacity(), capacity);
+  EXPECT_EQ(client->BufferCapacity(), grown);
 }
 
 TEST(ClientTest, IdleSweepKeepsAPartialRequestAndAnUnsentReply) {

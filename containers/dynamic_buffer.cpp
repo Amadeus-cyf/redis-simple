@@ -14,6 +14,7 @@
 
 namespace redis_simple::containers {
 namespace {
+// The least storage a write allocates.
 constexpr size_t kInitialCapacity = 4096;
 // The most capacity an empty buffer keeps: mimalloc's largest size class. A
 // client that sends values smaller than that keeps room for the next one, so
@@ -27,14 +28,6 @@ constexpr size_t kInitialCapacity = 4096;
 // (IdleClientSweeper), as Redis' clientsCronResizeQueryBuffer does.
 constexpr size_t kMaxIdleCapacity = utils::kMaxAllocationSizeClassBytes;
 }  // namespace
-
-DynamicBuffer::DynamicBuffer()
-    // Bytes are always written before they are read, so skip zero-filling.
-    // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
-    : buffer_(new char[kInitialCapacity]),
-      capacity_(kInitialCapacity),
-      size_(0),
-      processed_(0) {}
 
 void DynamicBuffer::Append(const char* buffer, size_t n) {
   if (n == 0) {
@@ -73,9 +66,7 @@ void DynamicBuffer::Reserve(size_t n) {
 void DynamicBuffer::Compact() {
   MoveUnreadToFront();
   if (size_ == 0 && capacity_ > kMaxIdleCapacity) {
-    // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
-    buffer_.reset(new char[kInitialCapacity]);
-    capacity_ = kInitialCapacity;
+    Release();
   }
 }
 
@@ -92,7 +83,10 @@ void DynamicBuffer::MoveUnreadToFront() {
     return;
   }
   const size_t unread = UnreadSize();
-  std::memmove(buffer_.get(), buffer_.get() + processed_, unread);
+  // Most often every request was read, and nothing is left to move.
+  if (unread > 0) {
+    std::memmove(buffer_.get(), buffer_.get() + processed_, unread);
+  }
   size_ = unread;
   processed_ = 0;
 }
@@ -131,6 +125,7 @@ void DynamicBuffer::Resize(size_t n) {
                              ? std::numeric_limits<size_t>::max()
                              : capacity_ * 2;
   const size_t new_capacity = std::max({n, doubled, kInitialCapacity});
+  // Bytes are always written before they are read, so skip zero-filling.
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
   std::unique_ptr<char[]> new_buffer(new char[new_capacity]);
   if (size_ > 0) {

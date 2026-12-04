@@ -69,7 +69,19 @@ class Client {
   // Reads once from the socket into the query buffer. Returns the bytes
   // read, 0 when the peer closed or the read would block, or -1 when the
   // connection failed or the query buffer passed its size limit.
-  ssize_t ReadQuery();
+  //
+  // `shared_query_buffer`, if given, is the storage the calling thread
+  // lends its clients, as Redis 7.4's thread_shared_qb: a client whose query
+  // buffer holds no storage reads into it, and keeps it until
+  // ReturnQueryBuffer finds the buffer empty. So a client with no partial
+  // request between reads holds no query buffer, busy or idle. Only the
+  // thread that owns `shared_query_buffer` may pass it.
+  ssize_t ReadQuery(containers::DynamicBuffer* shared_query_buffer = nullptr);
+  // Gives the query buffer's storage to `shared_query_buffer` when the
+  // buffer has nothing unread and `shared_query_buffer` holds no storage.
+  // Called after the client's requests are framed or have run, by the
+  // thread that owns `shared_query_buffer`.
+  void ReturnQueryBuffer(containers::DynamicBuffer* shared_query_buffer);
   // Writes pending reply bytes to the socket once. Returns the bytes written,
   // or -1 when the write failed or the socket would block; only a failure
   // changes the connection's State().
