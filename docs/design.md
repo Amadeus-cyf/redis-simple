@@ -411,7 +411,14 @@ rewrite and counts it as a failure, as this server does.
 | `rdb_format.h` | The format's opcodes, value types, and encodings (Redis' `rdb.h`) |
 
 `utils/crc64` (Redis' CRC-64/Jones) checksums the file, and `utils/lzf`
-compresses strings.
+compresses strings. Where the CPU multiplies without carries (PCLMULQDQ on
+x86_64; PMULL on arm64, which macOS builds for Apple silicon assume and
+Linux reports in `AT_HWCAP`), the CRC of 64 bytes or more folds 16 bytes at
+a time with those multiplies, as Intel's "Fast CRC Computation for Generic
+Polynomials Using PCLMULQDQ" describes, in about a tenth of the
+instructions of the slice-by-8 tables used elsewhere and for shorter
+inputs. Both give the same value; `Crc64Test` checks each against the
+bitwise definition.
 
 ### Writing
 

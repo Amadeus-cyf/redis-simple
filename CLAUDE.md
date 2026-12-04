@@ -134,9 +134,13 @@ Guidance for AI coding agents working in this repository.
   through `rdbSaveRawString`'s integer and LZF rules, the CRC64, and the
   temporary-file, rename, and directory-sync order. Write RDB version 11, the
   oldest that covers what is written, unless a new type needs more. Check
-  interoperability with `scripts/check_rdb_interop.py`. Keep `BGSAVE`, save
-  points, the save at shutdown, `stop-writes-on-bgsave-error`, and the `rdb_`
-  `INFO` fields aligned with it too.
+  interoperability with `scripts/check_rdb_interop.py`. `utils/crc64` folds
+  with carry-less multiplies where the CPU has them and uses its tables
+  elsewhere; a change to either keeps `Crc64Test` comparing both with the
+  bitwise definition, and runs it on x86_64 as well as arm64 (on Apple
+  silicon, an `x86_64` build under Rosetta covers PCLMULQDQ). Keep
+  `BGSAVE`, save points, the save at shutdown, `stop-writes-on-bgsave-error`,
+  and the `rdb_` `INFO` fields aligned with it too.
 - Both snapshot writers (the RDB writer and the AOF's command snapshot)
   sync as they go through `aof::IncrementalSync`, which follows Redis'
   `rioFileWrite`: on Linux `sync_file_range` starts each 4 MiB on its way
