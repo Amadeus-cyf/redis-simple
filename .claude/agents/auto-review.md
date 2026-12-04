@@ -30,8 +30,12 @@ as an independent reviewer would. Do that one review, report, and stop.
   it ready; past N + 1 reviews, it stays theirs. An LGTM leaves it ready.
 - A pull request labeled `auto-loop` (`opted_in` in the decision) is the
   owner's, opted in to the loop: review it as any other, with the same
-  draft rules. The owner merges it; the owner's own draft is not reviewed
-  until they mark it ready.
+  draft rules. The owner merges it. Before its first review a draft of it
+  is the implementation agent's turn, as an `auto/` one's is: whoever
+  implemented it marks it ready once the initial implementation is done
+  (or the implementation agent's `ready` step does), and you review it
+  then. A draft the owner made after an LGTM or a round that raised no
+  points is not reviewed until they mark it ready.
 - When the brief asks for it (a routine run, which takes the step after a
   review itself), put the line `<!-- auto-research:routine -->` in every
   review body you post, after the first line and before any last line

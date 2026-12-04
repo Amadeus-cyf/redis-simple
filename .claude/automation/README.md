@@ -229,14 +229,21 @@ one.
   this repository's branches in, never a fork's. The agents push only to its
   branch, with no force-push, no rebase, and no new branch; they keep its
   title and body; they change its draft state only by the turns below; and
-  only the owner merges it. A draft the owner made is not reviewed until the
-  owner marks it ready. The
+  only the owner merges it. Before its first review a draft of it is the
+  implementation agent's turn, as an `auto/` one's is (the label is the
+  owner's go-ahead): it is marked ready, then reviewed. A draft the owner
+  made after an LGTM or a round that raised no points is not reviewed until
+  the owner marks it ready. The
   implementation agent dispatches its benchmark after a push that changes
   built code, since `benchmark.yml` runs by itself only on `auto/` branches.
-- **Draft and ready turns:** the draft state says whose turn it is. The
-  implementation agent opens its pull request as a draft and marks it ready
-  for review once its work is done, and again after each fix (`mark_ready`
-  in `next_step.py`'s `extra`). The review agent reviews only a pull request
+- **Draft and ready turns:** the draft state says whose turn it is.
+  Whoever implements a pull request (the implementation agent, or an agent
+  another session starts, `CLAUDE.md`) opens it as a draft and marks it
+  ready for review as soon as the initial implementation is done (pushed,
+  the local checks passed, the body complete; never waiting for CI), and
+  the implementation agent marks it ready again after each fix
+  (`mark_ready` in `next_step.py`'s `extra`, true for every draft before
+  its first review). The review agent reviews only a pull request
   that is ready, and checks again just before it posts: after a round with
   points, or a not-ready final check, it changes the pull request back to
   draft; an LGTM leaves it ready. A draft gets only `fix` (and merges) or
@@ -374,7 +381,9 @@ on main, in this order:
    ```
 
 4. Create the label once, then put it on each pull request to drive; labeling
-   starts a run, and removing the label stops the driving:
+   starts a run, and removing the label stops the driving. A labeled draft
+   is marked ready for review once its gate passes, so label one only when
+   its initial implementation is done:
 
    ```sh
    gh label create auto-loop --repo Amadeus-cyf/redis-simple \
@@ -404,12 +413,14 @@ GraphQL is blocked in the cloud sandbox:
 
 - `next_step.py [--upstream FILE] [--pr N]` prints the run's step as JSON:
   `upgrade`, `implement`, `fix`, `ready`, `review`, `final-check`, or `none`,
-  with the pull request and why (`ready`: a draft whose fix is done, to mark
-  ready for review). It counts review rounds from the review agent's tagged reviews, reads
-  CI and the benchmark verdict (the `verdict` artifact) for the head, waits
-  while either still runs, and keeps one `auto/` pull request open at a time. It
-  checks the changed files itself for edits to the benchmark judge, since a pull
-  request's benchmark run uses its own copy of the workflow.
+  with the pull request and why (`ready`: a draft whose review is due,
+  before its first review or once its fix is done, to mark ready for
+  review). It counts review rounds from the review agent's tagged reviews,
+  reads CI and the benchmark verdict (the `verdict` artifact) for the head,
+  waits while either still runs, and keeps one `auto/` pull request open at
+  a time. It checks the changed files itself for edits to the benchmark
+  judge, since a pull request's benchmark run uses its own copy of the
+  workflow.
   A merge comes before every other step, on any pull request, and before
   any `fix-ci` but main's: the first pull request that conflicts with its
   base (a draft too) or whose base branch's pull request merged gets `fix`,
