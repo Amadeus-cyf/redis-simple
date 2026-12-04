@@ -229,14 +229,21 @@ one.
   this repository's branches in, never a fork's. The agents push only to its
   branch, with no force-push, no rebase, and no new branch; they keep its
   title and body; they change its draft state only by the turns below; and
-  only the owner merges it. A draft the owner made is not reviewed until the
-  owner marks it ready. The
+  only the owner merges it. Before its first review a draft of it is the
+  implementation agent's turn, as an `auto/` one's is (the label is the
+  owner's go-ahead): it is marked ready, then reviewed. A draft the owner
+  made after an LGTM or a round that raised no points is not reviewed until
+  the owner marks it ready. The
   implementation agent dispatches its benchmark after a push that changes
   built code, since `benchmark.yml` runs by itself only on `auto/` branches.
-- **Draft and ready turns:** the draft state says whose turn it is. The
-  implementation agent opens its pull request as a draft and marks it ready
-  for review once its work is done, and again after each fix (`mark_ready`
-  in `next_step.py`'s `extra`). The review agent reviews only a pull request
+- **Draft and ready turns:** the draft state says whose turn it is.
+  Whoever implements a pull request (the implementation agent, or an agent
+  another session starts, `CLAUDE.md`) opens it as a draft and marks it
+  ready for review as soon as the initial implementation is done (pushed,
+  the local checks passed, the body complete; never waiting for CI), and
+  the implementation agent marks it ready again after each fix
+  (`mark_ready` in `next_step.py`'s `extra`, true for every draft before
+  its first review). The review agent reviews only a pull request
   that is ready, and checks again just before it posts: after a round with
   points, or a not-ready final check, it changes the pull request back to
   draft; an LGTM leaves it ready. A draft gets only `fix` (and merges) or

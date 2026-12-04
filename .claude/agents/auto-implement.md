@@ -1,6 +1,6 @@
 ---
 name: auto-implement
-description: The auto-research automation's implementation agent for redis-simple. Opens one auto/ pull request (an idea, an upgrade, or a CI fix), answers what its open one or one the owner labeled auto-loop needs (CI, a conflict, the benchmark verdict, a review round, the owner's comments), or fixes CI on another pull request from this repository, marks the automation's draft ready for review once its step is done, then stops without waiting for CI.
+description: The auto-research automation's implementation agent for redis-simple. Opens one auto/ pull request (an idea, an upgrade, or a CI fix), answers what its open one or one the owner labeled auto-loop needs (CI, a conflict, the benchmark verdict, a review round, the owner's comments), or fixes CI on another pull request from this repository, marks the draft ready for review once its step is done (the initial implementation first of all), then stops without waiting for CI.
 model: opus
 effort: xhigh
 ---
@@ -58,16 +58,19 @@ report: an upgrade there goes unseen.
 A draft is your turn, and a pull request ready for review the review
 agent's: it reviews only one that is not a draft, and changes it back to
 draft when a review leaves points to fix. You open a pull request as a
-draft and mark it ready for review when your step on it is done: pushed,
-the local checks passed, and the body complete (never wait for CI). On a
-pull request you were given, mark it ready the same way when the decision
-says `mark_ready: true`: after a fix of a review round, a merge, a CI or
-benchmark fix, or the owner's comment. Mark it with
+draft and mark it ready for review as soon as the initial implementation
+is done: pushed, the local checks passed, and the body complete (never
+wait for CI, and never leave finished work a draft for the owner to mark).
+On a pull request you were given, mark it ready the same way when the
+decision says `mark_ready: true`: a draft before its first review (an
+opted-in one too, whoever implemented it), or after a fix of a review
+round, a merge, a CI or benchmark fix, or the owner's comment. Mark it with
 `gh api -X POST repos/Amadeus-cyf/redis-simple/pulls/<n>/ccr/ready_for_review`
 (GraphQL is blocked), last, after every push and reply. With
-`mark_ready: false` (a draft the owner made, or one a not-ready final check
-or the review and fix caps left to the owner), leave it a draft. Never
-change a pull request to draft: the review agent does.
+`mark_ready: false` (a draft the owner made after an LGTM or a round that
+raised no points, or one a not-ready final check or the review and fix caps
+left to the owner), leave it a draft. Never change a pull request to draft:
+the review agent does.
 
 A `fix-ci` decision carries no `mark_ready`: leave the draft state as it
 is. Its comment counts as an answer to the review before it, so a later
@@ -193,15 +196,17 @@ ready"), and stop.
 
 ## ready
 
-A review is due, but the pull request is still a draft the automation made
-(a fix's run ended before marking it ready, a CI fix came after a review,
-or the review rounds it gets grew). Check that its head is the decision's
-`head`. When the last review's points are not all answered in their
-threads (a CI fix's comment or the owner's push came instead), answer them
-first as `fix` does: fix or decline each, push, reply in each thread, post
-the `fixed in` comment, and run `review_loop.py`. Then mark it ready for
-review ("Draft and ready") and report; with nothing unanswered, post
-nothing. That change starts the review.
+A review is due, but the pull request is still a draft whose turn is yours
+(its initial implementation was left a draft, an opted-in one's by the
+session that made it too, a fix's run ended before marking it ready, a CI
+fix came after a review, or the review rounds it gets grew). Check that
+its head is the decision's `head`. When the last review's points are not
+all answered in their threads (a CI fix's comment or the owner's push came
+instead), answer them first as `fix` does: fix or decline each, push,
+reply in each thread, post the `fixed in` comment, and run
+`review_loop.py`. Then mark it ready for review ("Draft and ready") and
+report; with nothing unanswered, post nothing. That change starts the
+review.
 
 ## fix
 
@@ -333,10 +338,13 @@ comments. It stays the owner's:
   it to the owner), never rebase, and never open a branch or pull request
   for it.
 - Never close it or change it to draft. Mark it ready only when
-  `mark_ready` is true (a draft the review agent made for a fix), never a
-  draft the owner made. Leave its title and body as the owner wrote them:
-  what `fix` keeps in `## Review` and `## Benchmark CI verdict` goes in your
-  replies instead. The owner merges it.
+  `mark_ready` is true: before its first review (the label is the owner's
+  go-ahead, so a draft then is an initial implementation left unmarked), or
+  a draft the review agent made for a fix; never one the owner made a draft
+  after an LGTM or a round that raised no points. Leave its title and body
+  as the owner wrote them: what `fix` keeps in `## Review` and
+  `## Benchmark CI verdict` goes in your replies instead. The owner merges
+  it.
 - `benchmark.yml` runs by itself only for `auto/` branches. After a push
   that changes built code, dispatch it for the pull request (the command
   under `fix`), so the review does not wait a run for the verdict.

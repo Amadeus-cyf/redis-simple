@@ -403,9 +403,8 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual((decision["action"], decision["round"]),
                          ("ready", 2))
-        # A draft the owner made (an opted-in one before its first review,
-        # or any after an LGTM) waits for them, and so does one a not-ready
-        # final check left to them.
+        # A draft the owner made after an LGTM waits for them, and so does
+        # one a not-ready final check left to them.
         for line in ("🔍 **Review agent** · LGTM · head 46ca30a",
                      "🔍 **Review agent** · final check · head 5505e7a · "
                      "not ready after 3 rounds"):
@@ -414,17 +413,23 @@ class NextStepTest(unittest.TestCase):
             decision = self.decide()
             self.assertEqual((decision["action"], decision["mark_ready"]),
                              ("none", False))
+        # An opted-in draft before its first review is the implementation
+        # agent's turn, as an auto/ one is: whoever implemented it (another
+        # session's agent too) left it a draft, and the label is the owner's
+        # go-ahead, so it is marked ready and then reviewed.
         self.reviews().clear()
         self.opt_in()
         decision = self.decide()
-        self.assertEqual(decision["action"], "implement")
-        self.assertIn("reviewed once they mark it ready",
-                      decision["prs_waiting"][0]["reason"])
-        # The owner's comment on it is answered, but it stays a draft.
+        self.assertEqual((decision["action"], decision["pr"],
+                          decision["round"], decision["mark_ready"]),
+                         ("ready", 123, 1, True))
+        self.assertIn("mark it ready", decision["reason"])
+        # The owner's comment on it is answered, and the answer marks it
+        # ready.
         self.comment("Please rename it.", time="2026-12-01T23:00:00Z")
         decision = self.decide()
         self.assertEqual((decision["action"], decision["mark_ready"]),
-                         ("fix", False))
+                         ("fix", True))
 
     def test_the_caps_follow_the_rounds(self):
         for changed, x in ((200, 3), (600, 5), (1200, 7)):

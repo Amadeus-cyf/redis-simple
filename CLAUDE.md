@@ -726,15 +726,23 @@ Before committing, run the relevant build and tests.
   `auto-review.md`), its judge-changed paths (benchmark.yml's), and the
   name it knows a dispatched benchmark run by (benchmark.yml's `run-name`)
   in step.
-  The draft state is the turn: the implementation agent opens a draft and
-  marks it ready for review when its work or fix is done (`ready`,
-  `mark_ready`), the review agent reviews only ready pull requests and
-  changes one back to draft after a review with points, and an LGTM leaves
-  it ready; a draft the owner made is never reviewed. Every pull request it
-  drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7), never fewer
-  than the largest N a round was tagged with, with at most N+1 counted
-  reviews and N counted fixes; keep `auto-review.md`, `auto-implement.md`,
-  and the README's counting rules in step with `next_step.py`'s.
+  The draft state is the turn. Whoever implements a pull request here (the
+  implementation agent, or an agent another session starts) opens it as a
+  draft and marks it ready for review as soon as the initial
+  implementation is done: pushed, the `pre-pr-check` checks passed, and
+  the body complete, never waiting for CI, and never leaving finished work
+  a draft for the owner to mark unless the owner asked for one. The
+  implementation agent marks it ready again after each fix (`ready`,
+  `mark_ready`, which every draft before its first review gets, an
+  opted-in one's too). The review agent reviews only ready pull requests
+  and changes one back to draft after a review with points, and an LGTM
+  leaves it ready; a draft the owner made after an LGTM or a round that
+  raised no points is not reviewed until they mark it ready. Every pull
+  request it drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7),
+  never fewer than the largest N a round was tagged with, with at most N+1
+  counted reviews and N counted fixes; keep `auto-review.md`,
+  `auto-implement.md`, and the README's counting rules in step with
+  `next_step.py`'s.
   `.claude/automation/routine-prompt.md` is the routine's prompt, and the
   routine keeps its own copy: change the file by pull request, then replace
   the routine's text with the merged file's. Keep the file in step with

@@ -142,6 +142,12 @@ the conflicts normally. Neither needs a force push.
   `CLAUDE.md` describe any changed build, test, workflow, or convention.
 - The pull request lists as "not run locally" only the checks that could not
   run here, and says which fallback of section 1 ran instead.
+- Open the pull request as a draft, and mark it ready for review
+  (`gh pr ready <n>`, or `POST pulls/<n>/ccr/ready_for_review` where
+  GraphQL is blocked) as soon as the initial implementation is pushed, these
+  checks passed, and the body is complete: never wait for CI, and leave it a
+  draft only when the owner asked for one. The review agent reviews only a
+  pull request that is ready (`CLAUDE.md`, the auto-research automation).
 - After pushing, read the pull request's CI when it finishes and fix
   failures (section 6); it is the only place clang-format 23, clang-tidy 23,
   and the BSD jobs all run. It leaves out macOS unless the repository
