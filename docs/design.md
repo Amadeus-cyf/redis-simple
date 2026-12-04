@@ -56,16 +56,16 @@ like `Dict` it does not shrink while a snapshot child shares its pages.
    has no storage borrows its thread's shared query buffer for the read and
    gives it back once its requests have run (see Idle clients' buffers).
    The read fills all the room the buffer has, as in Redis, and an empty
-   buffer keeps up to 64 KiB
-   between requests, so after a request that fits the next one arrives in a
-   single read instead of a first 16 KiB and the rest. Redis keeps a buffer
-   of any size after a large argument, until the client is idle. This
-   server frees a larger one as soon as it is empty, because mimalloc gives
-   each allocation past 64 KiB a span of 64 KiB slices: a client that sent
-   one 64 KiB value would hold 128 KiB, where Redis' jemalloc holds 80 KiB.
-   A larger request is read as a first 16 KiB and then the rest. An
-   argument of 32 KiB or more is read into exactly the room it still needs,
-   as in Redis, so its last bytes fit the buffer that was sized for it.
+   buffer keeps up to 64 KiB between requests, so after a request that fits
+   the next one arrives in a single read instead of a first 16 KiB and the
+   rest. Redis keeps a buffer of any size after a large argument, until the
+   client is idle. This server frees a larger one as soon as it is empty,
+   because mimalloc gives each allocation past 64 KiB a span of 64 KiB
+   slices: a client that sent one 64 KiB value would hold 128 KiB, where
+   Redis' jemalloc holds 80 KiB. A larger request is read as a first 16 KiB
+   and then the rest. An argument of 32 KiB or more is read into exactly the
+   room it still needs, as in Redis, so its last bytes fit the buffer that
+   was sized for it.
 2. **Frame.** `request_parser::Parse` finds one complete request in the
    buffer without copying it: the command name and arguments are
    `std::string_view`s into the buffer (`CommandArgs`). It frames RESP arrays
@@ -121,12 +121,12 @@ A client whose own buffer has no storage borrows it for its read
 (`DynamicBuffer::TakeStorage`, which moves the pointer and the capacity), and
 gives it back once the buffer holds no unparsed bytes
 (`Client::ReturnQueryBuffer`): after its requests have run, or when a read
-finds nothing or fails. A client left with a partial request
-keeps the storage, and so does one handed to the main thread, whose parsed
-arguments view it, until it is back on its I/O thread. If the thread's
-buffer has storage again by then, the client keeps its own until the sweep
-frees it. Only the thread that owns the shared buffer touches it. The reply
-buffer allocates its main buffer at the first reply, at 1 KiB
+finds nothing or fails. A client left with a partial request keeps the
+storage, and so does one handed to the main thread, whose parsed arguments
+view it, until it is back on its I/O thread. If the thread's buffer has
+storage again by then, the client keeps its own until the sweep frees it.
+Only the thread that owns the shared buffer touches it. The reply buffer
+allocates its main buffer at the first reply, at 1 KiB
 (`ReplyBuffer::kFirstBufferSize`, Redis' `PROTO_REPLY_MIN_BYTES`), and grows
 it to its full 16 KiB the first time queued replies pass that, in an
 out-of-line `GrowBuffer`.
