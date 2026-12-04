@@ -723,7 +723,9 @@ Before committing, run the relevant build and tests.
   at `xhigh` effort and point to this file and the skills instead of
   copying them. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
-  `auto-review.md`) and its judge-changed paths (benchmark.yml's) in step.
+  `auto-review.md`), its judge-changed paths (benchmark.yml's), and the
+  name it knows a dispatched benchmark run by (benchmark.yml's `run-name`)
+  in step.
   The draft state is the turn: the implementation agent opens a draft and
   marks it ready for review when its work or fix is done (`ready`,
   `mark_ready`), the review agent reviews only ready pull requests and

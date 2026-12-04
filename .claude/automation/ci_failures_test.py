@@ -822,7 +822,8 @@ class NextStepTest(CiCase):
         # With nothing to do on the fix, the other auto/ pull request is
         # handled.
         ci = next(r for r in self.runs(head) if r["path"] == CI)
-        ci.update(status="in_progress", conclusion=None)
+        ci.update(status="in_progress", conclusion=None,
+                  run_started_at=at(60))
         self.responses[f"{BASE}/git/commits/{head}"]["committer"][
             "date"] = at(60)
         # The recorded owner's reply, as the review agent's.
@@ -879,7 +880,7 @@ class NextStepTest(CiCase):
         pull["labels"] = [{"name": ci_failures.OPT_IN_LABEL}]
         self.responses[OPEN_PULLS] = [pull]
         next(r for r in self.runs(head) if r["path"] == CI).update(
-            status="in_progress", conclusion=None)
+            status="in_progress", conclusion=None, run_started_at=at(60))
         self.responses[f"{BASE}/git/commits/{head}"]["committer"][
             "date"] = at(60)
         reply = self.responses[f"{BASE}/pulls/170/comments"][-1]

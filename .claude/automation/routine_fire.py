@@ -243,9 +243,10 @@ def gate_pull(rest, repository, run):
     """The open pull request the automation drives whose head the run
     measured, with its benchmark comment for the head when it was read, or
     why there is none. A pull request's own run is on its head. A
-    dispatched benchmark run is on main's commit, and is named "benchmark":
-    only the benchmark comment, which its Report job posts before the run
-    ends, says which pull request it measured."""
+    dispatched benchmark run is on main's commit, and its name
+    (benchmark.yml's run-name, "Benchmark pull request #N") says which pull
+    request it is for but not which head it measured: the benchmark
+    comment, which its Report job posts before the run ends, says both."""
     base = f"repos/{repository}"
     if run.get("event") == "workflow_dispatch":
         if (run.get("path") != ci_failures.BENCHMARK_WORKFLOW or
@@ -278,12 +279,20 @@ def gate_pull(rest, repository, run):
 
 
 def gate_benchmark(rest, base, pull, run, runs, comment):
-    """The benchmark run that judges the pull request's head, the way
-    next_step.benchmark_state picks it: a benchmark run still going on the
-    head comes first (one benchmark.yml skips, off auto/, ends at once and
-    measures nothing), then the run the benchmark comment names for the
-    head. None when only docs changed (no benchmark is needed); a string
-    says why the gate is not met yet."""
+    """The benchmark run that judges the pull request's head: a benchmark
+    run still going on the head comes first (one benchmark.yml skips, off
+    auto/, ends at once and measures nothing), then the run the benchmark
+    comment names for the head. None when only docs changed (no benchmark
+    is needed); a string says why the gate is not met yet.
+
+    It is not next_step.benchmark_state's choice: that one waits for the
+    head's pull_request run and for a dispatch from main for this pull
+    request (which is not on the head), and takes the comment's run only
+    when it is one of those two. Here any benchmark run going on the head
+    holds the fire, and the comment's run counts when it is a benchmark
+    run. A fire only starts the routine, and next_step.py decides the step,
+    so a fire this lets through that benchmark_state would not starts a run
+    that waits or dispatches a new benchmark."""
     if docs_only(rest, base, pull["number"]):
         return None
     if any(r.get("path") == ci_failures.BENCHMARK_WORKFLOW and

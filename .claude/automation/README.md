@@ -104,9 +104,11 @@ both workflows' logic, and `ci_failures.py` finds the failures to fix:
     itself only on `auto/` branches) judges nothing, and a pull request that
     changes only docs (Markdown, `LICENSE`, and `.claude/`, by
     `scripts/only_docs_changed.sh`) needs no benchmark, so its ci run fires
-    alone. A run dispatched from main for a labeled pull request is titled
-    `benchmark` and runs on main's commit, so only the comment, which its
-    Report job posts before the run ends, maps it to the pull request. A
+    alone. A run dispatched from main for a pull request runs on main's
+    commit, and its title (`benchmark.yml`'s `run-name`, "Benchmark pull
+    request #N") names the pull request but not the head it measured, so the
+    comment, which its Report job posts before the run ends, maps it to the
+    pull request's head. A
     passing ci run of main after a failing one fires `ci-failure` for the
     first pull request that main's failure held back. A passing run takes a
     runner only once the owner has set the `ROUTINE_FIRE_ENABLED` variable
@@ -406,15 +408,42 @@ GraphQL is blocked in the cloud sandbox:
   CI and the benchmark verdict (the `verdict` artifact) for the head, waits
   while either still runs, and keeps one `auto/` pull request open at a time. It
   checks the changed files itself for edits to the benchmark judge, since a pull
-  request's benchmark run uses its own copy of the workflow. When it cannot
-  read GitHub it prints `none` with a `reason` that starts with `error:` and
-  exits 1; the prompt's step 2 reads both, so the run stops and is retried.
+  request's benchmark run uses its own copy of the workflow.
   A merge comes before every other step, on any pull request, and before
   any `fix-ci` but main's: the first pull request that conflicts with its
   base (a draft too) or whose base branch's pull request merged gets `fix`,
   with the base to merge in `merge`, the answers it owes besides and its
   own CI failure in `also`, and the others that need one in
   `merges_waiting` (`merges_left` for those left to the owner).
+  - A run counts as stuck 12 hours after its latest attempt started (a rerun
+    starts the count again), and the step is then `fix`. A head with no CI
+    run gets `fix` (an empty commit) 12 hours after its commit, but only on
+    a pull request into main: `ci.yml` runs on no other, so a stacked one
+    gets `none` until its base branch's pull request merges.
+  - A dispatched benchmark run is waited for only when it was dispatched
+    from `main` and its name says it is for this pull request
+    (`benchmark.yml`'s `run-name`, "Benchmark pull request #N"), and it
+    comes before the comment it will replace. A dispatch from another ref
+    gets the same name but measures and judges with that ref's scripts, so
+    it is not counted. The comment counts only when the run it names is one
+    of this pull request's: the `pull_request` run on its head or a dispatch
+    from `main` for it. When GitHub cannot say what that run is (any answer
+    but "not found"), the step is not decided.
+  - A `pass` or `no-gain` holds only for the targets it judged: when the
+    body's `Benchmark-Targets` line names others, the step is `fix` (a new
+    run).
+  - The reason names the rows an `incomplete` verdict lacks, and the judge's
+    message when it failed (`error`).
+  - A pull request closed without merging that names a dependency and its
+    latest release marks that upgrade given up (`rejected_by`): it is named
+    again only for a newer release.
+  - JSON is always printed. When the step cannot be decided, the action is
+    `none`, the reason starts `error:`, and the exit status is 1; the
+    prompt's step 2 reads both, so the run stops and is retried. An
+    `--upstream` file that cannot be read does not stop the decision
+    (`upstream_error`), and the checks `check_upstream.py` could not make are
+    listed (`unchecked`), since an upgrade there goes unseen: the prompt's
+    step 4 logs both.
 - `check_upstream.py [--json]` lists what is behind its latest release: the
   Redis release `CLAUDE.md` follows, CI's LLVM pin, the submodules, and the
   GitHub Actions. Its `--json` output is `next_step.py`'s `--upstream`, which
@@ -435,9 +464,18 @@ GraphQL is blocked in the cloud sandbox:
   workload's instructions, from the callgrind files
   `scripts/measure/profile_server.sh` keeps in `PROFILE_OUTPUT_DIR`, and whether
   a function's inclusive share can reach the judge's 2% gain. An idea whose
-  function cannot is dropped before an agent spends anything on it.
+  function cannot is dropped before an agent spends anything on it (exit 1).
+  On Linux aarch64 callgrind loses track of returns, so some inclusive costs
+  exceed the whole run: the script says so, counts only self shares there,
+  and exits 2 when that cannot tell; Linux x86_64 profiles have the inclusive
+  shares.
 
-Their tests use recorded GitHub responses and a callgrind file in
+`gh_rest.py` makes their `gh api` calls: it reads every page of a list, and
+tries a request again when the failure may pass (GitHub's 5xx and 429
+answers, a network error, no answer in two minutes), so one bad response
+does not cost a run.
+
+Their tests use recorded GitHub responses and callgrind files in
 `testdata/`, and run in CI's Quality job:
 
 ```sh

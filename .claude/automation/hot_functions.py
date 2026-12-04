@@ -14,17 +14,26 @@ inclusive cost the gate needs, which must be at most 100%.
 
 A function's inclusive cost is its own plus that of the calls it makes,
 except calls to itself; like callgrind_annotate's, it counts a cycle of
-mutually recursive functions more than once. Names are matched exactly, or
-as a substring when no name matches exactly; functions of the same name in
-different files or objects are added together, as compare_callgrind.py
-does.
+mutually recursive functions more than once. Callgrind's copies of a
+function in a cycle ("name'2") count as the function. Names are matched
+exactly, or as a substring when no name matches exactly; functions of the
+same name in different files or objects are added together, as
+compare_callgrind.py does.
+
+Callgrind can lose track of returns (on Linux aarch64 it does, for this
+server): a call that never returns gets the cost of all that runs after
+it, and some inclusive costs exceed the workload's total. Such a profile's
+inclusive shares are not shown, and there a function reaches the gate only
+by its self share, which is always right; a profile from Linux x86_64 has
+the inclusive shares.
 
 Usage:
   PROFILE_OUTPUT_DIR=/tmp/profile scripts/measure/profile_server.sh \\
       -w collections build/release/redis_simple
   .claude/automation/hot_functions.py /tmp/profile \\
       --function 'Listpack::Find'
-Exits 1 when --function is given and no match can reach the gate.
+Exits 1 when --function is given and no match can reach the gate, and 2
+when none can by its self share and the profiles cannot tell more.
 """
 
 import argparse
@@ -41,6 +50,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "measure"))
 from judge_benchmark import INSTRUCTION_GAIN  # noqa: E402
 
 _COMPRESSED = re.compile(r"^\((\d+)\)(?: (.*))?$")
+_RECURSION = re.compile(r"'\d+$")
 
 
 class Profile:
@@ -54,6 +64,14 @@ class Profile:
     def inclusive(self, name):
         return self.self_cost[name] + self.called_cost[name]
 
+    def names(self):
+        return set(self.self_cost) | set(self.called_cost)
+
+    def tracks_calls(self):
+        """False when an inclusive cost exceeds the total: lost returns."""
+        return all(self.inclusive(name) <= self.total
+                   for name in self.names())
+
     def read(self, path, event="Ir"):
         index = 0
         positions = 1
@@ -66,11 +84,11 @@ class Profile:
 
         def resolve(value):
             match = _COMPRESSED.match(value)
-            if not match:
-                return value
-            if match[2] is not None:
-                functions[match[1]] = match[2]
-            return functions.get(match[1], value)
+            if match:
+                if match[2] is not None:
+                    functions[match[1]] = match[2]
+                value = functions.get(match[1], value)
+            return _RECURSION.sub("", value)
 
         with open(path, errors="replace") as file:
             for line in file:
@@ -136,27 +154,44 @@ def share(cost, total):
 
 
 def report(profiles, wanted, top, gate):
-    result = {"gate": gate, "reachable": False, "workloads": {}}
+    result = {"gate": gate, "reachable": False, "unknown": False,
+              "workloads": {}}
     for workload, profile in profiles.items():
-        names = set(profile.self_cost) | set(profile.called_cost)
+        names = profile.names()
+        tracked = profile.tracks_calls()
+
+        def shares(name):
+            own = share(profile.self_cost[name], profile.total)
+            return own, (share(profile.inclusive(name), profile.total)
+                         if tracked else None)
+
         hottest = sorted(names, key=lambda n: -profile.self_cost[n])[:top]
-        entry = {"total": profile.total, "functions": [
-            {"name": name,
-             "self": share(profile.self_cost[name], profile.total),
-             "inclusive": share(profile.inclusive(name), profile.total)}
-            for name in hottest], "matches": []}
+        entry = {"total": profile.total, "calls_tracked": tracked,
+                 "functions": [], "matches": []}
+        for name in hottest:
+            own, inclusive = shares(name)
+            entry["functions"].append(
+                {"name": name, "self": own, "inclusive": inclusive})
         for pattern in wanted:
             exact = [pattern] if pattern in names else []
             for name in exact or sorted(n for n in names if pattern in n):
-                inclusive = share(profile.inclusive(name), profile.total)
-                reachable = inclusive >= gate
-                result["reachable"] |= reachable
+                own, inclusive = shares(name)
+                # A function's self share is a floor of its inclusive one.
+                most = own if inclusive is None else inclusive
+                if own >= gate or most >= gate:
+                    reachable = True
+                elif inclusive is None:
+                    reachable = None
+                else:
+                    reachable = False
+                result["reachable"] |= reachable is True
+                result["unknown"] |= reachable is None
                 entry["matches"].append({
-                    "pattern": pattern, "name": name,
-                    "self": share(profile.self_cost[name], profile.total),
+                    "pattern": pattern, "name": name, "self": own,
                     "inclusive": inclusive, "reachable": reachable,
-                    "needed_cut": (round(100.0 * gate / inclusive, 1)
-                                   if inclusive else None)})
+                    "needed_cut": (round(100.0 * gate / most, 1)
+                                   if most and reachable is not None
+                                   else None)})
         result["workloads"][workload] = entry
     return result
 
@@ -164,19 +199,37 @@ def report(profiles, wanted, top, gate):
 def print_text(result, wanted):
     for workload, entry in result["workloads"].items():
         print(f"== {workload}: {entry['total']:,} instructions")
+        if not entry["calls_tracked"]:
+            print("!! callgrind lost track of returns in this profile (an "
+                  "inclusive cost exceeds the total, as on Linux aarch64): "
+                  "inclusive shares are not shown, and only a self share "
+                  "can reach the gate")
         print(f"{'self %':>7} {'incl %':>7}  function")
         for function in entry["functions"]:
-            print(f"{function['self']:7.2f} {function['inclusive']:7.2f}  "
+            inclusive = function["inclusive"]
+            inclusive = "n/a" if inclusive is None else f"{inclusive:.2f}"
+            print(f"{function['self']:7.2f} {inclusive:>7}  "
                   f"{function['name']}")
         for match in entry["matches"]:
             if match["reachable"]:
-                verdict = (f"can reach the {result['gate']}% gate with a "
-                           f"{match['needed_cut']}% cut of its cost")
+                if match["inclusive"] is None:
+                    verdict = (f"can reach the {result['gate']}% gate by its "
+                               f"self share, with at most a "
+                               f"{match['needed_cut']}% cut of it")
+                else:
+                    verdict = (f"can reach the {result['gate']}% gate with "
+                               f"a {match['needed_cut']}% cut of its cost")
+            elif match["reachable"] is None:
+                verdict = (f"unknown: its self share is below the "
+                           f"{result['gate']}% gate, and this profile's "
+                           f"inclusive costs are not usable")
             else:
                 verdict = (f"cannot reach the {result['gate']}% gate: at "
                            f"most {match['inclusive']}% even at no cost")
+            inclusive = ("n/a" if match["inclusive"] is None
+                         else f"{match['inclusive']}%")
             print(f"-> {match['name']}: self {match['self']}%, inclusive "
-                  f"{match['inclusive']}%: {verdict}")
+                  f"{inclusive}: {verdict}")
         for pattern in wanted:
             if not any(m["pattern"] == pattern for m in entry["matches"]):
                 print(f"-> {pattern}: not in this profile")
@@ -203,7 +256,9 @@ def main():
         print(json.dumps(result, indent=1))
     else:
         print_text(result, arguments.function)
-    return 0 if result["reachable"] or not arguments.function else 1
+    if result["reachable"] or not arguments.function:
+        return 0
+    return 2 if result["unknown"] else 1
 
 
 if __name__ == "__main__":
