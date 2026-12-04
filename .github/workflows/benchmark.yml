@@ -234,13 +234,17 @@ jobs:
     # The longest job, Intel macOS's cpu with its doubled rounds, takes 35
     # to 42 minutes; Linux x86_64's cpu and Intel macOS's memory take about
     # half an hour. Measuring starts no round in the last 8 minutes
-    # (MEASURE_MINUTES), so a slow runner still reports what it has.
-    timeout-minutes: 60
+    # (MEASURE_MINUTES), so a slow runner still reports what it has. Intel
+    # macOS's cpu job has 75 minutes, the others 60: at 60, five of its
+    # eight runs on 2026-12-04 stopped measuring at 52 to 54 minutes, and
+    # four of those five left out only the last two or three rows (runs
+    # 47286354273, 47296027006, 47294337035, 47324900244).
+    timeout-minutes: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 75 || 60 }}
     strategy:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(needs.setup.outputs.platforms) }}
-        # Two jobs per platform keep each well under an hour.
+        # Two jobs per platform keep each within its timeout.
         part: [cpu, memory]
     env:
       BASE: ${{ needs.setup.outputs.base }}
@@ -257,7 +261,8 @@ jobs:
       # timeout-minutes less the round in progress and the report. The
       # longest round, "4 I/O threads, no pipeline" on Intel macOS, takes
       # about 1 minute, and would take 4 on run 46309903364's slow runner.
-      MEASURE_MINUTES: 52
+      # Keep both values 8 below the job's timeout-minutes.
+      MEASURE_MINUTES: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 67 || 52 }}
 
     steps:
       - name: Note the start time

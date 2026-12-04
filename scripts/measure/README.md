@@ -209,10 +209,15 @@ seconds move more between runs:
 | `cpu` | instruction counts (valgrind from apt), server CPU seconds, throughput | instruction counts where the runner counts them, server CPU seconds, throughput |
 | `memory` | memory per key, resident memory after loading data | physical footprint after loading data |
 
-A job starts no round in the last 8 minutes before its 60-minute timeout,
-so a slow runner still reports what it measured, with a warning and a line
-naming the rows that ran fewer rounds and the ones it left out. One Intel
-macOS runner ran four times slower than usual.
+A job starts no round in the last 8 minutes before its timeout, 75 minutes
+for Intel macOS's `cpu` job and 60 for the others, so a slow runner still
+reports what it measured, with a warning and a line naming the rows that
+ran fewer rounds and the ones it left out. Intel macOS's `cpu` job, the
+longest, usually takes 35 to 42 minutes, but at 60 minutes five of its
+eight runs on 2026-12-04 stopped measuring at 52 to 54, four of them with
+only the last two or three rows left out. One Intel macOS runner ran four
+to five times slower than usual, which no timeout covers; the verdict is
+then `incomplete`.
 
 Each job writes its tables to its summary and to its log, between a
 `===== BEGIN BENCHMARK REPORT` line and an `===== END BENCHMARK REPORT`
