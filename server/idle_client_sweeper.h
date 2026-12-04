@@ -24,10 +24,12 @@ class IdleClientSweeper {
   void Clear();
   size_t ClientCount() const { return clients_.size(); }
   // Visits a share of the clients, so that a round of kSweepsPerRound calls
-  // visits each client once and one call's work stays bounded. A client
-  // that read nothing since its previous visit, a second earlier, releases
-  // its buffers (Client::ReleaseIdleBuffers). Clients handed to the main
-  // thread are skipped: their buffers are not this side's to touch.
+  // visits each client once and one call's work stays bounded. Each client
+  // visited frees the reply chunks it kept and has not used since its
+  // previous visit, a second earlier, and one that read nothing since then
+  // also releases its buffers (Client::ReleaseIdleBuffers). Clients handed
+  // to the main thread are skipped: their buffers are not this side's to
+  // touch.
   // Returns whether any client freed a buffer.
   bool Sweep();
   static constexpr size_t kSweepsPerRound = 1000 / kIntervalMs;

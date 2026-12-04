@@ -110,9 +110,12 @@ inline State KeyedState(const SipHashKey& key) {
           LoadLittleEndian64(key_bytes.last<8>())};
 }
 
-// Hashes `data` from a state already keyed.
+// Hashes `data` from a state already keyed. The keyed state comes by
+// reference: at 32 bytes it is passed in memory, so by value each call
+// copied it to the caller's stack first.
 template <int kCompressionRounds, int kFinalizationRounds>
-uint64_t HashFrom(State state, std::string_view data) {
+uint64_t HashFrom(const State& keyed, std::string_view data) {
+  State state = keyed;
   const std::span<const uint8_t> input(
       reinterpret_cast<const uint8_t*>(data.data()), data.size());
   const size_t full_words = input.size() / 8;

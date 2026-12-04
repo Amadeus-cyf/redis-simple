@@ -198,6 +198,13 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   # resident, 2.7 MiB grew to 6.7 MiB. ON still lets the kernel back large
   # regions with huge pages, but purges by page, as mimalloc 2 did.
   set(MI_ALLOW_THP ON CACHE STRING "" FORCE)
+  # mimalloc 3 counts statistics and samples for its profiler on every
+  # allocation that leaves the fast path, and a release build has both on
+  # by default. Neither is read here. Against 3.7.2 with both on, turning
+  # them off saved 0.43% of large-values' instructions on Linux arm64, and
+  # as much on Linux x86_64, where that is at its noise band.
+  set(MI_STATS OFF CACHE STRING "" FORCE)
+  set(MI_PROFILE OFF CACHE STRING "" FORCE)
   add_subdirectory("third_party/mimalloc" EXCLUDE_FROM_ALL)
 endif()
 # Keeps an executable's replacement operator new and delete exported. The C++

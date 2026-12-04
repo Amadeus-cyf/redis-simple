@@ -97,10 +97,13 @@ class Client {
   // and the reply buffer and block list if it holds no unsent reply.
   // Otherwise one large request or reply would keep its memory for as long
   // as the connection lives; Redis' clientsCron shrinks idle clients'
-  // buffers for the same reason. Only the side that owns the client may
-  // call this. Returns whether it freed a buffer.
+  // buffers for the same reason. Whether the client read or not, it also
+  // frees the reply chunks kept for reuse once none of them was used since
+  // the previous call (ReplyBuffer::ReleaseUnusedSpares). Only the side that
+  // owns the client may call this. Returns whether it freed a buffer.
   bool ReleaseIdleBuffers();
-  // Bytes allocated for the query buffer and the reply buffer's main block.
+  // Bytes allocated for the query buffer, the reply buffer's main block, and
+  // the reply chunks it keeps for reuse.
   size_t BufferCapacity() const {
     return query_buffer_.Capacity() + reply_buffer_.BufferCapacity();
   }

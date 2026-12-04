@@ -17,7 +17,8 @@ namespace redis_simple {
 namespace {
 // `count` replies of `bytes` each, then one write that sends them all: a
 // batch of pipelined replies. Batches past the inline buffer spill into the
-// reply list.
+// reply list; the batch of eight 4,105-byte replies, eight pipelined GETs of
+// 4 KiB values, needs two chunks there.
 void ReplyBufferAppendAndWrite(benchmark::State& state) {
   const auto count = static_cast<size_t>(state.range(0));
   const auto bytes = static_cast<size_t>(state.range(1));
@@ -88,6 +89,7 @@ void ReplyBufferLargeBulkReply(benchmark::State& state) {
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
 BENCHMARK(ReplyBufferAppendAndWrite)
     ->ArgsProduct({{1, 64, 1024}, {8, 512}})
+    ->Args({8, 4105})
     ->ArgNames({"replies", "bytes"});
 BENCHMARK(ReplyBufferPartialWrites);
 BENCHMARK(ReplyBufferLargeBulkReply)

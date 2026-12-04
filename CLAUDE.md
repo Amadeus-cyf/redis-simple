@@ -226,6 +226,15 @@ Guidance for AI coding agents working in this repository.
   buffers that grow with a request or reply a release there, and keep
   `DynamicBuffer` and `ReplyBuffer` usable after `Release()` and
   `ReleaseBuffer()`.
+- `ReplyBuffer` keeps at most two sent default-sized chunks
+  (`kMaxSpareChunks`) for the copied replies that next overflow its main
+  buffer, never the chunk that follows a moved or shared reply nor a larger
+  one. It counts them in `BufferCapacity()` and frees them in
+  `ReleaseBuffer()` and in `ReleaseUnusedSpares()`, which the idle sweep
+  calls on every visit, to a client that read or not, and which frees them
+  unless one was used since the previous visit. `TakeChunk` and `PopFront`
+  link chunks with `LinkInto`, a swap, not a move-assignment. Why, and what
+  it costs: `docs/design.md`.
 - Threaded I/O (`--io-threads` above 1) works like Redis 8; see
   `docs/design.md`. Keep commands, the database, and the AOF on the main
   thread, and I/O threads to the client's socket, buffers, and parser. A
@@ -753,14 +762,21 @@ Before committing, run the relevant build and tests.
   slower; `-fopt-info-inline-missed` at link time names them. Mark such a
   helper `[[gnu::always_inline]]` (the request parser's, `SeededHash`,
   `Listpack::DecodeEntry` and `MatchEntry`, the RDB encoder's `Length` and
-  `Raw`), and compare an LTO build with one without it when adding hot-path
-  code. The attribute goes on a function this repository defines, and what
-  it inlines must not itself call a small helper out of line. A standard
-  library call that a compiler leaves out of line is a different problem:
-  the library's definition cannot carry the attribute. For clang that takes
-  an attribute on the statement that makes the call. GCC has no inlining
-  attribute for a statement, so there the code avoids the call: string-keyed
-  Dicts compare keys with `dict_internal::SameBytes`, not `==`, whose
+  `Raw`, the commands' `LookupTyped` and `MutableLookupTyped`), and compare
+  an LTO build with one without it when adding hot-path code. Such a
+  decision can also flip with code elsewhere: the measurement builds' seed
+  code alone made GCC stop inlining `LookupTyped` on arm64. The attribute
+  goes on a function this repository defines, and what it inlines must not
+  itself call a small helper out of line. The lookups are the exception:
+  they may still call `HashedKey`'s constructor out of line, since forcing
+  it inline too made GCC leave `RedisDb::MutableLookupKey` (which
+  `LookupKey` forwards to) out of line instead, and `GET` took 2% more
+  instructions in the arm64 measurement build. A standard library call
+  that a compiler leaves out of line is a different problem: the library's
+  definition cannot carry the attribute. For clang that takes an attribute
+  on the statement that makes the call. GCC has no inlining attribute for a
+  statement, so there the code avoids the call: string-keyed Dicts compare
+  keys with `dict_internal::SameBytes`, not `==`, whose
   `std::string_view::compare` call GCC left out of line in every lookup.
   The opposite also happens: GCC inlines a rare growth path (a vector's
   `reserve`, a string's reallocation) into a function that runs for every
