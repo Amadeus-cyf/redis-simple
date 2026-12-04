@@ -197,18 +197,26 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   # pages of each class up to 10 KiB in that queue (up to ten while other
   # threads' frees keep reviving them), where later searches visit them
   # again, and abandons the other full pages for any thread to take over.
-  # mimalloc 2 moved each full page to its thread's queue of full pages,
-  # which MI_DEFAULT_PAGE_FULL_RETAIN=-1 sets back. mimalloc 3 also adds
-  # one block at a time to a page of 5 KiB blocks, where mimalloc 2 added
-  # four, so every 4 KiB value searches. Against
-  # 3.7.2's default, -1 took 0.5% off large-values' instructions on Linux
-  # arm64 and changed no other row beyond its noise. The one-block steps,
-  # most of the rest of that workload's gap to mimalloc 2, are constants in
-  # src/alloc/page.c that no definition reaches. MIMALLOC_PAGE_FULL_RETAIN
-  # in the environment still overrides the default. mimalloc does not
-  # document the definition either, so a version that stops reading it
-  # fails here too.
-  set(REDIS_SIMPLE_MIMALLOC_DEFAULTS "MI_DEFAULT_PAGE_FULL_RETAIN=-1")
+  # MI_DEFAULT_PAGE_FULL_RETAIN=0 leaves none there (up to eight while
+  # frees revive them): a search abandons each full page it finds, so the
+  # next search skips it. mimalloc 3 also adds one block at a time to a page
+  # of 5 KiB blocks, where mimalloc 2 added four, so nearly every 4 KiB
+  # value searches. Against 3.7.2's default, 0 took 0.50% off
+  # large-values' instructions on Linux arm64, as -1 did there; -1 took
+  # 0.62% off on x86_64. The one-block steps, most of the rest of that
+  # workload's gap to mimalloc 2, are constants in src/alloc/page.c that no
+  # definition reaches.
+  # Never set -1, which also turns abandonment off (src/heap/theap.c): full
+  # pages then wait in their thread's full queue, which mimalloc scans 8
+  # pages at a time, until a scan finds the blocks other threads freed in
+  # them. With --io-threads 4, whose threads free the replies the main
+  # thread allocates, a GET load of a 12,000-byte value took a server
+  # holding 2M keys from 397 to 772 MiB, where 0 and the default stayed at
+  # 397 MiB: an abandoned page that other threads' frees empty is freed at
+  # once. MIMALLOC_PAGE_FULL_RETAIN in the environment still overrides the
+  # default. mimalloc does not document the definition either, so a version
+  # that stops reading it fails here too.
+  set(REDIS_SIMPLE_MIMALLOC_DEFAULTS "MI_DEFAULT_PAGE_FULL_RETAIN=0")
   file(READ "third_party/mimalloc/src/util/options.c"
        REDIS_SIMPLE_MIMALLOC_OPTIONS)
   foreach(definition IN LISTS REDIS_SIMPLE_MIMALLOC_DEFAULTS)
