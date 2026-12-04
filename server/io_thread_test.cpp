@@ -489,6 +489,28 @@ TEST(IoThreadTest, ClientsGiveTheThreadTheirQueryBufferOnceTheirRequestsRan) {
   thread->Stop();
 }
 
+TEST(IoThreadTest, ClientGivesTheThreadItsQueryBufferWhenItReadsNoRequest) {
+  MainThread main;
+  // The thread's timer is put a minute away, so no idle sweep frees the
+  // client's buffers during the test: only the read's return can.
+  constexpr int64_t kCronIntervalMs = 60'000;
+  auto thread = main.StartThread(nullptr, kCronIntervalMs);
+  ASSERT_NE(thread, nullptr);
+  auto [client, peer] = main.Connect(thread.get());
+  // An empty line is skipped without a reply, as in Redis, so the read
+  // frames no request and the client stays on its thread.
+  Send(peer, "\r\n");
+  EXPECT_TRUE(
+      main.RunUntil([&thread] { return thread->Info().reads_processed > 0; }));
+
+  // Pausing waits for the read callback to finish.
+  thread->Pause();
+  EXPECT_EQ(client->BufferCapacity(), 0);
+  EXPECT_EQ(main.HandoffBatches(), 0);
+  thread->Resume();
+  thread->Stop();
+}
+
 TEST(IoThreadTest, StopsWithClientsStillAssigned) {
   MainThread main;
   auto thread = main.StartThread();

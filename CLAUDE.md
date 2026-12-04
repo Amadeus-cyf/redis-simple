@@ -231,17 +231,20 @@ Guidance for AI coding agents working in this repository.
   reads clients (`Server::SharedQueryBuffer`, `IoThread`'s
   `shared_query_buffer_`) lends one buffer's storage, as Redis 7.4's
   `thread_shared_qb` does. A client with none borrows it for its read
-  (`Client::ReadQuery`) and gives it back once nothing in it is unparsed
-  (`Client::ReturnQueryBuffer`); one handed to the main thread keeps it,
-  since its parsed arguments view it, until it is back on its I/O thread.
-  Only the owning thread touches a shared buffer. `ReplyBuffer` allocates
-  nothing before the first reply, starts its main buffer at 1 KiB
-  (`kFirstBufferSize`), and grows it to its full size in a cold
-  `GrowBuffer`. Both keep a burst of connections from spreading over arena
-  space, whose page metadata mimalloc 3 never returns (`docs/design.md`).
+  (`Client::ReadQuery`) and gives it back once nothing in it is unparsed and
+  the thread's buffer holds none (`Client::ReturnQueryBuffer`); otherwise the
+  idle sweep frees it. One handed to the main thread keeps it, since its
+  parsed arguments view it, until it is back on its I/O thread. Only the
+  owning thread touches a shared buffer. `ReplyBuffer` allocates nothing
+  before the first reply, starts its main buffer at 1 KiB
+  (`kFirstBufferSize`), and grows it to its full size in a cold `GrowBuffer`.
+  Both keep a burst of connections from spreading over arena space, whose page
+  metadata mimalloc 3 never returns (`docs/design.md`).
   `DynamicBuffer::TakeStorage` moves only the pointer and the capacity of a
-  buffer with no unparsed bytes: moving the whole buffer cost the
-  unpipelined workload 1.6% of its instructions.
+  buffer with no unparsed bytes: moving the whole buffer cost the unpipelined
+  workload 1.6% of its instructions. It leaves its preconditions to its
+  callers, which test them: an `RS_CHECK` of them cost that workload 0.2% to
+  0.3%.
 - `ReplyBuffer` keeps at most two sent default-sized chunks
   (`kMaxSpareChunks`) for the copied replies that next overflow its main
   buffer, never the chunk that follows a moved or shared reply nor a larger

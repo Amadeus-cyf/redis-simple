@@ -37,7 +37,12 @@ class DynamicBuffer {
   // it with none, as a client borrows and returns its thread's shared query
   // buffer (Client::ReadQuery). This buffer must hold no storage. Only the
   // pointer and the capacity move, since both buffers are empty: it runs on
-  // every request.
+  // every request. The preconditions are not checked here: both callers test
+  // that the taker holds no storage, ReturnQueryBuffer tests that the client's
+  // buffer is empty, and a shared buffer is never written, so it always is.
+  // An RS_CHECK of both added 0.2% to 0.3% to the unpipelined workload's
+  // instructions (callgrind, GCC 15.2, Linux arm64), about what the lending
+  // itself costs.
   void TakeStorage(DynamicBuffer* const from) {
     buffer_.swap(from->buffer_);
     capacity_ = std::exchange(from->capacity_, 0);

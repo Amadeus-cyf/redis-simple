@@ -146,10 +146,12 @@ the metadata that stays is 20 KiB under either mimalloc, and on Linux arm64
 the idle connections take 8.6% less memory than under mimalloc 2.5.2 (8.5%
 after the GET) and 9.7% less than before. Each change was needed: with the
 small reply buffer alone, idle connections after PING still took 0.7% more
-than under mimalloc 2.5.2. The lending costs at most 0.2% of a workload's
-instructions (unpipelined, callgrind on Linux arm64); moving the whole
-buffer, its sizes included, cost 1.6%, so `TakeStorage` moves only what a
-buffer with no unparsed bytes still has.
+than under mimalloc 2.5.2. In benchmark run 47270679474 the lending raised
+no workload's instructions by more than 0.32% (`unpipelined` on Linux
+x86_64), inside that platform's 0.43% noise band. A first version that moved
+the whole buffer, its sizes included, cost the unpipelined workload 1.6%
+(callgrind on Linux arm64, measured locally), so `TakeStorage` moves only
+what a buffer with no unparsed bytes still has.
 
 A reply buffer also keeps up to two of the 16 KiB chunks that copied
 replies overflowed into, once they are sent, for the next batch that

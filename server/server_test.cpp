@@ -370,6 +370,12 @@ class ServerTest : public testing::Test {
   void ReleaseSync() { file_ops_->ReleaseSync(); }
   void FailSyncs() { file_ops_->FailSyncs(); }
   [[nodiscard]] bool JoinedServerSucceeded() const { return run_succeeded_; }
+  // The capacity of the query buffer the main thread lends its clients.
+  // Only the server's thread touches the buffer, so read it once the server
+  // has stopped.
+  [[nodiscard]] size_t SharedQueryBufferCapacity() const {
+    return server_->SharedQueryBuffer()->Capacity();
+  }
 
   void TearDown() override {
     file_ops_->ReleaseAll();
@@ -428,6 +434,20 @@ TEST_F(ServerTest, SyncsTheAofOnceForClientsHandedOverByIoThreads) {
   ExpectOneSyncForClientsOfOneIteration();
   StopServer();
   EXPECT_TRUE(JoinedServerSucceeded());
+}
+
+TEST_F(ServerTest, ClientGivesTheMainThreadItsQueryBufferOnceItsRequestRan) {
+  // Without I/O threads, the main thread lends its clients its shared query
+  // buffer. It holds no storage before the first read, so the client reads
+  // into storage of its own, which it has to give the shared buffer once
+  // its PING has run.
+  StartServer(1);
+  const TestClient client = std::move(ConnectClients(1).front());
+  // The client is still connected, so no read that finds it closed gives
+  // the storage back instead.
+  StopServer();
+  EXPECT_TRUE(JoinedServerSucceeded());
+  EXPECT_GT(SharedQueryBufferCapacity(), 0);
 }
 
 TEST_F(ServerTest, NeverRepliesToAWriteTheAofCouldNotSync) {
