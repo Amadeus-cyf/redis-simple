@@ -4,8 +4,9 @@ routine_fire.py. It only reads GitHub, through gh_rest.py.
 Each job that failed in a run's latest attempt is one of these kinds:
 
   runner   no hosted runner took it: rerun_unacquired_jobs.sh reruns it
-  verdict  benchmark.yml's Report job failed at its verdict step: that is
-           the benchmark's answer, which next_step.py's own step handles
+  verdict  benchmark.yml's Report job failed at its verdict step (on a
+           verdict against the change: not on incomplete): that is the
+           benchmark's answer, which next_step.py's own step handles
   step     a step failed; "deterministic" when a rerun cannot change its
            outcome (formatting, clang-tidy, configuring, compiling), or
            the job ran out of time ("timed_out"), which a rerun on a
@@ -75,7 +76,14 @@ OPT_IN_LABEL = "auto-loop"
 FIX_CI_PREFIX = "auto/fix-ci-"
 FIX_FLAKE_PREFIX = "auto/fix-flake-"
 CI_FIX_POST = "🛠️ **Implementation agent** · CI fix:"
-VERDICT_STEP = 'Fail unless the verdict is "pass"'
+# benchmark.yml's Report job ends with this step, which fails on a verdict
+# against the change. Runs from before 2026-12-04, and reruns of them, carry
+# its old name, which failed on incomplete too.
+VERDICT_STEP = "Fail on a verdict against the change"
+VERDICT_STEPS = frozenset({VERDICT_STEP, 'Fail unless the verdict is "pass"'})
+# The check the Report job posts on the head with the verdict. It is not a
+# job: GitHub may still list it in another run's check suite on that commit.
+VERDICT_CHECK = "Benchmark verdict"
 # Steps whose outcome a rerun of the same commit does not change. A test
 # step is left out: a test can fail now and then. So is "Build Redis",
 # which downloads Redis.
@@ -173,7 +181,7 @@ def classify(job, benchmark=False, timed_out=()):
     if late:
         return {**failure, "kind": "step", "step": step,
                 "deterministic": False, "timed_out": True}
-    if benchmark and job["name"] == "Report" and step == VERDICT_STEP:
+    if benchmark and job["name"] == "Report" and step in VERDICT_STEPS:
         return {**failure, "kind": "verdict", "step": step,
                 "deterministic": True}
     return {**failure, "kind": "step", "step": step,

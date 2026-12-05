@@ -47,7 +47,8 @@ if [[ "${attempt}" -ge "${MAX_ATTEMPTS}" ]]; then
 fi
 
 # Passing and skipped jobs need nothing. The benchmark workflow's Report job
-# fails because a job it needs did not run, so it does not count by itself.
+# only judges what the others measured (a job that did not run leaves its
+# verdict incomplete), so it does not count by itself.
 jobs="$(gh api "${runs}/attempts/${attempt}/jobs" --paginate --jq '.jobs[] |
   select(.conclusion != "success" and .conclusion != "skipped" and
     .name != "Report") | "\(.id)\t\(.name)"')"

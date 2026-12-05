@@ -73,7 +73,9 @@ the code around it, and the earlier rounds and their threads.
 
 - The gate: CI green on the head, and the benchmark verdict `pass` for that
   head (read `verdict.json` from the run's `verdict` artifact, or the
-  verdict line of the workflow's comment); not measured when only docs and
+  verdict line of the workflow's comment, not the run's result or its
+  `Benchmark verdict` check: an `incomplete` run passes with a neutral
+  check); not measured when only docs and
   `.claude/` change. A performance or memory pull request names its gains on a
   `Benchmark-Targets:` line and the verdict confirms each; the body's
   tables and verdict section match the run and its head. No regression on

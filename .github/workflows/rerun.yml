@@ -13,7 +13,8 @@ name: rerun
 #     a newer push's, which end here. For any other failure it starts the
 #     routine, with a "ci-failure" payload, when the automation would fix
 #     it now. For a passing run it starts it with "gate-passed" when the
-#     run completes the gate (ci, and the benchmark) of an open pull
+#     run completes the gate (ci, and a benchmark verdict that lets the
+#     pull request go on: not an incomplete one) of an open pull
 #     request the automation drives (auto/, or labeled auto-loop), and with
 #     "ci-failure" when main passes again and a pull request it held back
 #     is due a fix. A run on the head of a pull request the automation
