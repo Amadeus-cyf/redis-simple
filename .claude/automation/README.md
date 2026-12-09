@@ -484,7 +484,8 @@ GraphQL is blocked in the cloud sandbox:
   - A full run's `no-gain` on the targets the body names closes the pull
     request on that first verdict (`close`), an `auto/` one or a labeled
     one, whatever the targets (`instructions/`, `bytes-per-key/`,
-    `memory/`): the implementation agent investigates nothing, posts the
+    `memory/`, `cpu/`, `throughput/`, `latency-p50/`, `latency-p99/`): the
+    implementation agent investigates nothing, posts the
     targets' change per platform against the noise band, the A/A, and the
     run, and closes it. A `regression` is still investigated (`fix`, at most
     two rounds). It comes after the steps every verdict waits for: a merge,

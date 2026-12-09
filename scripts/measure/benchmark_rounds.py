@@ -12,8 +12,8 @@ range (minimum to maximum) of its runs. The tools:
   instructions    callgrind instruction counts per workload, from
                   profile_server.sh (Linux, needs valgrind)
   bytes-per-key   resident memory per key, from measure_server_memory.sh
-  latency         server CPU seconds, requests per second, and p99 latency
-                  for compare_builds.py's workloads; on macOS also the
+  latency         server CPU seconds, requests per second, and p50 and p99
+                  latency for compare_builds.py's workloads; on macOS also the
                   instructions the server retired, where the machine
                   counts them (virtual machines may not), since CPU
                   seconds move more between runs there
@@ -251,7 +251,7 @@ def measure_bytes_per_key(comparison, settle_seconds):
 
 def measure_latency(comparison, workloads, port):
     builds = comparison.builds
-    instruction_rows, cpu_rows, throughput_rows = [], [], []
+    instruction_rows, cpu_rows, throughput_rows, latency_rows = [], [], [], []
     short, skipped = [], []
     for workload in workloads:
         label = workload[0]
@@ -282,17 +282,26 @@ def measure_latency(comparison, workloads, port):
                               rounds_done)
         cpu_rows.append(comparison.row([label], cpu, "{:.2f}".format))
         comparison.record("cpu", label, cpu, rounds_done)
+        shown = label
         for test in tests[comparison.base]:
-            # (requests per second, p50 ms, p99 ms) of each run.
-            rps = {name: [run[0] for run in tests[name][test]]
-                   for name in builds}
-            p99 = {name: [run[2] for run in tests[name][test]]
-                   for name in builds}
+            # Each run gives (requests per second, p50 ms, p99 ms). The
+            # judge reads every one of them, by "<workload> / <command>".
+            row_label = f"{label} / {test}"
+            rps, p50, p99 = (
+                {name: [run[index] for run in tests[name][test]]
+                 for name in builds}
+                for index in range(3))
             throughput_rows.append(
-                comparison.row([label, test], rps, "{:,.0f}".format) +
-                [f"{statistics.median(p99[comparison.base]):.3f}",
-                 f"{statistics.median(p99[comparison.head]):.3f}"])
-            label = ""
+                comparison.row([shown, test], rps, "{:,.0f}".format))
+            comparison.record("throughput", row_label, rps, rounds_done)
+            cells = [shown, test]
+            for percentile, values in (("p50", p50), ("p99", p99)):
+                latency_rows.append(comparison.row(
+                    [*cells, percentile], values, "{:.3f}".format))
+                comparison.record(f"latency-{percentile}", row_label, values,
+                                  rounds_done)
+                cells = ["", ""]
+            shown = ""
     if instruction_rows:
         print("### Server instructions (`compare_builds.py`)\n")
         print_header(comparison.header(["Workload"], "instructions", builds))
@@ -309,9 +318,13 @@ def measure_latency(comparison, workloads, port):
         print_row(row)
     print("\n### Throughput (`compare_builds.py`)\n")
     print_header(comparison.header(["Workload", "Command"], "requests/s",
-                                   builds) +
-                 [f"{comparison.base} p99 ms", f"{comparison.head} p99 ms"])
+                                   builds))
     for row in throughput_rows:
+        print_row(row)
+    print("\n### Latency (`compare_builds.py`)\n")
+    print_header(comparison.header(["Workload", "Command", "Percentile"],
+                                   "ms", builds))
+    for row in latency_rows:
         print_row(row)
     print()
     comparison.incomplete += [label for label, _ in short] + skipped

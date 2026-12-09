@@ -156,8 +156,8 @@ head, and the base again in five alternating rounds (ten for macOS's
 server CPU), and reports medians, ranges, and the base against itself
 (A/A). Linux jobs count instructions with callgrind and
 measure memory per key, macOS jobs count instructions where the runner
-does; every platform measures server CPU, throughput, and memory after
-loading data.
+does; every platform measures server CPU, throughput, p50 and p99
+latency, and memory after loading data, and the judge reads all of them.
 The tables go to each job's summary and log, and one comment on the pull
 request, updated in place, which shows the verdict and folds each job's
 tables under one line. The measure jobs are named `Measure (PLATFORM,

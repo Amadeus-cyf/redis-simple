@@ -113,8 +113,9 @@ Steps 1 to 3 run on one machine. The benchmark workflow
 (`.github/workflows/benchmark.yml`) measures the pull request on Linux
 x86_64 and arm64, macOS arm64, and macOS x86_64 (while GitHub offers Intel
 runners): instruction counts on Linux and on macOS runners that count them,
-memory per key on Linux, and server CPU, throughput, and memory after
-loading data on every platform. It runs by
+memory per key on Linux, and server CPU, throughput, p50 and p99 latency,
+and memory after loading data on every platform, and its judge holds each of
+them to its noise band. It runs by
 itself for `auto/` branches; for any other pull request, dispatch it:
 
 ```sh
