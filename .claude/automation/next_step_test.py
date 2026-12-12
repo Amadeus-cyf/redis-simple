@@ -762,6 +762,27 @@ class NextStepTest(unittest.TestCase):
                       "pipeline 16 / HSET; macOS arm64, cpu, no pipeline)",
                       decision["reason"])
         self.assertIn("dispatch a full run", decision["reason"])
+        # The pull request's own run, not a dispatched full one.
+        self.assertNotIn("dispatched", decision["benchmark"])
+
+    def test_unclear_again_after_a_dispatched_full_run_is_investigated(self):
+        self.build_code()
+        self.verdict.update(status="unclear", unclear=[
+            {"platform": "Linux x86_64", "tool": "throughput",
+             "label": "pipeline 16 / SET"}])
+        # The benchmark comment's run is a full run dispatched for the
+        # pull request, not its pull_request run.
+        self.dispatched().insert(0, {
+            "id": BENCHMARK_RUN, "event": "workflow_dispatch",
+            "status": "completed", "conclusion": "failure",
+            "created_at": "2026-12-01T13:00:00Z", "head_branch": "main",
+            "display_title": "Benchmark pull request #123",
+            "path": ".github/workflows/benchmark.yml"})
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertTrue(decision["benchmark"]["dispatched"])
+        self.assertIn("after a full run dispatched for the head: find out "
+                      "why", decision["reason"])
 
     def test_pass_and_no_gain_hold_only_for_the_targets_they_judged(self):
         # Editing the body's Benchmark-Targets line starts no run, so the

@@ -167,10 +167,10 @@ tables under one line. The measure jobs are named `Measure (PLATFORM,
 PART)`. `scripts/measure/README.md` describes the
 scripts and the workflow's inputs, and lists each platform's noise band: a
 change counts only when it is larger than both its own A/A change and that
-band, and the base's and head's ranges do not overlap. A row worse by more
-than half its band without a change that counts is measured again by its job,
-and fails as a `regression` when it is worse by more than three quarters of
-its band again. `judge_benchmark.py` applies those rules. The workflow's
+band, and the base's and head's ranges do not overlap. Every row must also
+show it is within its platform's tolerance (`tolerances.json`), or its job
+measures it again, and it fails when both measurements together do not show
+it. `judge_benchmark.py` applies those rules. The workflow's
 `report` job posts its verdict as a `Benchmark verdict` check on the head, and
 fails only on a verdict against the change (`no-gain`, `regression`,
 `unclear`, `judge-changed`, or `error`): an `incomplete`
