@@ -361,6 +361,38 @@ class JudgeTest(unittest.TestCase):
                 sorted(judge_benchmark.load_files(directory)),
                 [("macOS arm64", "cpu"), ("macOS arm64", "cpu--confirm")])
 
+    def test_latency_rows_compare_pooled_percentiles(self):
+        # Each round's p99 says the head is 40% slower, but its rounds'
+        # requests together are as fast as the base's: a stall in each of
+        # the head's rounds held only a few requests.
+        label = "pipeline 16 / SET"
+        latency = row("latency-p99", label, 40.0, spread=1.0)
+
+        def tail(slowest_ms):
+            # 980 requests by 1 ms, the other 20 by slowest_ms: p99 is
+            # halfway, (1 + slowest_ms) / 2.
+            return [[1.0, 980], [slowest_ms, 1000]]
+        latency["distributions"] = {
+            name: [tail(3.0)] * 5 for name in ("base", "head", "again")}
+        self.set_row("Linux arm64", "cpu", latency)
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(verdict["status"], "pass")
+        latency["distributions"]["head"] = [tail(4.0)] * 5
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        # p99 from 2 ms to 2.5 ms.
+        [found] = verdict["regressions"]
+        self.assertEqual(found["change"], 25.0)
+
+    def test_latency_rows_without_every_distribution_use_medians(self):
+        label = "pipeline 16 / SET"
+        latency = row("latency-p99", label, 40.0)
+        latency["distributions"] = {"base": [[[1.0, 1000]]], "head": [],
+                                    "again": [[[1.0, 1000]]]}
+        self.set_row("Linux arm64", "cpu", latency)
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual([r["change"] for r in verdict["regressions"]],
+                         [40.0])
+
     def test_throughput_target_needs_both_linux_platforms(self):
         label = "pipeline 16 / SET"
         target = f"throughput/{label}"

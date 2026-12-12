@@ -12,7 +12,10 @@ macOS's server instruction counts once they have a band). A row's change
 counts only when it is larger than its noise band (noise_bands.json: the
 row's own band, or else its tool's on that platform) and than the row's own
 A/A change, and the base's and head's runs do not overlap. Throughput is
-better when it grows; every other metric is better when it shrinks.
+better when it grows; every other metric is better when it shrinks. A row's
+change compares the builds' medians, except a p50 or p99 latency row that
+carries its rounds' latency distributions: that one compares each build's
+percentile of all its rounds' requests together (latency_distribution.py).
 
 A row worse by more than half its band, with no change that counts, is
 unclear: one run cannot tell such a drop from noise, so it neither passes
@@ -49,6 +52,9 @@ import os
 import statistics
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import latency_distribution  # noqa: E402
+
 BANDS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "noise_bands.json")
 # compare_builds.py's measurements, which every platform's cpu job reports.
@@ -69,6 +75,8 @@ EXPECTED = {
 OPTIONAL = {"server-instructions"}
 # The one metric that is better when it grows.
 HIGHER_IS_BETTER = {"throughput"}
+# The latency tools, and the percentile each pools its distributions at.
+PERCENTILES = {"latency-p50": 50, "latency-p99": 99}
 INSTRUCTION_PLATFORMS = ("Linux x86_64", "Linux arm64")
 # Percent: the gain a target needs, and the instruction growth that counts as
 # a regression.
@@ -116,10 +124,27 @@ def band_for(bands, platform, tool, label):
     return table.get(f"{tool}/{label}", table.get(tool))
 
 
+def pooled(row):
+    """{build: the percentile of all its rounds' requests} for a latency
+    row that carries distributions for every build, else None."""
+    distributions = row.get("distributions") or {}
+    percentile = PERCENTILES.get(row["tool"])
+    if percentile is None or not all(
+            any(distributions.get(name) or ())
+            for name in ("base", "head", "again")):
+        return None
+    return {name: latency_distribution.pooled_percentile(
+        distributions[name], percentile)
+        for name in ("base", "head", "again")}
+
+
 def judge_row(bands, platform, row):
     runs = row["runs"]
     base, head, again = runs["base"], runs["head"], runs["again"]
     change, noise = percent(base, head), percent(base, again)
+    if values := pooled(row):
+        change = (values["head"] / values["base"] - 1) * 100
+        noise = (values["again"] / values["base"] - 1) * 100
     band = band_for(bands, platform, row["tool"], row["label"])
     # Without a band, such as a macOS instruction count, nothing is known of
     # the row's noise, so its changes are never confirmed.
