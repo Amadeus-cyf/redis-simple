@@ -85,10 +85,13 @@ label from an opted-in one.
 
 A pull request is ready only when CI is green and the benchmark judge
 (`scripts/measure/judge_benchmark.py`, see `scripts/measure/README.md`, "The
-verdict") says `pass` for its head: no regression on any platform. A
-performance or memory pull request names its claimed gains on one body line,
-`Benchmark-Targets: instructions/<workload>; bytes-per-key/<n>;
-memory/<case>`, and needs `pass` with them; a full run's `no-gain` on them
+verdict") says `pass` for its head: no regression on any platform, in any
+metric the workflow measures (instructions, server CPU, throughput, p50 and
+p99 latency, memory). A performance or memory pull request names its claimed
+gains on one body line, `Benchmark-Targets: instructions/<workload>;
+bytes-per-key/<n>; memory/<case>` (or `cpu/<workload>`, `throughput/`,
+`latency-p50/`, `latency-p99/<workload> / <command>`, judged on Linux),
+and needs `pass` with them; a full run's `no-gain` on them
 closes it ("close"). A pull request that changes only
 docs and `.claude/` is not measured (`scripts/only_docs_changed.sh`), and
 CI runs only its Quality job. One that edits `scripts/measure/`,
@@ -356,7 +359,8 @@ Do what `reason` says, on the same pull request, then mark it ready when
 
 A full benchmark run's verdict on the head is `no-gain` on the targets the
 body's `Benchmark-Targets` line names (any target: `instructions/`,
-`bytes-per-key/`, or `memory/`), and no earlier head passed on them, or
+`bytes-per-key/`, `memory/`, `cpu/`, `throughput/`, or `latency-p50/` and
+`latency-p99/`), and no earlier head passed on them, or
 one did and a commit was dropped or reverted for it since (`reason`), or
 the commit that lost the gain cannot be dropped (`fix`). The owner's rule:
 a pull request whose run shows no gain is given up on its first full-run

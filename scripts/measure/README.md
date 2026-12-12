@@ -206,7 +206,7 @@ seconds move more between runs:
 
 | Job | Linux | macOS |
 | --- | --- | --- |
-| `cpu` | instruction counts (valgrind from apt), server CPU seconds, throughput | instruction counts where the runner counts them, server CPU seconds, throughput |
+| `cpu` | instruction counts (valgrind from apt), server CPU seconds, throughput, p50 and p99 latency | instruction counts where the runner counts them, server CPU seconds, throughput, p50 and p99 latency |
 | `memory` | memory per key, resident memory after loading data | physical footprint after loading data |
 
 A job starts no round in the last 8 minutes before its timeout, 75 minutes
@@ -245,7 +245,7 @@ change), and fails only on a verdict against the change:
 | `pass` | nothing is worse, and every target shows its gain | passes | success |
 | `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead | passes | success |
 | `no-gain` | a target does not show its gain | fails | failure |
-| `regression` | a row is worse by a change that counts (an instruction count, by more than 1%; bytes per key, by more than 0.25%, two steps of the precision it is printed with) | fails | failure |
+| `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput | fails | failure |
 | `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds | passes, with a warning that names what is missing | neutral |
 | `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | fails | failure |
 | `error` | the judge could not run, such as on a target it cannot read | fails | failure |
@@ -264,19 +264,32 @@ post it is only a warning. `.claude/automation/ci_failures.py` knows the
 failing step by its name (`VERDICT_STEPS`, which keeps the name it had before
 2026-12-04 for older runs), so rename the step there too.
 
+The judge reads every metric the jobs measure: instruction counts, server
+CPU seconds, throughput, p50 and p99 latency, bytes per key, and memory, on
+every platform that measures them (and macOS's server instruction counts,
+which have no band yet, so none of their changes counts). Throughput is
+better when it grows, everything else when it shrinks, and a row worse by a
+change that counts is a `regression` whatever the metric. Throughput and
+latency rows are named `<workload> / <command>`, as in `throughput/pipeline
+16 / SET` and `latency-p99/AOF always, pipeline 16 / SET`.
+
 A pull request names what it claims to improve on one line of its body, and
 needs the gain on every target. An instruction or bytes-per-key target needs
 it on both Linux platforms (2% fewer instructions, 1% fewer bytes), and a
-memory target on all four (1% less):
+memory target on all four (1% less). A server CPU, throughput, or latency
+target (`cpu/<workload>`, `throughput/`, `latency-p50/` or
+`latency-p99/<workload> / <command>`) needs 2% in its direction on both
+Linux platforms, the only ones whose bands can show one:
 
 ```text
 Benchmark-Targets: instructions/list-edits; bytes-per-key/36
+Benchmark-Targets: instructions/small-mix; throughput/pipeline 16 / SET
 ```
 
-Without that line the verdict only looks for regressions. Throughput is never
-judged. A run narrowed with `workloads` gets no verdict. The bands the judge
-uses are in `noise_bands.json`; keep the table below in step with it. The
-judge's tests run in CI's Quality job:
+Without that line the verdict only looks for regressions. A run narrowed with
+`workloads` gets no verdict. The bands the judge uses are in
+`noise_bands.json`; keep the table below in step with it. The judge's tests
+run in CI's Quality job:
 
 ```sh
 python3 -m unittest discover -s scripts/measure -p '*_test.py'
@@ -295,15 +308,42 @@ and 47159406598, December 2026). Their largest change is one printed step,
 0.1 byte per key; the 1.1% (x86_64) and 0.0% (arm64) before them came from
 the script that read memory as soon as loading ended, with huge pages on:
 
-| Platform | Instructions | key-expiry | Server CPU s | Throughput | Bytes per key | Memory after loading | Idle connections |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x86_64 | 0.43% | 1.25% | 13.4% | 11.9% | 0.11% | 2.3% | 0.3% |
-| Linux arm64 | 0.36% | 0.94% | 7.0% | 15.4% | 0.05% | 1.4% | 0.3% |
-| macOS arm64 | n/a | n/a | 37.3% | 62.7% | n/a | 7.7% | 2.6% |
-| macOS x86_64 | n/a | n/a | 34.7% | 35.8% | n/a | 6.0% | 4.8% |
+| Platform | Instructions | key-expiry | Server CPU s | Throughput | p50 latency | p99 latency | Bytes per key | Memory after loading | Idle connections |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x86_64 | 0.43% | 1.25% | 13.4% | 42.9% | 42.9% | 132.1% | 0.11% | 2.3% | 0.3% |
+| Linux arm64 | 0.36% | 0.94% | 7.0% | 15.5% | 15.5% | 13.2% | 0.05% | 1.4% | 0.3% |
+| macOS arm64 | n/a | n/a | 37.3% | 62.8% | 62.8% | 77.3% | n/a | 7.7% | 2.6% |
+| macOS x86_64 | n/a | n/a | 34.7% | 112.4% | 112.4% | 90.9% | n/a | 6.0% | 4.8% |
 
 GitHub's macOS runners count no instructions, so macOS instruction counts
 have no band yet.
+
+The throughput and latency columns give each platform's widest band, which
+the judge uses only for a row that has none of its own. Each request row
+(`pipeline 16 / SET`) has its own band in `noise_bands.json`, since rows
+differ far more than the other tools' do: on Linux x86_64, `4 I/O threads,
+no pipeline / GET` moved by at most 2.4% between identical builds and `AOF
+always, pipeline 16 / SET`, which waits for the runner's disk to sync every
+write, by 42.9%. They come from the 78 runs of the workflow up to
+2026-12-05, before the tables printed latency with ranges and an A/A
+column:
+- A row's throughput band is the largest of its A/A changes in 69 of those
+  runs and of its change in the 23 whose base and head built the same
+  server (only documentation, tests, scripts, or workflows differed).
+- Its p99 band is the largest change of its p99 latency in those 23 runs.
+- Its p50 band, which no table printed then, starts at its throughput band:
+  with a fixed number of clients that each wait for their reply, the median
+  latency moves with throughput.
+- No latency band is under 8%: `redis-benchmark` prints latency in steps of
+  up to 4%, and a step in every run is not yet a regression.
+
+Replayed on the throughput rows of those 69 runs, the judge found no change
+that counts in any of the 23 identical-build runs, and confirmed 13 gains and
+one regression elsewhere (macOS x86_64, `4 I/O threads, no pipeline / GET`,
+−23.9% in run 47296027006 of #161, whose verdict was `incomplete` anyway).
+A wide band hides a change below it: a one-run drop of 33% in `AOF always,
+pipeline 16 / SET` on Linux x86_64 is within that row's noise, and only
+another run, or a measure that does not wait for the disk, can tell.
 
 One run's A/A column does not bound a row's noise. In those runs, rows
 changed by 3.4% (macOS memory) and by 11.5% (macOS server CPU) while their
@@ -312,7 +352,10 @@ it is larger than both its own A/A change and its platform's band, and the
 base's range does not overlap the head's. Otherwise it is not confirmed:
 run that workload again (a dispatch with `pr` and `workloads`), or measure
 it another way, such as with callgrind on one machine. When a later run's
-A/A change goes past a band, widen the band here and in `noise_bands.json`.
+A/A change goes past a band, widen the band here and in `noise_bands.json`:
+the verdict's summary names such a row on a "Widen the band" line. The
+latency bands above are the first to check that way, once runs print
+latency's A/A changes.
 Linux x86_64's server CPU band went from 9.6% to 13.4% after one of five
 no-change runs in December 2026, whose base and head differed by 13.3%.
 

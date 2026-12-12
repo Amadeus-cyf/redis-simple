@@ -901,10 +901,14 @@ Before committing, run the relevant build and tests.
   when it is larger than both its own A/A change and that platform's noise
   band, which `scripts/measure/README.md` lists, and the base's and head's
   ranges do not overlap: one run's A/A change does not bound a row's noise.
-  `scripts/measure/judge_benchmark.py` applies those rules and gives the
-  verdict, which the workflow's Report job posts as a `Benchmark verdict`
-  check on the head. The job fails only on a verdict against the change
-  (`no-gain`, `regression`, `judge-changed`, `error`); on `incomplete`, rows
+  `scripts/measure/judge_benchmark.py` applies those rules to every metric
+  the workflow measures (instructions, server CPU, throughput, p50 and p99
+  latency, bytes per key, and memory; throughput is better when it grows,
+  the rest when they shrink, and each throughput and latency row has its own
+  band in `noise_bands.json`) and gives the verdict, which the workflow's
+  Report job posts as a `Benchmark verdict` check on the head. The job
+  fails only on a verdict against the change (`no-gain`, `regression`,
+  `judge-changed`, `error`); on `incomplete`, rows
   a slow runner left out, it passes with a warning and a neutral check, so
   read the verdict, never the run's result, and the automation's gate
   (`routine_fire.py`'s `GATE_VERDICTS`) still waits for a full run. Keep
