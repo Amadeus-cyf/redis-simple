@@ -754,9 +754,11 @@ Before committing, run the relevant build and tests.
   counted reviews and N counted fixes; keep `auto-review.md`,
   `auto-implement.md`, and the README's counting rules in step with
   `next_step.py`'s.
-  `.claude/automation/routine-prompt.md` is the routine's prompt, and the
-  routine keeps its own copy: change the file by pull request, then replace
-  the routine's text with the merged file's. Keep the file in step with
+  `.claude/automation/routine-prompt.md` is the routine's prompt: the
+  routine's own text is only a bootstrap (the automation README's "Owner
+  setup") that makes each run follow the file from `main`, so change the
+  file by pull request, and the routine's text only when the bootstrap
+  changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, and effort, and the schedule and run-log lines
   `.claude/automation/README.md` describes.
