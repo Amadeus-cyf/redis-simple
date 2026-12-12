@@ -18,10 +18,10 @@ run-name: >-
 # place, posts judge_benchmark.py's verdict on them as a "Benchmark verdict"
 # check on the head, and fails on a verdict against the change. An
 # incomplete verdict (rows a slow runner left out) says nothing against it:
-# the job warns, and the check is neutral. A row one measurement cannot
-# call (judge_benchmark.py's "unclear": worse by more than half its band,
-# with no change that counts) is measured again by its job (the Confirm
-# step), and the verdict takes the second measurement into account.
+# the job warns, and the check is neutral. A row one measurement does not
+# show within its tolerance (judge_benchmark.py's "unclear") is measured
+# again by its job (the Confirm step), and the verdict judges it on both
+# measurements' rounds together.
 #
 # The scripts that measure and judge come from main (from the dispatched ref
 # for a dispatch), never from the pull request, so a change cannot be judged
@@ -361,13 +361,15 @@ jobs:
           fi
       # Measures again, on this runner and with these builds, the workloads
       # of the rows the judge cannot call from one measurement
-      # (judge_benchmark.py --suspects): worse by more than half their band,
-      # with no change that counts. The Report job's verdict then settles
-      # each from both: worse by more than three quarters of its band
-      # again, it is a regression; less clears it. Not for the scan or a
-      # narrowed run, which get no verdict. When this step fails, the first
-      # measurement still stands, and the rows it would have settled stay
-      # unclear in the verdict, so the job does not fail with it.
+      # (judge_benchmark.py --suspects): those not shown within their
+      # tolerance, with no change that counts. The Report job's verdict
+      # then judges each on both measurements' rounds together: within its
+      # tolerance, it is cleared; a change that counts, or its whole
+      # interval beyond the tolerance, makes it a regression. Not for the
+      # scan or a narrowed run, which get no verdict. When this step fails,
+      # the first measurement still stands, and the rows it would have
+      # settled stay unclear in the verdict, so the job does not fail with
+      # it.
       - name: Confirm
         id: confirm
         continue-on-error: true

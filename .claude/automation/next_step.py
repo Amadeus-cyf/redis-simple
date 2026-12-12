@@ -713,14 +713,20 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
         return state
     comment = benchmark_comment(issue_comments)
     if comment and same_commit(comment["head"], head) and comment["run"]:
-        if not (any(run["id"] == comment["run"] for run in on_head + for_pull)
-                or dispatched_for(rest, repository, number, comment["run"])):
-            return {"status": "missing", "detail":
-                    f"the benchmark comment names run {comment['run']}, "
-                    "which is not a benchmark run of this pull request"}
+        on_pull = any(run["id"] == comment["run"] for run in on_head)
+        from_dispatch = any(run["id"] == comment["run"] for run in for_pull)
+        if not (on_pull or from_dispatch):
+            from_dispatch = dispatched_for(rest, repository, number,
+                                           comment["run"])
+            if not from_dispatch:
+                return {"status": "missing", "detail":
+                        f"the benchmark comment names run {comment['run']}, "
+                        "which is not a benchmark run of this pull request"}
         verdict, status = comment_verdict(rest, repository, comment)
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
+        if from_dispatch:
+            state["dispatched"] = True
         for key in ("targets", "regressions", "missing", "unclear",
                     "detail"):
             if verdict and key in verdict:
@@ -1403,12 +1409,20 @@ def decide_pr(pr, now):
         return ("fix", f"the benchmark verdict is {status}{rows}: dispatch "
                 "a full run for the head", extra)
     if status == "unclear":
-        # Rows worse than one measurement can call, which their jobs ran
-        # out of time to measure again: a full run measures them again.
+        # Rows not shown within their tolerance, even on both measurements
+        # when their jobs measured them again. The first time, a full run
+        # measures them again; after a full run dispatched for the head, the
+        # rows are likely a slowdown near its tolerance, so the next step
+        # is to find out why, not to dispatch again.
         unclear = [f"{row['platform']}, {row['tool']}, {row['label']}"
                    for row in benchmark.get("unclear") or []]
         rows = (f" ({'; '.join(unclear[:3])}"
                 f"{', …' if len(unclear) > 3 else ''})" if unclear else "")
+        if benchmark.get("dispatched"):
+            return ("fix", f"the benchmark verdict is unclear{rows} after a "
+                    "full run dispatched for the head: find out why (each "
+                    "row's interval and tolerance are in the verdict)",
+                    extra)
         return ("fix", f"the benchmark verdict is unclear{rows}: dispatch "
                 "a full run for the head, which measures those rows again",
                 extra)

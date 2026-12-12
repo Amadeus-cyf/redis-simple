@@ -5,7 +5,9 @@ Run with: python3 -m unittest discover -s scripts/measure -p '*_test.py'
 """
 
 import json
+import math
 import os
+import random
 import sys
 import tempfile
 import unittest
@@ -24,12 +26,24 @@ LABELS = {"instructions": ["list-edits", "collections", "key-expiry",
           "latency-p99": REQUESTS}
 
 
-def row(tool, label, change=0.0, spread=0.05, aa=0.0):
-    """A row whose head median is `change` percent from its base's."""
-    def runs(center):
-        return [center * (1 + spread * step / 100) for step in range(-2, 3)]
+# How far, in units of jitter, each round's head moves from its round's
+# share: a runner's noise that the rounds' pairing does not cancel.
+JITTER = [1.0, -1.0, 0.0, 0.5, -0.5]
+
+
+def row(tool, label, change=0.0, spread=0.05, aa=0.0, jitter=0.0):
+    """A row whose head median is `change` percent from its base's. Every
+    build moves by `spread` percent steps from round to round, as a drifting
+    runner moves them all; `jitter` moves the head alone, by up to that many
+    percent, so its per-round changes run from change - jitter to change +
+    jitter."""
+    def runs(center, moves=(0.0,) * 5):
+        return [center * (1 + spread * step / 100) * (1 + move / 100)
+                for step, move in zip(range(-2, 3), moves)]
+    head_moves = [jitter * share for share in JITTER]
     return {"tool": tool, "label": label, "rounds": 5,
-            "runs": {"base": runs(1e6), "head": runs(1e6 * (1 + change / 100)),
+            "runs": {"base": runs(1e6),
+                     "head": runs(1e6 * (1 + change / 100), head_moves),
                      "again": runs(1e6 * (1 + aa / 100))}}
 
 
@@ -197,6 +211,10 @@ class JudgeTest(unittest.TestCase):
     def band(self, platform, tool, label):
         return judge_benchmark.band_for(self.bands, platform, tool, label)
 
+    def tolerance(self, platform, tool, label):
+        return judge_benchmark.tolerance_for(
+            judge_benchmark.load_tolerances(), platform, tool, label)
+
     def test_every_metric_has_a_band_on_every_platform(self):
         for platform in self.bands:
             for tool in sorted(judge_benchmark.LATENCY_TOOLS - {"cpu"}):
@@ -222,29 +240,49 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "pass")
         self.assertEqual([r["label"] for r in verdict["gains"]], [label])
 
-    def test_throughput_drop_within_half_its_row_band(self):
-        # AOF always is bound by the runner's disk syncs, which swing
-        # further than any other row's.
-        label = "AOF always, pipeline 16 / SET"
-        self.assertGreater(self.band("Linux x86_64", "throughput", label),
-                           self.band("Linux x86_64", "throughput",
-                                     "pipeline 16 / SET"))
-        self.set_row("Linux x86_64", "cpu", row("throughput", label, -20.0))
+    def test_throughput_drop_within_its_tolerance(self):
+        label = "pipeline 16 / SET"
+        tolerance = self.tolerance("Linux x86_64", "throughput", label)
+        self.set_row("Linux x86_64", "cpu",
+                     row("throughput", label, -tolerance / 2, jitter=1.0))
         self.assertEqual(self.status(), "pass")
+
+    def test_steady_drop_inside_the_band_but_beyond_the_tolerance(self):
+        # Inside its noise band, so no change that counts, but every round
+        # shows it: the interval rules out none of the drop.
+        label = "pipeline 16 / SET"
+        tolerance = self.tolerance("Linux x86_64", "throughput", label)
+        drop = tolerance + 1
+        self.assertLess(drop, self.band("Linux x86_64", "throughput", label))
+        self.set_row("Linux x86_64", "cpu",
+                     row("throughput", label, -drop, spread=20.0))
+        self.assertEqual(self.status(), "unclear")
+        # Measured again the same: the whole interval is beyond it.
+        self.confirm("Linux x86_64", "cpu",
+                     row("throughput", label, -drop, spread=20.0))
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(verdict["status"], "regression")
+        self.assertTrue(verdict["regressions"][0]["repeated"])
 
     def test_large_drop_inside_the_band_is_unclear(self):
         # #167's macOS x86_64 HSET: a third less throughput, inside the
-        # row's 44.9% band, with the base 25.2% off itself. It passed
-        # before; one run cannot tell it from noise.
+        # row's 44.9% band, with the base 25.2% off itself, and its rounds
+        # a quarter apart. It passed before. Against both base runs around
+        # each head run, half the base's own move is the runner's, so the
+        # head's drop is about 22.5%, and the slowest round reaches past the
+        # tolerance: one run cannot show the row within it.
         label = "collections, pipeline 16 / HSET"
         self.files[("macOS x86_64", "cpu")]["rows"].append(
-            row("throughput", label, -33.0, spread=20.0, aa=-25.2))
+            row("throughput", label, -33.0, spread=20.0, aa=-25.2,
+                jitter=25.0))
         verdict = judge_benchmark.judge(self.files, self.bands)
         self.assertEqual(verdict["status"], "unclear")
         self.assertEqual([r["label"] for r in verdict["unclear"]], [label])
-        self.assertIn("- Unclear, not measured again: macOS x86_64, "
+        self.assertIn("- Not shown within its tolerance: macOS x86_64, "
                       "throughput, " + label,
                       judge_benchmark.summary(verdict))
+        self.assertNotIn("Guarantee, macOS x86_64",
+                         judge_benchmark.summary(verdict))
 
     def test_latency_rise_beyond_its_band_is_a_regression(self):
         label = "pipeline 16 / SET"
@@ -283,50 +321,131 @@ class JudgeTest(unittest.TestCase):
         self.files[(platform, part + judge_benchmark.CONFIRM_SUFFIX)] = {
             "rounds": 5, "incomplete": [], "rows": list(rows)}
 
-    def test_drop_measured_again_and_worse_again_is_a_regression(self):
+    def unclear_macos_drop(self):
+        """A macOS arm64 throughput drop whose interval reaches past the
+        tolerance, with no change that counts."""
         label = "pipeline 16 / SET"
-        band = self.band("macOS arm64", "throughput", label)
+        tolerance = self.tolerance("macOS arm64", "throughput", label)
         self.set_row("macOS arm64", "cpu",
-                     row("throughput", label, -0.6 * band, spread=20.0))
+                     row("throughput", label, -(tolerance - 10),
+                         jitter=15.0))
+        self.assertEqual(self.status(), "unclear")
+        return label, tolerance
+
+    def test_drop_whose_two_measurements_lie_beyond_is_a_regression(self):
+        # Worse than the tolerance in every round, but inside the band, so
+        # no change that counts: unclear at first, and on both
+        # measurements' rounds the whole interval is beyond the tolerance.
+        label = "pipeline 16 / SET"
+        tolerance = self.tolerance("macOS arm64", "throughput", label)
+        self.assertLess(tolerance + 10,
+                        self.band("macOS arm64", "throughput", label))
+        self.set_row("macOS arm64", "cpu",
+                     row("throughput", label, -(tolerance + 10),
+                         jitter=10.0))
+        self.assertEqual(self.status(), "unclear")
         self.confirm("macOS arm64", "cpu",
-                     row("throughput", label, -0.8 * band, spread=20.0))
+                     row("throughput", label, -(tolerance + 15),
+                         jitter=2.0))
         verdict = judge_benchmark.judge(self.files, self.bands)
         self.assertEqual(verdict["status"], "regression")
         [found] = verdict["regressions"]
         self.assertTrue(found["repeated"])
-        self.assertAlmostEqual(found["second"], -0.8 * band, places=1)
+        self.assertGreater(-found["both"]["interval"][1], tolerance)
         self.assertEqual(verdict["unclear"], [])
-        self.assertIn("measured again: -", judge_benchmark.summary(verdict))
+        self.assertIn("both measurements -", judge_benchmark.summary(verdict))
 
-    def test_drop_measured_again_and_not_worse_again_clears_it(self):
-        label = "pipeline 16 / SET"
-        band = self.band("macOS arm64", "throughput", label)
-        self.set_row("macOS arm64", "cpu",
-                     row("throughput", label, -0.6 * band, spread=20.0))
-        # Worse again, but by less than three quarters of the band.
+    def test_drop_measured_again_and_within_the_tolerance_clears_it(self):
+        label, tolerance = self.unclear_macos_drop()
         self.confirm("macOS arm64", "cpu",
-                     row("throughput", label, -0.7 * band, spread=20.0))
+                     row("throughput", label, -5.0, jitter=2.0))
         verdict = judge_benchmark.judge(self.files, self.bands)
         self.assertEqual(verdict["status"], "pass")
-        self.assertEqual([r["label"] for r in verdict["cleared"]], [label])
-        self.assertIn("- Cleared when measured again: macOS arm64",
+        [cleared] = verdict["cleared"]
+        self.assertEqual(cleared["label"], label)
+        self.assertLessEqual(cleared["both"]["worse_bound"], tolerance)
+        self.assertIn("- Within its tolerance when measured again: macOS "
+                      "arm64", judge_benchmark.summary(verdict))
+        self.assertIn("Guarantee, macOS arm64",
                       judge_benchmark.summary(verdict))
 
+    def test_drop_measured_again_and_still_not_within_stays_unclear(self):
+        label, tolerance = self.unclear_macos_drop()
+        self.confirm("macOS arm64", "cpu",
+                     row("throughput", label, -(tolerance - 5),
+                         jitter=25.0))
+        self.assertEqual(self.status(), "unclear")
+
     def test_drop_the_second_measurement_left_out_stays_unclear(self):
-        label = "pipeline 16 / SET"
-        band = self.band("macOS arm64", "throughput", label)
-        self.set_row("macOS arm64", "cpu",
-                     row("throughput", label, -0.6 * band, spread=20.0))
+        self.unclear_macos_drop()
         self.confirm("macOS arm64", "cpu", row("cpu", "no pipeline"))
         self.assertEqual(self.status(), "unclear")
 
     def test_second_measurement_of_another_platform_does_not_count(self):
-        label = "pipeline 16 / SET"
-        band = self.band("macOS arm64", "throughput", label)
-        self.set_row("macOS arm64", "cpu",
-                     row("throughput", label, -0.6 * band, spread=20.0))
+        label, _ = self.unclear_macos_drop()
         self.confirm("macOS x86_64", "cpu", row("throughput", label))
         self.assertEqual(self.status(), "unclear")
+
+    def test_a_row_without_a_tolerance_is_shown_not_judged(self):
+        # macOS p99: its tails move too much to bound.
+        label = "pipeline 16 / SET"
+        self.assertIsNone(self.tolerance("macOS x86_64", "latency-p99",
+                                         label))
+        self.set_row("macOS x86_64", "cpu",
+                     row("latency-p99", label, 30.0, jitter=40.0))
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(verdict["status"], "pass")
+        self.assertIn("Guarantee, macOS x86_64",
+                      judge_benchmark.summary(verdict))
+        self.assertNotIn("p99", verdict["guarantee"]["macOS x86_64"])
+        # A change past its band still counts.
+        band = self.band("macOS x86_64", "latency-p99", label)
+        self.set_row("macOS x86_64", "cpu",
+                     row("latency-p99", label, band + 10))
+        self.assertEqual(self.status(), "regression")
+
+    def test_too_few_rounds_for_an_interval_is_unclear(self):
+        short = row("cpu", "no pipeline")
+        for values in short["runs"].values():
+            del values[4:]
+        self.set_row("Linux arm64", "cpu", short)
+        self.assertEqual(self.status(), "unclear")
+
+    def test_identical_builds_state_every_platforms_guarantee(self):
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(sorted(verdict["guarantee"]),
+                         sorted({p for p, _ in judge_benchmark.EXPECTED}))
+        self.assertEqual(verdict["guarantee"]["Linux arm64"]["instructions"],
+                         1.0)
+        self.assertIn("- Guarantee, Linux arm64: no slowdown beyond "
+                      "instructions 1%", judge_benchmark.summary(verdict))
+
+    def test_median_interval_by_order_statistics(self):
+        # Five values: between the outer pair, which holds the median
+        # 93.75% of the time, and the inner pair, 62.5%.
+        low, high = judge_benchmark.median_interval([5, 1, 4, 2, 3])
+        self.assertAlmostEqual(low, 1 + 6 / 17)
+        self.assertAlmostEqual(high, 5 - 6 / 17)
+        # Ten: just inside the third and eighth, which hold it 89%.
+        low, high = judge_benchmark.median_interval(list(range(1, 11)))
+        self.assertTrue(2 < low < 3 and 8 < high < 9, (low, high))
+        self.assertIsNone(judge_benchmark.median_interval([1, 2, 3, 4]))
+        # Equal values give no width.
+        self.assertEqual(judge_benchmark.median_interval([2.0] * 6),
+                         (2.0, 2.0))
+
+    def test_median_interval_holds_the_median_90_percent_of_the_time(self):
+        rng = random.Random(7)
+        for count in (5, 10, 20):
+            for draw in (lambda: rng.gauss(0, 1),
+                         lambda: rng.expovariate(1) - math.log(2)):
+                held = sum(
+                    low <= 0 <= high for low, high in (
+                        judge_benchmark.median_interval(
+                            [draw() for _ in range(count)])
+                        for _ in range(3000)))
+                self.assertAlmostEqual(held / 3000, 0.90, delta=0.025,
+                                       msg=count)
 
     def test_a_regression_comes_before_an_unclear_row(self):
         self.set_instructions("list-edits", 3.0)
@@ -342,12 +461,15 @@ class JudgeTest(unittest.TestCase):
             row("throughput", "no pipeline / SET", 30.0, spread=40.0),
             row("cpu", "no pipeline", 1.0, spread=40.0),
             row("memory", "1M strings, 3-byte value", 5.0, spread=40.0)]}
+        tolerances = judge_benchmark.load_tolerances()
         self.assertEqual(
-            judge_benchmark.suspects(data, "Linux arm64", self.bands),
+            judge_benchmark.suspects(data, "Linux arm64", self.bands,
+                                     tolerances),
             ["=pipeline 16", "=1M strings, 3-byte value"])
-        bytes_rows = {"rows": [row("bytes-per-key", "3", 1.0, spread=4.0)]}
+        bytes_rows = {"rows": [row("bytes-per-key", "3", 1.5, spread=4.0)]}
         self.assertEqual(
-            judge_benchmark.suspects(bytes_rows, "Linux arm64", self.bands),
+            judge_benchmark.suspects(bytes_rows, "Linux arm64", self.bands,
+                                     tolerances),
             ["bytes-per-key"])
 
     def test_second_measurements_load_beside_their_part(self):
@@ -486,6 +608,30 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(listed, self.bands)
 
     ROW_TOOLS = ("throughput", "latency-p50", "latency-p99")
+
+    def test_readme_lists_the_same_tolerances(self):
+        columns = ["instructions", "cpu", "throughput", "latency-p50",
+                   "latency-p99", "bytes-per-key", "memory"]
+        tolerances = judge_benchmark.load_tolerances()
+        listed = {}
+        with open(os.path.join(DIRECTORY, "README.md")) as file:
+            readme = file.read()
+        for line in readme.splitlines():
+            cells = [cell.strip() for cell in line.strip("| ").split("|")]
+            if len(cells) == 8 and cells[0] in tolerances:
+                listed[cells[0]] = {
+                    column: (None if cell == "n/a"
+                             else float(cell.removesuffix("%")))
+                    for column, cell in zip(columns, cells[1:])}
+        expected = {platform: {column: table.get(column)
+                               for column in columns}
+                    for platform, table in tolerances.items()}
+        self.assertEqual(listed, expected)
+        # A row's own tolerance is named under the table.
+        for platform, table in tolerances.items():
+            for key in table:
+                if "/" in key:
+                    self.assertIn(f"`{key}`", readme, (platform, key))
 
     def test_summary_stays_short(self):
         for label in LABELS["instructions"]:

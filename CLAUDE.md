@@ -903,11 +903,16 @@ Before committing, run the relevant build and tests.
   when it is larger than both its own A/A change and that platform's noise
   band, which `scripts/measure/README.md` lists, and the base's and head's
   ranges do not overlap: one run's A/A change does not bound a row's noise.
-  A row worse by more than half its band without a change that counts is
+  Finding no regression is not enough: every row must show it is within
+  its platform's tolerance (`scripts/measure/tolerances.json`), which the
+  worse end of a 90% interval of its per-round changes (each round's head
+  against the base runs around it) must not pass. A row that does not is
   unclear, and its measure job measures that workload again (the Confirm
-  step): worse by more than three quarters of its band again, it is a
-  `regression`; less clears it; a row the job had no time for leaves the
-  verdict `unclear`, which fails, and `next_step.py` dispatches a full run.
+  step); on both measurements' rounds together it is cleared within its
+  tolerance, a `regression` with a change that counts or its whole interval
+  beyond it, and otherwise leaves the verdict `unclear`, which fails, and
+  `next_step.py` dispatches a full run. The verdict's "Guarantee" lines
+  state each platform's tolerances.
   `scripts/measure/judge_benchmark.py` applies those rules to every metric
   the workflow measures (instructions, server CPU, throughput, p50 and p99
   latency, bytes per key, and memory; throughput is better when it grows,
