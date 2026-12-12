@@ -490,8 +490,8 @@ GraphQL is blocked in the cloud sandbox:
     run, and closes it. A `regression` is still investigated (`fix`, at most
     two rounds). It comes after the steps every verdict waits for: a merge,
     the owner's comment, a CI failure or a run still going, and a full run
-    that `incomplete`, `pass-partial`, `none`, `missing`, or a changed
-    targets line needs. A run that measured Linux alone
+    that `incomplete`, `pass-partial`, `none`, `missing`, `unclear`, or a
+    changed targets line needs. A run that measured Linux alone
     (`--platforms linux`; no `Measure (macOS …)` job among its jobs) can say
     `no-gain`, but it is a quick look, not the gate's evidence: like its
     `pass-partial`, the step is `fix`, a full run, whose own verdict

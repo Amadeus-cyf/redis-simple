@@ -284,8 +284,10 @@ Do what `reason` says, on the same pull request, then mark it ready when
   runs on no other), and for an `auto/` pull request that changes built
   code, the benchmark; for a labeled one, dispatch it as "A pull request
   labeled auto-loop" says.
-- Verdict not `pass`: `incomplete`, `pass-partial`, `none`, or `missing`
-  needs a full run, dispatched from `main` with the pull request's number
+- Verdict not `pass`: `incomplete`, `pass-partial`, `none`, `missing`, or
+  `unclear` (rows worse than one measurement can call, which their jobs had
+  no time to measure again; `benchmark.unclear` names them) needs a full
+  run, dispatched from `main` with the pull request's number
   alone (the run's name, "Benchmark pull request #<n>", is how the next run
   knows to wait for it; a dispatch from any other ref is not counted):
   `gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches -f ref=main -f 'inputs[pr]=<n>'`.

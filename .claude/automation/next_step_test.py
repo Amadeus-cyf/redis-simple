@@ -746,6 +746,23 @@ class NextStepTest(unittest.TestCase):
                       decision["reason"])
         self.assertIn("dispatch a full run", decision["reason"])
 
+    def test_unclear_verdict_dispatches_a_full_run_naming_its_rows(self):
+        # Rows worse than one measurement can call, which their jobs had no
+        # time to measure again.
+        self.build_code()
+        self.verdict.update(status="unclear", unclear=[
+            {"platform": "macOS x86_64", "tool": "throughput",
+             "label": "collections, pipeline 16 / HSET"},
+            {"platform": "macOS arm64", "tool": "cpu",
+             "label": "no pipeline"}])
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertEqual(len(decision["benchmark"]["unclear"]), 2)
+        self.assertIn("unclear (macOS x86_64, throughput, collections, "
+                      "pipeline 16 / HSET; macOS arm64, cpu, no pipeline)",
+                      decision["reason"])
+        self.assertIn("dispatch a full run", decision["reason"])
+
     def test_pass_and_no_gain_hold_only_for_the_targets_they_judged(self):
         # Editing the body's Benchmark-Targets line starts no run, so the
         # head's "pass" may have judged other targets than the body names.

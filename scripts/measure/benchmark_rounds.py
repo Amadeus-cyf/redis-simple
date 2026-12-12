@@ -27,8 +27,11 @@ range (minimum to maximum) of its runs. The tools:
 --workloads takes items separated by semicolons, since some of
 compare_builds.py's labels hold commas: profile_server.sh's workload names,
 "bytes-per-key", and text to look for in compare_builds.py's labels, as its
---case does. When BASE is a redis-server, profile_server.sh and
-measure_server_memory.sh, which run only this server, measure HEAD alone.
+--case does. An item that starts with "=" is a whole label, matched exactly
+("=no pipeline" leaves out "AOF always, no pipeline"), as the judge's
+--suspects names the workloads its unclear rows need measured again. When
+BASE is a redis-server, profile_server.sh and measure_server_memory.sh,
+which run only this server, measure HEAD alone.
 
 --time-limit starts no round after that many minutes, so a slow runner
 still finishes its job: the tables keep the rounds that ran, and a line
@@ -414,10 +417,18 @@ def main():
     profiled = profile_workloads()
     latency_labels = [w[0] for w in compare_builds.LATENCY_WORKLOADS]
     memory_labels = [c[0] for c in compare_builds.MEMORY_CASES]
+
+    def matches(item, label, exact):
+        if item.startswith("="):
+            return item[1:] == label
+        return item == label if exact else item in label
+
     unmatched = [
         item for item in filters
-        if item not in profiled and item != "bytes-per-key" and
-        not any(item in label for label in latency_labels + memory_labels)]
+        if item.removeprefix("=") not in profiled and
+        item != "bytes-per-key" and
+        not any(matches(item, label, False)
+                for label in latency_labels + memory_labels)]
     if unmatched:
         parser.error(f"no workload matches: {'; '.join(unmatched)} "
                      "(separate workloads with semicolons)")
@@ -426,8 +437,7 @@ def main():
         if not filters:
             return labels
         return [label for label in labels
-                if any(item == label if exact else item in label
-                       for item in filters)]
+                if any(matches(item, label, exact) for item in filters)]
 
     comparison = Comparison(options.baseline, options.binary, names,
                             options.rounds, options.time_limit)
