@@ -68,8 +68,7 @@ on:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' ||
-    (startsWith(github.head_ref, 'auto/') &&
-    github.event.pull_request.head.repo.full_name == github.repository)) &&
+    github.event.pull_request.head.repo.full_name == github.repository) &&
     (github.event.pull_request.number || inputs.pr ||
     (inputs.head && github.run_id) || 'scan') ||
     github.run_id }}
@@ -92,13 +91,12 @@ env:
 jobs:
   setup:
     name: Choose the builds
-    # Only the daily automation's pull requests are measured: their
-    # branches start with auto/ and live in this repository. Others,
-    # forks' included, can be measured with a dispatch.
+    # Every pull request from this repository's branches is measured: the
+    # automation's auto/ ones and the others, which auto-loop.yml puts in
+    # its review loop. A fork's can be measured with a dispatch.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (startsWith(github.head_ref, 'auto/') &&
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -613,7 +611,7 @@ jobs:
           status="${STATUS:-error}"
           case "${status}" in
             pass | pass-partial) conclusion=success ;;
-            incomplete | none) conclusion=neutral ;;
+            incomplete | none | judge-changed) conclusion=neutral ;;
             *) conclusion=failure ;;
           esac
           missing=0
@@ -625,6 +623,9 @@ jobs:
             unclear="$(jq '.unclear | length' verdict.json || echo 0)"
           fi
           title="${status}"
+          if [[ "${status}" == judge-changed ]]; then
+            title+=": this pull request edits what measures or judges it, so a person reads its tables and decides"
+          fi
           if [[ "${status}" == unclear ]]; then
             title+=": ${unclear} rows worse than one measurement can call, not measured again"
           fi
@@ -665,12 +666,14 @@ jobs:
             --input check.json --jq .html_url; then
             echo "::warning title=Benchmark verdict check::Could not post the check on ${HEAD:0:7}"
           fi
-      # Passes on pass, pass-partial, none (no verdict was asked for) and
-      # incomplete, which says nothing against the change: a slow runner
-      # left rows out, and the rows measured are in the comment. Fails on
+      # Passes on pass, pass-partial, none (no verdict was asked for),
+      # incomplete, and judge-changed, which say nothing against the change:
+      # a slow runner left rows out, or the change edits what measures or
+      # judges it, so a person reads its tables and decides (the automation
+      # never approves it); both warn, and their check is neutral. Fails on
       # no-gain and regression, unclear (a row worse than one measurement
-      # can call, which its job could not measure again), judge-changed (a
-      # person judges a change to the judge) and error (no verdict).
+      # can call, which its job could not measure again), and error (no
+      # verdict).
       # .claude/automation/ci_failures.py knows the step by its name
       # (VERDICT_STEPS), so rename it there too.
       - name: Fail on a verdict against the change
@@ -695,6 +698,10 @@ jobs:
               message="${message//$'\r'/%0D}"
               message="${message//$'\n'/%0A}"
               echo "::warning title=Benchmark incomplete::${message}"
+              ;;
+            judge-changed)
+              regressions="$(jq '.regressions | length' verdict.json || echo 0)"
+              echo "::warning title=Benchmark judge-changed::This pull request edits scripts/measure/, build_latest_redis.sh, or benchmark.yml, so its own run cannot judge it: a person reads the tables and decides (regressions by main's judge: ${regressions})."
               ;;
             *) exit 1 ;;
           esac
