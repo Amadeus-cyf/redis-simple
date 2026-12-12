@@ -708,9 +708,12 @@ Before committing, run the relevant build and tests.
   people's comments, and the routine's token only in the step that starts
   it; keep them that way. The automation drives its `auto/` pull requests
   and open ones from this repository's branches labeled `auto-loop`, which
-  it answers on their own branch, never force-pushing, rebasing, or
-  merging. A pull request it drives that names `Benchmark-Targets` is
-  closed on a full run's first `no-gain` verdict on them, a labeled one too
+  `auto-loop.yml` gives every such pull request once it is ready for review
+  (the owner removes it to keep one out, and it is never added back), and
+  `benchmark.yml` measures them all; it answers them on their own branch,
+  never force-pushing, rebasing, or merging. A pull request it drives that
+  names `Benchmark-Targets` is closed on a full run's first `no-gain` verdict
+  on them, a labeled one too
   (`next_step.py`'s `close`; a Linux-only run's gets a full run), with no
   investigation; only a gain an earlier head had is won back, by dropping
   (or, on a labeled one, reverting) the commit that lost it, unless that

@@ -68,8 +68,7 @@ on:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' ||
-    (startsWith(github.head_ref, 'auto/') &&
-    github.event.pull_request.head.repo.full_name == github.repository)) &&
+    github.event.pull_request.head.repo.full_name == github.repository) &&
     (github.event.pull_request.number || inputs.pr ||
     (inputs.head && github.run_id) || 'scan') ||
     github.run_id }}
@@ -92,13 +91,12 @@ env:
 jobs:
   setup:
     name: Choose the builds
-    # Only the daily automation's pull requests are measured: their
-    # branches start with auto/ and live in this repository. Others,
-    # forks' included, can be measured with a dispatch.
+    # Every pull request from this repository's branches is measured: the
+    # automation's auto/ ones and the others, which auto-loop.yml puts in
+    # its review loop. A fork's can be measured with a dispatch.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (startsWith(github.head_ref, 'auto/') &&
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

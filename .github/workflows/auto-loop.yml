@@ -1,0 +1,58 @@
+name: auto-loop
+
+# Puts every pull request from this repository's branches in the
+# auto-research automation's review and fix loop (.claude/automation/
+# README.md): it gives the pull request the auto-loop label, which is how
+# .claude/automation/next_step.py knows the pull requests it drives besides
+# its own auto/ ones. It labels a pull request once it is ready for review
+# (opened ready, or marked ready from a draft), so a session's draft is not
+# taken over while it is still being written, and never one whose label was
+# removed: the owner keeps a pull request out of the loop by removing the
+# label, and this does not put it back when the pull request is reopened or
+# marked ready again.
+#
+# GitHub starts no workflow for an event the workflow's token causes, so
+# this label starts no run of the routine (routine-fire.yml); the routine's
+# next run reads the label from GitHub. A fork's pull request runs this with
+# a token that cannot label, and the automation never drives one, so the
+# job skips forks, as it skips the automation's own auto/ branches, which it
+# drives without the label. Nothing is checked out.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    name: Label for the review loop
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.head_ref, 'auto/') &&
+      !github.event.pull_request.draft &&
+      !contains(github.event.pull_request.labels.*.name, 'auto-loop')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: read
+      pull-requests: write
+    steps:
+      - name: Add the auto-loop label unless it was removed before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          removed="$(gh api --paginate \
+            "repos/${REPOSITORY}/issues/${NUMBER}/events?per_page=100" \
+            --jq '[.[] | select(.event == "unlabeled" and
+              .label.name == "auto-loop")] | length' |
+            awk '{ total += $1 } END { print total + 0 }')"
+          if [[ "${removed}" != 0 ]]; then
+            echo "The auto-loop label was removed from #${NUMBER} before: leaving it out of the loop."
+            exit 0
+          fi
+          gh api -X POST "repos/${REPOSITORY}/issues/${NUMBER}/labels" \
+            -f 'labels[]=auto-loop' --jq '.[].name'
+          echo "#${NUMBER} is in the review loop."

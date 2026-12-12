@@ -17,8 +17,14 @@ title is `COMMIT_OR_PR_TITLE`, so squashing a pull request of one commit puts
 that commit's subject, untagged, on main, and one of more commits puts the
 title, tag included, unless it is dropped in GitHub's merge box.
 
-It drives the same way any open pull request from this repository's branches
-that the owner labels `auto-loop`, and it fixes CI where it fails: on main, on
+It drives the same way every other open pull request from this repository's
+branches: `auto-loop.yml` gives each the `auto-loop` label once it is ready for
+review (opened ready, or marked ready from a draft, so a session's draft is not
+taken over), and the owner keeps one out by removing the label, which is then
+never added back. The workflow's label starts no run (GitHub starts no workflow
+for its token's events), so the routine's next run picks the pull request up;
+`benchmark.yml` measures every pull request from this repository's branches,
+not only `auto/` ones. It also fixes CI where it fails: on main, on
 the pull requests it drives, and, CI only, on the owner's other pull requests
 from this repository's branches. Besides its schedule, GitHub starts it when CI
 fails, when a pull request it drives passes its gate, when a review, a
@@ -389,15 +395,18 @@ on main, in this order:
    gh variable set ROUTINE_FIRE_ENABLED --body true --repo Amadeus-cyf/redis-simple
    ```
 
-4. Create the label once, then put it on each pull request to drive; labeling
-   starts a run, and removing the label stops the driving. A labeled draft
-   is marked ready for review once its gate passes, so label one only when
-   its initial implementation is done:
+4. The `auto-loop` label exists, and `auto-loop.yml` puts it on every pull
+   request from this repository's branches once it is ready for review.
+   Removing it stops the driving for good; labeling one by hand (a draft
+   whose initial implementation is done, or one whose label was removed)
+   starts a run once the fires are on. A labeled draft is marked ready for
+   review once its gate passes:
 
    ```sh
    gh label create auto-loop --repo Amadeus-cyf/redis-simple \
      --description "The auto-research automation drives this pull request"
    gh pr edit <n> --repo Amadeus-cyf/redis-simple --add-label auto-loop
+   gh pr edit <n> --repo Amadeus-cyf/redis-simple --remove-label auto-loop
    ```
 
 To turn the fires off, set the variable to anything else (`gh variable set

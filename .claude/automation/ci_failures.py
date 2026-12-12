@@ -22,10 +22,11 @@ never reached a step, and its run ends "failure".
 A failing run is a target when it is the latest run of ci.yml on the head
 of main or of an open pull request from this repository's branches (never
 a fork's), or of benchmark.yml on the head of a pull request the
-automation drives: an auto/ one, or one the owner labeled OPT_IN_LABEL
-("opted-in"). Targets are fixed in this order: main, the driven pull
-requests (the auto/fix-ci- and auto/fix-flake- ones first), then the other
-pull requests, oldest first.
+automation drives: an auto/ one, or one labeled OPT_IN_LABEL ("opted-in",
+which auto-loop.yml gives every other one once it is ready for review).
+Targets are fixed in this order: main, the driven pull requests (the
+auto/fix-ci- and auto/fix-flake- ones first), then the other pull requests,
+oldest first.
 A target waits, with the reason in the decision's "ci_waiting", while:
   - its run, or a rerun of it, is still going, or rerun.yml is about to
     rerun it: attempt 1 with no deterministic failure, or only jobs no
