@@ -98,7 +98,8 @@ scripts/measure/measure_server_cpu.sh 7460 7 build/release/redis_simple path/to/
 
 Both start a fresh server per measurement and alternate between the two
 builds. `compare_builds.py` reports the median of `--runs` runs for
-throughput and latency and the minimum for CPU; `--only latency` or
+throughput, p50 and p99 latency of all the runs' requests together (below),
+and the minimum for CPU; `--only latency` or
 `--only memory` prints one table, and `--case TEXT` only the rows whose
 label contains the text. Throughput and latency vary by a few percent
 between runs, so trust the CPU column for small differences, and prefer
@@ -131,7 +132,10 @@ scripts/measure/benchmark_rounds.py BASE HEAD --tools latency,memory --workloads
 Each round measures the base build, the head build, and the base build
 again; `--rounds` sets how many (default 5). Every table gives each build's
 median with the range of its runs in parentheses, the change from base to
-head, and the A/A change from base to base again. The A/A change is how far
+head, and the A/A change from base to base again. In the latency table,
+each build's value is instead the p50 or p99 of all its rounds' requests
+together, and the range is of each round's own percentile ("Pooled
+latency" below). The A/A change is how far
 the numbers moved this time with nothing changed, so a change of about that
 size is noise; one run's A/A change can also be smaller than the noise, so
 read a change as "Reading the tables" below says. `--tools` picks
@@ -385,6 +389,30 @@ column:
   latency moves with throughput.
 - No latency band is under 8%: `redis-benchmark` prints latency in steps of
   up to 4%, and a step in every run is not yet a regression.
+
+These latency bands were set from the median of each round's percentile,
+before latency was pooled (below). Pooled percentiles move less, so the bands
+are wider than they need to be until runs that pool are measured for them.
+
+#### Pooled latency
+
+A p99 from one `redis-benchmark` run rests on its slowest 1% of requests,
+which one stall on a shared runner moves a lot: in the run of 2026-12-12 for
+#164, Intel macOS's base gave a p99 between 1.6 and 3.5 ms from round to
+round for one workload, with rounds at 6.7 and 7.7 ms, and the median of
+ten rounds' p99 moved by a quarter between same-build measurements. So
+`compare_builds.py` reads `redis-benchmark`'s report rather than its `--csv`
+line: the report's two cumulative tables (requests at or below a series of
+percentiles, finer in the tail, and at or below each 0.1 ms step) give each
+test's latency distribution. `latency_distribution.py` takes it as linear
+between those points (on a sample run, p99 1.630 ms where `redis-benchmark`
+printed 1.631) and pools a build's rounds into one distribution, so its p50
+and p99 count every request of every round. `benchmark_rounds.py --json`
+keeps each round's distribution on the latency rows (`distributions`), and
+the judge compares the pooled percentiles. Each round's own percentile, the
+range in the table, is read from its distribution the same way:
+`redis-benchmark` prints the top of the histogram bucket instead, which can
+lie above the pooled value.
 
 Replayed on the throughput rows of those 69 runs, the judge found no change
 that counts in any of the 23 identical-build runs, and confirmed 13 gains and
