@@ -36,9 +36,13 @@ Until the owner's setup below is done, GitHub starts nothing.
   do. A fire the usage limit refuses costs nothing, so whatever a limit
   stops (a scheduled run, an event run, an agent in the middle of a review
   loop) carries on by itself within an hour of the limit resetting, even
-  with GitHub's fires off.
-- **Scheduled runs:** each run keeps today's entry in the Project's
-  `claude/daily-automation-log.md`, with dates and times in Asia/Tokyo, read
+  with GitHub's fires off. An `hourly` run decides before it writes
+  anything, skipping `check_upstream.py`, since it never takes `upgrade`;
+  it then reads the log again and ends, writing nothing, when a run started
+  while it decided.
+- **Scheduled runs:** each run writes its lines in the Project's
+  `claude/daily-automation-log.md`, under the entry of the day it started,
+  even when it ends after midnight, with dates and times in Asia/Tokyo, read
   with `TZ=JST-9 date` whatever the sandbox's clock is (the prompt's step 0).
   It adds `started <time>` first. At its end it adds `finished <time>` and its
   result or, when it could not do its step (a usage limit or an error stopped
@@ -49,9 +53,10 @@ Until the owner's setup below is done, GitHub starts nothing.
   after a `stopped` line, or after a start 4 hours old or more, taken for a
   run a usage limit cut off before it could write anything: a scheduled run
   as a scheduled run, any other as a `resume` run. An error that repeats is
-  retried at most three times a day: once today's entry has three `stopped`
-  lines naming an error, or a `capped` line, the schedule's fires end at
-  once until the next day.
+  tried at most three times a day: once today's entry has three `stopped`
+  lines naming an error, the schedule's fires end at once until the next
+  day. Once it has a `capped` line, so do all of them but the day's
+  scheduled run, which is not capped.
 - **The 4 hours are an assumption:** no documented limit caps a run's length.
   A run still going at the first fire 4 hours after its start is taken for a
   cut-off run, and a second run starts beside it. Nothing on GitHub
@@ -59,12 +64,13 @@ Until the owner's setup below is done, GitHub starts nothing.
   in the worst case both open an `auto/` pull request, which `next_step.py`
   reports in its reason while both are open.
 - **Event runs:** a run GitHub starts ("Runs GitHub starts") keeps the 4
-  hours, as `resume` and `hourly` runs, which follow the same rules, do. While another run may still be going, it adds
-  `deferred <kind> <time>: <hint>` and ends; the run still going reads the
-  entry again before it completes it and, when a `deferred` line came after
-  its start, takes one more look at `next_step.py` and may start the step
-  (within its two agents and the cap). Its lines start with its kind, `ci`,
-  `gate`, `pr`, or `conflict`:
+  hours, as `resume` and `hourly` runs, which follow the same rules, do.
+  While another run may still be going, it adds
+  `deferred <kind> <time>: <hint>` to that run's entry and ends; the run
+  still going reads the entry again before it completes it and, when a
+  `deferred` line came after its start, takes one more look at
+  `next_step.py` and may start the step (within its two agents and the
+  cap). Its lines start with its kind, `ci`, `gate`, `pr`, or `conflict`:
   `<kind> <time> started: <hint>` first, `<kind> <time> agent <action> #<n>`
   before its first agent, and a `<kind> <time> finished` or `stopped` line at
   its end. It starts an agent only for `fix-ci`, or for `fix`, `close`,
@@ -324,14 +330,14 @@ below those, so usage is what binds, and the prompt caps the event,
 fires add 24 runs a day that start no agent when nothing is left: one that
 finds a run still going ends after reading the log, and an `hourly` run
 that finds no step ends after cloning the repository and running
-`check_upstream.py` and `next_step.py`, writing nothing. A loop of 7 review rounds, the most, takes at most
-15 agents (7 rounds, 7 fixes, and the final check) in about 8 event runs,
-since a run starts the fix right after its review, so the cap covers about
-one such loop a day, or three of 3 rounds (7 agents in about 4 event runs
-each), which leave no run for a CI fix. A fire that starts no agent is not
-counted: a `gate-passed` that comes before the benchmark is in, or a fire
-while a run is still going (whose `deferred` line the running run may still
-turn into an agent, which counts).
+`next_step.py`, writing nothing. A loop of 7 review rounds, the most,
+takes at most 15 agents (7 rounds, 7 fixes, and the final check) in about
+8 event runs, since a run starts the fix right after its review, so the
+cap covers about one such loop a day, or three of 3 rounds (7 agents in
+about 4 event runs each), which leave no run for a CI fix. A fire that
+starts no agent is not counted: a `gate-passed` that comes before the
+benchmark is in, or a fire while a run is still going (whose `deferred`
+line the running run may still turn into an agent, which counts).
 On GitHub's side, `rerun.yml` takes a runner for a moment for every cancelled
 run, a newer push's included, since only a job's annotations tell a timeout;
 a newer push's cancel ends at the first check, that the branch moved on.
@@ -524,8 +530,9 @@ GraphQL is blocked in the cloud sandbox:
     fails without it): dropping that one brings the bug back, so the gain
     was never real. Its `dropped` or `reverted` post spends that head's
     pass, so the next `no-gain` closes. A failed benchmark run fires no
-    event run (`rerun.yml`), so the close waits for the next scheduled run,
-    or for another event on the pull request.
+    event run (`rerun.yml`), so the close waits for the routine's next
+    fire, whose `hourly` run takes it, or for another event on the pull
+    request.
   - The reason names the rows an `incomplete` verdict lacks, and the judge's
     message when it failed (`error`).
   - A pull request closed without merging that names a dependency and its
