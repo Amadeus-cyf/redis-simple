@@ -173,9 +173,10 @@ and fails as a `regression` when it is worse by more than three quarters of
 its band again. `judge_benchmark.py` applies those rules. The workflow's
 `report` job posts its verdict as a `Benchmark verdict` check on the head, and
 fails only on a verdict against the change (`no-gain`, `regression`,
-`unclear`, `judge-changed`, or `error`): an `incomplete`
-one, where a slow runner left rows out, passes with a warning and a neutral
-check, and the automation's gate still waits for a full run's verdict. The
+`unclear`, or `error`): an `incomplete` one, where a slow runner left rows
+out, passes with a warning and a neutral check, and the automation's gate
+still waits for a full run's verdict; so does a `judge-changed` one, which
+edits what measures or judges it, and which a person judges. The
 scripts that measure and judge come from `main`, not from the pull request. A
 pull request whose paths nothing builds, by the rule CI skips its jobs by (see
 "CI"), is not measured.

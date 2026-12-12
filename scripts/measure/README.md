@@ -248,9 +248,15 @@ change), and fails only on a verdict against the change:
 | `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row (below) is worse by more than three quarters of its band when measured again | fails | failure |
 | `unclear` | a row is worse by more than half its band, with no change that counts, and its job had no time to measure it again | fails | failure |
 | `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds | passes, with a warning that names what is missing | neutral |
-| `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | fails | failure |
+| `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | passes, with a warning | neutral |
 | `error` | the judge could not run, such as on a target it cannot read | fails | failure |
 | `none` | no verdict: the workflow's, for the scan and a run narrowed with `workloads` | passes | neutral (the scan posts no check) |
+
+`judge-changed` says nothing against the change either: the change edits
+what measures or judges it, so its own run cannot judge it, and a person
+reads its tables and decides. The `report` job passes with a warning that
+counts the regressions main's judge found, the check is neutral, and the
+automation never approves such a pull request.
 
 `incomplete` says nothing against the change: a slow runner, such as macOS
 x86_64's, left rows out, and the rows that were measured are in the comment.

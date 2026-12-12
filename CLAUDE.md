@@ -918,8 +918,9 @@ Before committing, run the relevant build and tests.
   band in `noise_bands.json`) and gives the verdict, which the workflow's
   Report job posts as a `Benchmark verdict` check on the head. The job
   fails only on a verdict against the change (`no-gain`, `regression`,
-  `unclear`, `judge-changed`, `error`); on `incomplete`, rows
-  a slow runner left out, it passes with a warning and a neutral check, so
+  `unclear`, `error`); on `incomplete`, rows a slow runner left out, and on
+  `judge-changed`, a change to what measures or judges it, which a person
+  judges, it passes with a warning and a neutral check, so
   read the verdict, never the run's result, and the automation's gate
   (`routine_fire.py`'s `GATE_VERDICTS`) still waits for a full run. Keep
   the scripts that measure and judge checked out from `main` in that
