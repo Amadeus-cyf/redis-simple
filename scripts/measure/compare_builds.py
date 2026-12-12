@@ -26,10 +26,13 @@ turned off, as Redis turns them off for itself by default (`disable-thp`).
 mimalloc asks for huge pages on its arena, and where the kernel allows that
 (the `madvise` setting, common on CI runners), khugepaged collapsing part of
 the arena during a measurement added several MiB to some readings and not
-to others. Throughput and latency report the median of the runs; server
-CPU reports the minimum, which a busy machine disturbs least. Throughput
-and latency still vary by a few percent between runs: trust the CPU column
-for small differences, and repeat a run before reporting one.
+to others. Throughput reports the median of the runs; p50 and p99 latency
+pool every run's requests into one distribution per build
+(latency_distribution.py), since one run's tail rests on a few thousand
+requests; server CPU reports the minimum, which a busy machine disturbs
+least. Throughput and latency still vary by a few percent between runs:
+trust the CPU column for small differences, and repeat a run before
+reporting one.
 
   scripts/measure/compare_builds.py path/to/baseline/redis_simple \\
       build/release/redis_simple --runs 5
@@ -42,9 +45,7 @@ and reports ranges, for the benchmark workflow.
 """
 
 import argparse
-import csv
 import ctypes
-import io
 import os
 import re
 import resource
@@ -56,6 +57,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import latency_distribution
 
 AOF_ALWAYS = ["--appendonly", "yes", "--appendfsync", "always"]
 AOF_EVERYSEC = ["--appendonly", "yes", "--appendfsync", "everysec"]
@@ -199,20 +202,15 @@ class Server:
 
 
 def run_benchmark(port, arguments):
-    """Returns {test: (requests per second, p50 ms, p99 ms)}."""
+    """Returns {test: latency_distribution.Run}: requests per second, p50
+    and p99 ms, and the run's latency distribution, from redis-benchmark's
+    report (its --csv output has no distribution)."""
     seed = os.environ.get("MEASURE_SEED")
     seed_arguments = ["--seed", seed] if seed else []
     out = subprocess.check_output(
-        ["redis-benchmark", "-p", str(port), "--csv", *seed_arguments,
-         *arguments], text=True, stderr=subprocess.DEVNULL)
-    result = {}
-    for record in csv.DictReader(io.StringIO(out)):
-        # Test names carry a suffix, such as "LRANGE_100 (first 100
-        # elements)"; the first word is enough to tell them apart.
-        result[record["test"].split(" ")[0]] = (
-            float(record["rps"]), float(record["p50_latency_ms"]),
-            float(record["p99_latency_ms"]))
-    return result
+        ["redis-benchmark", "-p", str(port), *seed_arguments, *arguments],
+        text=True, stderr=subprocess.DEVNULL)
+    return latency_distribution.parse_report(out)
 
 
 def send_commands(port, commands):
@@ -366,7 +364,7 @@ def latency_runs(binaries, port, runs, workloads):
     label, {name: [server CPU seconds of each run]}, {name: [instructions
     the server retired in each run]} (empty where Server.instructions()
     counts none), and
-    {name: {test: [(requests per second, p50 ms, p99 ms) of each run]}}.
+    {name: {test: [latency_distribution.Run of each run]}}.
     """
     for label, server_arguments, workload in workloads:
         cpu = {name: [] for name in binaries}
@@ -402,9 +400,13 @@ def measure_latency(binaries, port, runs, workloads):
         workload_cells = (f"{old_cpu:.2f} | {new_cpu:.2f} | "
                           f"{percent_change(old_cpu, new_cpu)}")
         for test in tests["old"]:
+            # Requests per second's median, and p50 and p99 of every run's
+            # requests together.
             old, new = (
-                [statistics.median(column)
-                 for column in zip(*tests[name][test])]
+                [statistics.median(run.rps for run in tests[name][test]),
+                 *(latency_distribution.pooled_percentile(
+                     [run.distribution for run in tests[name][test]],
+                     percentile) for percentile in (50, 99))]
                 for name in ("old", "new"))
             print(f"| {label} | {test} | {old[0]:,.0f} | {new[0]:,.0f} | "
                   f"{percent_change(old[0], new[0])} | {old[1]:.3f} | "
