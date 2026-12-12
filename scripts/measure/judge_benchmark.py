@@ -14,6 +14,20 @@ row's own band, or else its tool's on that platform) and than the row's own
 A/A change, and the base's and head's runs do not overlap. Throughput is
 better when it grows; every other metric is better when it shrinks.
 
+A row worse by more than half its band, with no change that counts, is
+unclear: one run cannot tell such a drop from noise, so it neither passes
+nor fails it. The measure job measures that row's workload again on the
+same runner (benchmark.yml's "Confirm" step, which takes the workloads from
+--suspects), and writes PLATFORM--PART--confirm.json. Worse by more than
+three quarters of the band again, the row is a regression; less clears it.
+A row the second measurement left out stays unclear. On the runs of
+2026-11-29 to 12-05, read as same-build pairs, two in three pull requests
+that change nothing would have a row measured again, and about one in a
+hundred a regression found in error; a slowdown both measurements show 80%
+of the time is about 1.5% of instructions, 6% of Linux throughput, and 20%
+to 30% of macOS throughput, whose runners move most (scripts/measure/
+README.md, "Unclear rows").
+
 Statuses, the first that applies:
   judge-changed  the pull request edits the measurement scripts or workflow,
                  so a person has to judge it
@@ -21,7 +35,9 @@ Statuses, the first that applies:
   regression     a row is worse by a change that counts (an instruction
                  count, by more than 1%, and bytes per key, by more than
                  0.25%): more instructions, CPU, latency or memory, or less
-                 throughput
+                 throughput; or an unclear row's second measurement is worse
+                 again
+  unclear        a row is unclear, and no second measurement settled it
   no-gain        a target named with --targets does not show its gain
   pass-partial   nothing else applies, but only Linux was measured
   pass           otherwise
@@ -75,6 +91,16 @@ TARGETS = {
 # measure_server_memory.sh prints tenths of a byte, about 0.11% of a small
 # string key: a step or two of that is rounding, not a change.
 BYTES_PER_KEY_REGRESSION = 0.25
+# The least a change must be worse by to count, per tool.
+FLOORS = {"instructions": INSTRUCTION_REGRESSION,
+          "bytes-per-key": BYTES_PER_KEY_REGRESSION}
+# Shares of a row's band: worse by more than UNCLEAR_SHARE with no change
+# that counts makes it unclear, and a second measurement worse by more than
+# REPEAT_SHARE makes it a regression (the docstring has the numbers).
+UNCLEAR_SHARE = 0.5
+REPEAT_SHARE = 0.75
+# The file a measure job's second measurement writes, after its part's name.
+CONFIRM_SUFFIX = "--confirm"
 
 
 def percent(old, new):
@@ -103,18 +129,67 @@ def judge_row(bands, platform, row):
     # Better: fewer instructions, less CPU, latency, or memory, or more
     # throughput.
     sign = 1 if row["tool"] in HIGHER_IS_BETTER else -1
-    return {"platform": platform, "tool": row["tool"], "label": row["label"],
-            "change": round(change, 2), "aa": round(noise, 2), "band": band,
-            "confirmed": confirmed, "better": sign * change > 0,
-            "worse": sign * change < 0}
+    judged = {"platform": platform, "tool": row["tool"],
+              "label": row["label"], "change": round(change, 2),
+              "aa": round(noise, 2), "band": band, "confirmed": confirmed,
+              "better": sign * change > 0, "worse": sign * change < 0}
+    judged["unclear"] = (not is_regression(judged) and
+                         worse_than(judged, UNCLEAR_SHARE))
+    return judged
+
+
+def worse_than(row, share):
+    """Whether the row is worse by more than this share of its band (and
+    than its tool's floor)."""
+    if row["band"] is None or not row["worse"]:
+        return False
+    return abs(row["change"]) > max(FLOORS.get(row["tool"], 0),
+                                    share * row["band"])
 
 
 def is_regression(row):
     if not row["confirmed"] or not row["worse"]:
         return False
-    floors = {"instructions": INSTRUCTION_REGRESSION,
-              "bytes-per-key": BYTES_PER_KEY_REGRESSION}
-    return abs(row["change"]) > floors.get(row["tool"], 0)
+    return abs(row["change"]) > FLOORS.get(row["tool"], 0)
+
+
+def workload_of(row):
+    """What benchmark_rounds.py --workloads takes to measure the row again:
+    the workload's name, exactly (its leading "=")."""
+    if row["tool"] == "bytes-per-key":
+        return "bytes-per-key"
+    return "=" + row["label"].split(" / ")[0]
+
+
+def suspects(data, platform, bands):
+    """The workloads of one job's unclear rows, for --workloads."""
+    found = []
+    for row in data["rows"]:
+        if judge_row(bands, platform, row)["unclear"]:
+            if (workload := workload_of(row)) not in found:
+                found.append(workload)
+    return found
+
+
+def settle(rows, confirms, bands):
+    """Judges each unclear row's second measurement, if its job made one:
+    worse by more than REPEAT_SHARE of the band again is a regression
+    (repeated), anything less clears it."""
+    for row in rows:
+        if not row["unclear"]:
+            continue
+        data = confirms.get((row["platform"], row.pop("part")))
+        again = next((r for r in (data or {}).get("rows", [])
+                      if (r["tool"], r["label"]) ==
+                      (row["tool"], row["label"])), None)
+        if again is None:
+            continue
+        second = judge_row(bands, row["platform"], again)
+        row["second"] = second["change"]
+        row["repeated"] = worse_than(second, REPEAT_SHARE)
+        row["unclear"] = False
+    for row in rows:
+        row.pop("part", None)
 
 
 def parse_target(text):
@@ -154,9 +229,13 @@ def judge_target(rows, target, expected):
 
 
 def judge(files, bands, targets=(), judge_changed=False, linux_only=False):
-    """files: {(platform, part): the JSON of benchmark_rounds.py --json}."""
+    """files: {(platform, part): the JSON of benchmark_rounds.py --json},
+    and {(platform, part + CONFIRM_SUFFIX): ...} for a second measurement."""
     expected = {key: tools for key, tools in EXPECTED.items()
                 if not linux_only or key[0] in INSTRUCTION_PLATFORMS}
+    confirms = {(platform, part.removesuffix(CONFIRM_SUFFIX)): data
+                for (platform, part), data in files.items()
+                if part.endswith(CONFIRM_SUFFIX)}
     missing = []
     rows = []
     for (platform, part), tools in expected.items():
@@ -168,39 +247,45 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False):
         missing += [f"{name}: {label}" for label in data["incomplete"]]
         for tool in sorted(tools - {row["tool"] for row in data["rows"]}):
             missing.append(f"{name}: {tool}")
-        rows += [judge_row(bands, platform, row) for row in data["rows"]
-                 if row["tool"] in tools | OPTIONAL]
+        rows += [{**judge_row(bands, platform, row), "part": part}
+                 for row in data["rows"] if row["tool"] in tools | OPTIONAL]
+    settle(rows, confirms, bands)
     verdicts = [judge_target(rows, target, expected) for target in targets]
-    regressions = [row for row in rows if is_regression(row)]
+    regressions = [row for row in rows
+                   if is_regression(row) or row.get("repeated")]
+    unclear = [row for row in rows if row["unclear"]]
     if judge_changed:
         status = "judge-changed"
     elif missing:
         status = "incomplete"
     elif regressions:
         status = "regression"
+    elif unclear:
+        status = "unclear"
     elif not all(verdict["met"] for verdict in verdicts):
         status = "no-gain"
     else:
         status = "pass-partial" if linux_only else "pass"
-    # Worse than the band without being confirmed: worth one more run.
-    recheck = [row for row in rows
-               if row["band"] is not None and row["worse"] and
-               abs(row["change"]) > row["band"] and not row["confirmed"]]
     # The base moved against itself by more than the band: the band is too
     # narrow for this row, so widen it (scripts/measure/README.md).
     noisy = [row for row in rows
              if row["band"] is not None and abs(row["aa"]) > row["band"]]
     return {"status": status, "rows": len(rows), "targets": verdicts,
-            "regressions": regressions, "recheck": recheck,
+            "regressions": regressions, "unclear": unclear,
+            "cleared": [row for row in rows
+                        if "second" in row and not row["repeated"]],
             "gains": [row for row in rows
                       if row["confirmed"] and row["better"]],
             "noisy": noisy, "missing": missing}
 
 
 def describe(row):
-    return (f"{row['platform']}, {row['tool']}, {row['label']}: "
+    text = (f"{row['platform']}, {row['tool']}, {row['label']}: "
             f"{row['change']:+.2f}% (A/A {row['aa']:+.2f}%, "
             f"band {row['band']}%)")
+    if "second" in row:
+        text += f", measured again: {row['second']:+.2f}%"
+    return text
 
 
 def magnitude(row):
@@ -219,8 +304,9 @@ def summary(verdict):
         lines.append(f"- Target {target['target']} "
                      f"(needs {target['needed']:+.0f}%): {state}: {changes}")
     for title, key, limit in (("Regression", "regressions", 6),
+                              ("Unclear, not measured again", "unclear", 6),
                               ("Gain", "gains", 6),
-                              ("Run again", "recheck", 4),
+                              ("Cleared when measured again", "cleared", 4),
                               ("Widen the band", "noisy", 2)):
         found = verdict.get(key, [])
         for row in sorted(found, key=magnitude)[:limit]:
@@ -236,6 +322,8 @@ def summary(verdict):
 
 
 def load_files(directory):
+    """{(platform, part): data} from PLATFORM--PART.json files, a second
+    measurement's part ending in CONFIRM_SUFFIX."""
     files = {}
     for name in sorted(os.listdir(directory)):
         if name.endswith(".json") and "--" in name:
@@ -249,7 +337,13 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[0],
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("directory", help="where the jobs' JSON files are")
+    parser.add_argument("directory", nargs="?",
+                        help="where the jobs' JSON files are")
+    parser.add_argument("--suspects", metavar="FILE",
+                        help="print the workloads of FILE's unclear rows, "
+                             "for benchmark_rounds.py --workloads, and judge "
+                             "nothing (needs --platform)")
+    parser.add_argument("--platform", help="the platform FILE measured")
     parser.add_argument("--targets", default="",
                         help="what the change claims to improve, separated "
                              "by semicolons, such as "
@@ -261,13 +355,22 @@ def main():
                         default="all", help="what was measured")
     parser.add_argument("--output", default="verdict.json")
     options = parser.parse_args()
+    with open(BANDS) as file:
+        bands = json.load(file)
+    if options.suspects:
+        if not options.platform:
+            parser.error("--suspects needs --platform")
+        with open(options.suspects) as file:
+            print("; ".join(suspects(json.load(file), options.platform,
+                                     bands)))
+        return 0
+    if not options.directory:
+        parser.error("give the directory of the jobs' JSON files")
     try:
         targets = [parse_target(item) for item in options.targets.split(";")
                    if item.strip()]
     except ValueError as error:
         parser.error(str(error))
-    with open(BANDS) as file:
-        bands = json.load(file)
     verdict = judge(load_files(options.directory), bands, targets,
                     options.judge_changed, options.platforms == "linux")
     with open(options.output, "w") as file:

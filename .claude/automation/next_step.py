@@ -721,7 +721,8 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
         verdict, status = comment_verdict(rest, repository, comment)
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
-        for key in ("targets", "regressions", "missing", "detail"):
+        for key in ("targets", "regressions", "missing", "unclear",
+                    "detail"):
             if verdict and key in verdict:
                 state[key] = verdict[key]
         return state
@@ -1401,6 +1402,16 @@ def decide_pr(pr, now):
                 f"{', …' if len(missing) > 3 else ''})" if missing else "")
         return ("fix", f"the benchmark verdict is {status}{rows}: dispatch "
                 "a full run for the head", extra)
+    if status == "unclear":
+        # Rows worse than one measurement can call, which their jobs ran
+        # out of time to measure again: a full run measures them again.
+        unclear = [f"{row['platform']}, {row['tool']}, {row['label']}"
+                   for row in benchmark.get("unclear") or []]
+        rows = (f" ({'; '.join(unclear[:3])}"
+                f"{', …' if len(unclear) > 3 else ''})" if unclear else "")
+        return ("fix", f"the benchmark verdict is unclear{rows}: dispatch "
+                "a full run for the head, which measures those rows again",
+                extra)
     # Both depend on the targets the judge was given: one that judged others
     # than the body now names says nothing about the claim.
     judged = judged_targets(benchmark)

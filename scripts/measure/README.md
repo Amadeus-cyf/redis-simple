@@ -245,7 +245,8 @@ change), and fails only on a verdict against the change:
 | `pass` | nothing is worse, and every target shows its gain | passes | success |
 | `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead | passes | success |
 | `no-gain` | a target does not show its gain | fails | failure |
-| `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput | fails | failure |
+| `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row (below) is worse by more than three quarters of its band when measured again | fails | failure |
+| `unclear` | a row is worse by more than half its band, with no change that counts, and its job had no time to measure it again | fails | failure |
 | `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds | passes, with a warning that names what is missing | neutral |
 | `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | fails | failure |
 | `error` | the judge could not run, such as on a target it cannot read | fails | failure |
@@ -263,6 +264,48 @@ may list it under another workflow's run on the same commit, and a failure to
 post it is only a warning. `.claude/automation/ci_failures.py` knows the
 failing step by its name (`VERDICT_STEPS`, which keeps the name it had before
 2026-12-04 for older runs), so rename the step there too.
+
+### Unclear rows
+
+One run cannot call a large change that does not count. #167 changed only
+CI's NetBSD setup, yet its run showed macOS x86_64 HSET throughput down
+33.0%: inside that row's 44.9% band, with the base 25.2% off itself and the
+ranges overlapping. It passed. Such a row may be noise or a real slowdown,
+and the judge must not let either through unexamined.
+
+So a row worse by more than half its band (and than its tool's floor: 1%
+for instructions, 0.25% for bytes per key), with no change that counts, is
+unclear. Its measure job measures that workload again right away, on the
+same runner with the same builds (the Confirm step: `judge_benchmark.py
+--suspects` names the workloads, exactly, for `benchmark_rounds.py
+--workloads`), and writes `PLATFORM--PART--confirm.json`. The verdict then
+settles each such row: worse by more than three quarters of its band again,
+it is a `regression` (its second change on the summary's line); less clears
+it ("Cleared when measured again"). A row the job had no time to measure
+again stays `unclear`, which fails, and `next_step.py` dispatches a full run.
+The measure jobs have 15 minutes more for this (`CONFIRM_MINUTES`).
+
+The shares come from the 39 benchmark runs of 2026-11-29 to 12-05, read as
+pull requests that change nothing: each run's base against base again is a
+same-build pair, and a pair of runs stands for a first and a second
+measurement. With half the band and then three quarters:
+
+- One run in three has no unclear row; the other two measure a row or two
+  again.
+- About one pull request in a hundred that changes nothing gets a
+  regression from a row both measurements happen to show worse.
+- A slowdown both measurements show 80% of the time is about 1.5% of
+  instructions, 0.5% of bytes per key, 1.5% of Linux memory, 5% to 8% of
+  Linux server CPU and throughput, 20% to 25% of macOS server CPU, and 20%
+  to 30% of macOS throughput, whose shared runners move most: their typical
+  same-build change is 3% to 5%, and their bands, set by the worst runs,
+  45% to 112%. Smaller macOS slowdowns need quieter measurements, not
+  another rule.
+
+Rules scaled by each row's typical (median) A/A change instead of its band
+did no better on macOS throughput, whose noise has long tails, and comparing
+base and head within each round cut macOS server CPU's typical noise only
+from 2.4% to 1.6%.
 
 The judge reads every metric the jobs measure: instruction counts, server
 CPU seconds, throughput, p50 and p99 latency, bytes per key, and memory, on
@@ -349,9 +392,10 @@ One run's A/A column does not bound a row's noise. In those runs, rows
 changed by 3.4% (macOS memory) and by 11.5% (macOS server CPU) while their
 own A/A changes stayed at 0.0% and 2.6%. A change therefore counts only when
 it is larger than both its own A/A change and its platform's band, and the
-base's range does not overlap the head's. Otherwise it is not confirmed:
-run that workload again (a dispatch with `pr` and `workloads`), or measure
-it another way, such as with callgrind on one machine. When a later run's
+base's range does not overlap the head's. Otherwise it is not confirmed; a
+large one is measured again ("Unclear rows"), and a smaller one can be, by
+hand (a dispatch with `pr` and `workloads`), or measured another way, such
+as with callgrind on one machine. When a later run's
 A/A change goes past a band, widen the band here and in `noise_bands.json`:
 the verdict's summary names such a row on a "Widen the band" line. The
 latency bands above are the first to check that way, once runs print
