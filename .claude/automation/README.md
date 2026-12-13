@@ -61,9 +61,9 @@ the three runs below that applies, unless the log ends it at once (below):
 | --- | --- | --- |
 | Resume | any fire, on any day, after a run a usage limit or an error stopped or cut off | carries that run on: a scheduled one as a scheduled run, any other as a `resume` run |
 | Schedule | Sunday, Tuesday, and Thursday: the first fire from 01:07 that finds the day's scheduled run not finished | the day's run: any step, new pull requests included |
-| Hourly | any other fire | one step on a pull request the automation drives (an `hourly` run); otherwise ends at once, writing nothing |
+| Hourly | any other fire | one step on a pull request the automation drives, or a CI fix (an `hourly` run); otherwise ends at once, writing nothing |
 | Event | when GitHub fires it ("Runs GitHub starts") | one step on an open pull request, or a CI fix |
-| By hand | **Run now**, or the RemoteTrigger API's `run` | a fire of the schedule, or an event run when given a payload line |
+| By hand | **Run now**, the RemoteTrigger API's `run`, or a post to the Fire URL | a fire of the schedule; a Fire URL post with a payload line is an event run |
 
 - **A limit stops nothing for long.** A fire that a usage limit refuses
   costs nothing, so whatever a limit stops (a scheduled run, an event run,
@@ -92,8 +92,8 @@ The log keeps runs from overlapping:
   day (`capped`); after that, the day's fires end at once but for its
   scheduled run. Scheduled runs are not capped.
 
-An event, `resume`, or `hourly` run takes only steps on open pull requests:
-`fix`, `close`, `ready`, `review`, `final-check`, and `fix-ci`. New pull
+An event, `resume`, or `hourly` run takes only `fix-ci`, or `fix`, `close`,
+`ready`, `review`, and `final-check` on an open pull request. New pull
 requests (`implement`, `upgrade`, `fix-flake`) wait for a scheduled run. The
 `hourly` runs also take what GitHub's fires leave: a merge `main-moved`
 missed (a push to main while the fires were off), or a `no-gain` close,
@@ -124,7 +124,8 @@ since a failed benchmark run fires nothing.
 7. otherwise an `upgrade`, a `fix-flake`, or a new idea (`implement`).
 
 The squash-merge title is `COMMIT_OR_PR_TITLE`: a pull request of one commit
-lands as that commit's subject, which has no tag.
+lands as that commit's subject, which has no tag; one of more commits lands as
+its title, tag included, unless it is removed in GitHub's merge box.
 
 ## The review loop
 
@@ -154,8 +155,9 @@ lands as that commit's subject, which has no tag.
 - **A round** is one comment-only review, tagged `🔍 **Review agent** · round
   k of N`, with its points inline. The implementation agent answers each
   thread (`🛠️ **Implementation agent**`), pushes once, and marks the pull
-  request ready again. A round that raised no points waits for no answer: the
-  final check follows on the same head.
+  request ready again. A round k that raised no points waits for no answer:
+  once CI and the benchmark are done, the next review (round k + 1, or the
+  final check after round N) follows on the same head.
 - **The end.** An LGTM (`🔍 **Review agent** · LGTM`) leaves the pull request
   ready to merge, and a not-ready final check leaves it to the owner. The
   review agent posts from the owner's account, so GitHub shows its reviews as
@@ -186,14 +188,16 @@ lands as that commit's subject, which has no tag.
 - **The benchmark.** `benchmark.yml` measures every pull request from this
   repository's branches; `scripts/measure/README.md` explains its verdicts
   ("The verdict") and tolerances ("Tolerances").
-  - `incomplete`, `pass-partial`, `missing`, and `unclear` get a full run
-    dispatched. An `unclear` that such a run gives again is investigated.
+  - `incomplete`, `pass-partial`, `none` (a narrowed run), `missing`, and
+    `unclear` get a full run dispatched. An `unclear` that such a run gives
+    again is investigated.
   - A `regression` is investigated, in at most two rounds.
   - A full run's first `no-gain` on the targets the body names
     (`Benchmark-Targets:`) closes the pull request, an `auto/` one or a
     labeled one, with the numbers. The exception: a gain an earlier head had
     and a later commit lost is won back by dropping that commit (reverting
-    it, on a labeled pull request).
+    it, on a labeled pull request), unless that commit fixes a bug, is the
+    owner's, or merges main: then the pull request closes.
 
 ## Runs GitHub starts
 
@@ -215,11 +219,14 @@ run still takes its step from `next_step.py`, never from the payload.
 - **Waits:** a post fires after two minutes, so a review and its inline
   comments start one run. A change to ready fires only when no CI or
   benchmark run is going on the head, whose end fires `gate-passed`.
-- **Security:** both workflows check out only main, never the pull request's
-  code, with read permissions (and `actions: write`, for reruns). The token
-  is only in the step that fires, which never prints it and follows no
-  redirect. The payload is built from numbers, a commit SHA, fixed words, and
-  a plain branch name, and is checked again before it is sent.
+- **Security:** both workflows run with the repository's secrets, so they act
+  only on this repository's branches, never a fork's, and only on posts from
+  the owner's side (`OWNER`, `MEMBER`, `COLLABORATOR`). They check out only
+  main, never the pull request's code, with `persist-credentials: false` and
+  read permissions (and `actions: write`, for reruns). The token is only in
+  the step that fires, which never prints it and follows no redirect. The
+  payload is built from numbers, a commit SHA, fixed words, and a plain branch
+  name, and is checked again before it is sent.
 
 `routine_fire.py` holds both workflows' logic, and `ci_failures.py` finds the
 failures to fix.
@@ -275,7 +282,8 @@ Steps 2 and 3 turn on GitHub's fires. Until then only the schedule runs, and
 
 2. **The API trigger.** In the same **Edit** dialog, in the **Trigger** row,
    click **+** and choose **API**. Copy the **Fire URL**, click **Generate
-   token**, and copy the token at once: it is shown only once.
+   token**, and copy the token at once: it is shown only once. The trigger
+   works as soon as the token exists, with no **Save changes**.
 3. **Secrets, and the switch.** Paste each value at the prompt, which keeps it
    out of the shell's history:
 
@@ -301,9 +309,10 @@ Steps 2 and 3 turn on GitHub's fires. Until then only the schedule runs, and
 
 ## Scripts
 
-All of them read GitHub's REST API through `gh api` (GraphQL is blocked in the
-cloud sandbox), and only `review_loop.py` writes. Their docstrings hold the
-details.
+The scripts that read GitHub use its REST API through `gh api` (GraphQL is
+blocked in the cloud sandbox). `review_loop.py` writes its comment, and
+`routine_fire.py` reruns failed jobs and fires the routine; the others only
+read. Their docstrings hold the details.
 
 | Script | Does |
 | --- | --- |
