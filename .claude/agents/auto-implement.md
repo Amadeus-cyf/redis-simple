@@ -285,9 +285,15 @@ Do what `reason` says, on the same pull request, then mark it ready when
   code, the benchmark; for a labeled one, dispatch it as "A pull request
   labeled auto-loop" says.
 - Verdict not `pass`: `incomplete`, `pass-partial`, `none`, `missing`, or
-  `unclear` (rows worse than one measurement can call, which their jobs had
-  no time to measure again; `benchmark.unclear` names them) needs a full
-  run, dispatched from `main` with the pull request's number
+  `unclear` (rows not shown within their tolerance, even on both
+  measurements when their jobs measured them again; `benchmark.unclear`
+  names them, each with its interval and tolerance) needs a full run. An
+  `unclear` that a full run dispatched for the head gave too (`reason` says
+  "find out why") is likely a slowdown near the tolerance: compare the
+  rows' per-round values, and measure what you can where it is steady
+  (instruction counts with callgrind), then fix the slowdown, or say in a
+  reply why the rows are noise and leave the verdict to the owner. The full
+  run is dispatched from `main` with the pull request's number
   alone (the run's name, "Benchmark pull request #<n>", is how the next run
   knows to wait for it; a dispatch from any other ref is not counted):
   `gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches -f ref=main -f 'inputs[pr]=<n>'`.

@@ -80,8 +80,9 @@ the code around it, and the earlier rounds and their threads.
   `Benchmark-Targets:` line and the verdict confirms each; the body's
   tables and verdict section match the run and its head. No regression on
   any platform, in any metric (the judge reads throughput and p50 and p99
-  latency too, and measures again a row one measurement cannot call: read
-  its "Cleared when measured again" lines). A verdict other than `pass` is
+  latency too, and every row must show it is within its platform's
+  tolerance: read its "Guarantee" and "Within its tolerance when measured
+  again" lines). A verdict other than `pass` is
   a must-fix
   ("no confirmed gain"), with the numbers: the implementation agent
   investigates it on this pull request, never in a new one. A full run's
