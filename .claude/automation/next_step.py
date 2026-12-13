@@ -67,8 +67,9 @@ owner's, and a post after it (a merge's, a CI fix's) is not one of the N
 fixes.
 
 The pull requests the automation drives are its auto/ ones from this
-repository, and any other from this repository that the owner labeled
-ci_failures.OPT_IN_LABEL ("opted_in": the owner's side alone can label).
+repository, and any other from this repository labeled
+ci_failures.OPT_IN_LABEL ("opted_in"): auto-loop.yml labels each once it is
+ready for review, and only the owner's side can add or remove the label.
 An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py) and an
 opted-in one do not count toward the one auto/ pull request below. They
 are handled first (fixes, then opted-in pull requests, oldest first),

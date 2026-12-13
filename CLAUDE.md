@@ -708,9 +708,12 @@ Before committing, run the relevant build and tests.
   people's comments, and the routine's token only in the step that starts
   it; keep them that way. The automation drives its `auto/` pull requests
   and open ones from this repository's branches labeled `auto-loop`, which
-  it answers on their own branch, never force-pushing, rebasing, or
-  merging. A pull request it drives that names `Benchmark-Targets` is
-  closed on a full run's first `no-gain` verdict on them, a labeled one too
+  `auto-loop.yml` gives every such pull request once it is ready for review
+  (the owner removes it to keep one out, and it is never added back), and
+  `benchmark.yml` measures them all; it answers them on their own branch,
+  never force-pushing, rebasing, or merging. A pull request it drives that
+  names `Benchmark-Targets` is closed on a full run's first `no-gain` verdict
+  on them, a labeled one too
   (`next_step.py`'s `close`; a Linux-only run's gets a full run), with no
   investigation; only a gain an earlier head had is won back, by dropping
   (or, on a labeled one, reverting) the commit that lost it, unless that
@@ -751,9 +754,11 @@ Before committing, run the relevant build and tests.
   counted reviews and N counted fixes; keep `auto-review.md`,
   `auto-implement.md`, and the README's counting rules in step with
   `next_step.py`'s.
-  `.claude/automation/routine-prompt.md` is the routine's prompt, and the
-  routine keeps its own copy: change the file by pull request, then replace
-  the routine's text with the merged file's. Keep the file in step with
+  `.claude/automation/routine-prompt.md` is the routine's prompt: the
+  routine's own text is only a bootstrap (the automation README's "Owner
+  setup") that makes each run follow the file from `main`, so change the
+  file by pull request, and the routine's text only when the bootstrap
+  changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, and effort, and the schedule and run-log lines
   `.claude/automation/README.md` describes.
@@ -915,8 +920,9 @@ Before committing, run the relevant build and tests.
   band in `noise_bands.json`) and gives the verdict, which the workflow's
   Report job posts as a `Benchmark verdict` check on the head. The job
   fails only on a verdict against the change (`no-gain`, `regression`,
-  `unclear`, `judge-changed`, `error`); on `incomplete`, rows
-  a slow runner left out, it passes with a warning and a neutral check, so
+  `unclear`, `error`); on `incomplete`, rows a slow runner left out, and on
+  `judge-changed`, a change to what measures or judges it, which a person
+  judges, it passes with a warning and a neutral check, so
   read the verdict, never the run's result, and the automation's gate
   (`routine_fire.py`'s `GATE_VERDICTS`) still waits for a full run. Keep
   the scripts that measure and judge checked out from `main` in that

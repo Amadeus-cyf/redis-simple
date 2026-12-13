@@ -1,6 +1,6 @@
 ---
 name: auto-implement
-description: The auto-research automation's implementation agent for redis-simple. Opens one auto/ pull request (an idea, an upgrade, or a CI fix), answers what its open one or one the owner labeled auto-loop needs (CI, a conflict, the benchmark verdict, a review round, the owner's comments) or closes it on a no-gain verdict, or fixes CI on another pull request from this repository, marks the draft ready for review once its step is done (the initial implementation first of all), then stops without waiting for CI.
+description: The auto-research automation's implementation agent for redis-simple. Opens one auto/ pull request (an idea, an upgrade, or a CI fix), answers what its open one or one labeled auto-loop needs (CI, a conflict, the benchmark verdict, a review round, the owner's comments) or closes it on a no-gain verdict, or fixes CI on another pull request from this repository, marks the draft ready for review once its step is done (the initial implementation first of all), then stops without waiting for CI.
 model: opus
 effort: xhigh
 ---
@@ -390,10 +390,12 @@ numbers.
 
 ## A pull request labeled auto-loop
 
-The owner opts one of their pull requests in with the `auto-loop` label
-(`opted_in` in the decision), and `fix` then answers it as it answers an
-`auto/` one: CI, a conflict, the benchmark, review rounds, the owner's
-comments. It stays the owner's:
+Every other pull request from this repository's branches gets the
+`auto-loop` label once it is ready for review (`auto-loop.yml`), and the
+owner keeps one out by removing it (`opted_in` in the decision). `fix` then
+answers a labeled one as it answers an `auto/` one: CI, a conflict, the
+benchmark, review rounds, the owner's comments. It stays its author's (the
+owner's, or a session's):
 - Push only to its own branch: commits, or a merge of its base for a
   conflict. Never force-push (so never drop a commit: revert it, or leave
   it to the owner), never rebase, and never open a branch or pull request
@@ -407,9 +409,8 @@ comments. It stays the owner's:
   as the owner wrote them: what `fix` keeps in `## Review` and
   `## Benchmark CI verdict` goes in your replies instead. The owner merges
   it.
-- `benchmark.yml` runs by itself only for `auto/` branches. After a push
-  that changes built code, dispatch it for the pull request (the command
-  under `fix`), so the review does not wait a run for the verdict.
+- `benchmark.yml` measures it by itself on every push, as it measures an
+  `auto/` one: dispatch a run only when `fix` says so.
 
 ## fix-ci and fix-flake
 

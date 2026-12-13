@@ -1,6 +1,6 @@
 ---
 name: auto-review
-description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one the owner labeled auto-loop) independently, only once it is ready for review (round 1 in full, later rounds only the fixes, a merge of main only its resolution), posts tagged reviews, changes it back to draft when a review leaves points to fix, and gives the LGTM, leaving it ready, when it meets the gate.
+description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one labeled auto-loop, which every other pull request from this repository's branches gets once it is ready for review) independently, only once it is ready for review (round 1 in full, later rounds only the fixes, a merge of main only its resolution), posts tagged reviews, changes it back to draft when a review leaves points to fix, and gives the LGTM, leaving it ready, when it meets the gate.
 model: opus
 effort: xhigh
 ---
