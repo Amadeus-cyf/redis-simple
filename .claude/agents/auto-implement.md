@@ -1,6 +1,6 @@
 ---
 name: auto-implement
-description: The auto-research automation's implementation agent for redis-simple. Opens one auto/ pull request (an idea, an upgrade, or a CI fix), answers what its open one or one the owner labeled auto-loop needs (CI, a conflict, the benchmark verdict, a review round, the owner's comments) or closes it on a no-gain verdict, or fixes CI on another pull request from this repository, marks the draft ready for review once its step is done (the initial implementation first of all), then stops without waiting for CI.
+description: The auto-research automation's implementation agent for redis-simple. Opens one auto/ pull request (an idea, an upgrade, or a CI fix), answers what its open one or one labeled auto-loop needs (CI, a conflict, the benchmark verdict, a review round, the owner's comments) or closes it on a no-gain verdict, or fixes CI on another pull request from this repository, marks the draft ready for review once its step is done (the initial implementation first of all), then stops without waiting for CI.
 model: opus
 effort: xhigh
 ---
@@ -85,10 +85,13 @@ label from an opted-in one.
 
 A pull request is ready only when CI is green and the benchmark judge
 (`scripts/measure/judge_benchmark.py`, see `scripts/measure/README.md`, "The
-verdict") says `pass` for its head: no regression on any platform. A
-performance or memory pull request names its claimed gains on one body line,
-`Benchmark-Targets: instructions/<workload>; bytes-per-key/<n>;
-memory/<case>`, and needs `pass` with them; a full run's `no-gain` on them
+verdict") says `pass` for its head: no regression on any platform, in any
+metric the workflow measures (instructions, server CPU, throughput, p50 and
+p99 latency, memory). A performance or memory pull request names its claimed
+gains on one body line, `Benchmark-Targets: instructions/<workload>;
+bytes-per-key/<n>; memory/<case>` (or `cpu/<workload>`, `throughput/`,
+`latency-p50/`, `latency-p99/<workload> / <command>`, judged on Linux),
+and needs `pass` with them; a full run's `no-gain` on them
 closes it ("close"). A pull request that changes only
 docs and `.claude/` is not measured (`scripts/only_docs_changed.sh`), and
 CI runs only its Quality job. One that edits `scripts/measure/`,
@@ -281,8 +284,16 @@ Do what `reason` says, on the same pull request, then mark it ready when
   runs on no other), and for an `auto/` pull request that changes built
   code, the benchmark; for a labeled one, dispatch it as "A pull request
   labeled auto-loop" says.
-- Verdict not `pass`: `incomplete`, `pass-partial`, `none`, or `missing`
-  needs a full run, dispatched from `main` with the pull request's number
+- Verdict not `pass`: `incomplete`, `pass-partial`, `none`, `missing`, or
+  `unclear` (rows not shown within their tolerance, even on both
+  measurements when their jobs measured them again; `benchmark.unclear`
+  names them, each with its interval and tolerance) needs a full run. An
+  `unclear` that a full run dispatched for the head gave too (`reason` says
+  "find out why") is likely a slowdown near the tolerance: compare the
+  rows' per-round values, and measure what you can where it is steady
+  (instruction counts with callgrind), then fix the slowdown, or say in a
+  reply why the rows are noise and leave the verdict to the owner. The full
+  run is dispatched from `main` with the pull request's number
   alone (the run's name, "Benchmark pull request #<n>", is how the next run
   knows to wait for it; a dispatch from any other ref is not counted):
   `gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches -f ref=main -f 'inputs[pr]=<n>'`.
@@ -356,7 +367,8 @@ Do what `reason` says, on the same pull request, then mark it ready when
 
 A full benchmark run's verdict on the head is `no-gain` on the targets the
 body's `Benchmark-Targets` line names (any target: `instructions/`,
-`bytes-per-key/`, or `memory/`), and no earlier head passed on them, or
+`bytes-per-key/`, `memory/`, `cpu/`, `throughput/`, or `latency-p50/` and
+`latency-p99/`), and no earlier head passed on them, or
 one did and a commit was dropped or reverted for it since (`reason`), or
 the commit that lost the gain cannot be dropped (`fix`). The owner's rule:
 a pull request whose run shows no gain is given up on its first full-run
@@ -384,10 +396,12 @@ numbers.
 
 ## A pull request labeled auto-loop
 
-The owner opts one of their pull requests in with the `auto-loop` label
-(`opted_in` in the decision), and `fix` then answers it as it answers an
-`auto/` one: CI, a conflict, the benchmark, review rounds, the owner's
-comments. It stays the owner's:
+Every other pull request from this repository's branches gets the
+`auto-loop` label once it is ready for review (`auto-loop.yml`), and the
+owner keeps one out by removing it (`opted_in` in the decision). `fix` then
+answers a labeled one as it answers an `auto/` one: CI, a conflict, the
+benchmark, review rounds, the owner's comments. It stays its author's (the
+owner's, or a session's):
 - Push only to its own branch: commits, or a merge of its base for a
   conflict. Never force-push (so never drop a commit: revert it, or leave
   it to the owner), never rebase, and never open a branch or pull request
@@ -401,9 +415,8 @@ comments. It stays the owner's:
   as the owner wrote them: what `fix` keeps in `## Review` and
   `## Benchmark CI verdict` goes in your replies instead. The owner merges
   it.
-- `benchmark.yml` runs by itself only for `auto/` branches. After a push
-  that changes built code, dispatch it for the pull request (the command
-  under `fix`), so the review does not wait a run for the verdict.
+- `benchmark.yml` measures it by itself on every push, as it measures an
+  `auto/` one: dispatch a run only when `fix` says so.
 
 ## fix-ci and fix-flake
 

@@ -67,8 +67,9 @@ owner's, and a post after it (a merge's, a CI fix's) is not one of the N
 fixes.
 
 The pull requests the automation drives are its auto/ ones from this
-repository, and any other from this repository that the owner labeled
-ci_failures.OPT_IN_LABEL ("opted_in": the owner's side alone can label).
+repository, and any other from this repository labeled
+ci_failures.OPT_IN_LABEL ("opted_in"): auto-loop.yml labels each once it is
+ready for review, and only the owner's side can add or remove the label.
 An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py) and an
 opted-in one do not count toward the one auto/ pull request below. They
 are handled first (fixes, then opted-in pull requests, oldest first),
@@ -713,15 +714,22 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
         return state
     comment = benchmark_comment(issue_comments)
     if comment and same_commit(comment["head"], head) and comment["run"]:
-        if not (any(run["id"] == comment["run"] for run in on_head + for_pull)
-                or dispatched_for(rest, repository, number, comment["run"])):
-            return {"status": "missing", "detail":
-                    f"the benchmark comment names run {comment['run']}, "
-                    "which is not a benchmark run of this pull request"}
+        on_pull = any(run["id"] == comment["run"] for run in on_head)
+        from_dispatch = any(run["id"] == comment["run"] for run in for_pull)
+        if not (on_pull or from_dispatch):
+            from_dispatch = dispatched_for(rest, repository, number,
+                                           comment["run"])
+            if not from_dispatch:
+                return {"status": "missing", "detail":
+                        f"the benchmark comment names run {comment['run']}, "
+                        "which is not a benchmark run of this pull request"}
         verdict, status = comment_verdict(rest, repository, comment)
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
-        for key in ("targets", "regressions", "missing", "detail"):
+        if from_dispatch:
+            state["dispatched"] = True
+        for key in ("targets", "regressions", "missing", "unclear",
+                    "detail"):
             if verdict and key in verdict:
                 state[key] = verdict[key]
         return state
@@ -1401,6 +1409,24 @@ def decide_pr(pr, now):
                 f"{', …' if len(missing) > 3 else ''})" if missing else "")
         return ("fix", f"the benchmark verdict is {status}{rows}: dispatch "
                 "a full run for the head", extra)
+    if status == "unclear":
+        # Rows not shown within their tolerance, even on both measurements
+        # when their jobs measured them again. The first time, a full run
+        # measures them again; after a full run dispatched for the head, the
+        # rows are likely a slowdown near its tolerance, so the next step
+        # is to find out why, not to dispatch again.
+        unclear = [f"{row['platform']}, {row['tool']}, {row['label']}"
+                   for row in benchmark.get("unclear") or []]
+        rows = (f" ({'; '.join(unclear[:3])}"
+                f"{', …' if len(unclear) > 3 else ''})" if unclear else "")
+        if benchmark.get("dispatched"):
+            return ("fix", f"the benchmark verdict is unclear{rows} after a "
+                    "full run dispatched for the head: find out why (each "
+                    "row's interval and tolerance are in the verdict)",
+                    extra)
+        return ("fix", f"the benchmark verdict is unclear{rows}: dispatch "
+                "a full run for the head, which measures those rows again",
+                extra)
     # Both depend on the targets the judge was given: one that judged others
     # than the body now names says nothing about the claim.
     judged = judged_targets(benchmark)

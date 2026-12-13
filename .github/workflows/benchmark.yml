@@ -18,7 +18,10 @@ run-name: >-
 # place, posts judge_benchmark.py's verdict on them as a "Benchmark verdict"
 # check on the head, and fails on a verdict against the change. An
 # incomplete verdict (rows a slow runner left out) says nothing against it:
-# the job warns, and the check is neutral.
+# the job warns, and the check is neutral. A row one measurement does not
+# show within its tolerance (judge_benchmark.py's "unclear") is measured
+# again by its job (the Confirm step), and the verdict judges it on both
+# measurements' rounds together.
 #
 # The scripts that measure and judge come from main (from the dispatched ref
 # for a dispatch), never from the pull request, so a change cannot be judged
@@ -65,8 +68,7 @@ on:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' ||
-    (startsWith(github.head_ref, 'auto/') &&
-    github.event.pull_request.head.repo.full_name == github.repository)) &&
+    github.event.pull_request.head.repo.full_name == github.repository) &&
     (github.event.pull_request.number || inputs.pr ||
     (inputs.head && github.run_id) || 'scan') ||
     github.run_id }}
@@ -89,13 +91,12 @@ env:
 jobs:
   setup:
     name: Choose the builds
-    # Only the daily automation's pull requests are measured: their
-    # branches start with auto/ and live in this repository. Others,
-    # forks' included, can be measured with a dispatch.
+    # Every pull request from this repository's branches is measured: the
+    # automation's auto/ ones and the others, which auto-loop.yml puts in
+    # its review loop. A fork's can be measured with a dispatch.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (startsWith(github.head_ref, 'auto/') &&
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -238,8 +239,9 @@ jobs:
     # macOS's cpu job has 75 minutes, the others 60: at 60, five of its
     # eight runs on 2026-12-04 stopped measuring at 52 to 54 minutes, and
     # four of those five left out only the last two or three rows (runs
-    # 47286354273, 47296027006, 47294337035, 47324900244).
-    timeout-minutes: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 75 || 60 }}
+    # 47286354273, 47296027006, 47294337035, 47324900244). Each has 15
+    # minutes more for the Confirm step (CONFIRM_MINUTES).
+    timeout-minutes: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 90 || 75 }}
     strategy:
       fail-fast: false
       matrix:
@@ -258,11 +260,14 @@ jobs:
       # The held-out workload's sizes: new ones in every run, the same for
       # every build and round in it.
       HELD_OUT_SEED: ${{ github.run_id }}
-      # timeout-minutes less the round in progress and the report. The
-      # longest round, "4 I/O threads, no pipeline" on Intel macOS, takes
-      # about 1 minute, and would take 4 on run 46309903364's slow runner.
-      # Keep both values 8 below the job's timeout-minutes.
+      # The first measurement starts no round after MEASURE_MINUTES, and
+      # the Confirm step none after CONFIRM_MINUTES: timeout-minutes less
+      # the round in progress and the report. The longest round, "4 I/O
+      # threads, no pipeline" on Intel macOS, takes about 1 minute, and
+      # would take 4 on run 46309903364's slow runner. Keep CONFIRM_MINUTES
+      # 8 below the job's timeout-minutes, and MEASURE_MINUTES 15 below it.
       MEASURE_MINUTES: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 67 || 52 }}
+      CONFIRM_MINUTES: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 82 || 67 }}
 
     steps:
       - name: Note the start time
@@ -335,6 +340,13 @@ jobs:
             baseline=base/build/release/redis_simple
             names=base,head
           fi
+          # The Confirm step measures the same way.
+          {
+            echo "ROUNDS_TAKEN=${rounds}"
+            echo "TOOLS_TAKEN=${tools}"
+            echo "BASELINE=${baseline}"
+            echo "NAMES=${names}"
+          } >> "$GITHUB_ENV"
           limit=$(( MEASURE_MINUTES - ($(date +%s) - JOB_START) / 60 ))
           tools/scripts/measure/benchmark_rounds.py "${baseline}" \
             head/build/release/redis_simple --rounds "${rounds}" \
@@ -345,6 +357,51 @@ jobs:
           if grep -q '^\*\*Out of time' tables.md; then
             echo "::warning::Out of time: this runner was slow, and its tables leave out what they name"
           fi
+      # Measures again, on this runner and with these builds, the workloads
+      # of the rows the judge cannot call from one measurement
+      # (judge_benchmark.py --suspects): those not shown within their
+      # tolerance, with no change that counts. The Report job's verdict
+      # then judges each on both measurements' rounds together: within its
+      # tolerance, it is cleared; a change that counts, or its whole
+      # interval beyond the tolerance, makes it a regression. Not for the
+      # scan or a narrowed run, which get no verdict. When this step fails,
+      # the first measurement still stands, and the rows it would have
+      # settled stay unclear in the verdict, so the job does not fail with
+      # it.
+      - name: Confirm
+        id: confirm
+        continue-on-error: true
+        if: >-
+          ${{ steps.measure.outcome == 'success' &&
+          env.BASE != 'redis-server' && !inputs.workloads }}
+        env:
+          PART: ${{ matrix.part }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          # A judge that cannot name them leaves the rows unclear, which
+          # the verdict reports; the job still passes.
+          if ! workloads="$(python3 tools/scripts/measure/judge_benchmark.py \
+            --suspects "${PLATFORM}--${PART}.json" --platform "${PLATFORM}")"
+          then
+            echo "::warning::The judge named no workloads to measure again"
+            exit 0
+          fi
+          if [[ -z "${workloads}" ]]; then
+            echo "Every row is clear from one measurement."
+            exit 0
+          fi
+          limit=$(( CONFIRM_MINUTES - ($(date +%s) - JOB_START) / 60 ))
+          if (( limit < 2 )); then
+            echo "::warning::No time left to measure again: ${workloads}; their rows stay unclear"
+            exit 0
+          fi
+          echo "Measuring again: ${workloads}"
+          tools/scripts/measure/benchmark_rounds.py "${BASELINE}" \
+            head/build/release/redis_simple --rounds "${ROUNDS_TAKEN}" \
+            --tools "${TOOLS_TAKEN}" --workloads "${workloads}" \
+            --names "${NAMES}" --time-limit "${limit}" \
+            --json "${PLATFORM}--${PART}--confirm.json" |
+            tee confirm.md
       - name: Write the report
         if: always()
         env:
@@ -379,6 +436,11 @@ jobs:
             echo
             if [[ -f tables.md ]]; then
               cat tables.md
+            fi
+            if [[ -f confirm.md ]]; then
+              echo "**Measured again:** the workloads of the rows one measurement could not call, measured once more on this runner. The verdict judges those rows by both."
+              echo
+              cat confirm.md
             fi
             if [[ "${OUTCOME}" != success ]]; then
               echo
@@ -551,16 +613,24 @@ jobs:
           status="${STATUS:-error}"
           case "${status}" in
             pass | pass-partial) conclusion=success ;;
-            incomplete | none) conclusion=neutral ;;
+            incomplete | none | judge-changed) conclusion=neutral ;;
             *) conclusion=failure ;;
           esac
           missing=0
           regressions=0
+          unclear=0
           if [[ -f verdict.json ]]; then
             missing="$(jq '.missing | length' verdict.json || echo 0)"
             regressions="$(jq '.regressions | length' verdict.json || echo 0)"
+            unclear="$(jq '.unclear | length' verdict.json || echo 0)"
           fi
           title="${status}"
+          if [[ "${status}" == judge-changed ]]; then
+            title+=": this pull request edits what measures or judges it, so a person reads its tables and decides"
+          fi
+          if [[ "${status}" == unclear ]]; then
+            title+=": ${unclear} rows worse than one measurement can call, not measured again"
+          fi
           if [[ "${status}" == incomplete ]]; then
             title+=": ${missing} missing"
             if [[ "${regressions}" == 0 ]]; then
@@ -598,12 +668,16 @@ jobs:
             --input check.json --jq .html_url; then
             echo "::warning title=Benchmark verdict check::Could not post the check on ${HEAD:0:7}"
           fi
-      # Passes on pass, pass-partial, none (no verdict was asked for) and
-      # incomplete, which says nothing against the change: a slow runner
-      # left rows out, and the rows measured are in the comment. Fails on
-      # no-gain and regression, judge-changed (a person judges a change to
-      # the judge) and error (no verdict). .claude/automation/ci_failures.py
-      # knows the step by its name (VERDICT_STEPS), so rename it there too.
+      # Passes on pass, pass-partial, none (no verdict was asked for),
+      # incomplete, and judge-changed, which say nothing against the change:
+      # a slow runner left rows out, or the change edits what measures or
+      # judges it, so a person reads its tables and decides (the automation
+      # never approves it); both warn, and their check is neutral. Fails on
+      # no-gain and regression, unclear (a row worse than one measurement
+      # can call, which its job could not measure again), and error (no
+      # verdict).
+      # .claude/automation/ci_failures.py knows the step by its name
+      # (VERDICT_STEPS), so rename it there too.
       - name: Fail on a verdict against the change
         env:
           STATUS: ${{ steps.judge.outputs.status }}
@@ -626,6 +700,10 @@ jobs:
               message="${message//$'\r'/%0D}"
               message="${message//$'\n'/%0A}"
               echo "::warning title=Benchmark incomplete::${message}"
+              ;;
+            judge-changed)
+              regressions="$(jq '.regressions | length' verdict.json || echo 0)"
+              echo "::warning title=Benchmark judge-changed::This pull request edits scripts/measure/, build_latest_redis.sh, or benchmark.yml, so its own run cannot judge it: a person reads the tables and decides (regressions by main's judge: ${regressions})."
               ;;
             *) exit 1 ;;
           esac

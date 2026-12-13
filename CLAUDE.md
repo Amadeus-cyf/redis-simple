@@ -136,7 +136,12 @@ Guidance for AI coding agents working in this repository.
   oldest that covers what is written, unless a new type needs more. Check
   interoperability with `scripts/check_rdb_interop.py`. Keep `BGSAVE`, save
   points, the save at shutdown, `stop-writes-on-bgsave-error`, and the `rdb_`
-  `INFO` fields aligned with it too.
+  `INFO` fields aligned with Redis' `src/rdb.c` too. `utils/crc64` folds
+  with carry-less multiplies where the CPU has them and uses its tables
+  elsewhere; a change to either keeps `Crc64Test` comparing both with the
+  bitwise definition, and runs it on x86_64 as well as arm64 (on Apple
+  silicon, an `x86_64` build under Rosetta covers PCLMULQDQ; the
+  `pre-pr-check` skill has the commands).
 - Both snapshot writers (the RDB writer and the AOF's command snapshot)
   sync as they go through `aof::IncrementalSync`, which follows Redis'
   `rioFileWrite`: on Linux `sync_file_range` starts each 4 MiB on its way
@@ -708,9 +713,12 @@ Before committing, run the relevant build and tests.
   people's comments, and the routine's token only in the step that starts
   it; keep them that way. The automation drives its `auto/` pull requests
   and open ones from this repository's branches labeled `auto-loop`, which
-  it answers on their own branch, never force-pushing, rebasing, or
-  merging. A pull request it drives that names `Benchmark-Targets` is
-  closed on a full run's first `no-gain` verdict on them, a labeled one too
+  `auto-loop.yml` gives every such pull request once it is ready for review
+  (the owner removes it to keep one out, and it is never added back), and
+  `benchmark.yml` measures them all; it answers them on their own branch,
+  never force-pushing, rebasing, or merging. A pull request it drives that
+  names `Benchmark-Targets` is closed on a full run's first `no-gain` verdict
+  on them, a labeled one too
   (`next_step.py`'s `close`; a Linux-only run's gets a full run), with no
   investigation; only a gain an earlier head had is won back, by dropping
   (or, on a labeled one, reverting) the commit that lost it, unless that
@@ -751,9 +759,11 @@ Before committing, run the relevant build and tests.
   counted reviews and N counted fixes; keep `auto-review.md`,
   `auto-implement.md`, and the README's counting rules in step with
   `next_step.py`'s.
-  `.claude/automation/routine-prompt.md` is the routine's prompt, and the
-  routine keeps its own copy: change the file by pull request, then replace
-  the routine's text with the merged file's. Keep the file in step with
+  `.claude/automation/routine-prompt.md` is the routine's prompt: the
+  routine's own text is only a bootstrap (the automation README's "Owner
+  setup") that makes each run follow the file from `main`, so change the
+  file by pull request, and the routine's text only when the bootstrap
+  changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, and effort, and the schedule and run-log lines
   `.claude/automation/README.md` describes.
@@ -897,15 +907,32 @@ Before committing, run the relevant build and tests.
   through `scripts/measure/benchmark_rounds.py`: base, head, and the base
   again alternate for five rounds (ten for macOS's server CPU, where only
   runners with CPU counters count instructions), and the tables give
-  medians, ranges, and the base against itself (A/A). A change counts only
+  medians (for p50 and p99 latency, the percentile of every round's
+  requests together, `latency_distribution.py`), ranges, and the base
+  against itself (A/A). A change counts only
   when it is larger than both its own A/A change and that platform's noise
   band, which `scripts/measure/README.md` lists, and the base's and head's
   ranges do not overlap: one run's A/A change does not bound a row's noise.
-  `scripts/measure/judge_benchmark.py` applies those rules and gives the
-  verdict, which the workflow's Report job posts as a `Benchmark verdict`
-  check on the head. The job fails only on a verdict against the change
-  (`no-gain`, `regression`, `judge-changed`, `error`); on `incomplete`, rows
-  a slow runner left out, it passes with a warning and a neutral check, so
+  Finding no regression is not enough: every row must show it is within
+  its platform's tolerance (`scripts/measure/tolerances.json`), which the
+  worse end of a 90% interval of its per-round changes (each round's head
+  against the base runs around it) must not pass. A row that does not is
+  unclear, and its measure job measures that workload again (the Confirm
+  step); on both measurements' rounds together it is cleared within its
+  tolerance, a `regression` with a change that counts or its whole interval
+  beyond it, and otherwise leaves the verdict `unclear`, which fails, and
+  `next_step.py` dispatches a full run. The verdict's "Guarantee" lines
+  state each platform's tolerances.
+  `scripts/measure/judge_benchmark.py` applies those rules to every metric
+  the workflow measures (instructions, server CPU, throughput, p50 and p99
+  latency, bytes per key, and memory; throughput is better when it grows,
+  the rest when they shrink, and each throughput and latency row has its own
+  band in `noise_bands.json`) and gives the verdict, which the workflow's
+  Report job posts as a `Benchmark verdict` check on the head. The job
+  fails only on a verdict against the change (`no-gain`, `regression`,
+  `unclear`, `error`); on `incomplete`, rows a slow runner left out, and on
+  `judge-changed`, a change to what measures or judges it, which a person
+  judges, it passes with a warning and a neutral check, so
   read the verdict, never the run's result, and the automation's gate
   (`routine_fire.py`'s `GATE_VERDICTS`) still waits for a full run. Keep
   the scripts that measure and judge checked out from `main` in that

@@ -132,7 +132,10 @@ presets and runs their unit and integration tests in a virtual machine on a
 Linux runner, through `cross-platform-actions/action`: FreeBSD 15.1 and
 OpenBSD 8.0 with their base clang, and NetBSD 11.1 (GCC 14 from pkgsrc) and
 DragonFly BSD 6.4.2 (GCC 16 from dports), whose base GCC is older than the
-project needs. Each takes the newest release the action offers.
+project needs. Each takes the newest release the action offers. NetBSD's
+packages come from pkgsrc's CDN (`cdn.NetBSD.org`, over HTTPS), not the
+image's `ftp.NetBSD.org`, a single server that timed out every NetBSD job
+for 13 minutes on 2026-12-02.
 
 Locally, the debug build and its tests are:
 
@@ -156,20 +159,24 @@ head, and the base again in five alternating rounds (ten for macOS's
 server CPU), and reports medians, ranges, and the base against itself
 (A/A). Linux jobs count instructions with callgrind and
 measure memory per key, macOS jobs count instructions where the runner
-does; every platform measures server CPU, throughput, and memory after
-loading data.
+does; every platform measures server CPU, throughput, p50 and p99
+latency, and memory after loading data, and the judge reads all of them.
 The tables go to each job's summary and log, and one comment on the pull
 request, updated in place, which shows the verdict and folds each job's
 tables under one line. The measure jobs are named `Measure (PLATFORM,
 PART)`. `scripts/measure/README.md` describes the
 scripts and the workflow's inputs, and lists each platform's noise band: a
 change counts only when it is larger than both its own A/A change and that
-band, and the base's and head's ranges do not overlap. `judge_benchmark.py`
-applies those rules. The workflow's `report` job posts its verdict as a
-`Benchmark verdict` check on the head, and fails only on a verdict against the
-change (`no-gain`, `regression`, `judge-changed`, or `error`): an `incomplete`
-one, where a slow runner left rows out, passes with a warning and a neutral
-check, and the automation's gate still waits for a full run's verdict. The
+band, and the base's and head's ranges do not overlap. Every row must also
+show it is within its platform's tolerance (`tolerances.json`), or its job
+measures it again, and it fails when both measurements together do not show
+it. `judge_benchmark.py` applies those rules. The workflow's
+`report` job posts its verdict as a `Benchmark verdict` check on the head, and
+fails only on a verdict against the change (`no-gain`, `regression`,
+`unclear`, or `error`): an `incomplete` one, where a slow runner left rows
+out, passes with a warning and a neutral check, and the automation's gate
+still waits for a full run's verdict; so does a `judge-changed` one, which
+edits what measures or judges it, and which a person judges. The
 scripts that measure and judge come from `main`, not from the pull request. A
 pull request whose paths nothing builds, by the rule CI skips its jobs by (see
 "CI"), is not measured.

@@ -12,8 +12,9 @@ range (minimum to maximum) of its runs. The tools:
   instructions    callgrind instruction counts per workload, from
                   profile_server.sh (Linux, needs valgrind)
   bytes-per-key   resident memory per key, from measure_server_memory.sh
-  latency         server CPU seconds, requests per second, and p99 latency
-                  for compare_builds.py's workloads; on macOS also the
+  latency         server CPU seconds, requests per second, and p50 and p99
+                  latency (of every round's requests together) for
+                  compare_builds.py's workloads; on macOS also the
                   instructions the server retired, where the machine
                   counts them (virtual machines may not), since CPU
                   seconds move more between runs there
@@ -27,8 +28,11 @@ range (minimum to maximum) of its runs. The tools:
 --workloads takes items separated by semicolons, since some of
 compare_builds.py's labels hold commas: profile_server.sh's workload names,
 "bytes-per-key", and text to look for in compare_builds.py's labels, as its
---case does. When BASE is a redis-server, profile_server.sh and
-measure_server_memory.sh, which run only this server, measure HEAD alone.
+--case does. An item that starts with "=" is a whole label, matched exactly
+("=no pipeline" leaves out "AOF always, no pipeline"), as the judge's
+--suspects names the workloads its unclear rows need measured again. When
+BASE is a redis-server, profile_server.sh and measure_server_memory.sh,
+which run only this server, measure HEAD alone.
 
 --time-limit starts no round after that many minutes, so a slow runner
 still finishes its job: the tables keep the rounds that ran, and a line
@@ -50,6 +54,7 @@ PROFILE_SERVER = os.path.join(DIRECTORY, "profile_server.sh")
 MEASURE_SERVER_MEMORY = os.path.join(DIRECTORY, "measure_server_memory.sh")
 sys.path.insert(0, DIRECTORY)
 import compare_builds  # noqa: E402
+import latency_distribution  # noqa: E402
 
 TOOLS = ["instructions", "bytes-per-key", "latency", "memory"]
 
@@ -58,15 +63,14 @@ def log(message):
     print(message, file=sys.stderr, flush=True)
 
 
-def change(old_values, new_values, digits=1):
-    old = statistics.median(old_values)
-    new = statistics.median(new_values)
+def change(old, new, digits=1):
     return f"{(new / old - 1) * 100:+.{digits}f}%" if old else "n/a"
 
 
-def cell(values, form):
-    """The median of values and, with more than one, their range."""
-    text = form(statistics.median(values))
+def cell(values, form, center=None):
+    """The median of values (or center) and, with more than one, their
+    range."""
+    text = form(statistics.median(values) if center is None else center)
     if len(values) > 1:
         text += f" ({form(min(values))}–{form(max(values))})"
     return text
@@ -122,12 +126,19 @@ class Comparison:
             os.environ["MEASURE_SEED"] = str(number)
             yield number
 
-    def record(self, tool, label, runs, rounds_done):
-        """Keeps a row's runs for --json."""
+    def record(self, tool, label, runs, rounds_done, distributions=None):
+        """Keeps a row's runs, and a latency row's distributions
+        ({build: [each round's latency_distribution.Run.distribution]}), for
+        --json."""
         names = {self.base: "base", self.head: "head", self.again: "again"}
-        self.records.append({
-            "tool": tool, "label": label, "rounds": rounds_done,
-            "runs": {names[name]: values for name, values in runs.items()}})
+        entry = {"tool": tool, "label": label, "rounds": rounds_done,
+                 "runs": {names[name]: values
+                          for name, values in runs.items()}}
+        if distributions is not None:
+            entry["distributions"] = {
+                names[name]: [list(map(list, d)) for d in values]
+                for name, values in distributions.items()}
+        self.records.append(entry)
 
     def header(self, first_columns, unit, builds):
         if len(builds) == 1:
@@ -135,13 +146,18 @@ class Comparison:
         return [*first_columns, f"{self.base} {unit}", f"{self.head} {unit}",
                 "Change", "A/A"]
 
-    def row(self, first_cells, runs, form, digits=1):
-        """Cells for {build: [value of each run]}, after first_cells."""
+    def row(self, first_cells, runs, form, digits=1, centers=None):
+        """Cells for {build: [value of each run]}, after first_cells. Each
+        build's value is its runs' median, or its entry in centers."""
+        values = {name: statistics.median(runs[name])
+                  if centers is None else centers[name] for name in runs}
         if len(runs) == 1:
-            return [*first_cells, cell(runs[self.head], form)]
-        base, head, again = (runs[self.base], runs[self.head],
-                             runs[self.again])
-        return [*first_cells, cell(base, form), cell(head, form),
+            return [*first_cells,
+                    cell(runs[self.head], form, values[self.head])]
+        base, head, again = (values[self.base], values[self.head],
+                             values[self.again])
+        return [*first_cells, cell(runs[self.base], form, base),
+                cell(runs[self.head], form, head),
                 change(base, head, digits), change(base, again, digits)]
 
 
@@ -251,7 +267,7 @@ def measure_bytes_per_key(comparison, settle_seconds):
 
 def measure_latency(comparison, workloads, port):
     builds = comparison.builds
-    instruction_rows, cpu_rows, throughput_rows = [], [], []
+    instruction_rows, cpu_rows, throughput_rows, latency_rows = [], [], [], []
     short, skipped = [], []
     for workload in workloads:
         label = workload[0]
@@ -282,17 +298,37 @@ def measure_latency(comparison, workloads, port):
                               rounds_done)
         cpu_rows.append(comparison.row([label], cpu, "{:.2f}".format))
         comparison.record("cpu", label, cpu, rounds_done)
+        shown = label
         for test in tests[comparison.base]:
-            # (requests per second, p50 ms, p99 ms) of each run.
-            rps = {name: [run[0] for run in tests[name][test]]
-                   for name in builds}
-            p99 = {name: [run[2] for run in tests[name][test]]
+            # Each run gives (requests per second, p50 ms, p99 ms). The
+            # judge reads every one of them, by "<workload> / <command>".
+            row_label = f"{label} / {test}"
+            rps = {name: [run.rps for run in tests[name][test]]
                    for name in builds}
             throughput_rows.append(
-                comparison.row([label, test], rps, "{:,.0f}".format) +
-                [f"{statistics.median(p99[comparison.base]):.3f}",
-                 f"{statistics.median(p99[comparison.head]):.3f}"])
-            label = ""
+                comparison.row([shown, test], rps, "{:,.0f}".format))
+            comparison.record("throughput", row_label, rps, rounds_done)
+            distributions = {name: [run.distribution
+                                    for run in tests[name][test]]
+                             for name in builds}
+            cells = [shown, test]
+            # Each round's percentile and the pooled one are read from the
+            # distributions the same way: redis-benchmark prints the top of
+            # the histogram bucket, which can lie above the pooled value.
+            for percentile in (50, 99):
+                values = {name: [latency_distribution.pooled_percentile(
+                    [distribution], percentile)
+                    for distribution in distributions[name]]
+                    for name in builds}
+                pooled = {name: latency_distribution.pooled_percentile(
+                    distributions[name], percentile) for name in builds}
+                latency_rows.append(comparison.row(
+                    [*cells, f"p{percentile}"], values, "{:.3f}".format,
+                    centers=pooled))
+                comparison.record(f"latency-p{percentile}", row_label,
+                                  values, rounds_done, distributions)
+                cells = ["", ""]
+            shown = ""
     if instruction_rows:
         print("### Server instructions (`compare_builds.py`)\n")
         print_header(comparison.header(["Workload"], "instructions", builds))
@@ -309,9 +345,15 @@ def measure_latency(comparison, workloads, port):
         print_row(row)
     print("\n### Throughput (`compare_builds.py`)\n")
     print_header(comparison.header(["Workload", "Command"], "requests/s",
-                                   builds) +
-                 [f"{comparison.base} p99 ms", f"{comparison.head} p99 ms"])
+                                   builds))
     for row in throughput_rows:
+        print_row(row)
+    print("\n### Latency (`compare_builds.py`)\n")
+    print("Each build's p50 and p99 are of every round's requests together; "
+          "the range is of each round's own value.\n")
+    print_header(comparison.header(["Workload", "Command", "Percentile"],
+                                   "ms", builds))
+    for row in latency_rows:
         print_row(row)
     print()
     comparison.incomplete += [label for label, _ in short] + skipped
@@ -401,10 +443,18 @@ def main():
     profiled = profile_workloads()
     latency_labels = [w[0] for w in compare_builds.LATENCY_WORKLOADS]
     memory_labels = [c[0] for c in compare_builds.MEMORY_CASES]
+
+    def matches(item, label, exact):
+        if item.startswith("="):
+            return item[1:] == label
+        return item == label if exact else item in label
+
     unmatched = [
         item for item in filters
-        if item not in profiled and item != "bytes-per-key" and
-        not any(item in label for label in latency_labels + memory_labels)]
+        if item.removeprefix("=") not in profiled and
+        item != "bytes-per-key" and
+        not any(matches(item, label, False)
+                for label in latency_labels + memory_labels)]
     if unmatched:
         parser.error(f"no workload matches: {'; '.join(unmatched)} "
                      "(separate workloads with semicolons)")
@@ -413,8 +463,7 @@ def main():
         if not filters:
             return labels
         return [label for label in labels
-                if any(item == label if exact else item in label
-                       for item in filters)]
+                if any(matches(item, label, exact) for item in filters)]
 
     comparison = Comparison(options.baseline, options.binary, names,
                             options.rounds, options.time_limit)

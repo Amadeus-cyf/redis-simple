@@ -113,8 +113,9 @@ Steps 1 to 3 run on one machine. The benchmark workflow
 (`.github/workflows/benchmark.yml`) measures the pull request on Linux
 x86_64 and arm64, macOS arm64, and macOS x86_64 (while GitHub offers Intel
 runners): instruction counts on Linux and on macOS runners that count them,
-memory per key on Linux, and server CPU, throughput, and memory after
-loading data on every platform. It runs by
+memory per key on Linux, and server CPU, throughput, p50 and p99 latency,
+and memory after loading data on every platform, and its judge holds each of
+them to its noise band. It runs by
 itself for `auto/` branches; for any other pull request, dispatch it:
 
 ```sh
@@ -139,7 +140,9 @@ compares the base with itself, but one run's A/A change does not bound a
 row's noise. A change counts only when it is larger than both its own A/A
 change and that platform's noise band (the table under "Reading the tables"
 in `scripts/measure/README.md`), and the base's and head's ranges do not
-overlap. `judge_benchmark.py` applies that rule to every row, and the comment
+overlap, and every row must show it is within its platform's tolerance, or
+its job measures it again (`scripts/measure/README.md`, "Tolerances").
+`judge_benchmark.py` applies those rules to every row, and the comment
 starts with its verdict: read that before opening the tables. A pull request that
 claims a gain names it in its body (`Benchmark-Targets:`, see "The verdict" in
 `scripts/measure/README.md`). The same rounds run locally with

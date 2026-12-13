@@ -1,0 +1,131 @@
+
+
+====== LPUSH ======
+  5000 requests completed in 0.03 seconds
+  20 parallel clients
+  3 bytes payload
+  keep alive: 1
+  host configuration "save":
+  host configuration "appendonly": no
+  multi-thread: no
+
+Latency by percentile distribution:
+0.000% <= 0.215 milliseconds (cumulative count 4)
+50.000% <= 0.375 milliseconds (cumulative count 2556)
+75.000% <= 0.607 milliseconds (cumulative count 3820)
+87.500% <= 0.711 milliseconds (cumulative count 4392)
+93.750% <= 0.823 milliseconds (cumulative count 4704)
+96.875% <= 0.911 milliseconds (cumulative count 4848)
+98.438% <= 1.711 milliseconds (cumulative count 4924)
+99.219% <= 1.911 milliseconds (cumulative count 4964)
+99.609% <= 2.159 milliseconds (cumulative count 4984)
+99.805% <= 2.311 milliseconds (cumulative count 4992)
+99.902% <= 2.423 milliseconds (cumulative count 4996)
+99.951% <= 2.519 milliseconds (cumulative count 5000)
+100.000% <= 2.519 milliseconds (cumulative count 5000)
+
+Cumulative distribution of latencies:
+0.000% <= 0.103 milliseconds (cumulative count 0)
+20.560% <= 0.303 milliseconds (cumulative count 1028)
+58.480% <= 0.407 milliseconds (cumulative count 2924)
+66.160% <= 0.503 milliseconds (cumulative count 3308)
+76.400% <= 0.607 milliseconds (cumulative count 3820)
+87.440% <= 0.703 milliseconds (cumulative count 4372)
+93.600% <= 0.807 milliseconds (cumulative count 4680)
+96.640% <= 0.903 milliseconds (cumulative count 4832)
+97.920% <= 1.007 milliseconds (cumulative count 4896)
+98.240% <= 1.103 milliseconds (cumulative count 4912)
+98.400% <= 1.207 milliseconds (cumulative count 4920)
+98.880% <= 1.807 milliseconds (cumulative count 4944)
+99.120% <= 1.903 milliseconds (cumulative count 4956)
+99.440% <= 2.007 milliseconds (cumulative count 4972)
+99.520% <= 2.103 milliseconds (cumulative count 4976)
+100.000% <= 3.103 milliseconds (cumulative count 5000)
+
+Summary:
+  throughput summary: 151515.16 requests per second
+  latency summary (msec):
+          avg       min       p50       p95       p99       max
+        0.474     0.208     0.375     0.863     1.847     2.519
+
+====== LPUSH (needed to benchmark LRANGE) ======
+  5000 requests completed in 0.02 seconds
+  20 parallel clients
+  3 bytes payload
+  keep alive: 1
+  host configuration "save":
+  host configuration "appendonly": no
+  multi-thread: no
+
+Latency by percentile distribution:
+0.000% <= 0.151 milliseconds (cumulative count 4)
+50.000% <= 0.319 milliseconds (cumulative count 2640)
+75.000% <= 0.351 milliseconds (cumulative count 3820)
+87.500% <= 0.375 milliseconds (cumulative count 4396)
+93.750% <= 0.399 milliseconds (cumulative count 4704)
+96.875% <= 0.431 milliseconds (cumulative count 4864)
+98.438% <= 0.495 milliseconds (cumulative count 4936)
+99.219% <= 0.535 milliseconds (cumulative count 4964)
+99.609% <= 0.551 milliseconds (cumulative count 4984)
+99.805% <= 0.567 milliseconds (cumulative count 4992)
+99.902% <= 0.575 milliseconds (cumulative count 4996)
+99.951% <= 0.583 milliseconds (cumulative count 5000)
+100.000% <= 0.583 milliseconds (cumulative count 5000)
+
+Cumulative distribution of latencies:
+0.000% <= 0.103 milliseconds (cumulative count 0)
+4.640% <= 0.207 milliseconds (cumulative count 232)
+40.960% <= 0.303 milliseconds (cumulative count 2048)
+95.360% <= 0.407 milliseconds (cumulative count 4768)
+98.880% <= 0.503 milliseconds (cumulative count 4944)
+100.000% <= 0.607 milliseconds (cumulative count 5000)
+
+Summary:
+  throughput summary: 227272.73 requests per second
+  latency summary (msec):
+          avg       min       p50       p95       p99       max
+        0.314     0.144     0.319     0.407     0.519     0.583
+
+====== LRANGE_100 (first 100 elements) ======
+  5000 requests completed in 0.03 seconds
+  20 parallel clients
+  3 bytes payload
+  keep alive: 1
+  host configuration "save":
+  host configuration "appendonly": no
+  multi-thread: no
+
+Latency by percentile distribution:
+0.000% <= 0.175 milliseconds (cumulative count 12)
+50.000% <= 0.383 milliseconds (cumulative count 2528)
+75.000% <= 0.471 milliseconds (cumulative count 3828)
+87.500% <= 0.527 milliseconds (cumulative count 4376)
+93.750% <= 0.599 milliseconds (cumulative count 4712)
+96.875% <= 0.647 milliseconds (cumulative count 4848)
+98.438% <= 0.703 milliseconds (cumulative count 4924)
+99.219% <= 0.919 milliseconds (cumulative count 4964)
+99.609% <= 1.031 milliseconds (cumulative count 4984)
+99.805% <= 1.063 milliseconds (cumulative count 4992)
+99.902% <= 1.071 milliseconds (cumulative count 4996)
+99.951% <= 1.095 milliseconds (cumulative count 5000)
+100.000% <= 1.095 milliseconds (cumulative count 5000)
+
+Cumulative distribution of latencies:
+0.000% <= 0.103 milliseconds (cumulative count 0)
+2.320% <= 0.207 milliseconds (cumulative count 116)
+21.040% <= 0.303 milliseconds (cumulative count 1052)
+58.880% <= 0.407 milliseconds (cumulative count 2944)
+82.960% <= 0.503 milliseconds (cumulative count 4148)
+94.880% <= 0.607 milliseconds (cumulative count 4744)
+98.480% <= 0.703 milliseconds (cumulative count 4924)
+98.960% <= 0.807 milliseconds (cumulative count 4948)
+99.200% <= 0.903 milliseconds (cumulative count 4960)
+99.600% <= 1.007 milliseconds (cumulative count 4980)
+100.000% <= 1.103 milliseconds (cumulative count 5000)
+
+Summary:
+  throughput summary: 147058.81 requests per second
+  latency summary (msec):
+          avg       min       p50       p95       p99       max
+        0.400     0.168     0.383     0.615     0.815     1.095
+

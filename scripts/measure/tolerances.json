@@ -1,0 +1,47 @@
+{
+  "Linux x86_64": {
+    "instructions": 1.0,
+    "instructions/key-expiry": 2.0,
+    "cpu": 10.0,
+    "cpu/AOF always, no pipeline": 15.0,
+    "cpu/AOF always, pipeline 16": 20.0,
+    "throughput": 8.0,
+    "throughput/AOF always, no pipeline / SET": 20.0,
+    "throughput/AOF always, pipeline 16 / SET": 40.0,
+    "latency-p50": 15.0,
+    "latency-p50/pipeline 16 / SET": 20.0,
+    "latency-p99": 25.0,
+    "latency-p99/4 I/O threads, pipeline 16 / SET": 45.0,
+    "latency-p99/AOF always, pipeline 16 / SET": null,
+    "bytes-per-key": 0.5,
+    "memory": 1.0
+  },
+  "Linux arm64": {
+    "instructions": 1.0,
+    "instructions/key-expiry": 2.0,
+    "cpu": 10.0,
+    "cpu/AOF always, pipeline 16": 20.0,
+    "cpu/AOF everysec, no pipeline": 15.0,
+    "cpu/collections, pipeline 16": 15.0,
+    "throughput": 8.0,
+    "latency-p50": 15.0,
+    "latency-p99": 25.0,
+    "bytes-per-key": 0.5,
+    "memory": 1.0
+  },
+  "macOS arm64": {
+    "cpu": 25.0,
+    "throughput": 25.0,
+    "latency-p50": 40.0,
+    "latency-p99": null,
+    "memory": 1.5
+  },
+  "macOS x86_64": {
+    "cpu": 25.0,
+    "throughput": 25.0,
+    "latency-p50": 40.0,
+    "latency-p99": null,
+    "memory": 1.5,
+    "memory/idle": 4.0
+  }
+}

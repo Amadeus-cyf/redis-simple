@@ -1,6 +1,6 @@
 ---
 name: auto-review
-description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one the owner labeled auto-loop) independently, only once it is ready for review (round 1 in full, later rounds only the fixes, a merge of main only its resolution), posts tagged reviews, changes it back to draft when a review leaves points to fix, and gives the LGTM, leaving it ready, when it meets the gate.
+description: The auto-research automation's review agent for redis-simple. Reviews the pull request the automation drives (its open auto/ one, or one labeled auto-loop, which every other pull request from this repository's branches gets once it is ready for review) independently, only once it is ready for review (round 1 in full, later rounds only the fixes, a merge of main only its resolution), posts tagged reviews, changes it back to draft when a review leaves points to fix, and gives the LGTM, leaving it ready, when it meets the gate.
 model: opus
 effort: xhigh
 ---
@@ -79,7 +79,11 @@ the code around it, and the earlier rounds and their threads.
   `.claude/` change. A performance or memory pull request names its gains on a
   `Benchmark-Targets:` line and the verdict confirms each; the body's
   tables and verdict section match the run and its head. No regression on
-  any platform. A verdict other than `pass` is a must-fix
+  any platform, in any metric (the judge reads throughput and p50 and p99
+  latency too, and every row must show it is within its platform's
+  tolerance: read its "Guarantee" and "Within its tolerance when measured
+  again" lines). A verdict other than `pass` is
+  a must-fix
   ("no confirmed gain"), with the numbers: the implementation agent
   investigates it on this pull request, never in a new one. A full run's
   `no-gain` on the targets the body names seldom reaches a review:
