@@ -36,8 +36,8 @@ as an independent reviewer would. Do that one review, report, and stop.
   (or the implementation agent's `ready` step does), and you review it
   then. A draft the owner made after an LGTM or a round that raised no
   points is not reviewed until they mark it ready.
-- When the brief asks for it (a routine run, which takes the step after a
-  review itself), put the line `<!-- auto-research:routine -->` in every
+- When the brief asks for it (a run that takes the step after a review
+  itself), put the line `<!-- auto-research:routine -->` in every
   review body you post, after the first line and before any last line
   given below. GitHub shows nothing for it, and `routine-fire.yml` starts
   no run for a review that has it.

@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""Tests of coordinator.py.
+
+Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
+"""
+
+import datetime
+import json
+import os
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+import coordinator  # noqa: E402
+
+UTC = datetime.timezone.utc
+# 2026-12-13 is a Sunday: 01:07 in Tokyo is 16:07 UTC the day before.
+SUNDAY_0107 = datetime.datetime(2026, 12, 12, 16, 7, tzinfo=UTC)
+SUNDAY_0030 = datetime.datetime(2026, 12, 12, 15, 30, tzinfo=UTC)
+MONDAY_1500 = datetime.datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
+MAIN = "cb27a00" + "0" * 33
+
+
+def record(moment, **fields):
+    line = {"time": moment.isoformat(), "kind": "event", "mode": "live",
+            "outcome": "success"}
+    line.update(fields)
+    return line
+
+
+def make_plan(decision, **overrides):
+    arguments = {"kind": "event", "mode": "live", "log": [],
+                 "now": MONDAY_1500, "main_sha": MAIN, "run_number": 42}
+    arguments.update(overrides)
+    return coordinator.plan(decision, **arguments)
+
+
+REVIEW = {"action": "review", "pr": 175, "round": 1,
+          "reason": "ready for its first review"}
+IMPLEMENT = {"action": "implement", "pr": None,
+             "reason": "no auto/ pull request is open"}
+
+
+class RunKindTest(unittest.TestCase):
+    def test_a_fire_on_a_scheduled_day_from_one_is_the_scheduled_run(self):
+        self.assertEqual(
+            coordinator.run_kind(SUNDAY_0107, "schedule", "auto", []),
+            "scheduled")
+
+    def test_before_one_or_on_another_day_a_fire_is_hourly(self):
+        self.assertEqual(
+            coordinator.run_kind(SUNDAY_0030, "schedule", "auto", []),
+            "hourly")
+        self.assertEqual(
+            coordinator.run_kind(MONDAY_1500, "schedule", "auto", []),
+            "hourly")
+
+    def test_the_scheduled_run_happens_once_unless_it_failed(self):
+        later = SUNDAY_0107 + datetime.timedelta(hours=1)
+        done = [record(SUNDAY_0107, kind="scheduled", outcome="success")]
+        self.assertEqual(
+            coordinator.run_kind(later, "schedule", "auto", done), "hourly")
+        for outcome in ("usage-limit", "failure", "decide-error"):
+            failed = [record(SUNDAY_0107, kind="scheduled", outcome=outcome)]
+            self.assertEqual(
+                coordinator.run_kind(later, "schedule", "auto", failed),
+                "scheduled", outcome)
+
+    def test_dry_run_counts_as_the_days_scheduled_run(self):
+        later = SUNDAY_0107 + datetime.timedelta(hours=1)
+        done = [record(SUNDAY_0107, kind="scheduled", outcome="dry-run")]
+        self.assertEqual(
+            coordinator.run_kind(later, "schedule", "auto", done), "hourly")
+
+    def test_other_events_are_event_runs_and_the_owner_may_ask(self):
+        for event in ("workflow_run", "issue_comment", "push",
+                      "pull_request_target", "workflow_dispatch"):
+            self.assertEqual(
+                coordinator.run_kind(SUNDAY_0107, event, "auto", []),
+                "event")
+        self.assertEqual(
+            coordinator.run_kind(MONDAY_1500, "workflow_dispatch",
+                                 "scheduled", []), "scheduled")
+        self.assertEqual(
+            coordinator.run_kind(MONDAY_1500, "workflow_dispatch", "smoke",
+                                 []), "smoke")
+
+
+class HelpersTest(unittest.TestCase):
+    def test_step_key(self):
+        self.assertEqual(coordinator.step_key("review", 175, "a" * 40, 1),
+                         "review #175 aaaaaaaaaaaa r1")
+        self.assertEqual(coordinator.step_key("fix-ci", None, MAIN),
+                         "fix-ci main cb27a0000000")
+
+    def test_protected_paths(self):
+        self.assertEqual(coordinator.protected_paths([
+            "server/db/db.cpp", ".github/workflows/ci.yml",
+            "scripts/measure/README.md", ".claude/agents/auto-review.md",
+            ".github/workflows/auto-research.yml"]),
+            [".claude/agents/", ".github/workflows/auto-research.yml",
+             "scripts/measure/"])
+        self.assertEqual(coordinator.protected_paths(
+            ["scripts/measurements.txt", ".github/workflows/auto-research"]),
+            [])
+
+    def test_branch_for(self):
+        self.assertEqual(coordinator.branch_for(
+            "fix-flake", {"fix_branch": "auto/fix-flake-fe61283"}, None,
+            MAIN, MONDAY_1500, 7), "auto/fix-flake-fe61283")
+        self.assertEqual(coordinator.branch_for(
+            "fix-ci", {"failure": {"fix_branch": "auto/fix-ci-ec5b2b2"}},
+            None, MAIN, MONDAY_1500, 7), "auto/fix-ci-ec5b2b2")
+        self.assertEqual(coordinator.branch_for(
+            "fix", {}, "docs-concise-readmes", MAIN, MONDAY_1500, 7),
+            "docs-concise-readmes")
+        self.assertEqual(coordinator.branch_for(
+            "implement", {}, None, MAIN, MONDAY_1500, 7),
+            "auto/2026-12-14-implement-7")
+        self.assertEqual(coordinator.branch_for(
+            "fix-ci", {}, None, MAIN, MONDAY_1500, 7), "auto/fix-ci-cb27a00")
+
+    def test_read_log_skips_damaged_lines(self):
+        text = "\n".join([json.dumps(record(MONDAY_1500)), "{not json",
+                          json.dumps({"time": "no time"}), "",
+                          json.dumps({"kind": "event"}),
+                          json.dumps(record(MONDAY_1500, run=2))])
+        self.assertEqual([line.get("run") for line in
+                          coordinator.read_log(text)], [None, 2])
+
+    def test_read_report_and_ledger_lines(self):
+        self.assertEqual(coordinator.read_report(""), {})
+        self.assertEqual(coordinator.read_report("[1]"), {})
+        self.assertEqual(coordinator.read_report("{bad"), {})
+        report = {"ledger": ["a\nb", 3, "", "x" * 600] + ["y"] * 30}
+        lines = coordinator.ledger_lines(report)
+        self.assertEqual(lines[0], "a b")
+        self.assertEqual(len(lines[1]), coordinator.LEDGER_LINE_LENGTH)
+        self.assertEqual(len(lines), coordinator.LEDGER_LINES)
+
+    def test_agent_definition_drops_front_matter(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, ".claude", "agents"))
+            with open(os.path.join(root, ".claude", "agents", "a.md"), "w",
+                      encoding="utf-8") as file:
+                file.write("---\nname: a\nmodel: opus\n---\n\nYou are A.\n")
+            self.assertEqual(coordinator.agent_definition("a", root),
+                             "You are A.")
+
+
+class PlanTest(unittest.TestCase):
+    def test_a_due_review_gets_the_review_agent(self):
+        result = make_plan(REVIEW, head="b" * 40, pr_branch="feature")
+        self.assertEqual(result["agent"], "auto-review")
+        self.assertEqual(result["branch"], "feature")
+        self.assertEqual(result["key"], "review #175 bbbbbbbbbbbb r1")
+        self.assertEqual(result["label"], "review #175")
+        self.assertFalse(result["needs_owner"])
+
+    def test_off_holds_everything(self):
+        result = make_plan(REVIEW, mode="off")
+        self.assertIsNone(result["agent"])
+        self.assertIn("off", result["why"])
+
+    def test_smoke_runs_whatever_is_due(self):
+        result = make_plan({"action": "none"}, kind="smoke")
+        self.assertEqual(result["agent"], "smoke")
+        self.assertEqual(result["branch"], "auto/smoke-42")
+
+    def test_a_failed_decision_and_none_start_nothing(self):
+        failed = make_plan({"action": "none", "reason": "error: boom"},
+                           failed=True)
+        self.assertIsNone(failed["agent"])
+        self.assertTrue(failed["why"].startswith("next_step.py"))
+        idle = make_plan({"action": "none", "reason": "CI is pending"})
+        self.assertIsNone(idle["agent"])
+        self.assertIn("CI is pending", idle["why"])
+
+    def test_new_pull_requests_wait_for_a_scheduled_run(self):
+        for kind in ("hourly", "event"):
+            held = make_plan(IMPLEMENT, kind=kind)
+            self.assertIsNone(held["agent"], kind)
+            self.assertIn("scheduled run", held["why"])
+        due = make_plan(IMPLEMENT, kind="scheduled")
+        self.assertEqual(due["agent"], "auto-implement")
+        self.assertEqual(due["branch"], "auto/2026-12-14-implement-42")
+
+    def test_an_auto_pull_request_that_changes_oversight_goes_to_the_owner(
+            self):
+        result = make_plan(REVIEW, protected=["scripts/measure/"])
+        self.assertIsNone(result["agent"])
+        self.assertTrue(result["needs_owner"])
+        self.assertIn("scripts/measure/", result["why"])
+
+    def test_three_tries_that_left_a_step_where_it_was_go_to_the_owner(
+            self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        log = [record(earlier, key=key, outcome="no-progress"),
+               record(earlier, key=key, outcome="failure")]
+        self.assertEqual(make_plan(REVIEW, head="b" * 40, log=log)["agent"],
+                         "auto-review")
+        log.append(record(earlier, key=key, outcome="cancelled"))
+        held = make_plan(REVIEW, head="b" * 40, log=log)
+        self.assertIsNone(held["agent"])
+        self.assertTrue(held["needs_owner"])
+        # A new head is a new step.
+        self.assertEqual(make_plan(REVIEW, head="c" * 40, log=log)["agent"],
+                         "auto-review")
+
+    def test_three_failures_today_stop_agents_until_tomorrow(self):
+        earlier = MONDAY_1500 - datetime.timedelta(hours=3)
+        log = [record(earlier, key=f"fix #{n} x", outcome="failure")
+               for n in range(3)]
+        held = make_plan(REVIEW, log=log)
+        self.assertIsNone(held["agent"])
+        self.assertIn("tomorrow", held["why"])
+        tomorrow = MONDAY_1500 + datetime.timedelta(days=1)
+        self.assertEqual(make_plan(REVIEW, log=log, now=tomorrow)["agent"],
+                         "auto-review")
+
+    def test_a_usage_limit_holds_agents_for_thirty_minutes(self):
+        log = [record(MONDAY_1500 - datetime.timedelta(minutes=10),
+                      outcome="usage-limit", agent="auto-review")]
+        held = make_plan(REVIEW, log=log)
+        self.assertIsNone(held["agent"])
+        self.assertIn("15:20", held["why"])
+        later = MONDAY_1500 + datetime.timedelta(minutes=21)
+        self.assertEqual(make_plan(REVIEW, log=log, now=later)["agent"],
+                         "auto-review")
+
+    def test_twelve_agents_outside_the_scheduled_run_cap_the_day(self):
+        earlier = MONDAY_1500 - datetime.timedelta(hours=2)
+        log = [record(earlier, agent="auto-review", key=f"k{n}")
+               for n in range(11)]
+        log.append(record(earlier, agent="auto-review", kind="scheduled"))
+        log.append(record(earlier, agent="auto-review",
+                          outcome="usage-limit",
+                          time=(earlier - datetime.timedelta(hours=1))
+                          .isoformat()))
+        self.assertEqual(make_plan(REVIEW, log=log)["agent"], "auto-review")
+        log.append(record(earlier, agent="auto-implement", outcome="dry-run"))
+        held = make_plan(REVIEW, log=log)
+        self.assertIsNone(held["agent"])
+        self.assertIn("cap", held["why"])
+        self.assertEqual(
+            make_plan(REVIEW, log=log, kind="scheduled")["agent"],
+            "auto-review")
+
+
+class ClassifyTest(unittest.TestCase):
+    def setUp(self):
+        self.plan = make_plan(REVIEW, head="b" * 40)
+
+    def test_outcomes(self):
+        key = self.plan["key"]
+        cases = [("success", False, "fix #175 x", "success"),
+                 ("success", False, key, "no-progress"),
+                 ("success", False, None, "success"),
+                 ("failure", False, None, "failure"),
+                 ("failure", True, None, "usage-limit"),
+                 ("cancelled", False, None, "cancelled"),
+                 ("cancelled", True, None, "usage-limit"),
+                 ("skipped", False, None, "skipped"),
+                 ("", False, None, "skipped")]
+        for result, limited, after, expected in cases:
+            self.assertEqual(
+                coordinator.classify(self.plan, result, limited, after),
+                expected, (result, limited, after))
+
+    def test_runs_without_an_agent(self):
+        none = make_plan({"action": "none", "reason": "waiting"})
+        self.assertEqual(coordinator.classify(none, "skipped", False, None),
+                         "none")
+        failed = make_plan({"action": "none", "reason": "error: x"},
+                           failed=True)
+        self.assertEqual(coordinator.classify(failed, "", False, None),
+                         "decide-error")
+        dry = make_plan(REVIEW, mode="dry-run")
+        self.assertEqual(coordinator.classify(dry, "skipped", False, None),
+                         "dry-run")
+        smoke = make_plan({"action": "none"}, kind="smoke", mode="dry-run")
+        self.assertEqual(coordinator.classify(smoke, "success", False,
+                                              smoke["key"]), "success")
+
+
+class ChainAndNoticeTest(unittest.TestCase):
+    def test_chain_only_after_progress_to_a_step_an_event_run_takes(self):
+        plan_ = make_plan(REVIEW)
+        self.assertTrue(coordinator.should_chain(
+            plan_, "success", {"action": "fix", "pr": 175}))
+        self.assertFalse(coordinator.should_chain(
+            plan_, "success", {"action": "none"}))
+        self.assertFalse(coordinator.should_chain(
+            plan_, "success", {"action": "implement"}))
+        self.assertFalse(coordinator.should_chain(
+            plan_, "no-progress", {"action": "fix"}))
+        self.assertFalse(coordinator.should_chain(plan_, "success", None))
+        dry = make_plan(REVIEW, mode="dry-run")
+        self.assertFalse(coordinator.should_chain(
+            dry, "success", {"action": "fix"}))
+
+    def test_the_owner_is_told_once_per_held_step(self):
+        held = make_plan(REVIEW, protected=["scripts/measure/"])
+        self.assertTrue(coordinator.first_notice(held, []))
+        log = [record(MONDAY_1500, key=held["key"], needs_owner=True)]
+        self.assertFalse(coordinator.first_notice(held, log))
+        self.assertFalse(coordinator.first_notice(make_plan(REVIEW), []))
+        self.assertIn(coordinator.NOTIFY_TAG,
+                      coordinator.notice(held, "https://run"))
+
+
+class BriefTest(unittest.TestCase):
+    def test_a_review_brief(self):
+        plan_ = make_plan(REVIEW, head="b" * 40, pr_branch="feature")
+        text = coordinator.brief(plan_, REVIEW, "You are the review agent.",
+                                 notes="secret notes", run_url="https://run")
+        self.assertTrue(text.startswith("You are the review agent."))
+        self.assertIn("https://run", text)
+        self.assertIn("`feature`", text)
+        self.assertIn('"action": "review"', text)
+        self.assertIn(coordinator.REVIEW_MARKER, text)
+        for line in coordinator.ATTRIBUTION:
+            self.assertIn(line, text)
+        self.assertIn(coordinator.PR_FOOTER, text)
+        self.assertNotIn("secret notes", text)
+        self.assertIn("2026-12-14 15:00", text)
+
+    def test_an_implementation_brief_has_the_notes(self):
+        plan_ = make_plan(IMPLEMENT, kind="scheduled")
+        notes = coordinator.notes_section("# Ledger\n\n- line 1\n- line 2\n",
+                                          "- idea X: slower by 3%\n")
+        text = coordinator.brief(plan_, IMPLEMENT, "You implement.",
+                                 notes=notes)
+        self.assertIn("idea X", text)
+        self.assertIn("- line 2", text)
+        self.assertNotIn(coordinator.REVIEW_MARKER, text)
+        self.assertIn("auto/2026-12-14-implement-42", text)
+
+    def test_a_smoke_brief_changes_nothing(self):
+        plan_ = make_plan({"action": "none"}, kind="smoke")
+        text = coordinator.brief(plan_, {}, "")
+        self.assertIn("Change nothing", text)
+        self.assertIn("auto/smoke-42", text)
+
+    def test_notes_section(self):
+        self.assertEqual(coordinator.notes_section("", ""), "(none yet)")
+        ledger = "# Ledger\n\n" + "\n".join(f"- {n}" for n in range(100))
+        section = coordinator.notes_section(ledger, "", lines=5)
+        self.assertIn("- 99", section)
+        self.assertNotIn("- 94\n", section)
+        self.assertNotIn("# Ledger", section)
+        rejected = "\n".join(f"- idea {n}" for n in range(1000))
+        section = coordinator.notes_section("", rejected, limit=100)
+        self.assertIn("- idea 0", section)
+        self.assertNotIn("- idea 999", section)
+        self.assertIn("git show FETCH_HEAD:tried-and-rejected.md", section)
+
+
+class CommandsTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = self.folder.name
+        self.output = os.path.join(self.root, "github_output")
+        self.summary = os.path.join(self.root, "summary")
+        environment = {"AUTO_RESEARCH_MODE": "live", "EVENT": "workflow_run",
+                       "KIND": "auto", "RUN_ID": "99", "RUN_ATTEMPT": "1",
+                       "RUN_NUMBER": "42", "RUN_URL": "https://run",
+                       "GITHUB_OUTPUT": self.output,
+                       "GITHUB_STEP_SUMMARY": self.summary}
+        patcher = unittest.mock.patch.dict(os.environ, environment)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        facts = unittest.mock.patch.object(
+            coordinator, "pull_facts",
+            return_value=("b" * 40, "feature", []))
+        facts.start()
+        self.addCleanup(facts.stop)
+
+    def write(self, name, data):
+        path = os.path.join(self.root, name)
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(data if isinstance(data, str) else json.dumps(data))
+        return path
+
+    def outputs(self):
+        with open(self.output, encoding="utf-8") as file:
+            return file.read()
+
+    def decide(self, decision, now=MONDAY_1500):
+        state = os.path.join(self.root, "state")
+        os.makedirs(state, exist_ok=True)
+        out = os.path.join(self.root, "plan")
+        arguments = coordinator.main.__globals__["argparse"].Namespace(
+            state=state, out=out, decision=self.write("d.json", decision))
+        with unittest.mock.patch("sys.stdout"):
+            coordinator.command_decide(arguments, now=now)
+        with open(os.path.join(out, "plan.json"), encoding="utf-8") as file:
+            return json.load(file), out
+
+    def test_decide_writes_the_plan_brief_and_outputs(self):
+        plan_, out = self.decide(REVIEW)
+        self.assertEqual(plan_["agent"], "auto-review")
+        self.assertEqual(plan_["branch"], "feature")
+        with open(os.path.join(out, "brief.md"), encoding="utf-8") as file:
+            self.assertIn("You are the review agent", file.read())
+        outputs = self.outputs()
+        self.assertIn("agent=auto-review\n", outputs)
+        self.assertIn("branch=feature\n", outputs)
+        self.assertIn('schema={"type":"object"', outputs)
+        with open(self.summary, encoding="utf-8") as file:
+            self.assertIn("auto-review", file.read())
+
+    def test_decide_writes_no_brief_when_nothing_is_due(self):
+        plan_, out = self.decide({"action": "none", "reason": "waiting"})
+        self.assertIsNone(plan_["agent"])
+        self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
+        self.assertIn("agent=\n", self.outputs())
+
+    def record(self, plan_, after, **environment):
+        out = os.path.join(self.root, "record")
+        arguments = coordinator.main.__globals__["argparse"].Namespace(
+            plan=self.write("plan.json", plan_), out=out,
+            decision=self.write("after.json", after))
+        with unittest.mock.patch.dict(os.environ, environment), \
+                unittest.mock.patch("sys.stdout"):
+            coordinator.command_record(arguments)
+        with open(os.path.join(out, "line.json"), encoding="utf-8") as file:
+            return json.loads(file.read()), out
+
+    def test_record_a_step_that_moved_on_and_chain(self):
+        plan_, _ = self.decide(REVIEW)
+        report = {"done": True, "summary": "round 1: 2 should-fix",
+                  "left_for_owner": "", "ledger": ["2026-12-14 · #175 · x"]}
+        line, out = self.record(
+            plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
+            AGENT_RESULT="success", REPORT=json.dumps(report))
+        self.assertEqual(line["outcome"], "success")
+        self.assertEqual(line["run"], 99)
+        self.assertEqual(line["summary"], "round 1: 2 should-fix")
+        self.assertIn("chain=true\n", self.outputs())
+        with open(os.path.join(out, "ledger.txt"), encoding="utf-8") as file:
+            self.assertEqual(file.read(), "2026-12-14 · #175 · x\n")
+
+    def test_record_a_step_still_due_as_no_progress(self):
+        plan_, _ = self.decide(REVIEW)
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success",
+                              REPORT="")
+        self.assertEqual(line["outcome"], "no-progress")
+        self.assertIn("chain=false\n", self.outputs())
+
+    def test_record_a_usage_limit(self):
+        plan_, _ = self.decide(REVIEW)
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="failure",
+                              USAGE_LIMIT="true", REPORT="")
+        self.assertEqual(line["outcome"], "usage-limit")
+
+    def test_record_tells_the_owner_about_a_held_pull_request(self):
+        with unittest.mock.patch.object(
+                coordinator, "pull_facts",
+                return_value=("b" * 40, "auto/x", ["scripts/measure/"])):
+            plan_, _ = self.decide(REVIEW)
+        _, out = self.record(plan_, REVIEW, AGENT_RESULT="skipped")
+        self.assertIn("notify_pr=175\n", self.outputs())
+        with open(os.path.join(out, "notify.md"), encoding="utf-8") as file:
+            self.assertIn("scripts/measure/", file.read())
+
+    def test_append_prunes_old_lines_and_keeps_the_ledger(self):
+        into = os.path.join(self.root, "branch")
+        record_dir = os.path.join(self.root, "rec")
+        os.makedirs(into)
+        os.makedirs(record_dir)
+        old = record(MONDAY_1500 - datetime.timedelta(days=91), run=1)
+        recent = record(MONDAY_1500 - datetime.timedelta(days=3), run=2)
+        self.write("branch/runs.jsonl",
+                   json.dumps(old) + "\n" + json.dumps(recent) + "\nbad\n")
+        self.write("rec/line.json", json.dumps(record(MONDAY_1500, run=3)))
+        self.write("rec/ledger.txt", "learned one\n\nlearned two\n")
+        arguments = coordinator.main.__globals__["argparse"].Namespace(
+            into=into, record=record_dir)
+        coordinator.command_append(arguments, now=MONDAY_1500)
+        coordinator.command_append(arguments, now=MONDAY_1500)
+        with open(os.path.join(into, "runs.jsonl"), encoding="utf-8") as f:
+            runs = [json.loads(line)["run"] for line in f]
+        self.assertEqual(runs, [2, 3, 3])
+        with open(os.path.join(into, "ledger.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "# Ledger\n\n- learned one\n"
+                             "- learned two\n- learned one\n"
+                             "- learned two\n")
+        with open(os.path.join(into, "README.md"), encoding="utf-8") as f:
+            self.assertIn("auto-research-state", f.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
