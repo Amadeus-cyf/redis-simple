@@ -268,8 +268,9 @@ run are code with tests, and only the agent itself uses Claude.
 | Record | sorts out how the run ended, checks that the step moved on, appends to the run log, and starts the next run when one is due | no |
 
 - **When:** hourly at minute 7, and at once when CI or the benchmark ends,
-  `main` moves, the owner comments on a pull request, or one is labeled
-  `auto-loop`, reopened, or marked ready. Runs queue, one at a time.
+  `main` moves, or the owner comments on a pull request. When one is opened,
+  reopened, marked ready, or labeled `auto-loop`, `auto-loop.yml` starts a
+  run. Runs queue, one at a time.
 - **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
