@@ -423,6 +423,14 @@ class CommandsTest(unittest.TestCase):
         with open(self.summary, encoding="utf-8") as file:
             self.assertIn("auto-review", file.read())
 
+    def test_a_feature_test_on_a_branch_is_logged_with_its_branch(self):
+        with unittest.mock.patch.dict(os.environ, {"REF": "my-feature"}):
+            plan_, _ = self.decide(REVIEW)
+            self.assertEqual(plan_["ref"], "my-feature")
+            line, _ = self.record(plan_, {"action": "fix", "pr": 175},
+                                  AGENT_RESULT="success", REPORT="")
+        self.assertEqual(line["ref"], "my-feature")
+
     def test_decide_writes_no_brief_when_nothing_is_due(self):
         plan_, out = self.decide({"action": "none", "reason": "waiting"})
         self.assertIsNone(plan_["agent"])

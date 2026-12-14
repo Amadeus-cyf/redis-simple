@@ -38,7 +38,8 @@ Usage:
   coordinator.py output --name NAME --file FILE  (a file as a step output)
 
 Environment: AUTO_RESEARCH_MODE, EVENT (github.event_name), KIND (the
-dispatch's kind input), HINT, RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
+dispatch's kind input), HINT, REF (the run's branch: main, or one a feature
+test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
 record also reads AGENT_RESULT (needs.agent.result), USAGE_LIMIT ("true"
 when the transcript shows one), and REPORT (the agent's structured output).
 GITHUB_OUTPUT and GITHUB_STEP_SUMMARY are used when GitHub Actions sets them.
@@ -519,7 +520,7 @@ def ledger_lines(report):
 def log_line(plan_, outcome, *, run, report, after):
     """The run's line for runs.jsonl."""
     line = {key: plan_.get(key) for key in (
-        "time", "kind", "mode", "main", "action", "pr", "head", "key",
+        "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
         "agent", "why", "needs_owner")}
     line.update(run)
     line["outcome"] = outcome
@@ -688,6 +689,7 @@ def environment():
                 "attempt": int(os.environ.get("RUN_ATTEMPT") or 1)},
         "run_number": int(os.environ.get("RUN_NUMBER") or 0),
         "run_url": os.environ.get("RUN_URL", ""),
+        "ref": os.environ.get("REF", "main"),
     }
 
 
@@ -715,6 +717,7 @@ def command_decide(arguments, now=None):
                   protected=protected, failed=failed,
                   run_number=env["run_number"])
     result["hint"] = env["hint"][:300]
+    result["ref"] = env["ref"]
     result["notify"] = bool(first_notice(result, log))
     write_text(os.path.join(arguments.out, "decision.json"),
                json.dumps(decision, indent=1, ensure_ascii=False) + "\n")

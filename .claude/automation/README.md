@@ -343,13 +343,18 @@ and where it is here:
    gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple -f kind=smoke
    ```
 
-   **To test a pull request's coordinator before merging it,** let its
-   branch use the environment, start a smoke run on it, then remove the
-   branch: the environment, not the pull request, decides what may use the
-   token.
+   **Feature tests on a branch.** Dispatch the workflow on a branch to run
+   that branch's coordinator: a smoke run, or a whole run (`kind` `auto` or
+   `scheduled`). Decide and Record run at once. The agent uses the
+   `auto-research-test` environment: the same token, but each job waits for
+   your approval on the run's page. That way no branch, the agents' own
+   included, runs a changed harness with the token unseen. A branch run is
+   logged with its branch and starts no next run.
 
    ```sh
-   gh api -X POST repos/Amadeus-cyf/redis-simple/environments/auto-research/deployment-branch-policies -f name=<branch> -f type=branch
+   gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/auto-research-test \
+     -F 'reviewers[][type]=User' -F 'reviewers[][id]=43771138' -F prevent_self_review=false
+   gh secret set CLAUDE_CODE_OAUTH_TOKEN --env auto-research-test --repo Amadeus-cyf/redis-simple
    gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple --ref <branch> -f kind=smoke
    ```
 

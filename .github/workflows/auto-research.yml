@@ -4,15 +4,18 @@ name: auto-research
 # "Coordinator"): .claude/automation/coordinator.py plans each run from
 # GitHub's state and its run log, and claude-code-action runs the agent.
 #
-# Only main's code runs here, and only main's runs reach the agent's
-# credentials:
-# - Every trigger below runs the workflow file from main: schedule,
-#   workflow_dispatch on main, workflow_run, issue_comment, and
-#   pull_request_target. A pull request cannot change what runs for it.
-# - Every job checks out the commit the run is for, which is main's, except
-#   for a smoke run the owner dispatches on another branch to test it.
-# - The agent's secret lives in the auto-research environment, which only
-#   main may deploy to, unless the owner adds a branch to test it.
+# The runs on main are the automation, and they run unattended:
+# - Every automatic trigger below runs main's workflow file: schedule,
+#   workflow_run, issue_comment, pull_request_target, and push. A pull
+#   request cannot change what runs for it.
+# - Every job checks out the commit the run is for.
+# - On main, the agent's secret comes from the auto-research environment,
+#   which only main may deploy to.
+# A run dispatched on another branch tests that branch's coordinator, as a
+# feature test. Its agent uses the auto-research-test environment, which
+# holds the same secret but waits for the owner's approval before each job,
+# so no branch runs its own harness with the token unseen. It starts no
+# next run.
 #
 # AUTO_RESEARCH_MODE (a repository variable) turns it on: dry-run plans and
 # logs every run but starts no agent, live starts them, and anything else
@@ -56,8 +59,7 @@ jobs:
     if: >-
       contains(fromJSON('["dry-run", "live"]'), vars.AUTO_RESEARCH_MODE) &&
       (github.event_name == 'schedule' || github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' &&
-      (github.ref == 'refs/heads/main' || inputs.kind == 'smoke')) ||
+      github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
       github.event.workflow_run.head_repository.full_name ==
       github.repository) ||
@@ -110,6 +112,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
           HINT: ${{ inputs.hint }}
+          REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -130,7 +133,7 @@ jobs:
       needs.decide.outputs.agent != '' &&
       (vars.AUTO_RESEARCH_MODE == 'live' ||
       needs.decide.outputs.agent == 'smoke')
-    environment: auto-research
+    environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     permissions:
@@ -238,6 +241,7 @@ jobs:
           AGENT_RESULT: ${{ needs.agent.result }}
           USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
           REPORT: ${{ needs.agent.outputs.report }}
+          REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -275,7 +279,7 @@ jobs:
           NUMBER: ${{ steps.record.outputs.notify_pr }}
         run: gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/comments" -F "body=@${RUNNER_TEMP}/record/notify.md" --silent
       - name: Start the next run
-        if: steps.record.outputs.chain == 'true'
+        if: steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run auto-research.yml --ref main -f kind=auto -f "hint=after run ${GITHUB_RUN_ID}"
