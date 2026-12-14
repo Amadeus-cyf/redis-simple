@@ -6,8 +6,10 @@ name: auto-research
 #
 # The runs on main are the automation, and they run unattended:
 # - Every automatic trigger below runs main's workflow file: schedule,
-#   workflow_run, issue_comment, pull_request_target, and push. A pull
-#   request cannot change what runs for it.
+#   workflow_run, issue_comment, and push. A pull request cannot change
+#   what runs for it. auto-loop.yml dispatches a run on main when a pull
+#   request is opened, reopened, marked ready, or labeled auto-loop: GitHub
+#   blocks pull_request_target in public repositories (since 2026-12-02).
 # - Every job checks out the commit the run is for.
 # - On main, the agent's secret comes from the auto-research environment,
 #   which only main may deploy to.
@@ -41,8 +43,6 @@ on:
     types: [completed]
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [labeled, ready_for_review, reopened]
   push:
     branches: [main]
 
@@ -73,12 +73,7 @@ jobs:
       !startsWith(github.event.comment.body, '🛠') &&
       !startsWith(github.event.comment.body, '🔍') &&
       !startsWith(github.event.comment.body, '🤖') &&
-      !contains(github.event.comment.body, '<!-- auto-research:routine -->')) ||
-      (github.event_name == 'pull_request_target' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.action != 'labeled' ||
-      github.event.label.name == 'auto-loop')))
+      !contains(github.event.comment.body, '<!-- auto-research:routine -->')))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
