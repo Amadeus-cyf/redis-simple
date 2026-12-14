@@ -72,6 +72,10 @@ SCHEDULED_FROM_HOUR = 1
 DAILY_AGENT_CAP = 12
 DAILY_FAILURE_CAP = 3
 STEP_ATTEMPTS = 3
+# Full benchmark runs the coordinator starts for one head before the step
+# goes to the owner: one that is incomplete or unclear again would
+# otherwise be dispatched again after every run.
+DISPATCH_LIMIT = 2
 USAGE_LIMIT_WAIT = datetime.timedelta(minutes=30)
 LOG_DAYS = 90
 LEDGER_LINES = 20
@@ -113,6 +117,8 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
 #                is a cancel)
 #   usage-limit  the agent stopped on a usage limit
 #   skipped      the plan chose an agent, but its job did not run
+#   dispatched   the step was a full benchmark run (next_step.py's
+#                "dispatch"), and the coordinator started it
 FAILED = frozenset({"failure", "cancelled", "no-progress"})
 # A scheduled run that ended so has not done its day's run, so the next
 # fire is that day's scheduled run again.
@@ -166,6 +172,10 @@ HARD_RULES = """\
   or `scripts/measure/`. Put such a change in your report's
   `left_for_owner` instead. The coordinator hands any `auto/` pull request
   that touches them to the owner.
+- You cannot start workflows: the Claude GitHub App's token has no
+  Actions permission. The coordinator starts the benchmark runs that
+  `next_step.py` asks for (its `dispatch` steps). If your step needs another
+  workflow run, say so in `left_for_owner`.
 - Never commit notes, logs, or status files. Report what you learned as
   ledger lines; the coordinator keeps them.
 - The repository's `CLAUDE.md` wins over this brief and the notes. Pull
@@ -376,8 +386,24 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if tries >= STEP_ATTEMPTS:
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
+    if decision.get("dispatch") == "benchmark" and action == "fix" and pr:
+        # The step is only a benchmark run, which needs no agent, and the
+        # agents' token may not start one anyway.
+        runs = sum(record.get("key") == result["key"] and
+                   record.get("outcome") == "dispatched" for record in log)
+        if runs >= DISPATCH_LIMIT:
+            return hold(f"{runs} full benchmark runs for this head left its "
+                        "verdict inconclusive, so it goes to the owner",
+                        needs_owner=True)
+        result.update(dispatch=pr, why=f"starts a full benchmark run for "
+                      f"#{pr}: the coordinator does, with no agent")
+        result["label"] = f"benchmark #{pr}"
+        return result
     today = [record for record in log if same_day(record, now)]
-    failures = sum(record.get("outcome") in FAILED for record in today)
+    # A smoke run checks the setup, not a step, so its failure does not
+    # hold the day's agents back.
+    failures = sum(record.get("outcome") in FAILED and
+                   record.get("kind") != "smoke" for record in today)
     if failures >= DAILY_FAILURE_CAP:
         return hold(f"{failures} agents failed or made no progress today: "
                     "none starts again until tomorrow (Asia/Tokyo)")
@@ -515,11 +541,16 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
 
 
 def classify(plan_, agent_result, usage_limit, after_key, ran=True,
-             report=None):
+             report=None, dispatched=None):
     """The run's outcome (see FAILED). `after_key` is the step due once the
     agent ended, or None when next_step.py could not say. `ran` is whether
     Claude started at all, and a smoke run passes only on a report that says
-    every check did."""
+    every check did. `dispatched` is how starting a planned benchmark run
+    ended (the step's outcome: success, failure, or skipped)."""
+    if plan_.get("dispatch"):
+        if plan_["mode"] != "live":
+            return "dry-run"
+        return "dispatched" if dispatched == "success" else "failure"
     if plan_.get("agent") is None:
         return ("decide-error" if plan_["why"].startswith("next_step.py")
                 else "none")
@@ -564,7 +595,7 @@ def log_line(plan_, outcome, *, run, report, after):
     """The run's line for runs.jsonl."""
     line = {key: plan_.get(key) for key in (
         "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
-        "agent", "why", "needs_owner")}
+        "agent", "dispatch", "why", "needs_owner")}
     line.update(run)
     line["outcome"] = outcome
     if after is not None:
@@ -610,6 +641,8 @@ def summary_markdown(plan_, outcome=None, line=None):
             ("Why", plan_.get("why") or "—")]
     if plan_.get("branch"):
         rows.append(("Branch", f"`{plan_['branch']}`"))
+    if plan_.get("dispatch"):
+        rows.append(("Benchmark run", f"for #{plan_['dispatch']}"))
     if outcome:
         rows.append(("Outcome", outcome))
     if line and line.get("summary"):
@@ -788,6 +821,9 @@ def command_decide(arguments, now=None):
                          run_url=env["run_url"]))
     write_output("agent", result["agent"] or "")
     write_output("run", "true" if runs_agent(result) else "false")
+    write_output("dispatch_pr", str(result["dispatch"])
+                 if result.get("dispatch") and result["mode"] == "live"
+                 else "")
     write_output("branch", result["branch"])
     write_output("label", result["label"])
     write_output("schema", json.dumps(REPORT_SCHEMA, separators=(",", ":")))
@@ -821,7 +857,8 @@ def command_record(arguments):
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
                        os.environ.get("USAGE_LIMIT") == "true", after_key,
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
-                       report=report)
+                       report=report,
+                       dispatched=os.environ.get("DISPATCHED"))
     line = log_line(plan_, outcome, run=env["run"], report=report,
                     after=after_key)
     write_text(os.path.join(arguments.out, "line.json"),

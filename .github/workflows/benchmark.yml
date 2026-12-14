@@ -179,12 +179,14 @@ jobs:
           if [[ -n "${PR}" ]]; then
             files="$(gh api "repos/${REPOSITORY}/pulls/${PR}/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)')"
-            # A dispatch asks for the measurement, whatever changed.
+            # A dispatch asks for the measurement, whatever changed. A pull
+            # request that cannot change the server is not measured: two
+            # identical servers on shared runners only show noise.
             if [[ "${EVENT}" == pull_request ]] &&
-              scripts/only_docs_changed.sh <<< "${files}"; then
+              scripts/server_unchanged.sh <<< "${files}"; then
               measure=false
             fi
-            if grep -qE '^(scripts/measure/|scripts/build_latest_redis\.sh$|\.github/workflows/benchmark\.yml$)' \
+            if grep -qE '^(scripts/measure/|scripts/build_latest_redis\.sh$|scripts/server_unchanged\.sh$|\.github/workflows/benchmark\.yml$)' \
               <<< "${files}"; then
               judge_changed=true
             fi

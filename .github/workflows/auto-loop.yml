@@ -19,7 +19,7 @@ name: auto-loop
 # drives without the label. Nothing is checked out.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, labeled]
 
 permissions:
   contents: read
@@ -28,6 +28,7 @@ jobs:
   label:
     name: Label for the review loop
     if: >-
+      github.event.action != 'labeled' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !startsWith(github.head_ref, 'auto/') &&
       !github.event.pull_request.draft &&
@@ -56,3 +57,33 @@ jobs:
           gh api -X POST "repos/${REPOSITORY}/issues/${NUMBER}/labels" \
             -f 'labels[]=auto-loop' --jq '.[].name'
           echo "#${NUMBER} is in the review loop."
+
+  # Starts the auto-research coordinator (auto-research.yml) at once, on
+  # main, for a pull request it may now drive: opened, reopened, or marked
+  # ready from this repository's branches, or labeled auto-loop. GitHub blocks
+  # pull_request_target in public repositories, and a dispatch by this
+  # workflow's token still starts a run. The run plans from GitHub's state,
+  # so starting one that has nothing to do costs only its Decide job.
+  coordinator:
+    name: Start the auto-research coordinator
+    if: >-
+      contains(fromJSON('["dry-run", "live"]'), vars.AUTO_RESEARCH_MODE) &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      !github.event.pull_request.draft &&
+      (github.event.action != 'labeled' ||
+      github.event.label.name == 'auto-loop')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch auto-research.yml on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+        run: >-
+          gh workflow run auto-research.yml --repo "${REPOSITORY}" --ref main
+          -f kind=auto -f "hint=#${NUMBER} ${ACTION}"

@@ -760,6 +760,17 @@ def only_docs(names, root):
     return result.returncode == 0
 
 
+def server_unchanged(names, root):
+    """scripts/server_unchanged.sh's answer for these files: none of them
+    can change the server the benchmark measures, or how it measures, so
+    benchmark.yml measures nothing for the pull request and its gate needs
+    no verdict. Docs-only pull requests are among them."""
+    script = os.path.join(root, "scripts", "server_unchanged.sh")
+    result = subprocess.run([script], input="\n".join(names) + "\n",
+                            text=True, capture_output=True, check=False)
+    return result.returncode == 0
+
+
 def mergeable_unknown(pull):
     """Whether GitHub has not worked out yet if the pull request conflicts
     with its base."""
@@ -885,7 +896,8 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
     commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
     branch = pull["head"]["ref"]
     line = targets[1].strip() if targets else ""
-    benchmark = ({"status": "not-needed"} if docs_only else
+    benchmark = ({"status": "not-needed"}
+                 if docs_only or server_unchanged(names, root) else
                  benchmark_state(rest, repository, number, head, runs,
                                  dispatched, issue_comments))
     # A "no-gain" from a run that measured Linux alone needs a full run
@@ -1311,6 +1323,14 @@ def merge_left(pr, posts_by):
                 left >= posts_by.get("owner", ""))
 
 
+def full_run(reason, extra):
+    """A fix step whose whole work is a full benchmark run for the head. It
+    carries "dispatch": "benchmark", so the coordinator in GitHub Actions
+    starts the run itself: the agents' token (the Claude GitHub App's) may
+    not start workflows."""
+    return "fix", reason, {**extra, "dispatch": "benchmark"}
+
+
 def no_gain(pr, benchmark, extra):
     """The step for a "no-gain" on the targets the body names: close, or
     fix when an earlier head passed on them (passed_before) and no commit
@@ -1319,14 +1339,14 @@ def no_gain(pr, benchmark, extra):
     or from a run that measured Linux alone, is measured again by a full
     run."""
     if judged_targets(benchmark) is None:
-        return ("fix", "the no-gain verdict's targets could not be read (its "
+        return full_run("the no-gain verdict's targets could not be read (its "
                 "verdict artifact): dispatch a full run for the head", extra)
     missed = "; ".join(target["target"] for target in benchmark["targets"]
                        if not target.get("met"))
     verdict = "the benchmark verdict is no-gain" + (
         f" ({missed} not met)" if missed else "")
     if benchmark.get("platforms") == "linux":
-        return ("fix", f"{verdict} from a run that measured Linux alone: "
+        return full_run(f"{verdict} from a run that measured Linux alone: "
                 "dispatch a full run for the head", extra)
     passed = pr.get("passed_before")
     if not passed:
@@ -1405,22 +1425,22 @@ def decide_pr(pr, now):
     status = benchmark["status"]
     if status == "pending":
         if hours_since(benchmark["started"], now) > STALE_HOURS:
-            return ("fix", "the benchmark run has not finished in "
+            return full_run("the benchmark run has not finished in "
                     f"{STALE_HOURS} hours: cancel it and dispatch a full "
                     "run for the head", extra)
         return wait("the benchmark", "the benchmark is still running")
     if status == "missing":
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
-        return ("fix", f"no benchmark verdict for the head{detail}: dispatch "
+        return full_run(f"no benchmark verdict for the head{detail}: dispatch "
                 "the benchmark workflow for it", extra)
     if status == "none":
-        return ("fix", "the latest benchmark run was narrowed: dispatch a "
+        return full_run("the latest benchmark run was narrowed: dispatch a "
                 "full one for the head", extra)
     if status in ("incomplete", "pass-partial"):
         missing = benchmark.get("missing") or []
         rows = (f" (missing: {'; '.join(missing[:3])}"
                 f"{', …' if len(missing) > 3 else ''})" if missing else "")
-        return ("fix", f"the benchmark verdict is {status}{rows}: dispatch "
+        return full_run(f"the benchmark verdict is {status}{rows}: dispatch "
                 "a full run for the head", extra)
     if status == "unclear":
         # Rows not shown within their tolerance, even on both measurements
@@ -1437,7 +1457,7 @@ def decide_pr(pr, now):
                     "full run dispatched for the head: find out why (each "
                     "row's interval and tolerance are in the verdict)",
                     extra)
-        return ("fix", f"the benchmark verdict is unclear{rows}: dispatch "
+        return full_run(f"the benchmark verdict is unclear{rows}: dispatch "
                 "a full run for the head, which measures those rows again",
                 extra)
     # Both depend on the targets the judge was given: one that judged others

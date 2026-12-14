@@ -174,6 +174,58 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(coordinator.runs_agent(
             make_plan(REVIEW, mode="dry-run")))
 
+    def test_a_benchmark_run_step_is_started_by_the_coordinator(self):
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+                "reason": "the benchmark verdict is unclear: dispatch a full "
+                          "run for the head"}
+        result = make_plan(step, head="d" * 40, pr_branch="auto/fix-flake")
+        self.assertIsNone(result["agent"])
+        self.assertEqual(result["dispatch"], 179)
+        self.assertEqual(result["label"], "benchmark #179")
+        self.assertFalse(coordinator.runs_agent(result))
+        # It counts toward the step's tries like an agent's.
+        log = [record(MONDAY_1500, key=result["key"], outcome="failure")
+               for _ in range(3)]
+        held = make_plan(step, head="d" * 40, log=log)
+        self.assertNotIn("dispatch", held)
+        self.assertTrue(held["needs_owner"])
+        for dispatched, expected in (("success", "dispatched"),
+                                     ("failure", "failure"),
+                                     (None, "failure")):
+            self.assertEqual(coordinator.classify(
+                result, "skipped", False, None, dispatched=dispatched),
+                expected)
+        dry = make_plan(step, mode="dry-run")
+        self.assertEqual(coordinator.classify(dry, "skipped", False, None,
+                                              dispatched="skipped"),
+                         "dry-run")
+
+    def test_a_head_gets_at_most_two_dispatched_benchmark_runs(self):
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+                "reason": "the benchmark verdict is incomplete: dispatch a "
+                          "full run for the head"}
+        key = make_plan(step, head="d" * 40)["key"]
+        earlier = MONDAY_1500 - datetime.timedelta(hours=3)
+        once = [record(earlier, key=key, outcome="dispatched")]
+        self.assertEqual(make_plan(step, head="d" * 40, log=once)["dispatch"],
+                         179)
+        twice = once + [record(earlier, key=key, outcome="dispatched")]
+        held = make_plan(step, head="d" * 40, log=twice)
+        self.assertNotIn("dispatch", held)
+        self.assertTrue(held["needs_owner"])
+        self.assertIn("inconclusive", held["why"])
+        # A new head is a new step, with its own runs.
+        self.assertEqual(make_plan(step, head="e" * 40, log=twice)["dispatch"],
+                         179)
+
+    def test_a_failed_smoke_run_does_not_hold_the_days_agents(self):
+        earlier = MONDAY_1500 - datetime.timedelta(hours=3)
+        log = [record(earlier, kind="smoke", agent="smoke",
+                      key="smoke", outcome="failure"),
+               record(earlier, key="a", outcome="no-progress"),
+               record(earlier, key="b", outcome="no-progress")]
+        self.assertEqual(make_plan(REVIEW, log=log)["agent"], "auto-review")
+
     def test_off_holds_everything(self):
         result = make_plan(REVIEW, mode="off")
         self.assertIsNone(result["agent"])
@@ -508,6 +560,19 @@ class CommandsTest(unittest.TestCase):
             line, _ = self.record(plan_, {"action": "fix", "pr": 175},
                                   AGENT_RESULT="success", REPORT="")
         self.assertEqual(line["ref"], "my-feature")
+
+    def test_decide_asks_record_to_start_a_benchmark_run_only_when_live(
+            self):
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+                "reason": "dispatch a full run for the head"}
+        self.decide(step)
+        self.assertIn("dispatch_pr=179\n", self.outputs())
+        self.assertIn("run=false\n", self.outputs())
+        os.remove(self.output)
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTO_RESEARCH_MODE": "dry-run"}):
+            self.decide(step)
+        self.assertIn("dispatch_pr=\n", self.outputs())
 
     def test_decide_writes_no_brief_when_nothing_is_due(self):
         plan_, out = self.decide({"action": "none", "reason": "waiting"})

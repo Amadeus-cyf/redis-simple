@@ -268,12 +268,17 @@ run are code with tests, and only the agent itself uses Claude.
 | Record | sorts out how the run ended, checks that the step moved on, appends to the run log, and starts the next run when one is due | no |
 
 - **When:** hourly at minute 7, and at once when CI or the benchmark ends,
-  `main` moves, the owner comments on a pull request, or one is labeled
-  `auto-loop`, reopened, or marked ready. Runs queue, one at a time.
+  `main` moves, or the owner comments on a pull request. When one is opened,
+  reopened, marked ready, or labeled `auto-loop`, `auto-loop.yml` starts a
+  run. Runs queue, one at a time.
 - **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
   repair. GitHub holds the state, and the next run plans from it.
+- **Benchmark runs:** a step that is only a full benchmark run
+  (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
+  with no agent. The agents' token, the Claude GitHub App's, may not start
+  workflows. After 2 such runs for one head, the step goes to the owner.
 - **Separate budgets:** live runs on `main` count only their own records
   toward the limits below and the day's scheduled run. Dry runs and branch
   runs keep theirs apart.

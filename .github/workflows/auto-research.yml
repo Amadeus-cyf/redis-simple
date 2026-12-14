@@ -6,8 +6,10 @@ name: auto-research
 #
 # The runs on main are the automation, and they run unattended:
 # - Every automatic trigger below runs main's workflow file: schedule,
-#   workflow_run, issue_comment, pull_request_target, and push. A pull
-#   request cannot change what runs for it.
+#   workflow_run, issue_comment, and push. A pull request cannot change
+#   what runs for it. auto-loop.yml dispatches a run on main when a pull
+#   request is opened, reopened, marked ready, or labeled auto-loop: GitHub
+#   blocks pull_request_target in public repositories (since 2026-12-02).
 # - Every job checks out the commit the run is for.
 # - On main, the agent's secret comes from the auto-research environment,
 #   which only main may deploy to.
@@ -41,8 +43,6 @@ on:
     types: [completed]
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [labeled, ready_for_review, reopened]
   push:
     branches: [main]
 
@@ -73,12 +73,7 @@ jobs:
       !startsWith(github.event.comment.body, '🛠') &&
       !startsWith(github.event.comment.body, '🔍') &&
       !startsWith(github.event.comment.body, '🤖') &&
-      !contains(github.event.comment.body, '<!-- auto-research:routine -->')) ||
-      (github.event_name == 'pull_request_target' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.action != 'labeled' ||
-      github.event.label.name == 'auto-loop')))
+      !contains(github.event.comment.body, '<!-- auto-research:routine -->')))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -91,6 +86,7 @@ jobs:
     outputs:
       agent: ${{ steps.plan.outputs.agent }}
       run: ${{ steps.plan.outputs.run }}
+      dispatch_pr: ${{ steps.plan.outputs.dispatch_pr }}
       branch: ${{ steps.plan.outputs.branch }}
       label: ${{ steps.plan.outputs.label }}
       schema: ${{ steps.plan.outputs.schema }}
@@ -238,6 +234,17 @@ jobs:
         with:
           name: plan
           path: ${{ runner.temp }}/plan
+      # A step that is only a full benchmark run: the coordinator starts it
+      # with this job's token, since the agents' (the Claude GitHub App's)
+      # may not start workflows. Record logs how it went.
+      - name: Start the benchmark run the step needs
+        id: dispatch
+        if: needs.decide.outputs.dispatch_pr != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.decide.outputs.dispatch_pr }}
+        run: gh workflow run benchmark.yml --repo "${GITHUB_REPOSITORY}" --ref main -f "pr=${NUMBER}"
       - name: Record the run
         id: record
         env:
@@ -246,6 +253,7 @@ jobs:
           AGENT_RESULT: ${{ needs.agent.result }}
           USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
           AGENT_RAN: ${{ needs.agent.outputs.ran }}
+          DISPATCHED: ${{ steps.dispatch.outcome }}
           REPORT: ${{ needs.agent.outputs.report }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
