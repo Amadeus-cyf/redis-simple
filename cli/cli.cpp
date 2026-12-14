@@ -4,6 +4,7 @@
 #include <sys/types.h>
 
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <future>
 #include <memory>
@@ -19,11 +20,21 @@
 
 namespace redis_simple::cli {
 namespace {
+// How long connecting may wait. The kernel completes the handshake with a
+// listening socket by itself, so a busy server does not slow it.
+constexpr int64_t kConnectMilliseconds = 1000;
+// How long a read or a write may wait for the server. On a slow machine its
+// main thread can be busy for more than a second, as Redis' can: a rewrite
+// starts by syncing the new manifest and its directory and then forks, and
+// SAVE writes and syncs a whole file. A wait that runs out still fails the
+// test rather than hanging it.
+constexpr int64_t kReplyMilliseconds = 10'000;
+
 bool WriteToConnection(const connection::Connection* connection,
                        std::string_view commands) {
   RS_LOG_DEBUG("client write %.*s\n", static_cast<int>(commands.size()),
                commands.data());
-  const ssize_t written = connection->SyncWrite(commands, 1000);
+  const ssize_t written = connection->SyncWrite(commands, kReplyMilliseconds);
   return written >= 0 && static_cast<size_t>(written) == commands.size();
 }
 
@@ -58,7 +69,7 @@ CliStatus RedisCli::Connect(const std::string& ip, int port) {
     local.emplace(connection::AddressInfo(*ip_, *port_));
   }
   connection::ConnectionStatus status =
-      connection_->BindAndBlockingConnect(remote, local, 1000);
+      connection_->BindAndBlockingConnect(remote, local, kConnectMilliseconds);
   return status == connection::ConnectionStatus::kError ? CliStatus::kError
                                                         : CliStatus::kOk;
 }
@@ -112,7 +123,7 @@ std::string RedisCli::ReadReplyFromConnection() {
 
   std::array<char, 4096> buffer{};
   while (true) {
-    const ssize_t read = connection_->SyncRead(buffer, 1000);
+    const ssize_t read = connection_->SyncRead(buffer, kReplyMilliseconds);
     if (read <= 0) {
       return std::string(kNoReplyResponse);
     }

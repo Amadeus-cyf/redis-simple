@@ -37,7 +37,7 @@ class RedisCli {
   // Returns one reply with each value on a line of its own, "error" when
   // the queued commands cannot be sent or the reply is not valid RESP, and
   // "no_reply" when the server closes the connection or sends nothing
-  // within a second.
+  // within 10 seconds.
   std::string ReadReply();
   std::future<std::string> ReadReplyAsync();
   ~RedisCli() = default;
