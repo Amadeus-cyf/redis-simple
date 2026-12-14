@@ -91,6 +91,7 @@ jobs:
     outputs:
       agent: ${{ steps.plan.outputs.agent }}
       run: ${{ steps.plan.outputs.run }}
+      dispatch_pr: ${{ steps.plan.outputs.dispatch_pr }}
       branch: ${{ steps.plan.outputs.branch }}
       label: ${{ steps.plan.outputs.label }}
       schema: ${{ steps.plan.outputs.schema }}
@@ -238,6 +239,17 @@ jobs:
         with:
           name: plan
           path: ${{ runner.temp }}/plan
+      # A step that is only a full benchmark run: the coordinator starts it
+      # with this job's token, since the agents' (the Claude GitHub App's)
+      # may not start workflows. Record logs how it went.
+      - name: Start the benchmark run the step needs
+        id: dispatch
+        if: needs.decide.outputs.dispatch_pr != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.decide.outputs.dispatch_pr }}
+        run: gh workflow run benchmark.yml --repo "${GITHUB_REPOSITORY}" --ref main -f "pr=${NUMBER}"
       - name: Record the run
         id: record
         env:
@@ -246,6 +258,7 @@ jobs:
           AGENT_RESULT: ${{ needs.agent.result }}
           USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
           AGENT_RAN: ${{ needs.agent.outputs.ran }}
+          DISPATCHED: ${{ steps.dispatch.outcome }}
           REPORT: ${{ needs.agent.outputs.report }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}

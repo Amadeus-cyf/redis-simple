@@ -274,6 +274,10 @@ run are code with tests, and only the agent itself uses Claude.
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
   repair. GitHub holds the state, and the next run plans from it.
+- **Benchmark runs:** a step that is only a full benchmark run
+  (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
+  with no agent. The agents' token, the Claude GitHub App's, may not start
+  workflows.
 
 | Rule | Limit |
 | --- | --- |
