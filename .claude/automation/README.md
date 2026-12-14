@@ -343,6 +343,27 @@ and where it is here:
    gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple -f kind=smoke
    ```
 
+   **Feature tests on a branch.** Dispatch the workflow on a branch to run
+   that branch's coordinator. An `auto` or `scheduled` run only plans, so
+   `main`'s runs stay the only ones that act. A smoke run's agent uses the
+   `auto-research-test` environment: the same token, but each job waits for
+   your approval on the run's page, so no branch (the agents' own included)
+   runs a changed harness with the token unseen. Branch runs queue apart
+   from `main`'s, are logged with their branch, and start no next run.
+
+   The Claude GitHub App gives its token only to a workflow file identical
+   to `main`'s. So a branch that changes `auto-research.yml` tests Decide,
+   Record, and the agent's setup, and its agent is logged `skipped` until
+   the change merges. A branch that changes only the coordinator, the
+   agents, or the scripts runs its agent in full.
+
+   ```sh
+   gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/auto-research-test \
+     -F 'reviewers[][type]=User' -F 'reviewers[][id]=43771138' -F prevent_self_review=false
+   gh secret set CLAUDE_CODE_OAUTH_TOKEN --env auto-research-test --repo Amadeus-cyf/redis-simple
+   gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple --ref <branch> -f kind=smoke
+   ```
+
 4. **The switch.** Once a day of dry-run plans matches the routine's steps:
    `gh variable set AUTO_RESEARCH_MODE --body live`, then pause the routine
    on its page.

@@ -35,11 +35,15 @@ Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
   coordinator.py record --plan FILE --out DIR [--decision FILE]
   coordinator.py append --into DIR --record DIR
+  coordinator.py output --name NAME --file FILE  (a file as a step output)
 
 Environment: AUTO_RESEARCH_MODE, EVENT (github.event_name), KIND (the
-dispatch's kind input), HINT, RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
-record also reads AGENT_RESULT (needs.agent.result), USAGE_LIMIT ("true"
-when the transcript shows one), and REPORT (the agent's structured output).
+dispatch's kind input), HINT, REF (the run's branch: main, or one a feature
+test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
+record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
+when claude-code-action started Claude, which it skips for a workflow file
+that differs from main's), USAGE_LIMIT ("true" when the transcript shows
+one), and REPORT (the agent's structured output).
 GITHUB_OUTPUT and GITHUB_STEP_SUMMARY are used when GitHub Actions sets them.
 --decision reads next_step.py's decision from a file instead of running it.
 """
@@ -292,12 +296,17 @@ def label_for(plan_):
 
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
-         pr_branch=None, protected=(), failed=False, run_number=0):
+         pr_branch=None, protected=(), failed=False, run_number=0,
+         ref="main"):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
-    its branch, and why."""
+    its branch, and why. A run on a branch other than main is a feature
+    test: it only plans, apart from a smoke run, so the automation on main
+    stays the only one that acts."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
+    if ref != "main" and kind != "smoke" and mode == "live":
+        mode = "dry-run"
     result = {
         "time": now.isoformat(timespec="seconds"),
         "kind": kind,
@@ -313,6 +322,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         "branch": "",
         "why": "",
         "needs_owner": False,
+        "ref": ref,
     }
 
     def hold(why, needs_owner=False):
@@ -376,6 +386,13 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     return result
 
 
+def runs_agent(plan_):
+    """Whether the Agent job runs: an agent is due, and the run is live,
+    or a smoke run, which changes nothing."""
+    return bool(plan_.get("agent")) and (plan_["mode"] == "live" or
+                                         plan_["agent"] == "smoke")
+
+
 def agent_definition(name, root=ROOT):
     """An agent's definition from .claude/agents/, without its front
     matter."""
@@ -418,7 +435,7 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     now = parse_time(plan_["time"])
     if plan_["agent"] == "smoke":
         return SMOKE_BRIEF.format(repository=repository,
-                                  branch=plan_["branch"])
+                                  branch=plan_["branch"]) + "\n"
     attribution = "\n".join(f"  {line}" for line in ATTRIBUTION)
     lines = [
         definition,
@@ -477,16 +494,24 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     return "\n".join(lines) + "\n"
 
 
-def classify(plan_, agent_result, usage_limit, after_key):
+def classify(plan_, agent_result, usage_limit, after_key, ran=True,
+             report=None):
     """The run's outcome (see FAILED). `after_key` is the step due once the
-    agent ended, or None when next_step.py could not say."""
+    agent ended, or None when next_step.py could not say. `ran` is whether
+    Claude started at all, and a smoke run passes only on a report that says
+    every check did."""
     if plan_.get("agent") is None:
         return ("decide-error" if plan_["why"].startswith("next_step.py")
                 else "none")
     if plan_["mode"] == "dry-run" and plan_["agent"] != "smoke":
         return "dry-run"
     if agent_result == "success":
-        if plan_["agent"] == "smoke" or after_key is None:
+        if not ran:
+            return "skipped"
+        if plan_["agent"] == "smoke":
+            return "success" if (report or {}).get("done") is True \
+                else "failure"
+        if after_key is None:
             return "success"
         return "no-progress" if after_key == plan_["key"] else "success"
     if agent_result in ("failure", "cancelled"):
@@ -518,7 +543,7 @@ def ledger_lines(report):
 def log_line(plan_, outcome, *, run, report, after):
     """The run's line for runs.jsonl."""
     line = {key: plan_.get(key) for key in (
-        "time", "kind", "mode", "main", "action", "pr", "head", "key",
+        "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
         "agent", "why", "needs_owner")}
     line.update(run)
     line["outcome"] = outcome
@@ -687,6 +712,7 @@ def environment():
                 "attempt": int(os.environ.get("RUN_ATTEMPT") or 1)},
         "run_number": int(os.environ.get("RUN_NUMBER") or 0),
         "run_url": os.environ.get("RUN_URL", ""),
+        "ref": os.environ.get("REF", "main"),
     }
 
 
@@ -712,7 +738,7 @@ def command_decide(arguments, now=None):
     result = plan(decision, kind=kind, mode=env["mode"], log=log, now=now,
                   main_sha=main_sha(), head=head, pr_branch=branch,
                   protected=protected, failed=failed,
-                  run_number=env["run_number"])
+                  run_number=env["run_number"], ref=env["ref"])
     result["hint"] = env["hint"][:300]
     result["notify"] = bool(first_notice(result, log))
     write_text(os.path.join(arguments.out, "decision.json"),
@@ -730,6 +756,7 @@ def command_decide(arguments, now=None):
                    brief(result, decision, definition, notes=notes,
                          run_url=env["run_url"]))
     write_output("agent", result["agent"] or "")
+    write_output("run", "true" if runs_agent(result) else "false")
     write_output("branch", result["branch"])
     write_output("label", result["label"])
     write_output("schema", json.dumps(REPORT_SCHEMA, separators=(",", ":")))
@@ -743,7 +770,7 @@ def command_record(arguments):
     plan_ = json.loads(read_text(arguments.plan))
     os.makedirs(arguments.out, exist_ok=True)
     report = read_report(os.environ.get("REPORT", ""))
-    ran = bool(plan_.get("agent")) and (plan_["mode"] == "live" or
+    ran = runs_agent(plan_) and (plan_["mode"] == "live" or
                                         plan_["agent"] == "smoke")
     after_decision, after_key = None, None
     if ran and plan_["agent"] != "smoke":
@@ -761,7 +788,9 @@ def command_record(arguments):
                                  decision.get("pr"), head or plan_["main"],
                                  decision.get("round"))
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
-                       os.environ.get("USAGE_LIMIT") == "true", after_key)
+                       os.environ.get("USAGE_LIMIT") == "true", after_key,
+                       ran=os.environ.get("AGENT_RAN", "true") != "false",
+                       report=report)
     line = log_line(plan_, outcome, run=env["run"], report=report,
                     after=after_key)
     write_text(os.path.join(arguments.out, "line.json"),
@@ -820,6 +849,14 @@ def command_append(arguments, now=None):
     return 0
 
 
+def command_output(arguments):
+    """A file's text as a step output, such as the brief for
+    claude-code-action's prompt, between markers GitHub can find whether
+    or not the text ends with a newline."""
+    write_output(arguments.name, read_text(arguments.file))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -838,9 +875,13 @@ def main(argv=None):
                         help="a checkout of the state branch")
     append.add_argument("--record", required=True,
                         help="the record command's --out folder")
+    output = commands.add_parser("output")
+    output.add_argument("--name", required=True)
+    output.add_argument("--file", required=True)
     arguments = parser.parse_args(argv)
     return {"decide": command_decide, "record": command_record,
-            "append": command_append}[arguments.command](arguments)
+            "append": command_append,
+            "output": command_output}[arguments.command](arguments)
 
 
 if __name__ == "__main__":

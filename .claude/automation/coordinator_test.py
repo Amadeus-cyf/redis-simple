@@ -160,6 +160,20 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(result["label"], "review #175")
         self.assertFalse(result["needs_owner"])
 
+    def test_a_run_on_a_branch_only_plans_unless_it_is_a_smoke_run(self):
+        branch = make_plan(REVIEW, ref="my-feature")
+        self.assertEqual(branch["mode"], "dry-run")
+        self.assertEqual(branch["agent"], "auto-review")
+        self.assertFalse(coordinator.runs_agent(branch))
+        self.assertTrue(coordinator.runs_agent(make_plan(REVIEW)))
+        smoke = make_plan({"action": "none"}, kind="smoke", ref="my-feature")
+        self.assertEqual(smoke["mode"], "live")
+        self.assertTrue(coordinator.runs_agent(smoke))
+        self.assertTrue(coordinator.runs_agent(
+            make_plan({"action": "none"}, kind="smoke", mode="dry-run")))
+        self.assertFalse(coordinator.runs_agent(
+            make_plan(REVIEW, mode="dry-run")))
+
     def test_off_holds_everything(self):
         result = make_plan(REVIEW, mode="off")
         self.assertIsNone(result["agent"])
@@ -271,6 +285,22 @@ class ClassifyTest(unittest.TestCase):
                 coordinator.classify(self.plan, result, limited, after),
                 expected, (result, limited, after))
 
+    def test_an_agent_claude_never_started_is_skipped(self):
+        self.assertEqual(coordinator.classify(self.plan, "success", False,
+                                              "fix #175 x", ran=False),
+                         "skipped")
+
+    def test_a_smoke_run_passes_only_on_a_report_of_every_check(self):
+        smoke = make_plan({"action": "none"}, kind="smoke")
+        for report, expected in (({"done": True}, "success"),
+                                 ({"done": False}, "failure"), ({}, "failure"),
+                                 (None, "failure")):
+            self.assertEqual(coordinator.classify(
+                smoke, "success", False, None, report=report), expected)
+        self.assertEqual(coordinator.classify(
+            smoke, "success", False, None, ran=False, report={"done": True}),
+            "skipped")
+
     def test_runs_without_an_agent(self):
         none = make_plan({"action": "none", "reason": "waiting"})
         self.assertEqual(coordinator.classify(none, "skipped", False, None),
@@ -284,7 +314,9 @@ class ClassifyTest(unittest.TestCase):
                          "dry-run")
         smoke = make_plan({"action": "none"}, kind="smoke", mode="dry-run")
         self.assertEqual(coordinator.classify(smoke, "success", False,
-                                              smoke["key"]), "success")
+                                              smoke["key"],
+                                              report={"done": True}),
+                         "success")
 
 
 class ChainAndNoticeTest(unittest.TestCase):
@@ -345,6 +377,14 @@ class BriefTest(unittest.TestCase):
         text = coordinator.brief(plan_, {}, "")
         self.assertIn("Change nothing", text)
         self.assertIn("auto/smoke-42", text)
+
+    def test_every_brief_ends_with_a_newline(self):
+        # The workflow passes the brief as a step output between markers.
+        briefs = [coordinator.brief(make_plan({"action": "none"},
+                                              kind="smoke"), {}, ""),
+                  coordinator.brief(make_plan(REVIEW), REVIEW, "Review.")]
+        for text in briefs:
+            self.assertTrue(text.endswith("\n"))
 
     def test_notes_section(self):
         self.assertEqual(coordinator.notes_section("", ""), "(none yet)")
@@ -415,6 +455,14 @@ class CommandsTest(unittest.TestCase):
         with open(self.summary, encoding="utf-8") as file:
             self.assertIn("auto-review", file.read())
 
+    def test_a_feature_test_on_a_branch_is_logged_with_its_branch(self):
+        with unittest.mock.patch.dict(os.environ, {"REF": "my-feature"}):
+            plan_, _ = self.decide(REVIEW)
+            self.assertEqual(plan_["ref"], "my-feature")
+            line, _ = self.record(plan_, {"action": "fix", "pr": 175},
+                                  AGENT_RESULT="success", REPORT="")
+        self.assertEqual(line["ref"], "my-feature")
+
     def test_decide_writes_no_brief_when_nothing_is_due(self):
         plan_, out = self.decide({"action": "none", "reason": "waiting"})
         self.assertIsNone(plan_["agent"])
@@ -468,6 +516,33 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("notify_pr=175\n", self.outputs())
         with open(os.path.join(out, "notify.md"), encoding="utf-8") as file:
             self.assertIn("scripts/measure/", file.read())
+
+    def read_outputs(self):
+        """The step outputs, parsed as GitHub parses $GITHUB_OUTPUT."""
+        values, lines = {}, iter(self.outputs().split("\n"))
+        for line in lines:
+            if "<<" in line:
+                name, marker = line.split("<<", 1)
+                value = []
+                for body in lines:
+                    if body == marker:
+                        break
+                    value.append(body)
+                else:
+                    raise AssertionError(f"no end marker for {name}")
+                values[name] = "\n".join(value)
+            elif "=" in line:
+                name, value = line.split("=", 1)
+                values[name] = value
+        return values
+
+    def test_output_passes_a_brief_with_or_without_a_final_newline(self):
+        for text in ("line one\nline two", "line one\nline two\n",
+                     "\n\nspaced\n\n"):
+            os.remove(self.output) if os.path.exists(self.output) else None
+            path = self.write("brief.md", text)
+            coordinator.main(["output", "--name", "text", "--file", path])
+            self.assertEqual(self.read_outputs()["text"], text, repr(text))
 
     def test_append_prunes_old_lines_and_keeps_the_ledger(self):
         into = os.path.join(self.root, "branch")
