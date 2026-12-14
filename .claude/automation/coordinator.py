@@ -296,12 +296,17 @@ def label_for(plan_):
 
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
-         pr_branch=None, protected=(), failed=False, run_number=0):
+         pr_branch=None, protected=(), failed=False, run_number=0,
+         ref="main"):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
-    its branch, and why."""
+    its branch, and why. A run on a branch other than main is a feature
+    test: it only plans, apart from a smoke run, so the automation on main
+    stays the only one that acts."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
+    if ref != "main" and kind != "smoke" and mode == "live":
+        mode = "dry-run"
     result = {
         "time": now.isoformat(timespec="seconds"),
         "kind": kind,
@@ -317,6 +322,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         "branch": "",
         "why": "",
         "needs_owner": False,
+        "ref": ref,
     }
 
     def hold(why, needs_owner=False):
@@ -378,6 +384,13 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                                     now, run_number))
     result["label"] = label_for(result)
     return result
+
+
+def runs_agent(plan_):
+    """Whether the Agent job runs: an agent is due, and the run is live,
+    or a smoke run, which changes nothing."""
+    return bool(plan_.get("agent")) and (plan_["mode"] == "live" or
+                                         plan_["agent"] == "smoke")
 
 
 def agent_definition(name, root=ROOT):
@@ -725,9 +738,8 @@ def command_decide(arguments, now=None):
     result = plan(decision, kind=kind, mode=env["mode"], log=log, now=now,
                   main_sha=main_sha(), head=head, pr_branch=branch,
                   protected=protected, failed=failed,
-                  run_number=env["run_number"])
+                  run_number=env["run_number"], ref=env["ref"])
     result["hint"] = env["hint"][:300]
-    result["ref"] = env["ref"]
     result["notify"] = bool(first_notice(result, log))
     write_text(os.path.join(arguments.out, "decision.json"),
                json.dumps(decision, indent=1, ensure_ascii=False) + "\n")
@@ -744,6 +756,7 @@ def command_decide(arguments, now=None):
                    brief(result, decision, definition, notes=notes,
                          run_url=env["run_url"]))
     write_output("agent", result["agent"] or "")
+    write_output("run", "true" if runs_agent(result) else "false")
     write_output("branch", result["branch"])
     write_output("label", result["label"])
     write_output("schema", json.dumps(REPORT_SCHEMA, separators=(",", ":")))
@@ -757,7 +770,7 @@ def command_record(arguments):
     plan_ = json.loads(read_text(arguments.plan))
     os.makedirs(arguments.out, exist_ok=True)
     report = read_report(os.environ.get("REPORT", ""))
-    ran = bool(plan_.get("agent")) and (plan_["mode"] == "live" or
+    ran = runs_agent(plan_) and (plan_["mode"] == "live" or
                                         plan_["agent"] == "smoke")
     after_decision, after_key = None, None
     if ran and plan_["agent"] != "smoke":

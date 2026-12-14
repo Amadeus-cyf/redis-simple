@@ -160,6 +160,20 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(result["label"], "review #175")
         self.assertFalse(result["needs_owner"])
 
+    def test_a_run_on_a_branch_only_plans_unless_it_is_a_smoke_run(self):
+        branch = make_plan(REVIEW, ref="my-feature")
+        self.assertEqual(branch["mode"], "dry-run")
+        self.assertEqual(branch["agent"], "auto-review")
+        self.assertFalse(coordinator.runs_agent(branch))
+        self.assertTrue(coordinator.runs_agent(make_plan(REVIEW)))
+        smoke = make_plan({"action": "none"}, kind="smoke", ref="my-feature")
+        self.assertEqual(smoke["mode"], "live")
+        self.assertTrue(coordinator.runs_agent(smoke))
+        self.assertTrue(coordinator.runs_agent(
+            make_plan({"action": "none"}, kind="smoke", mode="dry-run")))
+        self.assertFalse(coordinator.runs_agent(
+            make_plan(REVIEW, mode="dry-run")))
+
     def test_off_holds_everything(self):
         result = make_plan(REVIEW, mode="off")
         self.assertIsNone(result["agent"])

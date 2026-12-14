@@ -12,10 +12,11 @@ name: auto-research
 # - On main, the agent's secret comes from the auto-research environment,
 #   which only main may deploy to.
 # A run dispatched on another branch tests that branch's coordinator, as a
-# feature test. Its agent uses the auto-research-test environment, which
+# feature test. It only plans, apart from a smoke run, so main's runs stay
+# the only ones that act, and it queues apart from them and starts no next
+# run. A smoke run's agent uses the auto-research-test environment, which
 # holds the same secret but waits for the owner's approval before each job,
-# so no branch runs its own harness with the token unseen. It starts no
-# next run.
+# so no branch runs its own harness with the token unseen.
 #
 # AUTO_RESEARCH_MODE (a repository variable) turns it on: dry-run plans and
 # logs every run but starts no agent, live starts them, and anything else
@@ -45,10 +46,12 @@ on:
   push:
     branches: [main]
 
-# Runs queue: each one plans from GitHub's state when it starts, so a run
-# GitHub drops from the queue loses nothing the next one does not see.
+# Runs on main queue: each one plans from GitHub's state when it starts, so
+# a run GitHub drops from the queue loses nothing the next one does not see.
+# A branch's feature tests queue apart, so one waiting for the owner's
+# approval never holds up main's.
 concurrency:
-  group: auto-research
+  group: ${{ github.ref == 'refs/heads/main' && 'auto-research' || format('auto-research-test-{0}', github.ref_name) }}
   cancel-in-progress: false
 
 permissions: {}
@@ -87,6 +90,7 @@ jobs:
       statuses: read
     outputs:
       agent: ${{ steps.plan.outputs.agent }}
+      run: ${{ steps.plan.outputs.run }}
       branch: ${{ steps.plan.outputs.branch }}
       label: ${{ steps.plan.outputs.label }}
       schema: ${{ steps.plan.outputs.schema }}
@@ -129,10 +133,7 @@ jobs:
     # step it takes is in Decide's summary and the run log.
     name: Agent
     needs: decide
-    if: >-
-      needs.decide.outputs.agent != '' &&
-      (vars.AUTO_RESEARCH_MODE == 'live' ||
-      needs.decide.outputs.agent == 'smoke')
+    if: needs.decide.outputs.run == 'true'
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240

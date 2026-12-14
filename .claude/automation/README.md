@@ -344,12 +344,12 @@ and where it is here:
    ```
 
    **Feature tests on a branch.** Dispatch the workflow on a branch to run
-   that branch's coordinator: a smoke run, or a whole run (`kind` `auto` or
-   `scheduled`). Decide and Record run at once. The agent uses the
+   that branch's coordinator. An `auto` or `scheduled` run only plans, so
+   `main`'s runs stay the only ones that act. A smoke run's agent uses the
    `auto-research-test` environment: the same token, but each job waits for
-   your approval on the run's page. That way no branch, the agents' own
-   included, runs a changed harness with the token unseen. A branch run is
-   logged with its branch and starts no next run.
+   your approval on the run's page, so no branch (the agents' own included)
+   runs a changed harness with the token unseen. Branch runs queue apart
+   from `main`'s, are logged with their branch, and start no next run.
 
    The Claude GitHub App gives its token only to a workflow file identical
    to `main`'s. So a branch that changes `auto-research.yml` tests Decide,
