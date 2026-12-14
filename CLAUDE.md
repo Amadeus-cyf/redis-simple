@@ -681,7 +681,9 @@ Before committing, run the relevant build and tests.
   `README.md` stays short: requirements, build, run, the command coverage
   list, and links. Details live next to what they describe:
   `server/README.md` (protocol, threaded I/O, transactions),
-  `server/aof/README.md`, `server/rdb/README.md`, `integration/README.md`,
+  `server/aof/README.md`, `server/rdb/README.md`, `containers/README.md`
+  and `data_types/README.md` (what each structure is, its Redis
+  counterpart, and its encodings), `integration/README.md`,
   `fuzz/README.md`, `benchmarks/README.md`, `scripts/README.md` (test
   runners and checks), `scripts/measure/README.md` (measurement scripts,
   which CTest and `ci.yml` do not use), `.claude/automation/README.md`
