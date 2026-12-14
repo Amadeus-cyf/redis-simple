@@ -688,6 +688,12 @@ Before committing, run the relevant build and tests.
   (the auto-research automation's schedule, prompt, and scripts), and
   `docs/development.md` (tooling, style, CI). `AGENTS.md` only
   points here, so keep the guidance in this file.
+- Keep READMEs scannable: overviews in headings, tables, and short bullets,
+  with no paragraph or list item over 8 lines (`scripts/check_docs.py`,
+  which CI's Quality job runs). A change adds a table row or a one-line
+  bullet, not a sentence to an existing paragraph; the rules' fine print
+  belongs next to the code (docstrings, the agents' definitions, the
+  routine's prompt). Keep section names other files cite.
 - Agent skills live in `.claude/skills/<name>/SKILL.md`, and `.agents/skills`
   is a symlink to that folder, so keep one copy. Use the `pre-pr-check` skill
   before committing or opening a pull request, and update it when the checks
