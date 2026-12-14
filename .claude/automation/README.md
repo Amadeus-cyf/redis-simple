@@ -19,7 +19,9 @@ Contents: [How a run works](#how-a-run-works) ·
 [The review loop](#the-review-loop) ·
 [Merges, CI fixes, and the benchmark](#merges-ci-fixes-and-the-benchmark) ·
 [Runs GitHub starts](#runs-github-starts) ·
-[Cost and limits](#cost-and-limits) · [Owner setup](#owner-setup) ·
+[Cost and limits](#cost-and-limits) ·
+[Coordinator (GitHub Actions)](#coordinator-github-actions) ·
+[Owner setup](#owner-setup) ·
 [Scripts](#scripts)
 
 ## How a run works
@@ -256,6 +258,104 @@ failures to fix.
     review events then run with the secrets. Only accounts with write access
     can push such a branch, and they can read the secrets anyway.
 
+## Coordinator (GitHub Actions)
+
+The routine's replacement, phased in by a variable.
+`.github/workflows/auto-research.yml` runs `coordinator.py`, so the rules of a
+run are code with tests, and only the agent itself uses Claude.
+
+| Job | Does | Uses Claude |
+| --- | --- | --- |
+| Decide | reads the run log and `next_step.py`'s step, plans the run (`plan.json`), and writes the agent's brief | no |
+| Agent | runs `auto-implement` or `auto-review` through claude-code-action; it may push only to its step's branch | yes |
+| Record | sorts out how the run ended, checks that the step moved on, appends to the run log, and starts the next run when one is due | no |
+
+- **When:** hourly at minute 7, and at once when CI or the benchmark ends,
+  `main` moves, the owner comments on a pull request, or one is labeled
+  `auto-loop`, reopened, or marked ready. Runs queue, one at a time.
+- **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
+  plans and logs every run but starts no agent; `live` starts them.
+- **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
+  repair. GitHub holds the state, and the next run plans from it.
+
+| Rule | Limit |
+| --- | --- |
+| Scheduled run, the only one that opens pull requests | Sunday, Tuesday, and Thursday: the first fire from 01:00 Asia/Tokyo, again at the next fire if it failed |
+| Other runs | only `fix`, `fix-ci`, `ready`, `close`, `review`, and `final-check` |
+| Agents a day outside scheduled runs | 12 |
+| After a usage limit | no agent for 30 minutes |
+| Failed agents a day | 3, then none until the next day |
+| Tries at one step that leave it where it was | 3, then the owner is told on the pull request |
+| An `auto/` pull request that changes the coordinator, the agents, or the judge (`PROTECTED`) | goes to the owner |
+
+What it keeps:
+
+| Where | What |
+| --- | --- |
+| `runs.jsonl` on the `auto-research-state` branch | each run's plan and outcome, 90 days; only Record writes the branch |
+| `ledger.md`, `tried-and-rejected.md` there | what the agents learned, and ideas not to retry; both go into every implementation brief |
+| Each run's artifacts | the plan and brief, and the agent's transcript, 90 days |
+
+### Safeguards
+
+What Anthropic's posts on automated R&D and long-running agents recommend,
+and where it is here:
+
+| Practice | Source | Here |
+| --- | --- | --- |
+| Agents "identified, sandboxed, limited in their network access, and monitored with a path to human review" | [AI R&D Risk Update][risk], §3.2.8 | a fresh runner per agent, pushes only to its step's branch, a transcript of every run, and a person merges every change |
+| "Eyes on everything": centralized logs, analyzed | [AI R&D Risk Update][risk], §4 | every run in `runs.jsonl`; transcripts for 90 days |
+| Able to turn off what monitoring cannot cover | [AI R&D Risk Update][risk], §4 | `AUTO_RESEARCH_MODE=off` |
+| Staged rollout | [AI R&D Risk Update][risk], §3.2.3 | `dry-run` next to the routine first, then `live` |
+| Watch for reward hacking | [AI R&D Risk Update][risk], §3.2.7 | the judge and the coordinator always come from `main`; an `auto/` pull request that changes them goes to the owner; the held-out workload changes every run |
+| Session state outside the harness, so the harness can die | [Scaling Managed Agents][managed] | GitHub and the run log hold the state |
+| Separate the doer from the judge, and a near-perfect verifier | [Harness design][harness], [C compiler][compiler] | separate implementation and review agents; CI and the benchmark judge are the oracles |
+| Record failed approaches | [Long-running Claude][science] | `tried-and-rejected.md` and the ledger |
+| Tokens out of the agent's reach | [Scaling Managed Agents][managed] | partly: the token is in the agent's environment, but only `main`'s runs reach it (the `auto-research` environment), and Decide and Record hold none |
+
+[risk]: https://assets.claude.com/5138206ba4bff1f425c849a6198b806a4d962ad5.pdf
+[managed]: https://www.anthropic.com/research/managed-agents
+[harness]: https://www.anthropic.com/research/harness-design-long-running-apps
+[compiler]: https://www.anthropic.com/engineering/building-c-compiler
+[science]: https://www.anthropic.com/research/long-running-claude
+
+### Coordinator setup
+
+1. **The environment and the token.** Only `main` may deploy to
+   `auto-research`, so a pull request's workflow never reaches its secret.
+   `claude setup-token` prints a long-lived token for your Claude plan; paste
+   it at the `gh secret set` prompt:
+
+   ```sh
+   gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/auto-research \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/Amadeus-cyf/redis-simple/environments/auto-research/deployment-branch-policies \
+     -f name=main -f type=branch
+   claude setup-token
+   gh secret set CLAUDE_CODE_OAUTH_TOKEN --env auto-research --repo Amadeus-cyf/redis-simple
+   ```
+
+2. **The GitHub App.** The agent pushes with the [Claude GitHub App][app]'s
+   token, so its pushes start CI. It is installed here already.
+3. **Dry run and a smoke test.** The smoke run checks the agent's tools and
+   changes nothing:
+
+   ```sh
+   gh variable set AUTO_RESEARCH_MODE --body dry-run --repo Amadeus-cyf/redis-simple
+   gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple -f kind=smoke
+   ```
+
+4. **The switch.** Once a day of dry-run plans matches the routine's steps:
+   `gh variable set AUTO_RESEARCH_MODE --body live`, then pause the routine
+   on its page.
+5. **The notes** (optional). Copy the Project's ledger and the "Tried and
+   rejected" section of its hand-off into `ledger.md` and
+   `tried-and-rejected.md` on `auto-research-state`. Like the repository,
+   the branch is public.
+
+[app]: https://github.com/apps/claude
+
 ## Owner setup
 
 Steps 2 and 3 turn on GitHub's fires. Until then only the schedule runs, and
@@ -323,6 +423,7 @@ read. Their docstrings hold the details.
 | `review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
 | `hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |
+| `coordinator.py decide`, `record`, `append` | plans, records, and logs a run of `auto-research.yml` ("Coordinator") |
 | `gh_rest.py` | the `gh api` calls, retried when a failure may pass |
 
 The tests use recorded GitHub responses and callgrind files in `testdata/`, and

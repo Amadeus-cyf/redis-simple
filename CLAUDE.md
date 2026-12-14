@@ -730,6 +730,17 @@ Before committing, run the relevant build and tests.
   and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
   with the prompt's steps 0, 2 and 3 and `auto-implement.md`.
+- `.github/workflows/auto-research.yml` runs the automation's coordinator,
+  `.claude/automation/coordinator.py`, in GitHub Actions. It replaces the
+  cloud routine once the `AUTO_RESEARCH_MODE` variable is `live` (`dry-run`
+  plans and logs, with no agents). Keep a run's rules in code with tests,
+  as `next_step.py`'s are. Every trigger runs main's workflow file, and
+  every job checks out `main`. Only the agent job holds Claude credentials,
+  in the `auto-research` environment, which only `main` deploys to. Only the
+  Record job writes the `auto-research-state` branch (the run log). An
+  `auto/` pull request never changes what decides, runs, or judges the
+  automation (`coordinator.PROTECTED`): keep that list and the brief's hard
+  rules in step with `routine-prompt.md` while both exist.
 - The auto-research automation (a cloud routine that opens and reviews one
   `auto/` pull request at a time, each titled
   `[autoresearch] Area: what changes`) starts the agents defined in
