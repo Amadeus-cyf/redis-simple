@@ -766,7 +766,11 @@ Before committing, run the relevant build and tests.
   changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, and effort, and the schedule and run-log lines
-  `.claude/automation/README.md` describes.
+  `.claude/automation/README.md` describes. Keep that README an overview
+  for the owner: headings, tables, and short bullets, about 300 lines. The
+  rules' details belong in the scripts' docstrings, the agents' definitions,
+  and the prompt; add a line to the README only for what a reader needs
+  before opening them.
   `.claude/automation/review_loop.py`, which the review agent runs after
   each round and the implementation agent after each answer, keeps a pull
   request's review loop table from the same tags; its tests check that it
