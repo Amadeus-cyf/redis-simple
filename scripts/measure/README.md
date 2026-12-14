@@ -219,9 +219,11 @@ move more:
 - **Jobs** are named `Measure (PLATFORM, PART)`, and the setup job's
   `runners` output maps each platform to its runner. A newer run for the same
   pull request cancels an older one.
-- **Not measured:** a pull request whose files are all documentation
-  (`scripts/only_docs_changed.sh`). The scripts that measure and judge come
-  from `main`, never from the pull request.
+- **Not measured:** a pull request that cannot change the server or how it
+  is measured (`scripts/server_unchanged.sh`), such as docs, tests, the test
+  client, `.claude/`, or other workflows. Two identical servers on shared
+  runners only show noise, such as a p99 35% apart. The scripts that measure
+  and judge come from `main`, never from the pull request.
 
 ### The verdict
 

@@ -988,8 +988,13 @@ Before committing, run the relevant build and tests.
   request is queued or running: it shares that run's concurrency group
   (`benchmark-<n>`, `cancel-in-progress`) and cancels it, and the gate needs
   the full run (see "CI" and "Benchmarks" in `docs/development.md`).
-- CI runs only its Quality job, and the benchmark workflow measures nothing,
-  for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
+- The benchmark workflow measures nothing for a pull request that cannot
+  change the server or how it is measured (`scripts/server_unchanged.sh`,
+  which `next_step.py` asks too): measuring identical servers only shows
+  runner noise. Keep a path that can change the server binary, its build,
+  or the measurement out of that script's "unchanged" list.
+- CI runs only its Quality job for a pull request whose paths nothing
+  builds: Markdown, `LICENSE`, and
   `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
   `next_step.py`'s `docs_only`. Quality runs for every change and runs the
   automation's unit tests, so those tests are all that checks a change to

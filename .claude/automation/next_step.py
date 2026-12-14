@@ -747,6 +747,17 @@ def only_docs(names, root):
     return result.returncode == 0
 
 
+def server_unchanged(names, root):
+    """scripts/server_unchanged.sh's answer for these files: none of them
+    can change the server the benchmark measures, or how it measures, so
+    benchmark.yml measures nothing for the pull request and its gate needs
+    no verdict. Docs-only pull requests are among them."""
+    script = os.path.join(root, "scripts", "server_unchanged.sh")
+    result = subprocess.run([script], input="\n".join(names) + "\n",
+                            text=True, capture_output=True, check=False)
+    return result.returncode == 0
+
+
 def mergeable_unknown(pull):
     """Whether GitHub has not worked out yet if the pull request conflicts
     with its base."""
@@ -872,7 +883,8 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
     commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
     branch = pull["head"]["ref"]
     line = targets[1].strip() if targets else ""
-    benchmark = ({"status": "not-needed"} if docs_only else
+    benchmark = ({"status": "not-needed"}
+                 if docs_only or server_unchanged(names, root) else
                  benchmark_state(rest, repository, number, head, runs,
                                  dispatched, issue_comments))
     # A "no-gain" from a run that measured Linux alone needs a full run

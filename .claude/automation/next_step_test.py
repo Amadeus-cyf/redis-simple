@@ -278,12 +278,17 @@ class NextStepTest(unittest.TestCase):
         self.assertTrue(decision["docs_only"])
         self.assertEqual(decision["benchmark"], {"status": "not-needed"})
         self.assertEqual(decision["max_rounds"], 3)
-        # A script CI runs is measured, though no compiler builds it.
+        # A script CI runs is code, but cannot change the server: not
+        # measured either (scripts/server_unchanged.sh).
         self.files().append({"filename": "scripts/format.sh"})
         decision = self.decide()
         self.assertFalse(decision["docs_only"])
-        self.assertEqual(decision["benchmark"]["status"], "pass")
+        self.assertEqual(decision["benchmark"], {"status": "not-needed"})
         self.assertEqual(decision["max_rounds"], 3)
+        # What measures is measured.
+        self.files().append({"filename": "scripts/measure/compare_builds.py"})
+        self.assertNotEqual(self.decide()["benchmark"]["status"],
+                            "not-needed")
 
     def test_a_rename_counts_its_old_path(self):
         # A script moved from scripts/ into .claude/ takes a path CI runs
@@ -293,7 +298,11 @@ class NextStepTest(unittest.TestCase):
         self.files()[-1]["previous_filename"] = "scripts/check.sh"
         decision = self.decide()
         self.assertFalse(decision["docs_only"])
-        self.assertEqual(decision["benchmark"]["status"], "pass")
+        # A script cannot change the server, so it needs no benchmark.
+        self.assertEqual(decision["benchmark"], {"status": "not-needed"})
+        # A source moved away still changes the server: it is measured.
+        self.files()[-1]["previous_filename"] = "server/check.cpp"
+        self.assertEqual(self.decide()["benchmark"]["status"], "pass")
 
     def test_legacy_reviews_on_one_head_count_once(self):
         events = next_step.review_events(self.reviews())
@@ -1668,15 +1677,15 @@ class NextStepTest(unittest.TestCase):
         # benchmark.yml skips a branch that is not auto/, and an auto/ one
         # whose own copy of the workflow is edited. Either way nothing was
         # measured: the gate waits for a dispatch's verdict, on any branch,
-        # whether the change builds code or not. Only docs skip it.
+        # whether the change builds code or not. Only a pull request that
+        # cannot change the server skips it.
         comments = self.responses[f"{BASE}/issues/123/comments"]
         comments.remove(self.benchmark_comment())
         self.benchmark_run().update(status="completed", conclusion="skipped")
         files = self.files()
         recorded = list(files)
         for ref in ("auto/2026-12-01-docs-match-tree", "next-step-fix"):
-            # A script CI runs builds nothing but is not docs (.claude/ is).
-            for changed in ("scripts/format.sh", "server/db/db.cpp"):
+            for changed in ("CMakeLists.txt", "server/db/db.cpp"):
                 with self.subTest(ref=ref, changed=changed):
                     self.pull()["head"]["ref"] = ref
                     files[:] = recorded + [{"filename": changed}]
@@ -2007,6 +2016,50 @@ class BodyPointsTest(unittest.TestCase):
         self.assertTrue(no_points([unattached]))
         self.assertFalse(no_points([{**unattached,
                                      "created_at": "2026-12-02T21:00:00Z"}]))
+
+
+class ServerUnchangedTest(unittest.TestCase):
+    """scripts/server_unchanged.sh, by which benchmark.yml measures nothing
+    for a pull request, and next_step.py needs no verdict for it: none of
+    its files can change the server or how it is measured."""
+
+    def unchanged(self, *names):
+        return next_step.server_unchanged(list(names), next_step.ROOT)
+
+    def test_docs_tests_clients_and_other_workflows_leave_it(self):
+        # What #179 (cli/), #180 and #178 (workflows and .claude/), and a
+        # test-only change touch.
+        self.assertTrue(self.unchanged("CLAUDE.md", "cli/cli.cpp", "cli/cli.h"))
+        self.assertTrue(self.unchanged(
+            ".github/workflows/auto-research.yml",
+            ".github/workflows/auto-loop.yml",
+            ".claude/automation/coordinator.py", "README.md"))
+        self.assertTrue(self.unchanged(
+            "containers/dict_test.cpp", "containers/listpack_test_util.h",
+            "integration/commands/key_client_test.cpp", "fuzz/db_fuzzer.cpp",
+            "benchmarks/dict_benchmark.cpp", "scripts/check_docs.py"))
+
+    def test_sources_builds_and_what_measures_change_it(self):
+        for path in ("containers/dict.h", "server/main.cpp", "utils/crc64.cpp",
+                     "CMakeLists.txt", "cli/CMakeLists.txt",
+                     "CMakePresets.json", "third_party/mimalloc",
+                     ".gitmodules", "scripts/measure/judge_benchmark.py",
+                     "scripts/build_latest_redis.sh",
+                     "scripts/server_unchanged.sh",
+                     ".github/workflows/benchmark.yml"):
+            with self.subTest(path=path):
+                self.assertFalse(self.unchanged(path))
+                self.assertFalse(self.unchanged("README.md", path))
+
+    def test_no_paths_are_a_change(self):
+        self.assertFalse(self.unchanged())
+
+    def test_docs_only_is_server_unchanged(self):
+        for names in (["README.md"], [".claude/agents/auto-review.md",
+                                      "LICENSE"]):
+            with self.subTest(names=names):
+                self.assertTrue(next_step.only_docs(names, next_step.ROOT))
+                self.assertTrue(self.unchanged(*names))
 
 
 class OnlyDocsTest(unittest.TestCase):

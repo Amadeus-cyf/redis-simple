@@ -18,7 +18,11 @@ Run every script from the repository root.
 - `only_docs_changed.sh`: reads a pull request's changed paths and
   succeeds when all are docs in its wide sense, paths nothing is built from:
   Markdown, `LICENSE`, and `.claude/`. `ci.yml` then runs its Quality job
-  alone, and the benchmark workflow measures nothing.
+  alone.
+- `server_unchanged.sh`: reads changed paths and succeeds when none can
+  change the server the benchmark measures, or how it measures. Then the
+  benchmark workflow measures nothing, since two identical servers only show
+  runner noise.
 - [`measure/`](measure/README.md): performance and memory measurement,
   not used by CTest or `ci.yml`; the benchmark workflow runs some of them.
 
