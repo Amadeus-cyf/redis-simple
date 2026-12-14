@@ -346,6 +346,14 @@ class BriefTest(unittest.TestCase):
         self.assertIn("Change nothing", text)
         self.assertIn("auto/smoke-42", text)
 
+    def test_every_brief_ends_with_a_newline(self):
+        # The workflow passes the brief as a step output between markers.
+        briefs = [coordinator.brief(make_plan({"action": "none"},
+                                              kind="smoke"), {}, ""),
+                  coordinator.brief(make_plan(REVIEW), REVIEW, "Review.")]
+        for text in briefs:
+            self.assertTrue(text.endswith("\n"))
+
     def test_notes_section(self):
         self.assertEqual(coordinator.notes_section("", ""), "(none yet)")
         ledger = "# Ledger\n\n" + "\n".join(f"- {n}" for n in range(100))

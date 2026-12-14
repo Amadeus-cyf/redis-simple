@@ -418,7 +418,7 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     now = parse_time(plan_["time"])
     if plan_["agent"] == "smoke":
         return SMOKE_BRIEF.format(repository=repository,
-                                  branch=plan_["branch"])
+                                  branch=plan_["branch"]) + "\n"
     attribution = "\n".join(f"  {line}" for line in ATTRIBUTION)
     lines = [
         definition,
