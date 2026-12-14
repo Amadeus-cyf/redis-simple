@@ -762,6 +762,8 @@ class NextStepTest(unittest.TestCase):
                       "pipeline 16 / HSET; macOS arm64, cpu, no pipeline)",
                       decision["reason"])
         self.assertIn("dispatch a full run", decision["reason"])
+        # The coordinator starts the run, since the agents' token may not.
+        self.assertEqual(decision["dispatch"], "benchmark")
         # The pull request's own run, not a dispatched full one.
         self.assertNotIn("dispatched", decision["benchmark"])
 
@@ -783,6 +785,8 @@ class NextStepTest(unittest.TestCase):
         self.assertTrue(decision["benchmark"]["dispatched"])
         self.assertIn("after a full run dispatched for the head: find out "
                       "why", decision["reason"])
+        # Finding out why is an agent's work, not another run.
+        self.assertNotIn("dispatch", decision)
 
     def test_pass_and_no_gain_hold_only_for_the_targets_they_judged(self):
         # Editing the body's Benchmark-Targets line starts no run, so the
