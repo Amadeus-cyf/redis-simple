@@ -40,8 +40,10 @@ Usage:
 Environment: AUTO_RESEARCH_MODE, EVENT (github.event_name), KIND (the
 dispatch's kind input), HINT, REF (the run's branch: main, or one a feature
 test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
-record also reads AGENT_RESULT (needs.agent.result), USAGE_LIMIT ("true"
-when the transcript shows one), and REPORT (the agent's structured output).
+record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
+when claude-code-action started Claude, which it skips for a workflow file
+that differs from main's), USAGE_LIMIT ("true" when the transcript shows
+one), and REPORT (the agent's structured output).
 GITHUB_OUTPUT and GITHUB_STEP_SUMMARY are used when GitHub Actions sets them.
 --decision reads next_step.py's decision from a file instead of running it.
 """
@@ -479,16 +481,24 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     return "\n".join(lines) + "\n"
 
 
-def classify(plan_, agent_result, usage_limit, after_key):
+def classify(plan_, agent_result, usage_limit, after_key, ran=True,
+             report=None):
     """The run's outcome (see FAILED). `after_key` is the step due once the
-    agent ended, or None when next_step.py could not say."""
+    agent ended, or None when next_step.py could not say. `ran` is whether
+    Claude started at all, and a smoke run passes only on a report that says
+    every check did."""
     if plan_.get("agent") is None:
         return ("decide-error" if plan_["why"].startswith("next_step.py")
                 else "none")
     if plan_["mode"] == "dry-run" and plan_["agent"] != "smoke":
         return "dry-run"
     if agent_result == "success":
-        if plan_["agent"] == "smoke" or after_key is None:
+        if not ran:
+            return "skipped"
+        if plan_["agent"] == "smoke":
+            return "success" if (report or {}).get("done") is True \
+                else "failure"
+        if after_key is None:
             return "success"
         return "no-progress" if after_key == plan_["key"] else "success"
     if agent_result in ("failure", "cancelled"):
@@ -765,7 +775,9 @@ def command_record(arguments):
                                  decision.get("pr"), head or plan_["main"],
                                  decision.get("round"))
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
-                       os.environ.get("USAGE_LIMIT") == "true", after_key)
+                       os.environ.get("USAGE_LIMIT") == "true", after_key,
+                       ran=os.environ.get("AGENT_RAN", "true") != "false",
+                       report=report)
     line = log_line(plan_, outcome, run=env["run"], report=report,
                     after=after_key)
     write_text(os.path.join(arguments.out, "line.json"),

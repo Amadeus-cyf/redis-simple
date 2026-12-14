@@ -147,6 +147,10 @@ jobs:
     outputs:
       report: ${{ steps.claude.outputs.structured_output }}
       usage_limit: ${{ steps.usage.outputs.limit }}
+      # claude-code-action ends successfully without starting Claude when
+      # it skips a run, as it does for a workflow file that differs from
+      # main's, so Record tells a run from a skip by the transcript.
+      ran: ${{ steps.claude.outputs.execution_file != '' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -240,6 +244,7 @@ jobs:
           AUTO_RESEARCH_MODE: ${{ vars.AUTO_RESEARCH_MODE }}
           AGENT_RESULT: ${{ needs.agent.result }}
           USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
+          AGENT_RAN: ${{ needs.agent.outputs.ran }}
           REPORT: ${{ needs.agent.outputs.report }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}

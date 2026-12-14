@@ -351,6 +351,12 @@ and where it is here:
    included, runs a changed harness with the token unseen. A branch run is
    logged with its branch and starts no next run.
 
+   The Claude GitHub App gives its token only to a workflow file identical
+   to `main`'s. So a branch that changes `auto-research.yml` tests Decide,
+   Record, and the agent's setup, and its agent is logged `skipped` until
+   the change merges. A branch that changes only the coordinator, the
+   agents, or the scripts runs its agent in full.
+
    ```sh
    gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/auto-research-test \
      -F 'reviewers[][type]=User' -F 'reviewers[][id]=43771138' -F prevent_self_review=false

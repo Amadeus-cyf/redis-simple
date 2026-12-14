@@ -271,6 +271,22 @@ class ClassifyTest(unittest.TestCase):
                 coordinator.classify(self.plan, result, limited, after),
                 expected, (result, limited, after))
 
+    def test_an_agent_claude_never_started_is_skipped(self):
+        self.assertEqual(coordinator.classify(self.plan, "success", False,
+                                              "fix #175 x", ran=False),
+                         "skipped")
+
+    def test_a_smoke_run_passes_only_on_a_report_of_every_check(self):
+        smoke = make_plan({"action": "none"}, kind="smoke")
+        for report, expected in (({"done": True}, "success"),
+                                 ({"done": False}, "failure"), ({}, "failure"),
+                                 (None, "failure")):
+            self.assertEqual(coordinator.classify(
+                smoke, "success", False, None, report=report), expected)
+        self.assertEqual(coordinator.classify(
+            smoke, "success", False, None, ran=False, report={"done": True}),
+            "skipped")
+
     def test_runs_without_an_agent(self):
         none = make_plan({"action": "none", "reason": "waiting"})
         self.assertEqual(coordinator.classify(none, "skipped", False, None),
@@ -284,7 +300,9 @@ class ClassifyTest(unittest.TestCase):
                          "dry-run")
         smoke = make_plan({"action": "none"}, kind="smoke", mode="dry-run")
         self.assertEqual(coordinator.classify(smoke, "success", False,
-                                              smoke["key"]), "success")
+                                              smoke["key"],
+                                              report={"done": True}),
+                         "success")
 
 
 class ChainAndNoticeTest(unittest.TestCase):
