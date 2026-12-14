@@ -265,7 +265,8 @@ jobs:
       # the round in progress and the report. The longest round, "4 I/O
       # threads, no pipeline" on Intel macOS, takes about 1 minute, and
       # would take 4 on run 46309903364's slow runner. Keep CONFIRM_MINUTES
-      # 8 below the job's timeout-minutes, and MEASURE_MINUTES 15 below it.
+      # 8 below the job's timeout-minutes, and MEASURE_MINUTES 15 below
+      # CONFIRM_MINUTES, which the Confirm step's measurement may take.
       MEASURE_MINUTES: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 67 || 52 }}
       CONFIRM_MINUTES: ${{ (matrix.platform == 'macOS x86_64' && matrix.part == 'cpu') && 82 || 67 }}
 

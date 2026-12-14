@@ -89,6 +89,10 @@ caught.
    command-family integration test were updated.
 6. When the request path, threaded I/O, or the AOF change, confirm
    `docs/design.md` still describes them.
+7. When a README changed, run `scripts/check_docs.py`: no paragraph or list
+   item over 8 lines. Add a table row or a short bullet rather than a
+   sentence to a paragraph, and keep the details next to the code
+   (`CLAUDE.md`, "Project Management").
 
 ## 2. Depending on what changed
 

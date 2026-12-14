@@ -4,18 +4,10 @@ Run every script from the repository root.
 
 - `run_*.sh`: CTest and CI runners (integration tests, leak check,
   clang-tidy, the Linux Docker check). The integration runners source
-  `wait_for_server.sh`, which waits until a started server accepts
-  connections (polling with `nc -z`, or one second where that is missing)
-  instead of a fixed sleep, and stops a server that never does. Before
-  starting a server, the runners call its `require_free_port`, which fails
-  when another process, such as a server left from an earlier run, already
-  holds the port. So that the log names a client that failed even when it
-  printed nothing, the runners start clients through its `run_client`, which
-  names the client and its exit status, and pass a stopped server's status to
-  `report_server_exit`, which names the signal that killed it, or its
-  nonzero exit status; `wait_for_server` also says when a server exited
-  before it accepted connections.
+  `wait_for_server.sh` ("Runner helpers", below).
 - `format.sh`: clang-format wrapper.
+- `check_docs.py`: fails a README paragraph or list item longer than 8
+  lines, so the READMEs stay scannable; CI's Quality job runs it.
 - `install_llvm.sh`: installs the LLVM release CI pins (clang, clang-format,
   clang-tidy) on Linux.
 - `compare_with_redis.py`, `compare_side_effects.py`, `check_*`,
@@ -29,6 +21,18 @@ Run every script from the repository root.
   alone, and the benchmark workflow measures nothing.
 - [`measure/`](measure/README.md): performance and memory measurement,
   not used by CTest or `ci.yml`; the benchmark workflow runs some of them.
+
+## Runner helpers
+
+The integration runners source `wait_for_server.sh`, whose functions make a
+failure name its cause in the log:
+
+| Function | Does |
+| --- | --- |
+| `require_free_port` | fails before a server starts when another process, such as a server left from an earlier run, holds the port |
+| `wait_for_server` | waits until a started server accepts connections (polling with `nc -z`, or one second where that is missing) instead of a fixed sleep, stops a server that never does, and says when one exited first |
+| `run_client` | starts a client and names it and its exit status, even when it printed nothing |
+| `report_server_exit` | names the signal that killed a stopped server, or its nonzero exit status |
 
 ## Leak check
 
@@ -116,16 +120,18 @@ Format project C++ files with:
 cmake --build --preset debug --target format
 ```
 
-Formatting is pinned to clang-format 23 so local and CI output remains stable.
-On Linux, `scripts/install_llvm.sh build/llvm` installs it with the rest of
-the LLVM tools CI uses: it downloads the release it pins (23.1.7) from LLVM's
-GitHub releases, checks the archive against the SHA-256 it pins, and keeps
-clang, clang-format, clang-tidy, run-clang-tidy, and clang's resource
-directory, about 560 MB of the 2 GB archive. An existing installation of that
-version is reused. On macOS, run `brew install llvm`.
-`scripts/format.sh` looks in `build/llvm/bin` first, then discovers other
-installations, and honors `CLANG_FORMAT_BIN` when it points to a clang-format
-23 executable.
+Formatting is pinned to clang-format 23, so local and CI output stay the
+same:
+
+- **Linux:** `scripts/install_llvm.sh build/llvm` installs the LLVM release CI
+  pins (23.1.7) from LLVM's GitHub releases, checked against the SHA-256 it
+  pins. It keeps clang, clang-format, clang-tidy, run-clang-tidy, and clang's
+  resource directory, about 560 MB of the 2 GB archive, and reuses an
+  existing installation of that version.
+- **macOS:** `brew install llvm`.
+- `scripts/format.sh` looks in `build/llvm/bin` first, then for other
+  installations, and honors `CLANG_FORMAT_BIN` when it points to a
+  clang-format 23 executable.
 
 Check formatting without modifying files with:
 

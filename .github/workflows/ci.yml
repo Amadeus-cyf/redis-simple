@@ -110,6 +110,8 @@ jobs:
         run: cmake --preset debug
       - name: Run clang-tidy
         run: scripts/run_clang_tidy.sh
+      - name: Check the READMEs
+        run: python3 scripts/check_docs_test.py && scripts/check_docs.py
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
       - name: Test the automation's scripts

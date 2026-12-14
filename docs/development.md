@@ -85,8 +85,9 @@ CI runs for pull requests targeting `main` and for pushes to `main`. A new run
 for the same pull request or branch cancels any older run still in progress,
 avoiding duplicate branch-push runs and work on superseded commits.
 
-The Quality job (clang-format, clang-tidy, and the unit tests of the
-benchmark judge and of the automation's scripts) runs for every change. A
+The Quality job (clang-format, clang-tidy, the READMEs' length check, and
+the unit tests of the benchmark judge and of the automation's scripts) runs
+for every change. A
 pull request whose paths nothing builds runs it alone:
 `scripts/only_docs_changed.sh` counts Markdown, `LICENSE`, and `.claude/`
 (the agents, the skills, and the automation's Python scripts) as docs,
