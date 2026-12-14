@@ -200,6 +200,24 @@ class PlanTest(unittest.TestCase):
                                               dispatched="skipped"),
                          "dry-run")
 
+    def test_a_head_gets_at_most_two_dispatched_benchmark_runs(self):
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+                "reason": "the benchmark verdict is incomplete: dispatch a "
+                          "full run for the head"}
+        key = make_plan(step, head="d" * 40)["key"]
+        earlier = MONDAY_1500 - datetime.timedelta(hours=3)
+        once = [record(earlier, key=key, outcome="dispatched")]
+        self.assertEqual(make_plan(step, head="d" * 40, log=once)["dispatch"],
+                         179)
+        twice = once + [record(earlier, key=key, outcome="dispatched")]
+        held = make_plan(step, head="d" * 40, log=twice)
+        self.assertNotIn("dispatch", held)
+        self.assertTrue(held["needs_owner"])
+        self.assertIn("inconclusive", held["why"])
+        # A new head is a new step, with its own runs.
+        self.assertEqual(make_plan(step, head="e" * 40, log=twice)["dispatch"],
+                         179)
+
     def test_a_failed_smoke_run_does_not_hold_the_days_agents(self):
         earlier = MONDAY_1500 - datetime.timedelta(hours=3)
         log = [record(earlier, kind="smoke", agent="smoke",

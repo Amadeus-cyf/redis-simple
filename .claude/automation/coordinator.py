@@ -72,6 +72,10 @@ SCHEDULED_FROM_HOUR = 1
 DAILY_AGENT_CAP = 12
 DAILY_FAILURE_CAP = 3
 STEP_ATTEMPTS = 3
+# Full benchmark runs the coordinator starts for one head before the step
+# goes to the owner: one that is incomplete or unclear again would
+# otherwise be dispatched again after every run.
+DISPATCH_LIMIT = 2
 USAGE_LIMIT_WAIT = datetime.timedelta(minutes=30)
 LOG_DAYS = 90
 LEDGER_LINES = 20
@@ -365,6 +369,12 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if decision.get("dispatch") == "benchmark" and action == "fix" and pr:
         # The step is only a benchmark run, which needs no agent, and the
         # agents' token may not start one anyway.
+        runs = sum(record.get("key") == result["key"] and
+                   record.get("outcome") == "dispatched" for record in log)
+        if runs >= DISPATCH_LIMIT:
+            return hold(f"{runs} full benchmark runs for this head left its "
+                        "verdict inconclusive, so it goes to the owner",
+                        needs_owner=True)
         result.update(dispatch=pr, why=f"starts a full benchmark run for "
                       f"#{pr}: the coordinator does, with no agent")
         result["label"] = f"benchmark #{pr}"

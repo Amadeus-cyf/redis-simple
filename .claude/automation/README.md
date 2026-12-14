@@ -277,7 +277,7 @@ run are code with tests, and only the agent itself uses Claude.
 - **Benchmark runs:** a step that is only a full benchmark run
   (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
   with no agent. The agents' token, the Claude GitHub App's, may not start
-  workflows.
+  workflows. After 2 such runs for one head, the step goes to the owner.
 
 | Rule | Limit |
 | --- | --- |
