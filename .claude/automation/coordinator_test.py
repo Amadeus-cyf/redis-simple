@@ -477,6 +477,33 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(out, "notify.md"), encoding="utf-8") as file:
             self.assertIn("scripts/measure/", file.read())
 
+    def read_outputs(self):
+        """The step outputs, parsed as GitHub parses $GITHUB_OUTPUT."""
+        values, lines = {}, iter(self.outputs().split("\n"))
+        for line in lines:
+            if "<<" in line:
+                name, marker = line.split("<<", 1)
+                value = []
+                for body in lines:
+                    if body == marker:
+                        break
+                    value.append(body)
+                else:
+                    raise AssertionError(f"no end marker for {name}")
+                values[name] = "\n".join(value)
+            elif "=" in line:
+                name, value = line.split("=", 1)
+                values[name] = value
+        return values
+
+    def test_output_passes_a_brief_with_or_without_a_final_newline(self):
+        for text in ("line one\nline two", "line one\nline two\n",
+                     "\n\nspaced\n\n"):
+            os.remove(self.output) if os.path.exists(self.output) else None
+            path = self.write("brief.md", text)
+            coordinator.main(["output", "--name", "text", "--file", path])
+            self.assertEqual(self.read_outputs()["text"], text, repr(text))
+
     def test_append_prunes_old_lines_and_keeps_the_ledger(self):
         into = os.path.join(self.root, "branch")
         record_dir = os.path.join(self.root, "rec")

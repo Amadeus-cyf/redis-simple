@@ -9,9 +9,10 @@ name: auto-research
 # - Every trigger below runs the workflow file from main: schedule,
 #   workflow_dispatch on main, workflow_run, issue_comment, and
 #   pull_request_target. A pull request cannot change what runs for it.
-# - Every job checks out main, never a pull request's head.
+# - Every job checks out the commit the run is for, which is main's, except
+#   for a smoke run the owner dispatches on another branch to test it.
 # - The agent's secret lives in the auto-research environment, which only
-#   main may deploy to.
+#   main may deploy to, unless the owner adds a branch to test it.
 #
 # AUTO_RESEARCH_MODE (a repository variable) turns it on: dry-run plans and
 # logs every run but starts no agent, live starts them, and anything else
@@ -56,7 +57,7 @@ jobs:
       contains(fromJSON('["dry-run", "live"]'), vars.AUTO_RESEARCH_MODE) &&
       (github.event_name == 'schedule' || github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main') ||
+      (github.ref == 'refs/heads/main' || inputs.kind == 'smoke')) ||
       (github.event_name == 'workflow_run' &&
       github.event.workflow_run.head_repository.full_name ==
       github.repository) ||
@@ -91,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Read the run log and notes
         run: |
@@ -147,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           submodules: true
       # The agents format, lint, and profile as CI does: the pinned LLVM
@@ -173,10 +174,7 @@ jobs:
         env:
           BRIEF: ${{ runner.temp }}/plan/brief.md
         run: |
-          delimiter="BRIEF_$(openssl rand -hex 16)"
-          # The end marker must start a line of its own, whether or not
-          # the brief ends with a newline.
-          { echo "text<<${delimiter}"; cat "${BRIEF}"; echo; echo "${delimiter}"; } >> "$GITHUB_OUTPUT"
+          python3 .claude/automation/coordinator.py output --name text --file "${BRIEF}"
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@v1
@@ -227,7 +225,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v8
         with:
           name: plan

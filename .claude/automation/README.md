@@ -343,6 +343,16 @@ and where it is here:
    gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple -f kind=smoke
    ```
 
+   **To test a pull request's coordinator before merging it,** let its
+   branch use the environment, start a smoke run on it, then remove the
+   branch: the environment, not the pull request, decides what may use the
+   token.
+
+   ```sh
+   gh api -X POST repos/Amadeus-cyf/redis-simple/environments/auto-research/deployment-branch-policies -f name=<branch> -f type=branch
+   gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple --ref <branch> -f kind=smoke
+   ```
+
 4. **The switch.** Once a day of dry-run plans matches the routine's steps:
    `gh variable set AUTO_RESEARCH_MODE --body live`, then pause the routine
    on its page.

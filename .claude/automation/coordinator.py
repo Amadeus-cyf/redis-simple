@@ -35,6 +35,7 @@ Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
   coordinator.py record --plan FILE --out DIR [--decision FILE]
   coordinator.py append --into DIR --record DIR
+  coordinator.py output --name NAME --file FILE  (a file as a step output)
 
 Environment: AUTO_RESEARCH_MODE, EVENT (github.event_name), KIND (the
 dispatch's kind input), HINT, RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
@@ -820,6 +821,14 @@ def command_append(arguments, now=None):
     return 0
 
 
+def command_output(arguments):
+    """A file's text as a step output, such as the brief for
+    claude-code-action's prompt, between markers GitHub can find whether
+    or not the text ends with a newline."""
+    write_output(arguments.name, read_text(arguments.file))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -838,9 +847,13 @@ def main(argv=None):
                         help="a checkout of the state branch")
     append.add_argument("--record", required=True,
                         help="the record command's --out folder")
+    output = commands.add_parser("output")
+    output.add_argument("--name", required=True)
+    output.add_argument("--file", required=True)
     arguments = parser.parse_args(argv)
     return {"decide": command_decide, "record": command_record,
-            "append": command_append}[arguments.command](arguments)
+            "append": command_append,
+            "output": command_output}[arguments.command](arguments)
 
 
 if __name__ == "__main__":
