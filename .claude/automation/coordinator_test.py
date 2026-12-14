@@ -112,6 +112,9 @@ class HelpersTest(unittest.TestCase):
             "fix-flake", {"fix_branch": "auto/fix-flake-fe61283"}, None,
             MAIN, MONDAY_1500, 7), "auto/fix-flake-fe61283")
         self.assertEqual(coordinator.branch_for(
+            "fix-ci", {"failure": {"fix_branch": "auto/fix-ci-ec5b2b2"}},
+            None, MAIN, MONDAY_1500, 7), "auto/fix-ci-ec5b2b2")
+        self.assertEqual(coordinator.branch_for(
             "fix", {}, "docs-concise-readmes", MAIN, MONDAY_1500, 7),
             "docs-concise-readmes")
         self.assertEqual(coordinator.branch_for(

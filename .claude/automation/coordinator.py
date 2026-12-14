@@ -271,8 +271,10 @@ def branch_for(action, decision, pr_branch, main_sha, now, run_number):
     """The one branch the agent may push to (claude-code-action's
     CLAUDE_BRANCH): the pull request's own, next_step.py's fix branch, or a
     new auto/ branch for a new pull request."""
-    if decision.get("fix_branch"):
-        return decision["fix_branch"]
+    fix_branch = (decision.get("fix_branch") or
+                  (decision.get("failure") or {}).get("fix_branch"))
+    if fix_branch:
+        return fix_branch
     if pr_branch:
         return pr_branch
     if action in ("implement", "upgrade"):

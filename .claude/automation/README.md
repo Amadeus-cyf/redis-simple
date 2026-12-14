@@ -13,16 +13,13 @@ This folder holds the routine's prompt (`routine-prompt.md`), the scripts a run
 uses to choose its step, and their tests. The two agents a run starts are
 defined in `.claude/agents/`.
 
-Contents: [How a run works](#how-a-run-works) ·
-[When it runs](#when-it-runs) ·
+Contents: [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
 [Pull requests it drives](#pull-requests-it-drives) ·
 [The review loop](#the-review-loop) ·
 [Merges, CI fixes, and the benchmark](#merges-ci-fixes-and-the-benchmark) ·
-[Runs GitHub starts](#runs-github-starts) ·
-[Cost and limits](#cost-and-limits) ·
-[Coordinator (GitHub Actions)](#coordinator-github-actions) ·
-[Owner setup](#owner-setup) ·
-[Scripts](#scripts)
+[Runs GitHub starts](#runs-github-starts) · [Cost and limits](#cost-and-limits)
+· [Coordinator (GitHub Actions)](#coordinator-github-actions) ·
+[Owner setup](#owner-setup) · [Scripts](#scripts)
 
 ## How a run works
 
