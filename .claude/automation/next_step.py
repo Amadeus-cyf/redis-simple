@@ -327,16 +327,29 @@ def started_at(run):
     return run.get("run_started_at") or run["created_at"]
 
 
+# The account the agents post from in GitHub Actions: claude-code-action
+# posts as the Claude GitHub App. Its tagged posts are the agents'; any other
+# bot's post, and an untagged one of its, is a bot's.
+AGENT_BOT = "claude[bot]"
+REVIEW_TAGS = ("🔍", "[review agent]", "Automated review")
+IMPLEMENTATION_TAGS = ("🛠", "[implementation agent]")
+
+
 def poster(body, login):
     """Who wrote a post: "bot", "review", "implementation", "owner", None."""
     if login.endswith("[bot]"):
+        text = (body or "").lstrip()
+        if login == AGENT_BOT and text.startswith(REVIEW_TAGS):
+            return "review"
+        if login == AGENT_BOT and text.startswith(IMPLEMENTATION_TAGS):
+            return "implementation"
         return "bot"
     text = (body or "").lstrip()
     if not text:
         return None
-    if text.startswith(("🔍", "[review agent]", "Automated review")):
+    if text.startswith(REVIEW_TAGS):
         return "review"
-    if text.startswith(("🛠", "[implementation agent]")):
+    if text.startswith(IMPLEMENTATION_TAGS):
         return "implementation"
     return "owner"
 
@@ -1621,10 +1634,26 @@ def read_upstream(path):
     return upstream, None
 
 
+def skipped(pr, skips):
+    """Whether a --skip "N" or "N@SHA" names this pull request at its
+    head: a new head is a new step, so the pull request counts again."""
+    for skip in skips:
+        number, _, sha = skip.partition("@")
+        if (number.isdigit() and int(number) == pr["number"] and
+                (pr.get("head") or "").startswith(sha)):
+            return True
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--upstream", help="check_upstream.py --json output")
     parser.add_argument("--repository", default=REPOSITORY)
+    parser.add_argument("--skip", action="append", default=[],
+                        metavar="N[@SHA]", help="leave out pull request N "
+                        "while its head starts with SHA (any head when no "
+                        "SHA is given): one the coordinator handed to the "
+                        "owner, so it does not hold up the others")
     parser.add_argument("--pr", type=int, help="decide for this pull "
                         "request (any branch) instead of the oldest open "
                         "auto/ one")
@@ -1637,6 +1666,8 @@ def main():
     try:
         state = gather(Rest(), arguments.repository, upstream,
                        number=arguments.pr)
+        state["prs"] = [pr for pr in state["prs"]
+                        if not skipped(pr, arguments.skip)]
         decision = decide(state, datetime.datetime.now(datetime.timezone.utc))
     except Exception as error:  # pylint: disable=broad-except
         if not isinstance(error, RestError):

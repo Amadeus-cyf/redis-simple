@@ -298,7 +298,16 @@ def poster(body, login):
     """review, implementation, owner, or None (a bot, an empty review, this
     table): next_step.py's reading, which decides whose turn it is."""
     text = (body or "").lstrip()
-    if login.endswith("[bot]") or not text or MARKER in text:
+    if not text or MARKER in text:
+        return None
+    if login.endswith("[bot]"):
+        # In GitHub Actions the agents post as the Claude GitHub App
+        # (next_step.AGENT_BOT): its tagged posts are theirs.
+        if login == "claude[bot]" and text.startswith(REVIEW_PREFIXES):
+            return "review"
+        if login == "claude[bot]" and text.startswith(
+                IMPLEMENTATION_PREFIXES):
+            return "implementation"
         return None
     if text.startswith(REVIEW_PREFIXES):
         return "review"

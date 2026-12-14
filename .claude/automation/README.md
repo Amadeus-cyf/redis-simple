@@ -274,6 +274,12 @@ run are code with tests, and only the agent itself uses Claude.
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
   repair. GitHub holds the state, and the next run plans from it.
+- **Separate budgets:** live runs on `main` count only their own records
+  toward the limits below and the day's scheduled run. Dry runs and branch
+  runs keep theirs apart.
+- **The agents' posts:** in GitHub Actions they post as `claude[bot]`.
+  `next_step.py` and `review_loop.py` read that account's tagged posts as
+  the agents', and any other bot's as a bot's.
 
 | Rule | Limit |
 | --- | --- |
@@ -282,7 +288,7 @@ run are code with tests, and only the agent itself uses Claude.
 | Agents a day outside scheduled runs | 12 |
 | After a usage limit | no agent for 30 minutes |
 | Failed agents a day | 3, then none until the next day |
-| Tries at one step that leave it where it was | 3, then the owner is told on the pull request |
+| Tries at one step that leave it where it was | 3, then the owner is told on the pull request, and later runs skip it until its head changes (`next_step.py --skip`) |
 | An `auto/` pull request that changes the coordinator, the agents, or the judge (`PROTECTED`) | goes to the owner |
 
 What it keeps:
