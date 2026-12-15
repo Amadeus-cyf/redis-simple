@@ -11,87 +11,173 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import eval_judge  # noqa: E402
 
 CORPUS = os.path.join(DIRECTORY, "eval")
-NO_CHANGE = {"name": "same", "truth": "no-change"}
-PLANTED = {"name": "stall", "truth": "regression",
-           "expect": {"tools": ["latency-p99"]}}
+NO_CHANGE = {"name": "same", "truth": "no-change", "platforms": "linux"}
+PLANTED = {"name": "slow", "truth": "regression", "platforms": "linux",
+           "controls": ["same"],
+           "expect": {"tools": ["cpu"], "platforms": ["Linux x86_64"]}}
+EXPLORATORY = {"name": "stall", "truth": "regression", "exploratory": True,
+               "platforms": "linux", "expect": {"tools": ["latency-p99"]}}
+
+
+def row(tool, platform="Linux x86_64", label="SET"):
+    return {"tool": tool, "platform": platform, "label": label}
 
 
 def verdict(status, regressions=(), unclear=()):
-    return {"status": status,
-            "regressions": [{"tool": tool} for tool in regressions],
-            "unclear": [{"tool": tool} for tool in unclear]}
+    return {"status": status, "regressions": list(regressions),
+            "unclear": list(unclear)}
+
+
+def outcome(entry, given, controls=()):
+    return eval_judge.score(entry, given, controls)["outcome"]
 
 
 class ScoreTest(unittest.TestCase):
-    def test_a_no_change_run_is_right_unless_flagged(self):
-        for status in ("pass", "incomplete", "pass-partial"):
-            self.assertTrue(eval_judge.score(NO_CHANGE,
-                                             verdict(status))["right"])
-        for status in ("unclear", "regression"):
-            self.assertFalse(eval_judge.score(
-                NO_CHANGE, verdict(status, unclear=["cpu"]))["right"])
+    def test_a_no_change_run_needs_a_clean_pass(self):
+        for status in ("pass", "pass-partial"):
+            self.assertEqual(outcome(NO_CHANGE, verdict(status)), "passed")
+        # An incomplete verdict is counted apart, and not as right, even
+        # when it flags nothing; one with a flagged row is a false alarm.
+        self.assertEqual(outcome(NO_CHANGE, verdict("incomplete")),
+                         "incomplete")
+        self.assertFalse(eval_judge.score(NO_CHANGE,
+                                          verdict("incomplete"))["right"])
+        for given in (verdict("incomplete", regressions=[row("cpu")]),
+                      verdict("incomplete", unclear=[row("cpu")]),
+                      verdict("unclear", unclear=[row("cpu")]),
+                      verdict("regression", regressions=[row("cpu")]),
+                      verdict("no-gain")):
+            self.assertEqual(outcome(NO_CHANGE, given), "false alarm")
 
-    def test_a_planted_regression_must_be_flagged(self):
+    def test_a_verdict_no_judge_gives_is_invalid(self):
+        for given in ({}, [], None, {"status": "error"},
+                      {"status": "none"}, {"status": "judge-changed"},
+                      {"status": "pass", "unclear": "cpu"},
+                      {"status": "pass", "regressions": ["cpu"]}):
+            for entry in (NO_CHANGE, PLANTED):
+                self.assertEqual(outcome(entry, given), "invalid", given)
+
+    def test_a_planted_slowdown_needs_a_confirmed_row_of_its_own(self):
+        cpu = row("cpu")
+        self.assertEqual(outcome(PLANTED, verdict("regression",
+                                                  regressions=[cpu])),
+                         "caught")
+        # Only unclear on its rows is inconclusive, not caught.
+        self.assertEqual(outcome(PLANTED, verdict("unclear", unclear=[cpu])),
+                         "inconclusive")
+        # Rows of another tool or platform are not the slowdown's.
+        for other in (row("latency-p99"), row("cpu", "Linux arm64")):
+            self.assertEqual(outcome(PLANTED, verdict(
+                "regression", regressions=[other])), "missed")
+        self.assertEqual(outcome(PLANTED, verdict("pass")), "missed")
+        self.assertEqual(outcome(PLANTED, verdict("incomplete",
+                                                  regressions=[cpu])),
+                         "missed")
+
+    def test_a_row_its_control_flagged_too_is_noise(self):
+        cpu = row("cpu")
+        noisy = verdict("unclear", unclear=[cpu])
+        self.assertEqual(outcome(PLANTED, verdict("regression",
+                                                  regressions=[cpu]),
+                                 [noisy]), "missed")
+        other = row("cpu", label="GET")
         result = eval_judge.score(PLANTED, verdict(
-            "unclear", regressions=["latency-p99"],
-            unclear=["latency-p99", "throughput"]))
-        self.assertEqual((result["right"], result["hits"]), (True, 2))
-        missed = eval_judge.score(PLANTED, verdict("pass"))
-        self.assertEqual((missed["right"], missed["hits"]), (False, 0))
-        # Unclear only on rows the slowdown never touched is a miss too.
-        noise = eval_judge.score(PLANTED, verdict("unclear",
-                                                  unclear=["throughput"]))
-        self.assertEqual((noise["right"], noise["hits"]), (False, 0))
+            "regression", regressions=[cpu, other]), [noisy])
+        self.assertEqual((result["outcome"], result["confirmed"]),
+                         ("caught", 1))
 
     def test_scorecard_totals(self):
-        columns = {"baseline": {"same": eval_judge.score(
-                       NO_CHANGE, verdict("unclear", unclear=["cpu"])),
-                       "stall": eval_judge.score(PLANTED, verdict("pass"))},
-                   "candidate": {"same": eval_judge.score(
-                       NO_CHANGE, verdict("pass")),
-                       "stall": eval_judge.score(PLANTED, verdict(
-                           "regression", regressions=["latency-p99"]))}}
-        text = eval_judge.scorecard([NO_CHANGE, PLANTED], columns)
-        self.assertIn("**baseline:** ⚠️ caught 0 of 1 planted regressions; "
-                      "passed 0 of 1 no-change runs (0 false regressions, "
-                      "1 unclear rows)", text)
-        self.assertIn("**candidate:** caught 1 of 1 planted regressions; "
-                      "passed 1 of 1 no-change runs", text)
-        self.assertIn("| stall | regression (latency-p99) | ❌ pass", text)
-        self.assertNotIn("No planted regression", text)
-        # Records of no change alone cannot tell a judge that misses
-        # every regression from a good one, and the scorecard says so.
-        only = eval_judge.scorecard([NO_CHANGE], {"candidate": {
-            "same": eval_judge.score(NO_CHANGE, verdict("pass"))}})
-        self.assertIn("No planted regression among these records", only)
+        def score(entry, given):
+            return eval_judge.score(entry, given)
+        columns = {
+            "baseline": {
+                "same": score(NO_CHANGE, verdict("incomplete")),
+                "slow": score(PLANTED, verdict("unclear",
+                                               unclear=[row("cpu")])),
+                "stall": score(EXPLORATORY, verdict("pass"))},
+            "candidate": {
+                "same": score(NO_CHANGE, verdict("pass")),
+                "slow": score(PLANTED, verdict("regression",
+                                               regressions=[row("cpu")])),
+                "stall": score(EXPLORATORY, {})}}
+        text = eval_judge.scorecard([NO_CHANGE, PLANTED, EXPLORATORY],
+                                    columns)
+        self.assertIn("**baseline:** ⚠️ caught 0 of 1 planted slowdowns "
+                      "(1 inconclusive, 0 missed); passed 0 of 1 no-change "
+                      "runs (1 incomplete, 0 false regressions, 0 unclear "
+                      "rows).", text)
+        # The exploratory record is shown, but its invalid verdict is left
+        # out of the totals with it.
+        self.assertIn("**candidate:** caught 1 of 1 planted slowdowns "
+                      "(0 inconclusive, 0 missed); passed 1 of 1 no-change "
+                      "runs (0 incomplete, 0 false regressions, 0 unclear "
+                      "rows).", text)
+        self.assertIn("| stall | slowdown in latency-p99 (exploratory, not "
+                      "counted) | ❌ missed: pass", text)
+        self.assertIn("❌ invalid verdict (no status)", text)
+        self.assertNotIn("No counted planted slowdown", text)
+        # Records without a counted slowdown cannot tell a judge that
+        # misses every regression from a good one, and the scorecard says
+        # so.
+        only = eval_judge.scorecard([NO_CHANGE, EXPLORATORY], {"candidate": {
+            "same": score(NO_CHANGE, verdict("pass")),
+            "stall": score(EXPLORATORY, verdict("pass"))}})
+        self.assertIn("No counted planted slowdown among these records",
+                      only)
 
 
 class CorpusTest(unittest.TestCase):
-    def test_the_recorded_runs_are_complete(self):
+    def test_every_record_reads_and_holds_together(self):
         entries = eval_judge.load_corpus(CORPUS)
         self.assertTrue(entries)
         self.assertEqual(eval_judge.check_corpus(entries, CORPUS), [])
 
-    def test_problems_are_named(self):
-        with tempfile.TemporaryDirectory() as folder:
-            os.makedirs(os.path.join(folder, "runs", "same"))
-            with lzma.open(os.path.join(folder, "runs", "same",
-                                        "Linux x86_64--cpu.json.xz"),
+    def write(self, folder, name, files):
+        os.makedirs(os.path.join(folder, "runs", name), exist_ok=True)
+        for file_name, text in files.items():
+            with lzma.open(os.path.join(folder, "runs", name, file_name),
                            "wt") as file:
-                file.write("{}")
+                file.write(text)
+
+    def test_problems_are_named(self):
+        linux = {f"{p}--{part}.json.xz": "{}" for p in
+                 eval_judge.PLATFORMS["linux"] for part in eval_judge.PARTS}
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, "same", linux)
+            self.write(folder, "short", {"Linux x86_64--cpu.json.xz": "{}"})
+            self.write(folder, "torn", dict(
+                linux, **{"Linux arm64--cpu.json.xz": "{\"rows\": ["}))
             problems = eval_judge.check_corpus(
                 [NO_CHANGE, NO_CHANGE, {"name": "odd", "truth": "maybe"},
-                 {"name": "bare", "truth": "regression"}], folder)
+                 {"name": "bare", "truth": "regression",
+                  "platforms": "linux"},
+                 {"name": "short", "truth": "no-change",
+                  "platforms": "linux"},
+                 {"name": "torn", "truth": "no-change",
+                  "platforms": "linux"},
+                 dict(PLANTED, name="lost", controls=["nowhere"],
+                      expect={"tools": ["cpu"],
+                              "platforms": ["macOS arm64"]})], folder)
         self.assertIn("same: named twice", problems)
         self.assertTrue(any(p.startswith("odd: truth") for p in problems))
         self.assertTrue(any("expect.tools" in p for p in problems))
+        self.assertTrue(any(p.startswith("bare: a counted regression names")
+                            for p in problems))
         self.assertIn("bare: no measurement files in runs/bare", problems)
+        self.assertIn("short: no Linux arm64--memory.json.xz", problems)
+        self.assertTrue(any(p.startswith("torn: Linux arm64--cpu.json.xz "
+                                         "does not read") for p in problems))
+        self.assertIn("lost: control nowhere is not a no-change record",
+                      problems)
+        self.assertTrue(any(p.startswith("lost: expect.platforms")
+                            for p in problems))
 
     def test_unpack_decompresses(self):
         with tempfile.TemporaryDirectory() as into:
@@ -126,6 +212,19 @@ class RunJudgeTest(unittest.TestCase):
             self.fake_judge(folder, "raise SystemExit(2)\n")
             with self.assertRaises(RuntimeError):
                 eval_judge.run_judge(folder, folder)
+
+    def test_an_invalid_verdict_fails_the_scoring(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.fake_judge(folder, """\
+                import json, sys
+                output = sys.argv[sys.argv.index("--output") + 1]
+                json.dump({"status": "error"}, open(output, "w"))
+                """)
+            with unittest.mock.patch("sys.stdout"), \
+                    unittest.mock.patch("sys.stderr"):
+                code = eval_judge.main(["--candidate", folder, "--entries",
+                                        "no-change-2026-12-16-1"])
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

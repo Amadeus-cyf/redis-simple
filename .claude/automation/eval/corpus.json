@@ -5,7 +5,7 @@
   {"name": "no-change-2026-12-12-3", "truth": "no-change", "run": 48946284133, "note": "main (6b22b60) against itself, every platform"},
   {"name": "no-change-2026-12-16-1", "truth": "no-change", "run": 49595734749, "platforms": "linux", "note": "main (66ed041) against itself, Linux"},
   {"name": "no-change-2026-12-16-2", "truth": "no-change", "run": 49595750363, "platforms": "linux", "note": "main (66ed041) against itself, Linux"},
-  {"name": "stall-round-3-2026-12-16", "truth": "regression", "run": 49595715662, "platforms": "linux", "expect": {"tools": ["latency-p99"]}, "note": "the event loop freezes 30 ms every 500 ms in round 3 of 5 only (experiment/intermittent-stall, debfc51)"},
-  {"name": "steady-slowdown-2026-12-16", "truth": "regression", "run": 49597990605, "platforms": "linux", "expect": {"tools": ["instructions", "cpu"]}, "note": "about a thousand loop iterations before every command (experiment/steady-slowdown)"}
+  {"name": "stall-round-3-2026-12-16", "truth": "regression", "run": 49595715662, "platforms": "linux", "expect": {"tools": ["latency-p99"]}, "note": "the event loop freezes 30 ms every 500 ms in round 3 of 5 only (experiment/intermittent-stall, debfc51). Exploratory: a no-change run flagged as many latency-p99 rows under #184's judge, so its expected rows are not shown to be the stall's", "exploratory": true, "controls": ["no-change-2026-12-16-1", "no-change-2026-12-16-2"]},
+  {"name": "steady-slowdown-2026-12-16", "truth": "regression", "run": 49597990605, "platforms": "linux", "expect": {"tools": ["instructions", "cpu"], "platforms": ["Linux x86_64", "Linux arm64"]}, "note": "about a thousand loop iterations before every command (experiment/steady-slowdown, ff541b6)", "controls": ["no-change-2026-12-16-1", "no-change-2026-12-16-2"]}
  ]
 }

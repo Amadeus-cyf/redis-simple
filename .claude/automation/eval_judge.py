@@ -8,19 +8,26 @@ whose right verdict is known, and eval/runs/<name>/ keeps each run's
 measurement files (the measure jobs' PLATFORM--PART.json, xz-compressed):
 
   no-change   base and head build the same server, so every change is
-              noise: any regression is a false alarm, and every unclear row
-              costs a measurement again for nothing
-  regression  the head carries a slowdown planted on purpose ("expect"
-              names the tools it shows in): the verdict must not pass, and
-              at least one row it flags must be one of those tools'. A run
-              flagged only for noise elsewhere missed the slowdown.
+              noise. Right: a clean pass. An incomplete verdict that flags
+              nothing is counted apart, and any flagged row is a false
+              alarm.
+  regression  the head carries a slowdown planted on purpose. "expect"
+              names the tools it shows in, and may name the platforms;
+              "controls" names no-change records measured alongside it.
+              Caught: a regression verdict that confirms at least one
+              expected row none of the controls flagged. Only unclear on
+              such rows is inconclusive, and anything else a miss. An
+              "exploratory" record is shown but left out of the totals,
+              until its expected rows are shown to be the slowdown's.
 
 Each judge replays every run, and the scorecard compares a candidate judge
-with a baseline (main's), entry by entry. It reports and decides nothing: a
+with a baseline (main's), entry by entry. The numbers decide nothing: a
 pull request that changes the judge is the owner's to judge, and the
-scorecard is the evidence. A replay cannot measure rows again, so a row a
-judge would send to its Confirm step stays unclear unless the recorded run
-measured it again too.
+scorecard is the evidence. A verdict that is not one judge_benchmark.py
+can give (an error, an empty or unknown one) makes this script exit 1,
+since a judge that breaks on recorded runs is broken. A replay cannot
+measure rows again, so a row a judge would send to its Confirm step stays
+unclear unless the recorded run measured it again too.
 
 The records must not be edited by the change they judge: CI reads the
 corpus, and this script, from main (--corpus-ref, and ci.yml runs main's
@@ -52,7 +59,21 @@ ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 CORPUS = os.path.join(".claude", "automation", "eval")
 MEASURE = os.path.join("scripts", "measure")
 TRUTHS = ("no-change", "regression")
-FLAGGED = ("regression", "unclear")
+# What judge_benchmark.py can say about a run it judges. "none" and
+# "judge-changed" need options a replay never passes, and "error" means
+# the judge could not judge: on a recorded run, all three are invalid.
+STATUSES = ("pass", "pass-partial", "no-gain", "regression", "unclear",
+            "incomplete")
+CLEAN = ("pass", "pass-partial")
+FLAGGED = ("regression", "unclear", "no-gain")
+# The platforms each --platforms value measures, and the files each needs.
+PLATFORMS = {"linux": ("Linux x86_64", "Linux arm64"),
+             "all": ("Linux x86_64", "Linux arm64", "macOS arm64",
+                     "macOS x86_64")}
+PARTS = ("cpu", "memory")
+MARKS = {"passed": "✅", "incomplete": "➖", "false alarm": "❌",
+         "caught": "✅", "inconclusive": "❔", "missed": "❌",
+         "invalid": "❌"}
 
 
 def git_folder(ref, path, into, root=ROOT):
@@ -70,10 +91,43 @@ def load_corpus(folder):
         return json.load(file)["entries"]
 
 
+def controls_of(entry):
+    return list(entry.get("controls") or [])
+
+
+def check_files(folder, entry):
+    """The problems with an entry's measurement files: each must
+    decompress to a JSON object, and each platform it is judged on needs
+    its cpu and memory files."""
+    name = entry.get("name", "?")
+    runs = os.path.join(folder, "runs", name)
+    files = (sorted(f for f in os.listdir(runs) if f.endswith(".json.xz"))
+             if os.path.isdir(runs) else [])
+    if not files:
+        return [f"{name}: no measurement files in runs/{name}"]
+    problems = []
+    for file_name in files:
+        try:
+            with lzma.open(os.path.join(runs, file_name)) as source:
+                data = json.load(source)
+            if not isinstance(data, dict):
+                problems.append(f"{name}: {file_name} is not a JSON object")
+        except (OSError, lzma.LZMAError, ValueError) as error:
+            problems.append(f"{name}: {file_name} does not read: {error}")
+    for platform in PLATFORMS.get(entry.get("platforms", "all"), ()):
+        for part in PARTS:
+            if f"{platform}--{part}.json.xz" not in files:
+                problems.append(f"{name}: no {platform}--{part}.json.xz")
+    return problems
+
+
 def check_corpus(entries, folder):
     """The problems with the corpus, as text: an entry without a known
-    answer, files, or a name of its own."""
+    answer, readable files, or a name of its own, or a planted slowdown
+    whose expectation or controls do not hold together."""
     problems, names = [], set()
+    no_change = {e.get("name") for e in entries
+                 if e.get("truth") == "no-change"}
     for entry in entries:
         name = entry.get("name", "?")
         if name in names:
@@ -81,15 +135,31 @@ def check_corpus(entries, folder):
         names.add(name)
         if entry.get("truth") not in TRUTHS:
             problems.append(f"{name}: truth must be one of {TRUTHS}")
-        if entry.get("truth") == "regression" and not entry.get(
-                "expect", {}).get("tools"):
-            problems.append(f"{name}: a regression names the tools it "
-                            "shows in (expect.tools)")
-        runs = os.path.join(folder, "runs", name)
-        files = (sorted(f for f in os.listdir(runs) if f.endswith(".json.xz"))
-                 if os.path.isdir(runs) else [])
-        if not files:
-            problems.append(f"{name}: no measurement files in runs/{name}")
+        platforms = entry.get("platforms", "all")
+        if platforms not in PLATFORMS:
+            problems.append(f"{name}: platforms must be one of "
+                            f"{tuple(PLATFORMS)}")
+        if not isinstance(entry.get("exploratory", False), bool):
+            problems.append(f"{name}: exploratory is true or false")
+        if entry.get("truth") == "regression":
+            expect = entry.get("expect") or {}
+            if not expect.get("tools"):
+                problems.append(f"{name}: a regression names the tools it "
+                                "shows in (expect.tools)")
+            unknown = set(expect.get("platforms") or ()) - set(
+                PLATFORMS.get(platforms, ()))
+            if unknown:
+                problems.append(f"{name}: expect.platforms names platforms "
+                                f"it is not judged on: {sorted(unknown)}")
+            for control in controls_of(entry):
+                if control not in no_change:
+                    problems.append(f"{name}: control {control} is not a "
+                                    "no-change record")
+            if not controls_of(entry) and not entry.get("exploratory"):
+                problems.append(f"{name}: a counted regression names the "
+                                "no-change records measured alongside it "
+                                "(controls)")
+        problems += check_files(folder, entry)
     return problems
 
 
@@ -121,35 +191,125 @@ def run_judge(judge_folder, runs, platforms="all"):
             return json.load(file)
 
 
-def score(entry, verdict):
+def rows(verdict, key):
+    """A valid verdict's rows under `key`, or None when they are not a list
+    of rows."""
+    value = verdict.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(row, dict)
+                                              for row in value):
+        return None
+    return value
+
+
+def row_id(row):
+    return (row.get("platform"), row.get("tool"), row.get("label"))
+
+
+def valid(verdict):
+    return (isinstance(verdict, dict) and
+            verdict.get("status") in STATUSES and
+            rows(verdict, "regressions") is not None and
+            rows(verdict, "unclear") is not None)
+
+
+def score(entry, verdict, controls=()):
     """What a verdict got right and wrong for an entry with a known
-    answer."""
-    regressions = verdict.get("regressions") or []
-    unclear = verdict.get("unclear") or []
-    result = {"status": verdict.get("status"),
-              "regressions": len(regressions), "unclear": len(unclear)}
+    answer. `controls` are the judge's verdicts on the entry's controls."""
+    if not valid(verdict):
+        status = verdict.get("status") if isinstance(verdict, dict) else None
+        return {"status": str(status or "no status"), "outcome": "invalid",
+                "right": False, "regressions": 0, "unclear": 0}
+    status = verdict["status"]
+    regressions = rows(verdict, "regressions")
+    unclear = rows(verdict, "unclear")
+    result = {"status": status, "regressions": len(regressions),
+              "unclear": len(unclear)}
     if entry["truth"] == "no-change":
-        result["right"] = verdict.get("status") not in FLAGGED
+        flagged = status in FLAGGED or regressions or unclear
+        if flagged:
+            result["outcome"] = "false alarm"
+        elif status == "incomplete":
+            result["outcome"] = "incomplete"
+        else:
+            result["outcome"] = "passed"
     else:
-        tools = set(entry["expect"]["tools"])
-        result["hits"] = sum(row.get("tool") in tools
-                             for row in regressions + unclear)
-        # Flagged for the planted slowdown, not for noise elsewhere: a run
-        # can end unclear on rows the slowdown never touched.
-        result["right"] = (verdict.get("status") in FLAGGED and
-                           result["hits"] > 0)
+        expect = entry["expect"]
+        tools = set(expect["tools"])
+        platforms = set(expect.get("platforms") or ())
+        noise = {row_id(row) for control in controls if valid(control)
+                 for row in (rows(control, "regressions") +
+                             rows(control, "unclear"))}
+
+        def planted(row):
+            return (row.get("tool") in tools and
+                    (not platforms or row.get("platform") in platforms) and
+                    row_id(row) not in noise)
+
+        result["confirmed"] = sum(planted(row) for row in regressions)
+        result["unsure"] = sum(planted(row) for row in unclear)
+        if status == "regression" and result["confirmed"]:
+            result["outcome"] = "caught"
+        elif status in FLAGGED and (result["confirmed"] or
+                                    result["unsure"]):
+            result["outcome"] = "inconclusive"
+        else:
+            result["outcome"] = "missed"
+    result["right"] = result["outcome"] in ("passed", "caught")
     return result
 
 
 def cell(result):
     if result is None:
         return "—"
-    mark = "✅" if result["right"] else "❌"
-    text = (f"{mark} {result['status']}: {result['regressions']} "
-            f"regressions, {result['unclear']} unclear")
-    if "hits" in result:
-        text += f", {result['hits']} rows of the planted slowdown"
+    mark = MARKS[result["outcome"]]
+    if result["outcome"] == "invalid":
+        return f"{mark} invalid verdict ({result['status']})"
+    if "confirmed" in result:
+        return (f"{mark} {result['outcome']}: {result['status']}, "
+                f"{result['confirmed']} confirmed and {result['unsure']} "
+                "unclear rows of the slowdown")
+    return (f"{mark} {result['outcome']}: {result['status']}, "
+            f"{result['regressions']} regressions, {result['unclear']} "
+            "unclear")
+
+
+def answer(entry):
+    if entry["truth"] == "no-change":
+        return "no change"
+    expect = entry["expect"]
+    text = f"slowdown in {', '.join(expect['tools'])}"
+    if expect.get("platforms"):
+        text += f" on {', '.join(expect['platforms'])}"
+    if entry.get("exploratory"):
+        text += " (exploratory, not counted)"
     return text
+
+
+def totals(entries, results):
+    """One judge's totals line: planted slowdowns and no-change runs apart,
+    since a judge that passes everything gets every no-change run right and
+    misses every slowdown, the one failure the gate exists to stop."""
+    pairs = [(e, results.get(e["name"])) for e in entries
+             if results.get(e["name"]) and not e.get("exploratory")]
+    planted = [r for e, r in pairs if e["truth"] == "regression"]
+    quiet = [r for e, r in pairs if e["truth"] == "no-change"]
+
+    def count(group, outcome):
+        return sum(r["outcome"] == outcome for r in group)
+
+    caught = count(planted, "caught")
+    invalid = count(planted, "invalid") + count(quiet, "invalid")
+    text = (f"{'⚠️ ' if caught < len(planted) or invalid else ''}caught "
+            f"{caught} of {len(planted)} planted slowdowns "
+            f"({count(planted, 'inconclusive')} inconclusive, "
+            f"{count(planted, 'missed')} missed); passed "
+            f"{count(quiet, 'passed')} of {len(quiet)} no-change runs "
+            f"({count(quiet, 'incomplete')} incomplete, "
+            f"{sum(r['regressions'] for r in quiet)} false regressions, "
+            f"{sum(r['unclear'] for r in quiet)} unclear rows)")
+    if invalid:
+        text += f"; {invalid} invalid verdicts"
+    return text + "."
 
 
 def scorecard(entries, columns):
@@ -160,30 +320,15 @@ def scorecard(entries, columns):
              "| Run | Answer | " + " | ".join(names) + " |",
              "| --- | --- | " + " | ".join("---" for _ in names) + " |"]
     for entry in entries:
-        answer = entry["truth"]
-        if answer == "regression":
-            answer += f" ({', '.join(entry['expect']['tools'])})"
-        lines.append(f"| {entry['name']} | {answer} | " + " | ".join(
+        lines.append(f"| {entry['name']} | {answer(entry)} | " + " | ".join(
             cell(columns[name].get(entry["name"])) for name in names) + " |")
     lines.append("")
-    # The two kinds of error never add up to one score: a judge that passes
-    # everything gets every no-change run right and misses every
-    # regression, the one failure the gate exists to stop.
-    for name in names:
-        pairs = [(e, columns[name].get(e["name"])) for e in entries]
-        planted = [r for e, r in pairs if r and e["truth"] == "regression"]
-        quiet = [r for e, r in pairs if r and e["truth"] == "no-change"]
-        missed = sum(not r["right"] for r in planted)
-        lines.append(
-            f"- **{name}:** {'⚠️ ' if missed else ''}caught "
-            f"{len(planted) - missed} of {len(planted)} planted regressions; "
-            f"passed {sum(r['right'] for r in quiet)} of {len(quiet)} "
-            f"no-change runs ({sum(r['regressions'] for r in quiet)} false "
-            f"regressions, {sum(r['unclear'] for r in quiet)} unclear "
-            "rows).")
-    if not any(entry["truth"] == "regression" for entry in entries):
-        lines += ["", "**No planted regression among these records:** a "
-                  "judge that passes everything would score perfectly "
+    lines += [f"- **{name}:** {totals(entries, columns[name])}"
+              for name in names]
+    if not any(e["truth"] == "regression" and not e.get("exploratory")
+               for e in entries):
+        lines += ["", "**No counted planted slowdown among these records:** "
+                  "a judge that passes everything would score perfectly "
                   "here, so these show false alarms only, not misses."]
     lines += ["", "A replay cannot measure rows again: a row the Confirm "
               "step would settle stays unclear unless the recorded run "
@@ -191,17 +336,26 @@ def scorecard(entries, columns):
     return "\n".join(lines) + "\n"
 
 
-def evaluate(judges, entries, corpus):
-    """{judge name: {entry name: score}} for every judge and entry."""
+def evaluate(judges, entries, corpus, everything=None):
+    """{judge name: {entry name: score}} for every judge and entry. Each
+    planted entry's controls are replayed too, from `everything`."""
+    by_name = {e["name"]: e for e in (everything or entries)}
+    needed = {e["name"]: e for e in entries}
+    for entry in entries:
+        for control in controls_of(entry):
+            needed.setdefault(control, by_name[control])
     columns = {}
     for name, folder in judges.items():
-        columns[name] = {}
-        for entry in entries:
+        verdicts = {}
+        for entry in needed.values():
             with tempfile.TemporaryDirectory() as scratch:
                 runs = unpack(corpus, entry["name"], scratch)
-                verdict = run_judge(folder, runs,
-                                    entry.get("platforms", "all"))
-            columns[name][entry["name"]] = score(entry, verdict)
+                verdicts[entry["name"]] = run_judge(
+                    folder, runs, entry.get("platforms", "all"))
+        columns[name] = {
+            entry["name"]: score(entry, verdicts[entry["name"]],
+                                 [verdicts[c] for c in controls_of(entry)])
+            for entry in entries}
     return columns
 
 
@@ -231,20 +385,29 @@ def main(argv=None):
             except subprocess.CalledProcessError:
                 print(f"{arguments.corpus_ref} has no records yet: reading "
                       "this checkout's.\n")
-        entries = load_corpus(corpus)
-        if arguments.entries:
-            entries = [e for e in entries if e["name"] in arguments.entries]
-        problems = check_corpus(entries, corpus)
+        everything = load_corpus(corpus)
+        problems = check_corpus(everything, corpus)
         if problems:
             print("\n".join(problems), file=sys.stderr)
             return 1
+        entries = everything
+        if arguments.entries:
+            entries = [e for e in entries if e["name"] in arguments.entries]
         judges = {}
         if arguments.baseline_ref:
             judges[f"baseline ({arguments.baseline_ref})"] = git_folder(
                 arguments.baseline_ref, MEASURE,
                 os.path.join(scratch, "baseline"), repo)
         judges["candidate"] = candidate
-        print(scorecard(entries, evaluate(judges, entries, corpus)))
+        columns = evaluate(judges, entries, corpus, everything)
+        print(scorecard(entries, columns))
+    invalid = [f"{judge} on {entry}" for judge, results in columns.items()
+               for entry, result in results.items()
+               if result["outcome"] == "invalid"]
+    if invalid:
+        print("Invalid verdicts, so a judge is broken on recorded runs: " +
+              "; ".join(invalid), file=sys.stderr)
+        return 1
     return 0
 
 
