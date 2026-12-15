@@ -277,6 +277,28 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(make_plan(REVIEW, head="c" * 40, log=log)["agent"],
                          "auto-review")
 
+    def test_the_owners_retry_counts_a_held_steps_tries_again(self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        log = [record(earlier, key=key, outcome="no-progress")
+               for _ in range(3)]
+        self.assertIsNone(make_plan(REVIEW, head="b" * 40, log=log)["agent"])
+        # The run the owner started with the retry, and runs after it.
+        retried = make_plan(REVIEW, head="b" * 40, log=log, retry=175)
+        self.assertEqual(retried["agent"], "auto-review")
+        self.assertEqual(retried["retry"], 175)
+        log.append(record(earlier, key=key, pr=175, retry=175,
+                          outcome="failure"))
+        log.append(record(earlier, key=key, outcome="failure"))
+        self.assertEqual(make_plan(REVIEW, head="b" * 40, log=log)["agent"],
+                         "auto-review")
+        log.append(record(earlier, key=key, outcome="failure"))
+        self.assertTrue(make_plan(REVIEW, head="b" * 40,
+                                  log=log)["needs_owner"])
+        # A retry of another pull request changes nothing here.
+        self.assertIsNone(make_plan(REVIEW, head="b" * 40, log=log,
+                                    retry=179)["agent"])
+
     def test_three_failures_today_stop_agents_until_tomorrow(self):
         earlier = MONDAY_1500 - datetime.timedelta(hours=3)
         log = [record(earlier, key=f"fix #{n} x", outcome="failure")
@@ -348,6 +370,19 @@ class IsolationTest(unittest.TestCase):
                record(MONDAY_1500, pr=182, needs_owner=True)]
         self.assertEqual(coordinator.held_prs(log),
                          ["179@dddddddddddd", "182"])
+        # The owner's retry releases a pull request until it is held again.
+        log.append(record(MONDAY_1500, pr=181, retry=179))
+        self.assertEqual(coordinator.held_prs(log), ["182"])
+        log.append(record(MONDAY_1500, pr=179, head="d" * 40,
+                          needs_owner=True))
+        self.assertEqual(coordinator.held_prs(log),
+                         ["179@dddddddddddd", "182"])
+
+    def test_the_retry_input_is_a_pull_request_number(self):
+        self.assertEqual(coordinator.pull_number(" #179 "), 179)
+        self.assertEqual(coordinator.pull_number("179"), 179)
+        for text in ("", "0", "abc", "179; rm", "-3"):
+            self.assertIsNone(coordinator.pull_number(text))
 
     def test_next_decision_passes_the_skips(self):
         captured = []
@@ -439,8 +474,14 @@ class ChainAndNoticeTest(unittest.TestCase):
         log = [record(MONDAY_1500, key=held["key"], needs_owner=True)]
         self.assertFalse(coordinator.first_notice(held, log))
         self.assertFalse(coordinator.first_notice(make_plan(REVIEW), []))
-        self.assertIn(coordinator.NOTIFY_TAG,
-                      coordinator.notice(held, "https://run"))
+        text = coordinator.notice(held, "https://run")
+        self.assertIn(coordinator.NOTIFY_TAG, text)
+        self.assertIn("`retry` set to 175", text)
+        # Held again after the owner's retry, the owner is told again.
+        again = make_plan(REVIEW, protected=["scripts/measure/"], retry=175)
+        self.assertTrue(coordinator.first_notice(again, log))
+        log.append(record(MONDAY_1500, pr=175, retry=175))
+        self.assertTrue(coordinator.first_notice(held, log))
 
 
 class BriefTest(unittest.TestCase):
@@ -552,6 +593,26 @@ class CommandsTest(unittest.TestCase):
         self.assertIn('schema={"type":"object"', outputs)
         with open(self.summary, encoding="utf-8") as file:
             self.assertIn("auto-review", file.read())
+
+    def test_decide_and_record_carry_the_owners_retry(self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        state = os.path.join(self.root, "state")
+        os.makedirs(state, exist_ok=True)
+        # Two days back, so the day's cap on failed agents stays out of it.
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        self.write("state/runs.jsonl", "".join(
+            json.dumps(record(earlier, key=key, pr=175, head="b" * 40,
+                              outcome="no-progress",
+                              needs_owner=index == 2)) + "\n"
+            for index in range(3)))
+        self.assertIsNone(self.decide(REVIEW)[0]["agent"])
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "#175"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertEqual((plan_["agent"], plan_["retry"]),
+                         ("auto-review", 175))
+        line = coordinator.log_line(plan_, "success", run={"run": 1},
+                                    report={}, after=None)
+        self.assertEqual(line["retry"], 175)
 
     def test_a_feature_test_on_a_branch_is_logged_with_its_branch(self):
         with unittest.mock.patch.dict(os.environ, {"REF": "my-feature"}):

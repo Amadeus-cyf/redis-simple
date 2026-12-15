@@ -38,6 +38,10 @@ on:
         description: 'Why this run started; logged as data, never acted on'
         required: false
         default: ''
+      retry:
+        description: 'A pull request number: try its held step again, once you fixed what stopped it'
+        required: false
+        default: ''
   workflow_run:
     workflows: [ci, benchmark]
     types: [completed]
@@ -112,6 +116,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
           HINT: ${{ inputs.hint }}
+          RETRY: ${{ inputs.retry }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
