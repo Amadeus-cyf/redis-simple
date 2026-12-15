@@ -51,9 +51,10 @@ report: an upgrade there goes unseen.
 - Start every reply and pull request comment with
   `🛠️ **Implementation agent**`. Posts starting `🔍 **Review agent**` are the
   review agent's; untagged posts are the owner's.
-- GraphQL is blocked: use `gh api` REST calls under
-  `repos/Amadeus-cyf/redis-simple/` (pulls, issues, check-runs, actions).
-  Threads: `GET pulls/<n>/ccr/review_threads`; reply with
+- Use `gh` under `repos/Amadeus-cyf/redis-simple/` (REST: pulls, issues,
+  check-runs, actions). List review threads with GraphQL (`gh api graphql`,
+  `pullRequest.reviewThreads`: each thread's `id` and `isResolved`, and its
+  comments' `databaseId`), and reply with
   `POST pulls/<n>/comments/<id>/replies`.
 
 ## Draft and ready
@@ -68,8 +69,8 @@ On a pull request you were given, mark it ready the same way when the
 decision says `mark_ready: true`: a draft before its first review (an
 opted-in one too, whoever implemented it), or after a fix of a review
 round, a merge, a CI or benchmark fix, or the owner's comment. Mark it with
-`gh api -X POST repos/Amadeus-cyf/redis-simple/pulls/<n>/ccr/ready_for_review`
-(GraphQL is blocked), last, after every push and reply. With
+`gh pr ready <n> --repo Amadeus-cyf/redis-simple`, last, after every push
+and reply. With
 `mark_ready: false` (a draft the owner made after an LGTM or a round that
 raised no points, or one a not-ready final check or the review and fix caps
 left to the owner), leave it a draft. Never change a pull request to draft:

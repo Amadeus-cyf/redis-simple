@@ -41,12 +41,12 @@ as an independent reviewer would. Do that one review, report, and stop.
   review body you post, after the first line and before any last line
   given below. GitHub shows nothing for it, and `routine-fire.yml` starts
   no run for a review that has it.
-- GraphQL is blocked: use `gh api` REST calls under
-  `repos/Amadeus-cyf/redis-simple/`. Diff: `pulls/<n>/files`. Threads:
-  `GET pulls/<n>/ccr/review_threads`; reply with
-  `POST pulls/<n>/comments/<id>/replies`; resolve with
-  `POST pulls/<n>/ccr/comments/<id>/resolve`. Draft or open:
-  `POST pulls/<n>/ccr/ready_for_review`, `POST pulls/<n>/ccr/convert_to_draft`.
+- Use `gh` under `repos/Amadeus-cyf/redis-simple/`. Diff: `pulls/<n>/files`.
+  Threads: list them with GraphQL (`gh api graphql`,
+  `pullRequest.reviewThreads`: each thread's `id` and `isResolved`, and its
+  comments' `databaseId`); reply with `POST pulls/<n>/comments/<id>/replies`;
+  resolve with the `resolveReviewThread` mutation. Draft or ready:
+  `gh pr ready <n> --undo` and `gh pr ready <n>`.
 - Post a review with `gh api repos/Amadeus-cyf/redis-simple/pulls/<n>/reviews
   --input <json>`: `event: COMMENT` (the owner's account cannot approve its
   own pull request), `commit_id` the head SHA, inline comments (`path`,

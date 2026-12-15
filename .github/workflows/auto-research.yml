@@ -186,6 +186,12 @@ jobs:
           CLAUDE_BRANCH: ${{ needs.decide.outputs.branch }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The action refuses a run a bot started. This workflow's own
+          # runs are started by github-actions (the Record job's next run)
+          # and by CI that claude[bot]'s pushes started. No one else's run
+          # reaches this job: it runs only on main, through the
+          # auto-research environment.
+          allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
             --model claude-opus-5-5
@@ -223,7 +229,7 @@ jobs:
       checks: read
       contents: write       # appends to the auto-research-state branch
       issues: write         # tells the owner on a pull request it holds
-      pull-requests: read
+      pull-requests: write  # a pull request's comments need it too
       statuses: read
 
     steps:
