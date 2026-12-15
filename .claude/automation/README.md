@@ -19,6 +19,7 @@ Contents: [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) �
 [Merges, CI fixes, and the benchmark](#merges-ci-fixes-and-the-benchmark) ·
 [Runs GitHub starts](#runs-github-starts) · [Cost and limits](#cost-and-limits)
 · [Coordinator (GitHub Actions)](#coordinator-github-actions) ·
+[Evaluating the automation](#evaluating-the-automation) ·
 [Owner setup](#owner-setup) · [Scripts](#scripts)
 
 ## How a run works
@@ -385,6 +386,32 @@ and where it is here:
 
 [app]: https://github.com/apps/claude
 
+## Evaluating the automation
+
+The automation evaluates redis-simple; this evaluates the automation. A change
+to the benchmark judge is scored on recorded runs whose right verdict is
+known, and compared with `main`'s judge.
+
+| Record | Right verdict | Scores |
+| --- | --- | --- |
+| a run of `main` against itself | no change | false regressions, and `unclear` rows that cost a measurement again |
+| a run with a slowdown planted on purpose | not `pass` | whether it was caught, and how many of its rows |
+
+- **The records:** `eval/corpus.json` lists them, and `eval/runs/<name>/`
+  keeps each run's measurement files (xz-compressed).
+- **The scorecard:** `eval_judge.py --baseline-ref origin/main` replays every
+  record through this checkout's judge and `main`'s. CI's Quality job runs
+  it for any pull request that changes the judge or the records, with
+  `main`'s script and records. It reports; the owner decides.
+- **Adding a record:** a pull request the owner merges. The right kinds are
+  a benchmark dispatch with `base` and `head` the same commit, or a planted
+  slowdown on a throwaway branch, with the tools it shows in. A record is
+  never edited to make a judge pass. `.claude/automation/` is a protected
+  path, so an `auto/` pull request that touches one goes to the owner.
+- **A replay's limit:** it cannot measure rows again, so a row the Confirm
+  step would settle stays `unclear` unless the recorded run measured it
+  again too.
+
 ## Owner setup
 
 Steps 2 and 3 turn on GitHub's fires. Until then only the schedule runs, and
@@ -453,6 +480,7 @@ read. Their docstrings hold the details.
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
 | `hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |
 | `coordinator.py decide`, `record`, `append` | plans, records, and logs a run of `auto-research.yml` ("Coordinator") |
+| `eval_judge.py [--baseline-ref REF]` | scores the benchmark judge on the recorded runs ("Evaluating the automation") |
 | `gh_rest.py` | the `gh api` calls, retried when a failure may pass |
 
 The tests use recorded GitHub responses and callgrind files in `testdata/`, and

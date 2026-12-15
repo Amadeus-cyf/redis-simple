@@ -116,6 +116,24 @@ jobs:
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
       - name: Test the automation's scripts
         run: python3 -m unittest discover -s .claude/automation -p '*_test.py'
+      # A change to the benchmark judge, or to its records, is scored on the
+      # recorded runs with known answers (.claude/automation/eval_judge.py).
+      # main's copy of the script and main's records judge it, so a change
+      # cannot edit what judges it. The scorecard goes to the job summary,
+      # and the owner decides.
+      - name: Score the benchmark judge on the recorded runs
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --quiet --depth=1 origin main
+          if git diff --quiet FETCH_HEAD HEAD -- scripts/measure .claude/automation/eval .claude/automation/eval_judge.py; then
+            echo "Neither the benchmark judge nor its records changed."
+            exit 0
+          fi
+          script="${RUNNER_TEMP}/eval_judge.py"
+          git show FETCH_HEAD:.claude/automation/eval_judge.py > "${script}" 2>/dev/null ||
+            cp .claude/automation/eval_judge.py "${script}"
+          python3 "${script}" --repo . --candidate scripts/measure \
+            --baseline-ref FETCH_HEAD --corpus-ref FETCH_HEAD | tee -a "$GITHUB_STEP_SUMMARY"
 
   build-and-test:
     name: Build & Test / ${{ matrix.os }}

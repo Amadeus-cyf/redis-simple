@@ -749,6 +749,13 @@ Before committing, run the relevant build and tests.
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard
   rules in step with `routine-prompt.md` while both exist.
+- A change to the benchmark judge (`scripts/measure/`) is scored on recorded
+  runs with known answers (`.claude/automation/eval_judge.py`, records in
+  `.claude/automation/eval/`), with `main`'s records and script against
+  `main`'s judge, in CI's Quality job. Add a record only by a pull request
+  the owner merges: a run of a commit against itself, or a slowdown planted
+  on a throwaway branch with the tools it shows in. Never edit a record to
+  make a judge pass.
 - The auto-research automation (a cloud routine that opens and reviews one
   `auto/` pull request at a time, each titled
   `[autoresearch] Area: what changes`) starts the agents defined in

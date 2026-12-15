@@ -1,0 +1,10 @@
+{
+ "entries": [
+  {"name": "no-change-2026-12-12-1", "truth": "no-change", "run": 48946273541,
+   "note": "main (6b22b60) against itself, every platform"},
+  {"name": "no-change-2026-12-12-2", "truth": "no-change", "run": 48946278612,
+   "note": "main (6b22b60) against itself, every platform"},
+  {"name": "no-change-2026-12-12-3", "truth": "no-change", "run": 48946284133,
+   "note": "main (6b22b60) against itself, every platform"}
+ ]
+}
