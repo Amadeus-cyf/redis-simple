@@ -12,7 +12,8 @@ measurement files (the measure jobs' PLATFORM--PART.json, xz-compressed):
               costs a measurement again for nothing
   regression  the head carries a slowdown planted on purpose ("expect"
               names the tools it shows in): the verdict must not pass, and
-              those tools' rows should be flagged
+              at least one row it flags must be one of those tools'. A run
+              flagged only for noise elsewhere missed the slowdown.
 
 Each judge replays every run, and the scorecard compares a candidate judge
 with a baseline (main's), entry by entry. It reports and decides nothing: a
@@ -133,7 +134,10 @@ def score(entry, verdict):
         tools = set(entry["expect"]["tools"])
         result["hits"] = sum(row.get("tool") in tools
                              for row in regressions + unclear)
-        result["right"] = verdict.get("status") in FLAGGED
+        # Flagged for the planted slowdown, not for noise elsewhere: a run
+        # can end unclear on rows the slowdown never touched.
+        result["right"] = (verdict.get("status") in FLAGGED and
+                           result["hits"] > 0)
     return result
 
 
@@ -162,15 +166,25 @@ def scorecard(entries, columns):
         lines.append(f"| {entry['name']} | {answer} | " + " | ".join(
             cell(columns[name].get(entry["name"])) for name in names) + " |")
     lines.append("")
+    # The two kinds of error never add up to one score: a judge that passes
+    # everything gets every no-change run right and misses every
+    # regression, the one failure the gate exists to stop.
     for name in names:
-        results = [r for r in columns[name].values() if r is not None]
-        quiet = [r for e, r in zip(entries, columns[name].values())
-                 if r is not None and e["truth"] == "no-change"]
+        pairs = [(e, columns[name].get(e["name"])) for e in entries]
+        planted = [r for e, r in pairs if r and e["truth"] == "regression"]
+        quiet = [r for e, r in pairs if r and e["truth"] == "no-change"]
+        missed = sum(not r["right"] for r in planted)
         lines.append(
-            f"- **{name}:** {sum(r['right'] for r in results)} of "
-            f"{len(results)} verdicts right; on no-change runs, "
-            f"{sum(r['regressions'] for r in quiet)} false regressions and "
-            f"{sum(r['unclear'] for r in quiet)} unclear rows.")
+            f"- **{name}:** {'⚠️ ' if missed else ''}caught "
+            f"{len(planted) - missed} of {len(planted)} planted regressions; "
+            f"passed {sum(r['right'] for r in quiet)} of {len(quiet)} "
+            f"no-change runs ({sum(r['regressions'] for r in quiet)} false "
+            f"regressions, {sum(r['unclear'] for r in quiet)} unclear "
+            "rows).")
+    if not any(entry["truth"] == "regression" for entry in entries):
+        lines += ["", "**No planted regression among these records:** a "
+                  "judge that passes everything would score perfectly "
+                  "here, so these show false alarms only, not misses."]
     lines += ["", "A replay cannot measure rows again: a row the Confirm "
               "step would settle stays unclear unless the recorded run "
               "measured it again too."]

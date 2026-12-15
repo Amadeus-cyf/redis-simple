@@ -123,6 +123,9 @@ jobs:
       # and the owner decides.
       - name: Score the benchmark judge on the recorded runs
         if: github.event_name == 'pull_request'
+        # Both judges take about half a minute on the records; a candidate
+        # judge that hangs must not hold the job for hours.
+        timeout-minutes: 15
         run: |
           git fetch --quiet --depth=1 origin main
           if git diff --quiet FETCH_HEAD HEAD -- scripts/measure .claude/automation/eval .claude/automation/eval_judge.py; then

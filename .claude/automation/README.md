@@ -395,17 +395,24 @@ known, and compared with `main`'s judge.
 | Record | Right verdict | Scores |
 | --- | --- | --- |
 | a run of `main` against itself | no change | false regressions, and `unclear` rows that cost a measurement again |
-| a run with a slowdown planted on purpose | not `pass` | whether it was caught, and how many of its rows |
+| a run with a slowdown planted on purpose | flagged on the slowdown's own rows | whether it was caught, and how many of its rows |
 
 - **The records:** `eval/corpus.json` lists them, and `eval/runs/<name>/`
-  keeps each run's measurement files (xz-compressed).
+  keeps each run's measurement files (xz-compressed) and, for a planted
+  slowdown, its `planted.diff`. They hold 5 runs of no change and 2 planted
+  slowdowns: a steady one, and a 30 ms stall in one round of five.
+- **Misses and false alarms stay apart:** a judge that passes everything
+  would get every no-change run right, so the totals count planted
+  slowdowns caught, and no-change runs passed, separately. A planted run
+  flagged only on other rows is a miss.
 - **The scorecard:** `eval_judge.py --baseline-ref origin/main` replays every
   record through this checkout's judge and `main`'s. CI's Quality job runs
   it for any pull request that changes the judge or the records, with
   `main`'s script and records. It reports; the owner decides.
 - **Adding a record:** a pull request the owner merges. The right kinds are
   a benchmark dispatch with `base` and `head` the same commit, or a planted
-  slowdown on a throwaway branch, with the tools it shows in. A record is
+  slowdown on a throwaway branch, with the tools it shows in and its diff
+  as `planted.diff`. A record is
   never edited to make a judge pass. `.claude/automation/` is a protected
   path, so an `auto/` pull request that touches one goes to the owner.
 - **A replay's limit:** it cannot measure rows again, so a row the Confirm

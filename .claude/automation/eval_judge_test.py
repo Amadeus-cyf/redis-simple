@@ -44,6 +44,10 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual((result["right"], result["hits"]), (True, 2))
         missed = eval_judge.score(PLANTED, verdict("pass"))
         self.assertEqual((missed["right"], missed["hits"]), (False, 0))
+        # Unclear only on rows the slowdown never touched is a miss too.
+        noise = eval_judge.score(PLANTED, verdict("unclear",
+                                                  unclear=["throughput"]))
+        self.assertEqual((noise["right"], noise["hits"]), (False, 0))
 
     def test_scorecard_totals(self):
         columns = {"baseline": {"same": eval_judge.score(
@@ -54,10 +58,18 @@ class ScoreTest(unittest.TestCase):
                        "stall": eval_judge.score(PLANTED, verdict(
                            "regression", regressions=["latency-p99"]))}}
         text = eval_judge.scorecard([NO_CHANGE, PLANTED], columns)
-        self.assertIn("**baseline:** 0 of 2 verdicts right; on no-change "
-                      "runs, 0 false regressions and 1 unclear rows", text)
-        self.assertIn("**candidate:** 2 of 2 verdicts right", text)
+        self.assertIn("**baseline:** ⚠️ caught 0 of 1 planted regressions; "
+                      "passed 0 of 1 no-change runs (0 false regressions, "
+                      "1 unclear rows)", text)
+        self.assertIn("**candidate:** caught 1 of 1 planted regressions; "
+                      "passed 1 of 1 no-change runs", text)
         self.assertIn("| stall | regression (latency-p99) | ❌ pass", text)
+        self.assertNotIn("No planted regression", text)
+        # Records of no change alone cannot tell a judge that misses
+        # every regression from a good one, and the scorecard says so.
+        only = eval_judge.scorecard([NO_CHANGE], {"candidate": {
+            "same": eval_judge.score(NO_CHANGE, verdict("pass"))}})
+        self.assertIn("No planted regression among these records", only)
 
 
 class CorpusTest(unittest.TestCase):
