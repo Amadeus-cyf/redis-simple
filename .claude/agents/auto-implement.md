@@ -52,10 +52,14 @@ report: an upgrade there goes unseen.
   `🛠️ **Implementation agent**`. Posts starting `🔍 **Review agent**` are the
   review agent's; untagged posts are the owner's.
 - Use `gh` under `repos/Amadeus-cyf/redis-simple/` (REST: pulls, issues,
-  check-runs, actions). List review threads with GraphQL (`gh api graphql`,
-  `pullRequest.reviewThreads`: each thread's `id` and `isResolved`, and its
-  comments' `databaseId`), and reply with
-  `POST pulls/<n>/comments/<id>/replies`.
+  check-runs, actions). Reply to a review thread with
+  `POST pulls/<n>/comments/<id>/replies`. The rest depends on where you
+  run:
+
+  | | GitHub Actions (`GITHUB_ACTIONS` is `true`) | The cloud routine (GraphQL blocked) |
+  | --- | --- | --- |
+  | Review threads | GraphQL (`gh api graphql`, `pullRequest.reviewThreads`: each thread's `id` and `isResolved`, its comments' `databaseId`) | `GET pulls/<n>/ccr/review_threads` |
+  | Mark ready | `gh pr ready <n> --repo Amadeus-cyf/redis-simple` | `gh api -X POST repos/Amadeus-cyf/redis-simple/pulls/<n>/ccr/ready_for_review` |
 
 ## Draft and ready
 
@@ -68,9 +72,9 @@ wait for CI, and never leave finished work a draft for the owner to mark).
 On a pull request you were given, mark it ready the same way when the
 decision says `mark_ready: true`: a draft before its first review (an
 opted-in one too, whoever implemented it), or after a fix of a review
-round, a merge, a CI or benchmark fix, or the owner's comment. Mark it with
-`gh pr ready <n> --repo Amadeus-cyf/redis-simple`, last, after every push
-and reply. With
+round, a merge, a CI or benchmark fix, or the owner's comment. Mark it as
+the table above says for where you run, last, after every push and reply.
+With
 `mark_ready: false` (a draft the owner made after an LGTM or a round that
 raised no points, or one a not-ready final check or the review and fix caps
 left to the owner), leave it a draft. Never change a pull request to draft:
