@@ -117,7 +117,7 @@ error, so a race or leak reported by the server process fails its test.
 | libFuzzer targets | [fuzz/README.md](fuzz/README.md) |
 | Microbenchmarks | [benchmarks/README.md](benchmarks/README.md) |
 | Data structures, and the Redis types built on them | [containers/README.md](containers/README.md), [data_types/README.md](data_types/README.md) |
-| Server throughput, CPU, memory, pauses, system calls | [scripts/measure/README.md](scripts/measure/README.md) |
+| Server throughput, pooled latency, CPU, memory, pauses, system calls | [scripts/measure/README.md](scripts/measure/README.md) |
 
 ## Project Layout
 

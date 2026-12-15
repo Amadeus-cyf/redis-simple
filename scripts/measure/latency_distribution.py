@@ -76,20 +76,50 @@ def at_or_below(distribution, ms):
     return previous_count
 
 
+class Pool:
+    """Pools rounds or resamples of them on a common latency grid."""
+
+    def __init__(self, distributions):
+        self.distributions = distributions
+        self.grid = sorted({ms for d in distributions for ms, _ in d})
+        if not self.grid:
+            raise ValueError("no distribution to pool")
+        self.totals = [d[-1][1] for d in distributions]
+        self.counts = {}
+
+    def percentile(self, percentile, rounds=None):
+        """Latency in ms across all requests in the selected rounds.
+        Repeating a round repeats all its requests."""
+        if rounds is None:
+            rounds = range(len(self.distributions))
+        total = sum(self.totals[i] for i in rounds)
+        target = percentile / 100 * total
+        # Locate the first point reaching the target. Cache each round's
+        # cumulative counts here for the next resample of the same pool.
+        left, right = 0, len(self.grid) - 1
+        previous_ms, previous_count = 0.0, 0
+        next_ms, next_count = self.grid[right], total
+        while left < right:
+            middle = (left + right) // 2
+            ms = self.grid[middle]
+            if ms not in self.counts:
+                self.counts[ms] = [at_or_below(d, ms)
+                                   for d in self.distributions]
+            counts = self.counts[ms]
+            count = sum(counts[i] for i in rounds)
+            if count < target:
+                previous_ms, previous_count = ms, count
+                left = middle + 1
+            else:
+                next_ms, next_count = ms, count
+                right = middle
+        if next_count == previous_count:
+            return next_ms
+        share = (target - previous_count) / (next_count - previous_count)
+        return previous_ms + (next_ms - previous_ms) * share
+
+
 def pooled_percentile(distributions, percentile):
     """The latency in ms at percentile (0 to 100) of every request of the
     given runs together."""
-    distributions = [d for d in distributions if d]
-    if not distributions:
-        raise ValueError("no distribution to pool")
-    target = percentile / 100 * sum(d[-1][1] for d in distributions)
-    previous_ms, previous_count = 0.0, 0.0
-    for ms in sorted({ms for d in distributions for ms, _ in d}):
-        count = sum(at_or_below(d, ms) for d in distributions)
-        if count >= target:
-            if count == previous_count:
-                return ms
-            share = (target - previous_count) / (count - previous_count)
-            return previous_ms + (ms - previous_ms) * share
-        previous_ms, previous_count = ms, count
-    return previous_ms
+    return Pool([d for d in distributions if d]).percentile(percentile)

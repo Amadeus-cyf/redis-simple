@@ -15,6 +15,7 @@ import unittest
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import judge_benchmark  # noqa: E402
+import latency_distribution  # noqa: E402
 
 REQUESTS = ["pipeline 16 / SET", "AOF always, pipeline 16 / SET"]
 LABELS = {"instructions": ["list-edits", "collections", "key-expiry",
@@ -45,6 +46,16 @@ def row(tool, label, change=0.0, spread=0.05, aa=0.0, jitter=0.0):
             "runs": {"base": runs(1e6),
                      "head": runs(1e6 * (1 + change / 100), head_moves),
                      "again": runs(1e6 * (1 + aa / 100))}}
+
+
+def latency_row(tool, base, head, again):
+    distributions = {"base": base, "head": head, "again": again}
+    percentile = judge_benchmark.PERCENTILES[tool]
+    runs = {name: [latency_distribution.pooled_percentile([d], percentile)
+                   for d in rounds]
+            for name, rounds in distributions.items()}
+    return {"tool": tool, "label": REQUESTS[0], "runs": runs,
+            "distributions": distributions}
 
 
 class JudgeTest(unittest.TestCase):
@@ -504,6 +515,88 @@ class JudgeTest(unittest.TestCase):
         # p99 from 2 ms to 2.5 ms.
         [found] = verdict["regressions"]
         self.assertEqual(found["change"], 25.0)
+        self.assertEqual(found["interval"], [25.0, 25.0])
+
+    def test_one_stall_still_moves_pooled_p99_after_confirmation(self):
+        fast = [[1.0, 99000], [1.1, 100000]]
+        stalled = [[1.0, 80000], [2.9, 80000], [3.0, 100000]]
+        normal = [fast] * 5
+        first = latency_row("latency-p99", normal, normal[:4] + [stalled],
+                            normal)
+        platform = "Linux x86_64"
+        self.set_row(platform, "cpu", first)
+        self.assertEqual(judge_benchmark.suspects(
+            self.files[platform, "cpu"], platform, self.bands,
+            judge_benchmark.load_tolerances()), ["=pipeline 16"])
+        self.confirm(platform, "cpu",
+                     latency_row("latency-p99", normal, normal, normal))
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        # Only one round moved, but it delayed 20,000 requests. Even
+        # after Confirm the 990,000th request took 2.95 ms instead of 1.
+        self.assertEqual(verdict["status"], "unclear")
+        [found] = verdict["unclear"]
+        both = found["both"]
+        self.assertEqual(both["change"], 195.0)
+        self.assertEqual(both["interval"][0], 0.0)
+        self.assertGreater(both["interval"][1], both["change"])
+        self.assertFalse(both["within"])
+
+    def test_same_rounds_are_drawn_for_every_build(self):
+        rounds = [[[ms, 1000]] for ms in [1, 4, 2, 8, 1]]
+        for tool in judge_benchmark.PERCENTILES:
+            latency = latency_row(tool, rounds, rounds, rounds)
+            found = judge_benchmark.judge_row(
+                self.bands, judge_benchmark.load_tolerances(),
+                "Linux arm64", latency)
+            self.assertEqual(found["interval"], [0.0, 0.0])
+            self.assertTrue(found["within"])
+
+    def test_pooled_p50_must_be_within_tolerance_against_both_bases(self):
+        normal = [[[2.0, 1000]]] * 5
+        faster = [[[1.0, 1000]]] * 5
+        latency = latency_row("latency-p50", normal, normal, faster)
+        self.set_row("Linux arm64", "cpu", latency)
+        [found] = judge_benchmark.judge(self.files, self.bands)["unclear"]
+        self.assertEqual(found["change"], 0.0)
+        self.assertEqual(found["interval"], [0.0, 100.0])
+
+    def test_consistent_pooled_slowdown_below_noise_band_repeats(self):
+        base = [[[1.0, 1000]]] * 5
+        head = [[[1.2, 1000]]] * 5
+        latency = latency_row("latency-p50", base, head, base)
+        latency["label"] = REQUESTS[1]
+        platform = "Linux x86_64"
+        self.set_row(platform, "cpu", latency)
+        self.assertEqual(self.status(), "unclear")
+        self.confirm(platform, "cpu", latency)
+        [found] = judge_benchmark.judge(self.files, self.bands)["regressions"]
+        self.assertTrue(found["repeated"])
+        self.assertEqual(found["both"]["interval"], [20.0, 20.0])
+
+    def test_too_few_paired_rounds_are_unclear(self):
+        normal = [[[1.0, 1000]]] * 4
+        self.set_row("Linux arm64", "cpu",
+                     latency_row("latency-p99", normal, normal, normal))
+        self.assertEqual(self.status(), "unclear")
+
+    def test_unpaired_distributions_cannot_clear_a_row(self):
+        normal = [[[2.0, 1000]]] * 5
+        latency = latency_row("latency-p99", normal, normal[:], normal)
+        latency["distributions"]["head"][2] = []
+        self.set_row("Linux arm64", "cpu", latency)
+        self.confirm("Linux arm64", "cpu", row("latency-p99", REQUESTS[0]))
+        [found] = judge_benchmark.judge(self.files, self.bands)["unclear"]
+        self.assertIsNone(found["interval"])
+        self.assertNotIn("both", found)
+
+    def test_bootstrap_weights_and_repeatability(self):
+        weights = judge_benchmark.resamples(5)
+        self.assertEqual(sum(weights.values()), 5 ** 5)
+        self.assertEqual(weights[0, 1, 2, 3, 4], math.factorial(5))
+        self.assertEqual(weights[3, 3, 3, 3, 3], 1)
+        draws = judge_benchmark.resamples(10)
+        judge_benchmark.resamples.cache_clear()
+        self.assertEqual(draws, judge_benchmark.resamples(10))
 
     def test_latency_rows_without_every_distribution_use_medians(self):
         label = "pipeline 16 / SET"
