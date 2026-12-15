@@ -238,6 +238,26 @@ def same_day(record, moment):
     return tokyo(parse_time(record["time"])).date() == tokyo(moment).date()
 
 
+def own_log(log, mode, ref):
+    """The records of runs like this one: the same mode and branch. A dry
+    run's or a branch's records do not use up the live runs' scheduled run,
+    limits, or tries, and live records do not use up theirs."""
+    return [record for record in log if record.get("mode") == mode and
+            (record.get("ref") or "main") == ref]
+
+
+def held_prs(log):
+    """`N@head` for each pull request a run handed to the owner, at the head
+    it was held on: next_step.py's --skip, so it does not hold up the
+    others. A new head is a new step, and counts again."""
+    held = {}
+    for record in log:
+        if record.get("needs_owner") and record.get("pr"):
+            held[record["pr"]] = record.get("head") or ""
+    return [f"{pr}@{head[:12]}" if head else str(pr)
+            for pr, head in sorted(held.items())]
+
+
 def scheduled_due(now, log):
     """Whether a fire of the schedule now is the day's scheduled run: a
     scheduled day, from 01:00, and no scheduled run has ended well today.
@@ -687,14 +707,17 @@ def run_script(name, *arguments, stdout=subprocess.PIPE):
                           check=False)
 
 
-def next_decision(upstream=None, path=None):
-    """next_step.py's decision and whether it failed. A decision read from
-    `path` stands in for running it."""
+def next_decision(upstream=None, path=None, skip=()):
+    """next_step.py's decision and whether it failed, leaving out the pull
+    requests `skip` names (held_prs). A decision read from `path` stands in
+    for running it."""
     if path:
         decision = json.loads(read_text(path))
         return decision, str(decision.get("reason", "")).startswith("error:")
-    result = run_script("next_step.py",
-                        *(["--upstream", upstream] if upstream else []))
+    arguments = ["--upstream", upstream] if upstream else []
+    for held in skip:
+        arguments += ["--skip", held]
+    result = run_script("next_step.py", *arguments)
     try:
         decision = json.loads(result.stdout)
     except ValueError:
@@ -753,13 +776,21 @@ def command_decide(arguments, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     env = environment()
     os.makedirs(arguments.out, exist_ok=True)
-    log = read_log(read_text(os.path.join(arguments.state, "runs.jsonl")))
+    everything = read_log(read_text(os.path.join(arguments.state,
+                                                 "runs.jsonl")))
+    # A branch's runs only plan, apart from a smoke run (plan()).
+    mode = env["mode"]
+    if (env["ref"] != "main" and env["requested"] != "smoke" and
+            mode == "live"):
+        mode = "dry-run"
+    log = own_log(everything, mode, env["ref"])
     kind = run_kind(now, env["event"], env["requested"], log)
     upstream = None
     if (kind == "scheduled" and env["mode"] != "off" and
             not arguments.decision):
         upstream = upstream_check(arguments.out)
-    decision, failed = next_decision(upstream, arguments.decision)
+    decision, failed = next_decision(upstream, arguments.decision,
+                                     skip=held_prs(log))
     head, branch, protected = None, None, []
     pr = decision.get("pr")
     if pr and not failed and env["mode"] != "off":

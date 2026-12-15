@@ -1048,6 +1048,12 @@ class TagsTest(unittest.TestCase):
             self.assertEqual(review_loop.poster(body, OWNER),
                              next_step.poster(body, OWNER), body)
         self.assertIsNone(review_loop.poster("x", "github-actions[bot]"))
+        for body in ("🔍 **Review agent** · round 1 of 3 · head 1234567",
+                     "🛠️ **Implementation agent** · fixed in 1234567",
+                     "Looks good"):
+            self.assertEqual(
+                review_loop.poster(body, "claude[bot]") or "bot",
+                next_step.poster(body, "claude[bot]"), body)
 
 
 class SharedBodyTest(unittest.TestCase):

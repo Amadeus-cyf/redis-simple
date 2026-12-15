@@ -244,6 +244,15 @@ class NextStepTest(unittest.TestCase):
             status = next_step.main()
         return status, json.loads(output.getvalue()), errors.getvalue()
 
+    def test_skip_leaves_out_a_pull_request_at_its_head(self):
+        decision = self.run_main()[1]
+        self.assertEqual(decision["pr"], 123)
+        decision = self.run_main("--skip", f"123@{HEAD[:12]}")[1]
+        self.assertNotEqual(decision.get("pr"), 123)
+        # A new head is a new step: the pull request counts again.
+        self.assertEqual(self.run_main("--skip", "123@0000000")[1]["pr"], 123)
+        self.assertNotEqual(self.run_main("--skip", "123")[1].get("pr"), 123)
+
     def test_recorded_pull_request(self):
         # As recorded, an untagged reply came after the implementation
         # agent's last post: the owner's, so the implementation agent
@@ -1872,6 +1881,15 @@ class NextStepTest(unittest.TestCase):
 
     def test_poster(self):
         self.assertEqual(next_step.poster("x", "github-actions[bot]"), "bot")
+        # The agents post as the Claude GitHub App in GitHub Actions: their
+        # tagged posts count, its untagged ones and other bots' do not.
+        self.assertEqual(next_step.poster("🔍 **Review agent** · round 1",
+                                          "claude[bot]"), "review")
+        self.assertEqual(next_step.poster("🛠️ **Implementation agent** · x",
+                                          "claude[bot]"), "implementation")
+        self.assertEqual(next_step.poster("Looks good", "claude[bot]"), "bot")
+        self.assertEqual(next_step.poster("🔍 **Review agent** · round 1",
+                                          "dependabot[bot]"), "bot")
         self.assertEqual(next_step.poster("🔍 **Review agent** · ok", "a"),
                          "review")
         self.assertEqual(next_step.poster("[implementation agent] Hi", "a"),

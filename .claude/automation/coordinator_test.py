@@ -317,6 +317,52 @@ class PlanTest(unittest.TestCase):
             "auto-review")
 
 
+class IsolationTest(unittest.TestCase):
+    def test_own_log_keeps_the_same_mode_and_branch(self):
+        log = [record(MONDAY_1500, mode="live", run=1),
+               record(MONDAY_1500, mode="dry-run", run=2),
+               record(MONDAY_1500, mode="live", ref="feature", run=3),
+               record(MONDAY_1500, mode="live", ref="main", run=4)]
+        self.assertEqual([r["run"] for r in
+                          coordinator.own_log(log, "live", "main")], [1, 4])
+        self.assertEqual([r["run"] for r in
+                          coordinator.own_log(log, "dry-run", "main")], [2])
+
+    def test_a_dry_run_does_not_use_up_the_live_runs(self):
+        earlier = MONDAY_1500 - datetime.timedelta(hours=2)
+        dry = [record(earlier, mode="dry-run", agent="auto-review",
+                      key=f"k{n}") for n in range(12)]
+        live = coordinator.own_log(dry, "live", "main")
+        self.assertEqual(make_plan(REVIEW, log=live)["agent"], "auto-review")
+        # Nor the day's scheduled run.
+        done = [record(SUNDAY_0107, kind="scheduled", mode="dry-run",
+                       outcome="dry-run")]
+        later = SUNDAY_0107 + datetime.timedelta(hours=1)
+        self.assertEqual(coordinator.run_kind(
+            later, "schedule", "auto",
+            coordinator.own_log(done, "live", "main")), "scheduled")
+
+    def test_held_pull_requests_are_skipped_at_their_head(self):
+        log = [record(MONDAY_1500, pr=179, head="d" * 40, needs_owner=True),
+               record(MONDAY_1500, pr=181, head="e" * 40),
+               record(MONDAY_1500, pr=182, needs_owner=True)]
+        self.assertEqual(coordinator.held_prs(log),
+                         ["179@dddddddddddd", "182"])
+
+    def test_next_decision_passes_the_skips(self):
+        captured = []
+
+        def run_script(name, *arguments, **_):
+            captured.append((name, arguments))
+            return unittest.mock.Mock(stdout='{"action": "none"}',
+                                      stderr="", returncode=0)
+        with unittest.mock.patch.object(coordinator, "run_script",
+                                        run_script):
+            coordinator.next_decision(skip=["179@dddd", "182"])
+        self.assertEqual(captured, [("next_step.py", (
+            "--skip", "179@dddd", "--skip", "182"))])
+
+
 class ClassifyTest(unittest.TestCase):
     def setUp(self):
         self.plan = make_plan(REVIEW, head="b" * 40)
