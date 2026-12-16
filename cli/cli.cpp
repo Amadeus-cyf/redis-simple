@@ -28,13 +28,14 @@ constexpr int64_t kConnectMilliseconds = 1000;
 // starts by syncing the new manifest and its directory and then forks, and
 // SAVE writes and syncs a whole file. A wait that runs out still fails the
 // test rather than hanging it.
-constexpr int64_t kReplyMilliseconds = 10'000;
+constexpr int64_t kReadWriteMilliseconds = 10'000;
 
 bool WriteToConnection(const connection::Connection* connection,
                        std::string_view commands) {
   RS_LOG_DEBUG("client write %.*s\n", static_cast<int>(commands.size()),
                commands.data());
-  const ssize_t written = connection->SyncWrite(commands, kReplyMilliseconds);
+  const ssize_t written =
+      connection->SyncWrite(commands, kReadWriteMilliseconds);
   return written >= 0 && static_cast<size_t>(written) == commands.size();
 }
 
@@ -123,7 +124,7 @@ std::string RedisCli::ReadReplyFromConnection() {
 
   std::array<char, 4096> buffer{};
   while (true) {
-    const ssize_t read = connection_->SyncRead(buffer, kReplyMilliseconds);
+    const ssize_t read = connection_->SyncRead(buffer, kReadWriteMilliseconds);
     if (read <= 0) {
       return std::string(kNoReplyResponse);
     }
