@@ -57,6 +57,9 @@ Valid plus invalid must equal the snapshot's finding count. Precision divides
 valid by reported findings. Recall divides valid by valid plus missed.
 State how many PRs were audited. Compare like workloads and sample sizes.
 Never infer an improvement from a missing result or a smaller denominator.
+Check the failed job and step before attributing a coordinator failure to an
+agent. An unavailable tool, bot refusal or denied permission may prevent
+the agent from completing its task regardless of implementation quality.
 
 ## Resource use
 

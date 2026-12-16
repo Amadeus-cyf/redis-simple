@@ -55,6 +55,20 @@ class ScoresTest(unittest.TestCase):
         self.assertIn("per published experiment | n/a", text)
         self.assertIn("Review precision | n/a", text)
 
+    def test_one_experiment_and_workflow_failures_are_not_agent_rates(self):
+        data = snapshot(submission())
+        data["activity"] = [
+            {"run": 1, "agent": "auto-implement", "usage": None,
+             "outcome": "failure"},
+            {"run": 2, "agent": "auto-implement", "usage": None,
+             "outcome": "no-progress"}]
+        text = eval_agent.report(data)
+        self.assertIn("per published experiment | 1/1 |", text)
+        self.assertIn("Only one published experiment", text)
+        self.assertIn("| failure | 1 |", text)
+        self.assertIn("| no-progress | 1 |", text)
+        self.assertNotIn("auto-implement recorded success", text)
+
     def test_human_audit_precision_recall_and_coverage(self):
         data = snapshot(submission(), submission(2))
         audit = [{"pr": 1, "head": HEAD, "worthwhile": True, "correct": False,
@@ -219,8 +233,9 @@ class UsageTest(unittest.TestCase):
         rest.download.assert_not_called()
 
     def test_missing_usage_is_not_zero_and_runs_do_not_double_count(self):
+        # Coordinator logs use isoformat with an explicit UTC offset.
         record = {"mode": "live", "run": 1, "agent": "auto-review",
-                  "outcome": "success", "time": "2026-12-12T00:00:00Z"}
+                  "outcome": "success", "time": fixtures.NOW.isoformat()}
         log = [record, {**record, "attempt": 2},
                {**record, "mode": "dry-run", "run": 2},
                {**record, "ref": "test", "run": 3},

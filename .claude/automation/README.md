@@ -187,7 +187,9 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
   `--rates FILE` for a JSON map of runner labels to USD per minute.
 - `--runs N` samples the latest N live agent runs on main across the repository
   (default 20, zero disables it). Only final aggregate usage and cost are
-  retained from transcripts. Missing usage stays unmeasured.
+  retained from transcripts. Missing usage stays unmeasured. Coordinator
+  outcome counts include infrastructure failures. They cannot establish
+  who caused a failure.
 
 ## Merges, CI fixes, and the benchmark
 

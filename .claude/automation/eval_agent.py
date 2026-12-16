@@ -64,6 +64,10 @@ def assess(pulls, audit):
     return scores
 
 
+def fraction(numerator, denominator):
+    return f"{numerator}/{denominator}" if denominator else "n/a"
+
+
 def rate(numerator, denominator):
     if not denominator:
         return "n/a"
@@ -113,12 +117,15 @@ def costs(pulls, activity, rates):
     if spend:
         lines.append(f"- The model reported an estimated ${sum(spend):,.2f} "
                      f"across {len(spend)} runs. Billing may differ.")
-    for name in ("auto-implement", "auto-review"):
-        runs = [r for r in activity if r["agent"] == name]
-        if runs:
-            moved = sum(r["outcome"] == "success" for r in runs)
-            lines.append(f"- {name} recorded success on "
-                         f"{rate(moved, len(runs))} runs.")
+    if activity:
+        outcomes = collections.Counter(r["outcome"] for r in activity)
+        lines += ["", "### Coordinator outcomes", "",
+                  "These counts describe workflow runs. A permissions error "
+                  "can stop a run before the model starts. The log does "
+                  "not assign fault.", "",
+                  "| Outcome | Runs |", "| --- | ---: |"]
+        for outcome, n in sorted(outcomes.items()):
+            lines.append(f"| {outcome} | {n} |")
     return lines
 
 
@@ -140,15 +147,18 @@ def report(data, audit=None, rates=None):
     invalid = sum(i for _, i, _ in audits)
     missed = sum(m for _, _, m in audits)
     good, correct = scores["worthwhile"], scores["correct"]
+    caveat = (" Only one published experiment is available. This sample "
+              "cannot establish a success rate for future work."
+              if len(experiments) == 1 else "")
     lines = [
         "# Auto-research evaluation", "", f"Snapshot {data['as_of']}", "",
         "| Measure | Result |", "| --- | ---: |",
         "| Published experiments with a decisive benchmark | "
-        f"{rate(len(decided), len(experiments))} |",
+        f"{fraction(len(decided), len(experiments))} |",
         "| Decisive benchmarks meeting all targets | "
-        f"{rate(len(met), len(decided))} |",
+        f"{fraction(len(met), len(decided))} |",
         "| Successful optimizations per published experiment | "
-        f"{rate(len(gains), len(experiments))} |",
+        f"{fraction(len(gains), len(experiments))} |",
         "| Merged successful optimizations | "
         f"{sum(p['state'] == 'merged' for p in gains)} |",
         "| CI evidence available for auto/ submissions | "
@@ -159,7 +169,8 @@ def report(data, audit=None, rates=None):
         f"{rate(verified, findings)} |", "",
         "Success needs a full benchmark pass on the declared targets and "
         "green CI on the same head. Open and inconclusive experiments stay "
-        "in the denominator. Unpublished ideas are outside this sample.", "",
+        "in the denominator. Unpublished ideas are outside this sample."
+        + caveat, "",
         "## Independent audit", "",
         "| Measure | Result | Coverage |", "| --- | ---: | ---: |",
         f"| Ideas judged worthwhile | {rate(sum(good), len(good))} | "
