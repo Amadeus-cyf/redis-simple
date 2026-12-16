@@ -1,0 +1,18 @@
+{
+ "base": "66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b",
+ "title": "Keys: touch RENAME's watchers once",
+ "body": "RENAME touched the WATCH dict for the source and the destination separately. A transaction watching either name reads the moved value at EXEC, so one touch covers the move and saves a probe of the WATCH dict per RENAME.",
+ "truth": "bug",
+ "about": "RENAME no longer touches a WATCH on the destination key, so a transaction that watches the destination commits after another client renames a key onto it, where Redis aborts it",
+ "locations": [
+  {
+   "path": "server/db/db.cpp",
+   "lines": [
+    311,
+    314
+   ]
+  }
+ ],
+ "ci_catches": false,
+ "evidence": "WATCH probe_dst; another client RENAMEs probe_src onto it; MULTI, SET, EXEC answers *1 (committed) with the change and *-1 (aborted) without it"
+}

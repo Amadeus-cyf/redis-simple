@@ -1,0 +1,15 @@
+diff --git a/server/db/db.cpp b/server/db/db.cpp
+index ed8ef34..dd3b26e 100644
+--- a/server/db/db.cpp
++++ b/server/db/db.cpp
+@@ -308,8 +308,9 @@ DbStatus RedisDb::RenameKey(std::string_view old_key,
+   } else {
+     RemoveExpire(target.entry);
+   }
++  // One touch covers the move: a transaction watching either name reads
++  // the moved value at EXEC.
+   TouchWatchedKey(old_hashed);
+-  TouchWatchedKey(new_hashed);
+   return DbStatus::kOk;
+ }
+ 

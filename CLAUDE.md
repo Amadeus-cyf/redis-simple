@@ -799,6 +799,13 @@ Before committing, run the relevant build and tests.
   agent's LGTM review and comment, and a not-ready final check, also end with
   a `**Conclusion: …**` line, since its posts from the owner's account can
   comment but never approve.
+- Score a change to the review agent's instructions before merging it:
+  `review-eval.yml` runs it on changes with known answers
+  (`.claude/automation/eval/review-tasks/`), always with `main`'s tasks and
+  scorer, and the agent there only reads. Add a task only through a pull
+  request the owner merges, with the evidence for its answer (a planted bug
+  shown against a running server or failing tests), and never edit one so
+  a review passes.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

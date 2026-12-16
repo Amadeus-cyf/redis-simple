@@ -1,0 +1,17 @@
+diff --git a/server/commands/string.cpp b/server/commands/string.cpp
+index 1fca1dd..15b8921 100644
+--- a/server/commands/string.cpp
++++ b/server/commands/string.cpp
+@@ -354,6 +354,12 @@ void HandleAppend(Client* const client) {
+     client->AddReply(reply::kWrongTypeError);
+     return;
+   }
++  // Appending nothing leaves the value as it is: reply with its length
++  // without converting an integer back to raw bytes or logging a change.
++  if (value_to_append.empty()) {
++    client->AddIntegerReply(ToReplyInteger(object->String().size()));
++    return;
++  }
+   size_t length = value_to_append.size();
+   if (created) {
+     object->ReplaceWithString(value_to_append);

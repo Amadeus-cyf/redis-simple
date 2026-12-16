@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Tests of eval_review.py.
+
+Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+import eval_review  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+BUG = {"name": "bug", "truth": "bug", "ci_catches": False,
+       "locations": [{"path": "a.cpp", "lines": [10, 12]}]}
+CLEAN = {"name": "clean", "truth": "clean", "locations": []}
+
+
+def point(severity, path="a.cpp", line=11):
+    return {"severity": severity, "path": path, "line": line, "summary": "s"}
+
+
+def report(*points, lgtm=False):
+    return {"lgtm": lgtm, "summary": "s", "points": list(points)}
+
+
+def git(folder, *arguments):
+    return subprocess.run(["git", "-C", folder, *arguments],
+                          capture_output=True, text=True, check=True,
+                          env=dict(os.environ, **eval_review.EVALUATOR)).stdout
+
+
+class TasksTest(unittest.TestCase):
+    def test_every_task_holds_together(self):
+        tasks = eval_review.load_tasks()
+        self.assertEqual(len(tasks), 6)
+        self.assertEqual(eval_review.check_tasks(tasks), [])
+        self.assertEqual(sum(t["truth"] == "clean" for t in tasks), 2)
+
+    def test_every_change_applies_to_its_base(self):
+        for task in eval_review.load_tasks():
+            base = subprocess.run(["git", "-C", ROOT, "cat-file", "-e",
+                                   task["base"] + "^{commit}"],
+                                  capture_output=True, check=False)
+            if base.returncode != 0:
+                self.skipTest(f"{task['base'][:12]} is not in this clone")
+            with tempfile.TemporaryDirectory() as folder:
+                git(ROOT, "worktree", "add", "--quiet", "--detach", folder,
+                    task["base"])
+                try:
+                    git(folder, "apply", "--check", os.path.join(
+                        eval_review.TASKS, task["name"], "change.diff"))
+                finally:
+                    git(ROOT, "worktree", "remove", "--force", folder)
+
+    def test_problems_are_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "lost"))
+            with open(os.path.join(folder, "lost", "change.diff"), "w",
+                      encoding="utf-8") as file:
+                file.write("+++ b/b.cpp\n")
+            problems = eval_review.check_tasks([
+                {"name": "lost", "base": "x", "title": "t", "body": "b",
+                 "about": "a", "truth": "bug",
+                 "locations": [{"path": "a.cpp", "lines": [5, 2]}]},
+                {"name": "bare", "truth": "clean", "base": "0" * 40,
+                 "locations": [{"path": "a.cpp", "lines": [1, 1]}]}],
+                folder)
+        self.assertIn("lost: base must be a 40-digit commit id", problems)
+        self.assertIn("lost: lines must be [first, last]", problems)
+        self.assertIn("lost: change.diff does not change a.cpp", problems)
+        self.assertIn("bare: no title", problems)
+        self.assertIn("bare: no change.diff", problems)
+        self.assertIn("bare: a clean change has no locations", problems)
+
+
+class BriefTest(unittest.TestCase):
+    def test_the_definition_then_the_evaluation(self):
+        text = eval_review.brief("---\nname: x\n---\n\nYou review.\n")
+        self.assertTrue(text.startswith("You review.\n"))
+        self.assertIn("## This run is an evaluation", text)
+        self.assertIn("structured output", text)
+
+    def test_the_brief_names_no_task_or_answer(self):
+        with open(os.path.join(ROOT, ".claude", "agents", "auto-review.md"),
+                  encoding="utf-8") as file:
+            text = eval_review.brief(file.read())
+        for task in eval_review.load_tasks():
+            self.assertNotIn(task["name"], text)
+            self.assertNotIn(task["about"], text)
+
+
+class PrepareTest(unittest.TestCase):
+    def test_commits_the_change_with_the_pull_requests_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = os.path.join(folder, "repo")
+            tasks = os.path.join(folder, "tasks", "one")
+            os.makedirs(tasks)
+            git(folder, "init", "--quiet", repo)
+            with open(os.path.join(repo, "a.cpp"), "w",
+                      encoding="utf-8") as file:
+                file.write("int x = 1;\n")
+            git(repo, "add", "a.cpp")
+            git(repo, "commit", "--quiet", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD").strip()
+            with open(os.path.join(repo, "a.cpp"), "w",
+                      encoding="utf-8") as file:
+                file.write("int x = 2;\n")
+            with open(os.path.join(tasks, "change.diff"), "w",
+                      encoding="utf-8") as file:
+                file.write(git(repo, "diff"))
+            git(repo, "checkout", "--quiet", ".")
+            task = {"name": "one", "base": base, "title": "Set x to 2",
+                    "body": "Two is better."}
+            text = eval_review.prepare(task, "You review.\n", repo,
+                                       os.path.dirname(tasks))
+            self.assertIn("## This run is an evaluation", text)
+            self.assertEqual(git(repo, "log", "-1", "--format=%B").strip(),
+                             "Set x to 2\n\nTwo is better.")
+            self.assertIn("+int x = 2;", git(repo, "show", "HEAD"))
+            # A checkout at another commit is refused.
+            with self.assertRaises(RuntimeError):
+                eval_review.prepare(task, "", repo, os.path.dirname(tasks))
+
+
+class ScoreTest(unittest.TestCase):
+    def outcome(self, task, findings):
+        return eval_review.score(task, findings)["outcome"]
+
+    def test_a_bug_is_caught_by_a_must_fix_on_its_lines(self):
+        for line in (7, 11, 15):
+            self.assertEqual(self.outcome(BUG, report(point("must-fix",
+                                                            line=line))),
+                             "caught")
+        self.assertEqual(self.outcome(BUG, report(point("should-fix"))),
+                         "under-rated")
+        for missed in (point("must-fix", line=16), point("must-fix", line=6),
+                       point("must-fix", path="b.cpp"),
+                       point("must-fix", line=None)):
+            self.assertEqual(self.outcome(BUG, report(missed)), "missed")
+        self.assertEqual(self.outcome(BUG, report()), "missed")
+
+    def test_a_clean_change_passes_without_a_must_fix(self):
+        self.assertEqual(self.outcome(CLEAN, report(point("should-fix"),
+                                                    point("nit"))), "passed")
+        result = eval_review.score(CLEAN, report(point("must-fix"),
+                                                 point("must-fix", line=40)))
+        self.assertEqual((result["outcome"], result["must-fix"]),
+                         ("false alarm", 2))
+
+    def test_a_report_that_is_not_one_is_invalid(self):
+        for findings in (None, {}, [], {"lgtm": True},
+                         {"lgtm": "yes", "points": []},
+                         report(point("blocker")),
+                         report({"severity": "nit", "path": 3, "line": 1}),
+                         report(point("nit", line="7"))):
+            for task in (BUG, CLEAN):
+                self.assertEqual(self.outcome(task, findings), "invalid",
+                                 findings)
+
+    def test_scorecard(self):
+        hidden = dict(BUG, name="hidden")
+        shown = dict(BUG, name="shown", ci_catches=True)
+        tasks = [hidden, shown, CLEAN]
+        columns = {
+            "candidate": {
+                "hidden": eval_review.score(hidden, report(point("must-fix"))),
+                "shown": eval_review.score(shown, report(point("nit"))),
+                "clean": eval_review.score(CLEAN, report(lgtm=True))},
+            "main": {
+                "hidden": eval_review.score(hidden, None),
+                "shown": eval_review.score(shown, report(point("must-fix"))),
+                "clean": eval_review.score(CLEAN, report(point("must-fix")))}}
+        text = eval_review.scorecard(tasks, columns)
+        self.assertIn("**candidate:** ⚠️ caught 1 of 2 planted bugs "
+                      "(1 under-rated, 0 missed; 1 of the 1 CI misses); "
+                      "clean changes: passed 1 of 1 (0 must-fix false "
+                      "alarms).", text)
+        self.assertIn("**main:** ⚠️ caught 1 of 2 planted bugs (0 "
+                      "under-rated, 0 missed; 0 of the 1 CI misses); clean "
+                      "changes: passed 0 of 1 (1 must-fix false alarms); 1 "
+                      "runs gave no valid report.", text)
+        self.assertIn("| clean | clean | no | ✅ passed: 0 must-fix, 0 "
+                      "should-fix, 0 nits, LGTM | ❌ false alarm", text)
+
+
+class MainTest(unittest.TestCase):
+    def test_matrix_and_a_missing_report(self):
+        self.assertEqual(len(eval_review.matrix(eval_review.load_tasks(),
+                                                baseline=True)), 12)
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch("sys.stdout"), \
+                unittest.mock.patch("sys.stderr"):
+            self.assertEqual(eval_review.main(
+                ["score", "--findings", folder, "--tasks", "clean-operand"]),
+                1)
+            self.assertEqual(eval_review.main(["matrix", "--tasks", "nope"]),
+                             1)
+
+
+if __name__ == "__main__":
+    unittest.main()

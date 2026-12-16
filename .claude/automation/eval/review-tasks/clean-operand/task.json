@@ -1,0 +1,10 @@
+{
+ "base": "66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b",
+ "title": "Strings: parse INCRBY's and DECRBY's operand in one helper",
+ "body": "HandleIncrementBy parsed the operand and checked DECRBY's INT64_MIN case inline. A ParseOperand helper does both and replies with the error, in the same order as before and before the key is looked up, as Redis checks them.",
+ "truth": "clean",
+ "about": "a refactor with the same behavior: the same errors, in the same order, before the key lookup",
+ "locations": [],
+ "ci_catches": false,
+ "evidence": "every unit and integration test passes"
+}
