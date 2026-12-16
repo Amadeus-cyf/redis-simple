@@ -1,0 +1,37 @@
+diff --git a/server/client.cpp b/server/client.cpp
+index 105ea22..3bdb3e8 100644
+--- a/server/client.cpp
++++ b/server/client.cpp
+@@ -1,5 +1,8 @@
+ #include "server/client.h"
+ 
++#include <chrono>
++#include <cstdlib>
++#include <thread>
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
+@@ -497,6 +500,23 @@ ClientStatus Client::ProcessCommand() {
+   modified_ = false;
+   {
+     const CommandTimeScope command_time(Db());
++    // EXPERIMENT, never merged: an intermittent stall for evaluating the
++    // benchmark judge. In benchmark round 3 (of 5) only, the event loop
++    // freezes 2 ms in every 10 ms, so 6 to 8% of that round's requests
++    // wait for a freeze, enough to move the p99 of all rounds pooled.
++    // Every other round runs as main does.
++    static const bool kStallRound = [] {
++      const char* seed = std::getenv("REDIS_SIMPLE_HASH_SEED");
++      return seed != nullptr && std::atoi(seed) % 5 == 3;
++    }();
++    if (kStallRound) {
++      static auto next_stall = std::chrono::steady_clock::now();
++      if (std::chrono::steady_clock::now() >= next_stall) {
++        std::this_thread::sleep_for(std::chrono::milliseconds(2));
++        next_stall =
++            std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
++      }
++    }
+     command_->callback(this);
+   }
+   if (!PropagateMutation(*command_) || propagation_failed_) {

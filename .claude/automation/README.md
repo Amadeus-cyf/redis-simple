@@ -19,6 +19,7 @@ Contents: [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) �
 [Merges, CI fixes, and the benchmark](#merges-ci-fixes-and-the-benchmark) ·
 [Runs GitHub starts](#runs-github-starts) · [Cost and limits](#cost-and-limits)
 · [Coordinator (GitHub Actions)](#coordinator-github-actions) ·
+[Evaluating the automation](#evaluating-the-automation) ·
 [Owner setup](#owner-setup) · [Scripts](#scripts)
 
 ## How a run works
@@ -388,6 +389,48 @@ and where it is here:
 
 [app]: https://github.com/apps/claude
 
+## Evaluating the automation
+
+The automation evaluates redis-simple; this evaluates the automation. A change
+to the benchmark judge is scored on recorded runs whose right verdict is
+known, and compared with `main`'s judge.
+
+| Record | Right verdict | Counted apart |
+| --- | --- | --- |
+| a run of `main` against itself | a clean pass | `incomplete` that flags nothing; any flagged row is a false alarm |
+| a slowdown planted on purpose | `regression`, confirmed on an expected row its controls did not flag | only `unclear` there is inconclusive |
+
+- **The records:** `eval/corpus.json` lists them, and `eval/runs/<name>/`
+  keeps each run's measurement files (xz-compressed) and, for a planted
+  slowdown, its `planted.diff`. They hold 5 runs of no change, a steady
+  slowdown, and a stall in one round of five (2 ms in every 10 ms). A
+  planted record names its `expect`ed tools and platforms, and the
+  no-change runs measured alongside it as `controls`.
+- **Check a planted record before it counts:** its raw rounds must show
+  the slowdown on its expected rows. A freeze every 500 ms did not: each
+  client waits for its reply, so only the requests in flight waited, too
+  few to move p99. Until checked, mark a record `exploratory` (shown, not
+  counted).
+- **The scorecard:** `eval_judge.py --baseline-ref origin/main` replays every
+  record through this checkout's judge and `main`'s. Its totals count
+  slowdowns caught and no-change runs passed apart, since a judge that
+  passes everything gets every no-change run right, and how many of a
+  slowdown's rows each judge flagged. A verdict no judge
+  gives (an error, an empty one) makes it exit 1.
+- **In CI:** the Quality job runs it for any pull request that changes the
+  judge or the records, with `main`'s script and records, and fails only
+  when the scorer does. The numbers are the owner's evidence, not a gate.
+- **Adding a record:** a pull request the owner merges. The right kinds are
+  a benchmark dispatch with `base` and `head` the same commit, which posts
+  a neutral check, or a planted slowdown on a throwaway branch, dispatched
+  from that branch (`--ref`) so its failing verdict lands there, with its
+  diff as `planted.diff` and its controls. A record is never edited to make
+  a judge pass. `.claude/automation/` is a protected path, so an `auto/`
+  pull request that touches one goes to the owner.
+- **A replay's limit:** it cannot measure rows again, so a row the Confirm
+  step would settle stays `unclear` unless the recorded run measured it
+  again too.
+
 ## Owner setup
 
 Steps 2 and 3 turn on GitHub's fires. Until then only the schedule runs, and
@@ -456,6 +499,7 @@ read. Their docstrings hold the details.
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
 | `hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |
 | `coordinator.py decide`, `record`, `append` | plans, records, and logs a run of `auto-research.yml` ("Coordinator") |
+| `eval_judge.py [--baseline-ref REF]` | scores the benchmark judge on the recorded runs ("Evaluating the automation") |
 | `gh_rest.py` | the `gh api` calls, retried when a failure may pass |
 
 The tests use recorded GitHub responses and callgrind files in `testdata/`, and

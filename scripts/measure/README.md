@@ -244,6 +244,10 @@ change), and fails only on a verdict against the change:
 | `error` | the judge could not run, such as on a target it cannot read | fails | failure |
 | `none` | no verdict: the workflow's, for the scan and a run narrowed with `workloads` | passes | neutral (the scan posts no check) |
 
+- **One commit against itself** (`base` and `head` the same), a record for
+  the judge's evaluation (`.claude/automation/eval/`), tests the judge, not
+  a change: whatever the verdict, the `report` job passes and the check is
+  neutral.
 - **`judge-changed`** says nothing against the change: it edits what
   measures or judges it, so a person reads its tables and decides. The
   warning counts the regressions main's judge found, and the automation never

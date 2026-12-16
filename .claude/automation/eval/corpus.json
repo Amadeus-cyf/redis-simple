@@ -1,0 +1,11 @@
+{
+ "entries": [
+  {"name": "no-change-2026-12-12-1", "truth": "no-change", "run": 48946273541, "note": "main (6b22b60) against itself, every platform"},
+  {"name": "no-change-2026-12-12-2", "truth": "no-change", "run": 48946278612, "note": "main (6b22b60) against itself, every platform"},
+  {"name": "no-change-2026-12-12-3", "truth": "no-change", "run": 48946284133, "note": "main (6b22b60) against itself, every platform"},
+  {"name": "no-change-2026-12-16-1", "truth": "no-change", "run": 49595734749, "platforms": "linux", "note": "main (66ed041) against itself, Linux"},
+  {"name": "no-change-2026-12-16-2", "truth": "no-change", "run": 49595750363, "platforms": "linux", "note": "main (66ed041) against itself, Linux"},
+  {"name": "steady-slowdown-2026-12-16", "truth": "regression", "run": 49597990605, "platforms": "linux", "expect": {"tools": ["instructions", "cpu"], "platforms": ["Linux x86_64", "Linux arm64"]}, "note": "about a thousand loop iterations before every command (experiment/steady-slowdown, ff541b6)", "controls": ["no-change-2026-12-16-1", "no-change-2026-12-16-2"]},
+  {"name": "stall-round-3-dense-2026-12-16", "truth": "regression", "run": 49750657488, "platforms": "linux", "expect": {"tools": ["latency-p99"], "platforms": ["Linux x86_64", "Linux arm64"]}, "controls": ["no-change-2026-12-16-1", "no-change-2026-12-16-2"], "note": "in round 3 of 5 only, the event loop freezes 2 ms in every 10 ms (experiment/stall-round-3-dense, 7554f3c): round 3's p99 is 3.5x (x86_64) and 4.4x (arm64) the base's, every p99 row at least 1.3x, other rounds 1.0x"}
+ ]
+}

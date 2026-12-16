@@ -1,0 +1,15 @@
+diff --git a/server/client.cpp b/server/client.cpp
+index 105ea22..ff11f28 100644
+--- a/server/client.cpp
++++ b/server/client.cpp
+@@ -497,6 +497,10 @@ ClientStatus Client::ProcessCommand() {
+   modified_ = false;
+   {
+     const CommandTimeScope command_time(Db());
++    // EXPERIMENT, never merged: a steady slowdown for evaluating the
++    // benchmark judge, about a thousand loop iterations per command.
++    for (volatile int spin = 0; spin < 1000; spin = spin + 1) {
++    }
+     command_->callback(this);
+   }
+   if (!PropagateMutation(*command_) || propagation_failed_) {
