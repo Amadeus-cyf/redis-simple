@@ -167,9 +167,14 @@ size_t Client::AddBulkReply(std::string_view value) {
   if (!CanQueueReply(total_size)) {
     return 0;
   }
-  reply_buffer_.Append(header.data(), header_size);
-  reply_buffer_.Append(value.data(), value.size());
-  reply_buffer_.Append(kCrlf.data(), kCrlf.size());
+  // The header, value, and CRLF reach the buffer in one append, so a reply
+  // never straddles two of its chunks.
+  std::string encoded;
+  encoded.reserve(total_size);
+  encoded.append(header.data(), header_size);
+  encoded.append(value);
+  encoded.append(kCrlf);
+  reply_buffer_.Append(encoded.data(), encoded.size());
   return total_size;
 }
 
