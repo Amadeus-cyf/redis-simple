@@ -183,8 +183,10 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
 - The [evaluation skill](../skills/evaluate-autoresearch/SKILL.md) covers
   independent judgments of ideas, correctness and missed defects. Omit
   `--audit` for observations alone. Replaying a snapshot works offline.
-- Runner minutes sum jobs across attempts on the selected heads. Include
-  `--rates FILE` for a JSON map of runner labels to USD per minute.
+- Runner minutes include all attempts of CI and benchmark runs on each
+  selected head, plus the rerun from main cited by its benchmark comment,
+  even on a CI repair. Each run counts once. Use `--rates FILE` for a JSON
+  map of runner labels to USD per minute.
 - `--runs N` samples the latest N live agent runs on main across the repository
   (default 20, zero disables it). Only final aggregate usage and cost are
   retained from transcripts. Missing usage stays unmeasured. Coordinator

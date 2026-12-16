@@ -152,6 +152,55 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(result["ci"], "missing")
         self.assertTrue(result["jobs"]["partial"])
 
+    def test_repair_counts_dispatched_benchmark_time_without_a_gain(self):
+        # #179 had no target. Its incomplete rerun used main's SHA, so the
+        # head's Actions list showed only the original PR run.
+        pull = {"number": 179, "state": "open", "body": "",
+                "head": {"ref": "auto/fix-flake-fe61283", "sha": HEAD,
+                         "repo": {"full_name": evidence.REPOSITORY}}}
+        direct = {"id": 1, "event": "pull_request", "head_sha": HEAD,
+                  "path": next_step.BENCHMARK_WORKFLOW,
+                  "head_branch": pull["head"]["ref"],
+                  "head_repository": pull["head"]["repo"]}
+        rerun = {"id": 2, "event": "workflow_dispatch", "head_branch": "main",
+                 "path": next_step.BENCHMARK_WORKFLOW, "status": "completed",
+                 "display_title": "Benchmark pull request #179"}
+        job = {"started_at": "2026-12-14T10:00:00Z",
+               "completed_at": "2026-12-14T10:01:00Z", "labels": ["ubuntu"]}
+        rest = fixtures.FakeRest({
+            f"{BASE}/actions/runs?head_sha={HEAD}": {"workflow_runs": [direct]},
+            f"{BASE}/actions/runs/1/jobs?filter=all": {"jobs": [job]},
+            f"{BASE}/actions/runs/2/jobs?filter=all": {"jobs": [job, job]},
+            f"{BASE}/actions/runs/2": rerun})
+
+        def observe(head=HEAD[:7], run=2, dispatches=(rerun,)):
+            comment = {"id": 3, "created_at": "2026-12-14T10:05:00Z",
+                       "user": {"login": "github-actions[bot]"},
+                       "body": "<!-- benchmark-workflow -->\n"
+                       f"head `{head}` from [run {run}] **Verdict: incomplete**"}
+            data = {"pull": pull, "reviews": [], "commits": [],
+                    "issue_comments": [comment], "review_comments": []}
+            with mock.patch.object(evidence.review_loop, "gather", return_value=data):
+                row = evidence.observe(rest, 179, fixtures.NOW, dispatches)
+            self.assertFalse(row["experiment"])
+            self.assertNotIn("verdict", row)
+            self.assertNotIn("benchmark_run", row)
+            return row["jobs"]
+
+        both = {"seconds": {"ubuntu": 180}, "partial": False}
+        original = {"seconds": {"ubuntu": 60}, "partial": False}
+        self.assertEqual(observe(), both)
+        self.assertEqual(observe(dispatches=[]), both)  # older than the list
+        self.assertEqual(observe(run=1), original)  # cited twice, charged once
+        self.assertEqual(observe(head=HEAD[:7] + "b" * 33), original)
+        for change in ({"head_branch": "feature"},
+                       {"display_title": "Benchmark pull request #180"}):
+            self.assertEqual(observe(dispatches=[{**rerun, **change}]), original)
+        rest.responses[f"{BASE}/actions/runs/2"] = {**rerun, "path": "other.yml"}
+        self.assertEqual(observe(dispatches=[]), original)
+        del rest.responses[f"{BASE}/actions/runs/2/jobs?filter=all"]
+        self.assertEqual(observe(), {**original, "partial": True})
+
     def test_head_filters_out_pushes_other_prs_and_forks(self):
         head = {"sha": HEAD, "ref": "auto/x"}
         good = {"event": "pull_request", "head_sha": HEAD,

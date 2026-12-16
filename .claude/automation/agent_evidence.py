@@ -103,6 +103,32 @@ def measurement(rest, data, runs, targets, dispatches):
     return status, state.get("run")
 
 
+def job_runs(rest, data, runs, dispatches, benchmark_run):
+    """Count the benchmark cited for this head even on a CI repair. A run
+    dispatched from main has main's SHA, so head_runs cannot find it."""
+    ids = {r["id"] for r in runs if r["path"] in (
+        next_step.CI_WORKFLOW, next_step.BENCHMARK_WORKFLOW)}
+    if benchmark_run:
+        ids.add(benchmark_run)
+    pull = data["pull"]
+    comment = next_step.benchmark_comment(data["issue_comments"])
+    if (not comment or not comment["run"] or comment["run"] in ids or
+            not comment["head"] or
+            not pull["head"]["sha"].startswith(comment["head"])):
+        return ids
+    run_id = comment["run"]
+    number = pull["number"]
+    # The workflow-specific list covers only the latest 100 dispatches.
+    run = next((r for r in dispatches if r["id"] == run_id), None)
+    if run is None:
+        matches = next_step.dispatched_for(rest, REPOSITORY, number, run_id)
+    else:
+        matches = next_step.dispatched_from_main_for(run, number)
+    if matches:
+        ids.add(run_id)
+    return ids
+
+
 def job_time(rest, run_ids):
     """Sum elapsed job seconds per runner label over all attempts, excluding
     queueing and skipped jobs. A missing duration makes coverage partial."""
@@ -154,15 +180,12 @@ def observe(rest, number, now, dispatches):
              key=lambda r: (r["created_at"], r["id"]), default=None)
     row["ci"] = (ci["conclusion"] if ci and ci["status"] == "completed"
                  else "pending" if ci else "missing")
-    ids = {r["id"] for r in runs if r["path"] in (
-        next_step.CI_WORKFLOW, next_step.BENCHMARK_WORKFLOW)}
     if experiment:
         status, run = measurement(rest, data, runs, targets, dispatches)
         if len(found) != 1 or len(set(targets)) != len(targets):
             status = "unverified"
         row.update(targets=targets, verdict=status, benchmark_run=run)
-        if run:
-            ids.add(run)
+    ids = job_runs(rest, data, runs, dispatches, row.get("benchmark_run"))
     row["jobs"] = job_time(rest, ids)
     return row
 
