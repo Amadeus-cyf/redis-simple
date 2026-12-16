@@ -98,7 +98,9 @@ bool AddPairs(Client* const client, data_types::ZSet* const zset,
               const std::vector<double>& scores,
               const data_types::ZSetAddRules& rules, AddTotals* const totals) {
   for (size_t i = 0; i < scores.size(); ++i) {
-    const std::string_view member = args[first_score + (2 * i) + 1];
+    // The member outlives the request buffer once it is stored, so it is
+    // taken as a string here.
+    const std::string member(args[first_score + (2 * i) + 1]);
     const data_types::ZSetAddResult result =
         zset->Add(member, scores[i], rules);
     switch (result.status) {
