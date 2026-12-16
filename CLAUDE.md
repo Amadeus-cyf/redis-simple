@@ -703,6 +703,10 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
+- Use `evaluate-autoresearch` for cross-PR agent evaluation.
+  `.claude/automation/eval_agent.py` is read-only. Keep independent
+  assessments tied to the measured head and report missing coverage.
+  Evaluation scores have no effect on the coordinator or the merge gate.
 - GitHub starts the auto-research routine (next point) between its
   scheduled runs: `.github/workflows/rerun.yml` for a `ci` or `benchmark`
   run that fails (a job that ran out of time included, though its run ends

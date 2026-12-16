@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Evaluate auto-research submissions, reviews and resource use, read-only.
+
+Published experiments are auto/ PRs with Benchmark-Targets, excluding CI
+repairs. The denominator includes open and inconclusive experiments. A gain
+needs a complete passing artifact for the declared targets and successful
+CI on that head. Merging alone says nothing about a speedup.
+
+An optional independent audit supplies ground truth that CI and the agents'
+own reviews cannot provide. See .claude/automation/README.md. A snapshot
+stores observations alone so the same evidence can be scored again offline.
+"""
+
+import argparse
+import collections
+import json
+import math
+import sys
+from pathlib import Path
+
+import agent_evidence as evidence
+from gh_rest import Rest, RestError
+
+
+def valid_count(value):
+    return type(value) is int and value >= 0
+
+
+def assess(pulls, audit):
+    """Bind assessments to immutable PR heads and check finding counts."""
+    by_pr = {p["pr"]: p for p in pulls}
+    if len(by_pr) != len(pulls):
+        raise ValueError("duplicate pull request in snapshot")
+    if not isinstance(audit, list):
+        raise ValueError("expected an array of independent assessments")
+    seen = set()
+    scores = collections.defaultdict(list)
+    for item in audit:
+        if set(item) - {"pr", "head", "worthwhile", "correct", "review"}:
+            raise ValueError("unknown audit field")
+        number = item["pr"]
+        row = by_pr.get(number)
+        if (not row or item["head"] != row["head"] or number in seen or
+                not valid_count(number)):
+            raise ValueError(f"unknown, stale or duplicate audit for #{number}")
+        seen.add(number)
+        for field, eligible in (("worthwhile", row["experiment"]),
+                                ("correct", row["auto"])):
+            if field in item:
+                if not eligible or type(item[field]) is not bool:
+                    raise ValueError(f"invalid {field} for #{number}")
+                scores[field].append(item[field])
+        if "review" in item:
+            review = item["review"]
+            if set(review) != {"valid", "invalid", "missed"}:
+                raise ValueError(f"incomplete review audit for #{number}")
+            valid, invalid, missed = (review[k] for k in
+                                      ("valid", "invalid", "missed"))
+            if (not row["reviews"] or
+                    not all(map(valid_count, (valid, invalid, missed))) or
+                    valid + invalid != row["findings"]):
+                raise ValueError(f"review counts do not match #{number}")
+            scores["review"].append((valid, invalid, missed))
+    return scores
+
+
+def rate(numerator, denominator):
+    if not denominator:
+        return "n/a"
+    return f"{numerator}/{denominator} ({numerator / denominator:.1%})"
+
+
+def costs(pulls, activity, rates):
+    """Runner time is the sum of jobs, even when they ran in parallel.
+    Rates are the caller's USD per elapsed minute, without billing rounding."""
+    if not isinstance(rates, dict):
+        raise ValueError("expected a map of runner rates")
+    seconds = collections.Counter()
+    for p in pulls:
+        seconds.update(p["jobs"]["seconds"])
+    seconds = +seconds
+    complete = sum(not p["jobs"]["partial"] for p in pulls)
+    minutes = sum(seconds.values()) / 60
+    cost = "n/a"
+    if any(type(r) not in (int, float) or not math.isfinite(r) or r < 0
+           for r in rates.values()):
+        raise ValueError("runner rates must be nonnegative numbers")
+    if seconds and complete == len(pulls) and seconds.keys() <= rates.keys():
+        cost = f"${sum(s * rates[k] for k, s in seconds.items()) / 60:.2f}"
+    elapsed = (f"{minutes:,.1f} runner minutes" if seconds
+               else "no recorded runner time")
+    lines = ["## Resources", "",
+             f"CI and benchmark jobs showed **{elapsed}** "
+             f"on selected auto/ heads. {complete}/{len(pulls)} PRs have "
+             "complete job data.", "",
+             f"Estimated runner cost at supplied rates is **{cost}**.", ""]
+    for label, total in sorted(seconds.items()):
+        lines.append(f"- `{label}` {total / 60:,.1f} min")
+    usage = [r["usage"] for r in activity if r["usage"] is not None]
+    spend = [u["total_cost_usd"] for u in usage if "total_cost_usd" in u]
+    lines += ["", "### Recent live agent runs on main", "",
+              "This is a separate window across all PRs, including work that "
+              "opened none. Token totals cover only readable transcripts.", "",
+              f"{len(usage)}/{len(activity)} runs have usage data.", "",
+              "| Tokens | Count |", "| --- | ---: |"]
+    if usage:
+        for field in evidence.TOKENS:
+            lines.append(f"| {field.replace('_', ' ').capitalize()} | "
+                         f"{sum(u[field] for u in usage):,} |")
+    else:
+        lines.append("| All | n/a |")
+    lines.append("")
+    if spend:
+        lines.append(f"- The model reported an estimated ${sum(spend):,.2f} "
+                     f"across {len(spend)} runs. Billing may differ.")
+    for name in ("auto-implement", "auto-review"):
+        runs = [r for r in activity if r["agent"] == name]
+        if runs:
+            moved = sum(r["outcome"] == "success" for r in runs)
+            lines.append(f"- {name} recorded success on "
+                         f"{rate(moved, len(runs))} runs.")
+    return lines
+
+
+def report(data, audit=None, rates=None):
+    pulls = data["pulls"]
+    scores = assess(pulls, [] if audit is None else audit)
+    auto = [p for p in pulls if p["auto"]]
+    experiments = [p for p in auto if p["experiment"]]
+    decided = [p for p in experiments if p["verdict"] in
+               ("pass", "regression", "no-gain")]
+    met = [p for p in decided if p["verdict"] == "pass"]
+    gains = [p for p in met if p["ci"] == "success"]
+    ci = [p for p in auto if p["ci"] in ("success", "failure")]
+    reviewed = [p for p in pulls if p["reviews"]]
+    findings = sum(p["findings"] for p in reviewed)
+    verified = sum(p["verified"] for p in reviewed)
+    audits = scores["review"]
+    valid = sum(v for v, _, _ in audits)
+    invalid = sum(i for _, i, _ in audits)
+    missed = sum(m for _, _, m in audits)
+    good, correct = scores["worthwhile"], scores["correct"]
+    lines = [
+        "# Auto-research evaluation", "", f"Snapshot {data['as_of']}", "",
+        "| Measure | Result |", "| --- | ---: |",
+        "| Published experiments with a decisive benchmark | "
+        f"{rate(len(decided), len(experiments))} |",
+        "| Decisive benchmarks meeting all targets | "
+        f"{rate(len(met), len(decided))} |",
+        "| Successful optimizations per published experiment | "
+        f"{rate(len(gains), len(experiments))} |",
+        "| Merged successful optimizations | "
+        f"{sum(p['state'] == 'merged' for p in gains)} |",
+        "| CI evidence available for auto/ submissions | "
+        f"{rate(len(ci), len(auto))} |",
+        "| Auto/ PRs with passing CI among passes and failures | "
+        f"{rate(sum(p['ci'] == 'success' for p in ci), len(ci))} |",
+        "| Verified fixes per must-fix or should-fix point | "
+        f"{rate(verified, findings)} |", "",
+        "Success needs a full benchmark pass on the declared targets and "
+        "green CI on the same head. Open and inconclusive experiments stay "
+        "in the denominator. Unpublished ideas are outside this sample.", "",
+        "## Independent audit", "",
+        "| Measure | Result | Coverage |", "| --- | ---: | ---: |",
+        f"| Ideas judged worthwhile | {rate(sum(good), len(good))} | "
+        f"{len(good)}/{len(experiments)} experiments |",
+        f"| Correct implementations | {rate(sum(correct), len(correct))} | "
+        f"{len(correct)}/{len(auto)} submissions |",
+        f"| Review precision | {rate(valid, valid + invalid)} | "
+        f"{len(audits)}/{len(reviewed)} reviewed PRs |",
+        f"| Review recall | {rate(valid, valid + missed)} | "
+        f"{len(audits)}/{len(reviewed)} reviewed PRs |", "",
+        "n/a means there is no denominator. CI and tagged verification "
+        "provide evidence for the first table only.", "",
+        "## Pull requests", "",
+        "| PR | Head | Scope | State | CI | Benchmark | Verified / findings |",
+        "| --- | --- | --- | --- | --- | --- | ---: |"]
+    repo = f"https://github.com/{evidence.REPOSITORY}"
+    for p in pulls:
+        scope = ("experiment" if p["experiment"] else
+                 "other auto/" if p["auto"] else "review only")
+        review = (f"{p['verified']}/{p['findings']}" if p["findings"]
+                  else "No findings" if p["reviews"] else "—")
+        verdict = p.get("verdict", "—")
+        if p.get("benchmark_run"):
+            verdict = f"[{verdict}]({repo}/actions/runs/{p['benchmark_run']})"
+        lines.append(f"| [#{p['pr']}]({repo}/pull/{p['pr']}) | "
+                     f"`{p['head'][:10]}` | {scope} | {p['state']} | "
+                     f"{p.get('ci', '—')} | {verdict} | {review} |")
+    lines.append("")
+    lines.extend(costs(auto, data["activity"], {} if rates is None else rates))
+    return "\n".join(lines) + "\n"
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--snapshot", type=Path,
+                       help="replay a saved JSON file offline")
+    group.add_argument("--pr", type=int, action="append",
+                       help="PR number, repeatable")
+    group.add_argument("--limit", type=int, help="latest auto/ PRs (default 10)")
+    parser.add_argument("--runs", type=int, default=20,
+                        help="live agent runs, 0 skips")
+    parser.add_argument("--save", type=Path, help="save the observations as JSON")
+    parser.add_argument("--audit", type=Path, help="independent audit JSON")
+    parser.add_argument("--rates", type=Path, help="runner USD/minute JSON")
+    args = parser.parse_args(argv)
+    if (args.runs < 0 or args.limit is not None and args.limit < 1 or
+            any(n <= 0 for n in args.pr or [])):
+        parser.error("expected positive PR numbers and limit, and nonnegative runs")
+    try:
+        data = (read(args.snapshot) if args.snapshot else
+                evidence.collect(Rest(), args.pr, args.limit or 10, args.runs))
+        text = report(data, read(args.audit) if args.audit else [],
+                      read(args.rates) if args.rates else {})
+        if args.save:
+            args.save.write_text(json.dumps(data, indent=2) + "\n",
+                                 encoding="utf-8")
+        print(text, end="")
+    except (RestError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Evaluation failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

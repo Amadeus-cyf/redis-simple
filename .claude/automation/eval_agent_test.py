@@ -1,0 +1,239 @@
+"""Offline tests for the auto-research evaluator. No requests to GitHub."""
+
+import base64
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+import agent_evidence as evidence
+import eval_agent
+import next_step
+import next_step_test as fixtures
+
+BASE = evidence.BASE
+HEAD = "a" * 40
+TARGET = "instructions/rdb-save-load"
+
+
+def submission(number=1, **fields):
+    return {"pr": number, "head": HEAD, "auto": True, "ci": "success",
+            "verdict": "pass", "experiment": True, "state": "merged",
+            "reviews": 2, "verified": 1, "findings": 3,
+            "jobs": {"seconds": {"ubuntu": 90}, "partial": False}, **fields}
+
+
+def snapshot(*rows):
+    return {"as_of": "2026-12-16", "pulls": list(rows), "activity": []}
+
+
+class ScoresTest(unittest.TestCase):
+    def test_different_denominators_and_no_invented_ground_truth(self):
+        data = snapshot(submission(), submission(2, ci="failure"),
+                        submission(3, verdict="no-gain"),
+                        submission(4, verdict="incomplete", state="open"),
+                        submission(5, verdict="unclear"),
+                        submission(6, verdict="regression"),
+                        submission(7, ci="pending", experiment=False),
+                        submission(8, auto=False, experiment=False))
+        text = eval_agent.report(data)
+        self.assertIn("decisive benchmark | 4/6", text)
+        self.assertIn("meeting all targets | 2/4", text)
+        self.assertIn("per published experiment | 1/6", text)
+        self.assertIn("Merged successful optimizations | 1 |", text)
+        self.assertIn("among passes and failures | 5/6", text)
+        self.assertIn("Verified fixes per must-fix or should-fix point | 8/24", text)
+        self.assertIn("Review recall | n/a | 0/8", text)
+        self.assertIn("Correct implementations | n/a | 0/7", text)
+
+    def test_no_experiments_is_not_a_perfect_or_failing_score(self):
+        text = eval_agent.report(snapshot())
+        self.assertIn("per published experiment | n/a", text)
+        self.assertIn("Review precision | n/a", text)
+
+    def test_human_audit_precision_recall_and_coverage(self):
+        data = snapshot(submission(), submission(2))
+        audit = [{"pr": 1, "head": HEAD, "worthwhile": True, "correct": False,
+                  "review": {"valid": 2, "invalid": 1, "missed": 2}}]
+        text = eval_agent.report(data, audit)
+        self.assertIn("Ideas judged worthwhile | 1/1 (100.0%) | 1/2", text)
+        self.assertIn("Correct implementations | 0/1 (0.0%) | 1/2", text)
+        self.assertIn("Review precision | 2/3", text)
+        self.assertIn("Review recall | 2/4", text)
+
+    def test_rejects_stale_duplicate_or_inconsistent_assessments(self):
+        data = snapshot(submission())
+        item = {"pr": 1, "head": HEAD}
+        for audit in ([item, item], [{**item, "head": HEAD[:7]}],
+                      [{**item, "correct": "yes"}], [{**item, "pr": 2}],
+                      [{**item, "review": {"valid": 3, "invalid": 1,
+                                           "missed": 0}}]):
+            with self.assertRaises(ValueError):
+                eval_agent.report(data, audit)
+        with self.assertRaises(ValueError):
+            eval_agent.report(snapshot(submission(), submission()))
+
+    def test_cost_requires_all_rates_and_complete_job_evidence(self):
+        data = snapshot(submission())
+        self.assertIn("$0.75", eval_agent.report(data, rates={"ubuntu": 0.5}))
+        self.assertNotIn("$", eval_agent.report(data, rates={"mac": 2}))
+        data["pulls"][0]["jobs"]["partial"] = True
+        self.assertNotIn("$", eval_agent.report(data, rates={"ubuntu": 0.5}))
+        for bad in (-1, float("nan"), True):
+            with self.assertRaises(ValueError):
+                eval_agent.report(data, rates={"ubuntu": bad})
+
+    def test_saved_snapshot_replays_without_api_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot.json"
+            path.write_text(json.dumps(snapshot(submission())))
+            with mock.patch.object(eval_agent, "Rest", side_effect=AssertionError), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(eval_agent.main(["--snapshot", str(path)]), 0)
+            self.assertIn("per published experiment | 1/1", output.getvalue())
+
+
+class EvidenceTest(unittest.TestCase):
+    def test_recorded_review_checks_and_body_points(self):
+        rest = fixtures.FakeRest(json.loads(
+            fixtures.testdata("review-loop-pr142.json")))
+        data = evidence.review_loop.gather(rest, evidence.REPOSITORY, 142)
+        self.assertEqual(evidence.review(data, fixtures.NOW),
+                         {"reviews": 2, "verified": 2, "findings": 2})
+
+    def test_selection_ignores_forks_and_maintenance_is_not_an_experiment(self):
+        pull = {"number": 10, "state": "closed",
+                "body": "Benchmark-Targets: " + TARGET,
+                "head": {"ref": "auto/fix-flake-x", "sha": HEAD,
+                         "repo": {"full_name": evidence.REPOSITORY}}}
+        fork = {"number": 11, "head": {"ref": "auto/x", "repo": None}}
+        rest = mock.Mock()
+        rest.get.return_value = [fork, pull]
+        rest.get_all.return_value = []
+        self.assertEqual(evidence.recent(rest, 5), [10])
+        data = {"pull": pull, "reviews": [], "commits": [],
+                "issue_comments": [], "review_comments": []}
+        with mock.patch.object(evidence.review_loop, "gather", return_value=data):
+            result = evidence.observe(rest, 10, fixtures.NOW, [])
+        self.assertTrue(result["auto"])
+        self.assertFalse(result["experiment"])
+        self.assertEqual(result["ci"], "missing")
+        self.assertTrue(result["jobs"]["partial"])
+
+    def test_head_filters_out_pushes_other_prs_and_forks(self):
+        head = {"sha": HEAD, "ref": "auto/x"}
+        good = {"event": "pull_request", "head_sha": HEAD,
+                "head_branch": "auto/x", "pull_requests": [],
+                "head_repository": {"full_name": evidence.REPOSITORY}}
+        runs = [good, {**good, "head_sha": "b" * 40},
+                {**good, "head_repository": {"full_name": "fork/repo"}},
+                {**good, "pull_requests": [{"number": 2}]},
+                {**good, "event": "push"}]
+        rest = fixtures.FakeRest({f"{BASE}/actions/runs?head_sha={HEAD}":
+                                  {"workflow_runs": runs}})
+        self.assertEqual(evidence.head_runs(rest, {"number": 1, "head": head}),
+                         [good])
+
+    def test_an_explicit_owner_pr_counts_for_review_only(self):
+        data = {"pull": {"number": 1, "head": {"sha": HEAD, "ref": "feature",
+                         "repo": {"full_name": evidence.REPOSITORY}},
+                         "state": "open", "body": "Benchmark-Targets: " + TARGET},
+                "reviews": [], "issue_comments": [], "review_comments": [],
+                "commits": []}
+        with mock.patch.object(evidence.review_loop, "gather", return_value=data):
+            row = evidence.observe(fixtures.FakeRest({}), 1, fixtures.NOW, [])
+        self.assertFalse(row["auto"])
+        self.assertFalse(row["experiment"])
+        self.assertNotIn("jobs", row)
+
+    def test_only_current_complete_target_evidence_earns_a_gain(self):
+        data = {"pull": {"number": 1, "head": {"sha": HEAD}},
+                "issue_comments": []}
+        verdict = {"source": "artifact", "status": "pass", "run": 5,
+                   "targets": [{"target": TARGET, "met": True}]}
+
+        def status(**changes):
+            with mock.patch.object(next_step, "benchmark_state",
+                                   return_value={**verdict, **changes}):
+                return evidence.measurement(None, data, [], [TARGET], [])[0]
+
+        self.assertEqual(status(), "pass")
+        for changes in ({"source": "comment"}, {"targets": []},
+                        {"targets": [{"target": "other", "met": True}]},
+                        {"targets": [{"target": TARGET, "met": False}]},
+                        {"missing": ["cpu"]}, {"unclear": ["cpu"]},
+                        {"regressions": ["memory"]}):
+            self.assertEqual(status(**changes), "unverified")
+        self.assertEqual(status(status="pass-partial"), "pass-partial")
+        with mock.patch.object(next_step, "linux_only", return_value=True):
+            self.assertEqual(status(status="no-gain"), "partial")
+
+    def test_old_head_or_changed_target_does_not_inherit_a_pass(self):
+        old = HEAD[:7] + "b" * 33
+        data = {"pull": {"number": 1, "head": {"sha": HEAD}},
+                "issue_comments": [{"user": {"login": "github-actions[bot]"},
+                                    "body": "<!-- benchmark-workflow -->\n"
+                                    f"head `{old}` from [run 1] **Verdict: pass**"}]}
+        status, _ = evidence.measurement(None, data, [], [TARGET], [])
+        self.assertEqual(status, "missing")
+
+    def test_all_job_attempts_count_skips_and_missing_runs_do_not(self):
+        job = {"started_at": "2026-12-12T10:10:10Z",
+               "completed_at": "2026-12-12T10:12:00Z", "labels": ["ubuntu"]}
+        jobs = [job, {**job, "conclusion": "failure"},
+                {**job, "conclusion": "skipped"}]
+        rest = fixtures.FakeRest({f"{BASE}/actions/runs/1/jobs?filter=all":
+                                  {"jobs": jobs}})
+        self.assertEqual(evidence.job_time(rest, [1]),
+                         {"seconds": {"ubuntu": 220}, "partial": False})
+        self.assertTrue(evidence.job_time(rest, [1, 2])["partial"])
+
+
+class UsageTest(unittest.TestCase):
+    def archive(self, events):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as file:
+            file.writestr("claude-execution-output.json", json.dumps(events))
+        return buffer.getvalue()
+
+    def test_only_cumulative_usage_survives(self):
+        counts = dict.fromkeys(evidence.TOKENS, 10)
+        result = {"type": "result", "usage": counts, "total_cost_usd": 0.2,
+                  "result": "private"}
+        archive = self.archive([{"type": "assistant", "usage": counts}, result])
+        self.assertEqual(evidence.usage(archive), {**counts, "total_cost_usd": 0.2})
+        self.assertIsNone(evidence.usage(self.archive([{"type": "assistant"}])))
+        counts["input_tokens"] = -1
+        self.assertIsNone(evidence.usage(self.archive([result])))
+
+    def test_multiple_transcripts_or_expired_data_are_not_attributed(self):
+        rest = mock.Mock()
+        artifact = {"name": "transcript", "id": 4}
+        for batch in ([artifact, artifact], [{**artifact, "expired": True}]):
+            rest.get_all.return_value = batch
+            self.assertIsNone(evidence.agent_usage(rest, 1))
+        rest.download.assert_not_called()
+
+    def test_missing_usage_is_not_zero_and_runs_do_not_double_count(self):
+        record = {"mode": "live", "run": 1, "agent": "auto-review",
+                  "outcome": "success", "time": "2026-12-12T00:00:00Z"}
+        log = [record, {**record, "attempt": 2},
+               {**record, "mode": "dry-run", "run": 2},
+               {**record, "ref": "test", "run": 3},
+               {**record, "agent": "smoke", "run": 4}]
+        raw = "\n".join(json.dumps(r) for r in log).encode()
+        rest = fixtures.FakeRest({
+            f"{BASE}/contents/runs.jsonl?ref=auto-research-state":
+                {"encoding": "base64", "content": base64.b64encode(raw)}})
+        runs = evidence.activity(rest, 10)
+        self.assertEqual(len(runs), 1)
+        self.assertIsNone(runs[0]["usage"])
+        self.assertNotIn("$", "\n".join(eval_agent.costs([], runs, {})))
+
+
+if __name__ == "__main__":
+    unittest.main()
