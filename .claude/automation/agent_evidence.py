@@ -208,6 +208,20 @@ def agent_usage(rest, run):
         return None
 
 
+def started(rest, run):
+    """Whether Claude started in the run. The agent job uploads a
+    transcript whenever Claude wrote one, so a run without a transcript
+    stopped before Claude ran: the action refused it (a bot's run, a
+    workflow that differs from main's) or its setup failed. An expired
+    transcript still counts. None when the artifacts cannot be read."""
+    try:
+        artifacts = rest.get_all(f"{BASE}/actions/runs/{run}/artifacts",
+                                 key="artifacts")
+    except RestError:
+        return None
+    return any(a.get("name") == "transcript" for a in artifacts)
+
+
 def activity(rest, limit):
     """Latest live main-agent runs, once per GitHub run, including failures."""
     source = rest.get(f"{BASE}/contents/runs.jsonl"
@@ -227,6 +241,7 @@ def activity(rest, limit):
         run = record["run"]
         result.append({"run": run, "agent": record["agent"],
                        "outcome": record["outcome"],
+                       "started": started(rest, run),
                        "usage": agent_usage(rest, run)})
     return result
 

@@ -119,13 +119,19 @@ def costs(pulls, activity, rates):
                      f"across {len(spend)} runs. Billing may differ.")
     if activity:
         outcomes = collections.Counter(r["outcome"] for r in activity)
+        # A run without a transcript stopped before the model started.
+        # Snapshots saved before this field existed leave it out.
+        stopped = collections.Counter(r["outcome"] for r in activity
+                                      if r.get("started") is False)
         lines += ["", "### Coordinator outcomes", "",
                   "These counts describe workflow runs. A permissions error "
                   "can stop a run before the model starts. The log does "
-                  "not assign fault.", "",
-                  "| Outcome | Runs |", "| --- | ---: |"]
+                  "not assign fault; a run with no transcript shows where "
+                  "the model never started.", "",
+                  "| Outcome | Runs | No transcript |",
+                  "| --- | ---: | ---: |"]
         for outcome, n in sorted(outcomes.items()):
-            lines.append(f"| {outcome} | {n} |")
+            lines.append(f"| {outcome} | {n} | {stopped[outcome]} |")
     return lines
 
 

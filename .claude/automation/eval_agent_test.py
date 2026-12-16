@@ -65,9 +65,23 @@ class ScoresTest(unittest.TestCase):
         text = eval_agent.report(data)
         self.assertIn("per published experiment | 1/1 |", text)
         self.assertIn("Only one published experiment", text)
-        self.assertIn("| failure | 1 |", text)
-        self.assertIn("| no-progress | 1 |", text)
+        self.assertIn("| failure | 1 | 0 |", text)
+        self.assertIn("| no-progress | 1 | 0 |", text)
+        data["activity"][0]["started"] = False
+        self.assertIn("| failure | 1 | 1 |", eval_agent.report(data))
         self.assertNotIn("auto-implement recorded success", text)
+
+    def test_a_run_without_a_transcript_never_started_the_model(self):
+        def artifacts(*names):
+            return {"artifacts": [{"name": n, "id": i}
+                                  for i, n in enumerate(names)]}
+        rest = fixtures.FakeRest({
+            f"{BASE}/actions/runs/1/artifacts": artifacts("plan",
+                                                          "transcript"),
+            f"{BASE}/actions/runs/2/artifacts": artifacts("plan")})
+        self.assertTrue(evidence.started(rest, 1))
+        self.assertFalse(evidence.started(rest, 2))
+        self.assertIsNone(evidence.started(rest, 3))
 
     def test_human_audit_precision_recall_and_coverage(self):
         data = snapshot(submission(), submission(2))
