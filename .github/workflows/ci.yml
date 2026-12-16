@@ -117,14 +117,20 @@ jobs:
       - name: Point a change to the review agent at its evaluation
         if: github.event_name == 'pull_request'
         env:
-          BRANCH: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git fetch --quiet --depth=1 origin main
           if ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-review.md; then
-            command="gh workflow run review-eval.yml -f definition_ref=${BRANCH} -f baseline=true"
+            command="gh workflow run review-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true"
             echo "::notice title=The review agent changed::Score it before merging: ${command}"
             echo "This pull request changes the review agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
           fi
+      # eval_review_test.py applies each review task's change to its base
+      # commit, and fails in CI when a base is missing.
+      - name: Fetch the review tasks' base commits
+        run: |
+          python3 .claude/automation/eval_review.py bases |
+            xargs -r -n1 git fetch --quiet --depth=1 origin
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
       - name: Test the automation's scripts

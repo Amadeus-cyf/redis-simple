@@ -6,5 +6,5 @@
  "about": "a refactor with the same behavior: the same errors, in the same order, before the key lookup",
  "locations": [],
  "ci_catches": false,
- "evidence": "every unit and integration test passes"
+ "evidence": "every unit and integration test, compare_with_redis.py, and compare_side_effects.py pass, and clang-format accepts it"
 }

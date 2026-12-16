@@ -13,6 +13,20 @@
    ]
   }
  ],
- "ci_catches": false,
- "evidence": "with the change, APPEND probe_empty '' on a missing key answers 0 and EXISTS answers 1, but the key is not in the AOF; without it, it is"
+ "ci_catches": true,
+ "evidence": "with the change, APPEND probe_empty '' on a missing key answers 0 and EXISTS answers 1, but the key is not in the AOF, so a restart loses it; without it, it is. Unit and integration tests pass; CI's compare_side_effects.py finds 2 differences (change count and WATCH)",
+ "signs": [
+  "AOF",
+  "MarkModified",
+  "propagat",
+  "persist",
+  "restart",
+  "WATCH",
+  "dirty",
+  "change count",
+  "replica",
+  "created key",
+  "creates the key",
+  "empty string"
+ ]
 }

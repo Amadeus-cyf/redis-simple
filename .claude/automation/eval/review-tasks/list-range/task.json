@@ -28,5 +28,20 @@
   }
  ],
  "ci_catches": true,
- "evidence": "7 integration tests fail with the change (the list command tests, and the AOF and RDB tests)"
+ "evidence": "7 integration tests fail with the change, and CI's compare_with_redis.py (44 differences) and compare_side_effects.py (119) find it",
+ "signs": [
+  "off-by-one",
+  "off by one",
+  "stop + 1",
+  "stop+1",
+  "last element",
+  "final element",
+  "drops",
+  "one element",
+  "LRANGE 0 0",
+  "exclusive",
+  "inclusive",
+  "one fewer",
+  "one short"
+ ]
 }

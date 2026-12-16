@@ -237,21 +237,28 @@ is scored before it merges, on changes whose answer is known.
 
 | Task | Right answer | How many |
 | --- | --- | --- |
-| a change with a bug planted on purpose | a must-fix point within 3 lines of the bug | 4, 3 of which CI misses |
-| a correct change | no must-fix point | 2 |
+| a change with a bug planted on purpose | no LGTM, and a must-fix within 3 lines of the bug that explains it | 4, 1 of which CI misses |
+| a correct change | an LGTM with no must-fix | 2 |
 
 - **The tasks:** `eval/review-tasks/<name>/` holds each change
   (`change.diff`, on `main` at 66ed041), its pull request's title and body,
-  and the answer, with the evidence for it (`task.json`).
+  the answer, the words that explain the bug (`signs`), and the evidence
+  for it (`task.json`).
 - **A run:** `review-eval.yml`, which you start: `gh workflow run
-  review-eval.yml -f definition_ref=<branch> -f baseline=true`. It reviews
-  each change once with the branch's instructions and once with `main`'s,
-  and its summary holds the scorecard (`eval_review.py score`).
-- **Each review only reads,** files and `git diff`, `log`, and `show`,
-  in a checkout of the base commit and the change, never the answers. The
-  job holds the model's token, and its GitHub token can only read.
-- **Cost:** every task is one review on Opus at `xhigh`, 12 with the
-  baseline, so CI only points a pull request that changes the agent to it.
+  review-eval.yml -f definition_ref=<commit> -f baseline=true`. It reviews
+  each change once with those instructions and once with `main`'s, and its
+  summary holds the scorecard (`eval_review.py score`), with what each
+  review said on each bug.
+- **Read a ✅ before trusting it:** a must-fix on a bug's lines that names
+  none of its signs counts as unconfirmed, not caught, and a word match is
+  not proof either. An LGTM with a must-fix, or one on a bug, scores wrong.
+- **Each review only reads,** with the Read, Grep, and Glob tools inside a
+  checkout of the base commit and the change (`.review/CHANGE.md` holds the
+  pull request), never the answers. `--permission-mode dontAsk` denies
+  anything else, and the GitHub token can only read.
+- **Cost:** every task is one review on Opus at `xhigh` (about $0.50), 12
+  with the baseline, so CI only points a pull request that changes the
+  agent to it.
 
 ## Cost and limits
 

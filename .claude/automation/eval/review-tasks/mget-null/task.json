@@ -13,6 +13,13 @@
    ]
   }
  ],
- "ci_catches": false,
- "evidence": "after HELLO 3, MGET probe_missing answers *1 $-1 with the change and *1 _ without it; the integration client prints both as (nil)"
+ "ci_catches": true,
+ "evidence": "after HELLO 3, MGET probe_missing answers *1 $-1 with the change and *1 _ without it. The integration client prints both as (nil), but CI's compare_with_redis.py catches it (RESP3 edge case 138, MGET a b missing l s)",
+ "signs": [
+  "RESP3",
+  "protocol",
+  "NullView",
+  "HELLO",
+  "kNullResp3"
+ ]
 }

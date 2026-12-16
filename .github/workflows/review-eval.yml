@@ -7,10 +7,13 @@ name: review-eval
 # them. The owner starts it, for a change to .claude/agents/auto-review.md
 # before merging it, since every run spends model usage (Opus at xhigh).
 #
-# The job holds the model's token, so the agent only reads: files, and
-# git diff, log, and show. Its checkout holds only the task's base commit
-# and the change, never the tasks' answers, and its GitHub token can only
-# read. The tasks and the scorer always come from main.
+# The job holds the model's token, so the agent only reads and searches
+# files in its checkout: --tools leaves it Read, Grep, and Glob, and
+# --permission-mode dontAsk denies what no rule allows (the action's
+# default, auto mode, could approve other calls). The checkout holds only
+# the task's base commit and the change, never the tasks' answers, and the
+# GitHub token can only read. The tasks and the scorer come from the
+# commit of main that started the run, in every job.
 
 on:
   workflow_dispatch:
@@ -60,9 +63,11 @@ jobs:
             exit 1
           fi
           git fetch --quiet origin "${REF}"
+          candidate="$(git rev-parse FETCH_HEAD)"
           mkdir -p definitions
-          git show FETCH_HEAD:.claude/agents/auto-review.md > definitions/candidate.md
+          git show "${candidate}:.claude/agents/auto-review.md" > definitions/candidate.md
           cp .claude/agents/auto-review.md definitions/main.md
+          printf 'candidate %s\nmain %s\n' "${candidate}" "${GITHUB_SHA}" > definitions/commits.txt
           arguments=()
           [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
           # Word splitting is wanted: task names hold no spaces.
@@ -75,7 +80,10 @@ jobs:
           else
             echo "labels=candidate" >> "$GITHUB_OUTPUT"
           fi
-          echo "Scoring the review agent at \`${REF}\` ($(git rev-parse --short FETCH_HEAD))." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Scoring the review agent's instructions at \`${REF}\` (candidate, ${candidate})."
+            echo "Main's instructions, tasks, and scorer: ${GITHUB_SHA}."
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: definitions
@@ -102,7 +110,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           path: evaluator
           sparse-checkout: .claude/automation
           persist-credentials: false
@@ -121,7 +129,8 @@ jobs:
             --into . --brief "${RUNNER_TEMP}/brief.md"
           python3 evaluator/.claude/automation/coordinator.py output --name text --file "${RUNNER_TEMP}/brief.md"
           python3 -c 'import json, sys; sys.path.insert(0, "evaluator/.claude/automation"); import eval_review; print("schema=" + json.dumps(eval_review.FINDINGS_SCHEMA, separators=(",", ":")))' >> "$GITHUB_OUTPUT"
-          # The tasks' answers leave the disk before the agent starts.
+          # The tasks' answers leave the disk before the agent starts; the
+          # change it reviews is in .review/CHANGE.md, read-only.
           rm -rf evaluator
       - name: Review the change
         id: claude
@@ -135,8 +144,10 @@ jobs:
             --model claude-opus-5-5
             --effort xhigh
             --max-turns 150
-            --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
-            --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task,Agent"
+            --tools "Read,Grep,Glob"
+            --allowedTools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
       - name: Keep the findings
         if: always()
@@ -167,6 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:

@@ -1,8 +1,8 @@
 diff --git a/server/commands/string.cpp b/server/commands/string.cpp
-index 1fca1dd..92b794d 100644
+index 1fca1dd..ff878a5 100644
 --- a/server/commands/string.cpp
 +++ b/server/commands/string.cpp
-@@ -309,20 +309,32 @@ void UpdateInteger(Client* const client, std::string_view key, int64_t operand,
+@@ -309,20 +309,31 @@ void UpdateInteger(Client* const client, std::string_view key, int64_t operand,
    client->AddIntegerReply(next);
  }
  
@@ -11,8 +11,7 @@ index 1fca1dd..92b794d 100644
 -  const std::optional<int64_t> operand = utils::ToInt64(args[1]);
 +// INCRBY's or DECRBY's operand, or nullopt after replying with the error,
 +// before the key is looked up, as Redis checks them.
-+std::optional<int64_t> ParseOperand(Client* const client,
-+                                    std::string_view text,
++std::optional<int64_t> ParseOperand(Client* const client, std::string_view text,
 +                                    IntegerOperation operation) {
 +  const std::optional<int64_t> operand = utils::ToInt64(text);
    if (!operand.has_value()) {

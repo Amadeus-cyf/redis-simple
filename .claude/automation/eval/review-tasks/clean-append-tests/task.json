@@ -6,5 +6,5 @@
  "about": "test cases only, each matching Redis' replies",
  "locations": [],
  "ci_catches": false,
- "evidence": "the new cases pass, as do every unit and integration test"
+ "evidence": "the new cases pass, as do every unit and integration test, compare_with_redis.py, and compare_side_effects.py"
 }

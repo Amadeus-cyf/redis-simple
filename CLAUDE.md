@@ -804,8 +804,9 @@ Before committing, run the relevant build and tests.
   (`.claude/automation/eval/review-tasks/`), always with `main`'s tasks and
   scorer, and the agent there only reads. Add a task only through a pull
   request the owner merges, with the evidence for its answer (a planted bug
-  shown against a running server or failing tests), and never edit one so
-  a review passes.
+  shown against a running server or failing tests), whether CI catches it
+  (unit, integration, and the Redis comparison scripts), and the words that
+  explain it (`signs`). Never edit one so a review passes.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

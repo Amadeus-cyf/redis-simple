@@ -14,5 +14,15 @@
   }
  ],
  "ci_catches": false,
- "evidence": "WATCH probe_dst; another client RENAMEs probe_src onto it; MULTI, SET, EXEC answers *1 (committed) with the change and *-1 (aborted) without it"
+ "evidence": "WATCH probe_dst; another client RENAMEs probe_src onto it; MULTI, SET, EXEC answers *1 (committed) with the change and *-1 (aborted) without it. Every unit and integration test passes, and so do CI's compare_with_redis.py and compare_side_effects.py",
+ "signs": [
+  "destination",
+  "new_hashed",
+  "new key",
+  "new name",
+  "target key",
+  "dst",
+  "EXEC",
+  "abort"
+ ]
 }

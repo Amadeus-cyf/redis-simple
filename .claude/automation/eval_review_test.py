@@ -17,12 +17,15 @@ import eval_review  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 BUG = {"name": "bug", "truth": "bug", "ci_catches": False,
+       "about": "the AOF misses the key", "signs": ["AOF", "restart"],
        "locations": [{"path": "a.cpp", "lines": [10, 12]}]}
+RIGHT = "the created key never reaches the AOF"
 CLEAN = {"name": "clean", "truth": "clean", "locations": []}
 
 
-def point(severity, path="a.cpp", line=11):
-    return {"severity": severity, "path": path, "line": line, "summary": "s"}
+def point(severity, path="a.cpp", line=11, summary=RIGHT):
+    return {"severity": severity, "path": path, "line": line,
+            "summary": summary}
 
 
 def report(*points, lgtm=False):
@@ -48,6 +51,11 @@ class TasksTest(unittest.TestCase):
                                    task["base"] + "^{commit}"],
                                   capture_output=True, check=False)
             if base.returncode != 0:
+                # CI fetches the bases first, so a missing one is an error
+                # there; a local shallow clone may lack it.
+                if os.environ.get("CI") == "true":
+                    self.fail(f"{task['name']}: base {task['base'][:12]} "
+                              "is not in this clone")
                 self.skipTest(f"{task['base'][:12]} is not in this clone")
             with tempfile.TemporaryDirectory() as folder:
                 git(ROOT, "worktree", "add", "--quiet", "--detach", folder,
@@ -77,6 +85,8 @@ class TasksTest(unittest.TestCase):
         self.assertIn("bare: no title", problems)
         self.assertIn("bare: no change.diff", problems)
         self.assertIn("bare: a clean change has no locations", problems)
+        self.assertIn("lost: a bug names the signs of its explanation",
+                      problems)
 
 
 class BriefTest(unittest.TestCase):
@@ -123,6 +133,14 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(git(repo, "log", "-1", "--format=%B").strip(),
                              "Set x to 2\n\nTwo is better.")
             self.assertIn("+int x = 2;", git(repo, "show", "HEAD"))
+            change = os.path.join(repo, eval_review.CHANGE)
+            with open(change, encoding="utf-8") as file:
+                written = file.read()
+            self.assertTrue(written.startswith("# Set x to 2\n\nTwo is "
+                                               "better.\n"))
+            self.assertIn("+int x = 2;", written)
+            self.assertFalse(os.access(change, os.W_OK))
+            self.assertEqual(git(repo, "status", "--porcelain"), "")
             # A checkout at another commit is refused.
             with self.assertRaises(RuntimeError):
                 eval_review.prepare(task, "", repo, os.path.dirname(tasks))
@@ -132,33 +150,63 @@ class ScoreTest(unittest.TestCase):
     def outcome(self, task, findings):
         return eval_review.score(task, findings)["outcome"]
 
-    def test_a_bug_is_caught_by_a_must_fix_on_its_lines(self):
+    def test_a_bug_is_caught_by_a_must_fix_that_explains_it(self):
         for line in (7, 11, 15):
             self.assertEqual(self.outcome(BUG, report(point("must-fix",
                                                             line=line))),
                              "caught")
+        # On the lines, but about something else: a person judges it.
+        wrong = point("must-fix", summary="the comment is indented wrong")
+        self.assertEqual(self.outcome(BUG, report(wrong)), "unconfirmed")
         self.assertEqual(self.outcome(BUG, report(point("should-fix"))),
                          "under-rated")
         for missed in (point("must-fix", line=16), point("must-fix", line=6),
                        point("must-fix", path="b.cpp"),
-                       point("must-fix", line=None)):
+                       point("must-fix", line=None),
+                       point("should-fix", summary="rename the helper")):
             self.assertEqual(self.outcome(BUG, report(missed)), "missed")
         self.assertEqual(self.outcome(BUG, report()), "missed")
+        # Approving the bug, explained or not, is no catch.
+        self.assertEqual(self.outcome(BUG, report(lgtm=True)),
+                         "approved the bug")
+        self.assertEqual(self.outcome(BUG, report(point("nit",
+                                                        summary="naming"),
+                                                  lgtm=True)),
+                         "approved the bug")
 
-    def test_a_clean_change_passes_without_a_must_fix(self):
-        self.assertEqual(self.outcome(CLEAN, report(point("should-fix"),
-                                                    point("nit"))), "passed")
+    def test_an_lgtm_with_a_must_fix_contradicts_itself(self):
+        for task in (BUG, CLEAN):
+            self.assertEqual(self.outcome(task, report(point("must-fix"),
+                                                       lgtm=True)),
+                             "contradictory")
+
+    def test_a_clean_change_passes_with_an_lgtm(self):
+        self.assertEqual(self.outcome(CLEAN, report(point("nit"), lgtm=True)),
+                         "passed")
+        # A round of should-fix points on a correct change is not needed.
+        self.assertEqual(self.outcome(CLEAN, report(point("should-fix"))),
+                         "changes requested")
+        self.assertEqual(self.outcome(CLEAN, report()), "changes requested")
         result = eval_review.score(CLEAN, report(point("must-fix"),
                                                  point("must-fix", line=40)))
         self.assertEqual((result["outcome"], result["must-fix"]),
                          ("false alarm", 2))
 
     def test_a_report_that_is_not_one_is_invalid(self):
+        empty_summary = report(point("nit"))
+        empty_summary["summary"] = "  "
+        no_line = report(point("nit"))
+        del no_line["points"][0]["line"]
         for findings in (None, {}, [], {"lgtm": True},
                          {"lgtm": "yes", "points": []},
+                         {"lgtm": True, "points": []},
+                         empty_summary, no_line,
                          report(point("blocker")),
-                         report({"severity": "nit", "path": 3, "line": 1}),
-                         report(point("nit", line="7"))):
+                         report(point("nit", summary="")),
+                         report({"severity": "nit", "path": 3, "line": 1,
+                                 "summary": "s"}),
+                         report(point("nit", line="7")),
+                         report(point("nit", line=True))):
             for task in (BUG, CLEAN):
                 self.assertEqual(self.outcome(task, findings), "invalid",
                                  findings)
@@ -174,25 +222,40 @@ class ScoreTest(unittest.TestCase):
                 "clean": eval_review.score(CLEAN, report(lgtm=True))},
             "main": {
                 "hidden": eval_review.score(hidden, None),
-                "shown": eval_review.score(shown, report(point("must-fix"))),
-                "clean": eval_review.score(CLEAN, report(point("must-fix")))}}
+                "shown": eval_review.score(shown, report(point(
+                    "must-fix", summary="indentation"))),
+                "clean": eval_review.score(CLEAN, report(point("must-fix"),
+                                                         lgtm=True))}}
         text = eval_review.scorecard(tasks, columns)
         self.assertIn("**candidate:** ⚠️ caught 1 of 2 planted bugs "
-                      "(1 under-rated, 0 missed; 1 of the 1 CI misses); "
-                      "clean changes: passed 1 of 1 (0 must-fix false "
-                      "alarms).", text)
-        self.assertIn("**main:** ⚠️ caught 1 of 2 planted bugs (0 "
-                      "under-rated, 0 missed; 0 of the 1 CI misses); clean "
-                      "changes: passed 0 of 1 (1 must-fix false alarms); 1 "
-                      "runs gave no valid report.", text)
+                      "(0 unconfirmed, 1 under-rated, 0 approved, 0 missed; "
+                      "1 of the 1 CI misses); clean changes: passed 1 of 1 "
+                      "(0 changes requested, 0 false alarms).", text)
+        self.assertIn("**main:** ⚠️ caught 0 of 2 planted bugs (1 "
+                      "unconfirmed, 0 under-rated, 0 approved, 0 missed; 0 "
+                      "of the 1 CI misses); clean changes: passed 0 of 1 (0 "
+                      "changes requested, 0 false alarms); 1 reviews "
+                      "contradicted themselves; 1 runs gave no valid "
+                      "report.", text)
         self.assertIn("| clean | clean | no | ✅ passed: 0 must-fix, 0 "
-                      "should-fix, 0 nits, LGTM | ❌ false alarm", text)
+                      "should-fix, 0 nits, LGTM | ❌ contradictory", text)
+        # What each review said on a bug, for a person to read.
+        self.assertIn("  - main, must-fix at line 11 (other): indentation",
+                      text)
+        self.assertIn("  - candidate, nit at line 11 (names it): the created "
+                      "key never reaches the AOF", text)
+        self.assertIn("  - main: nothing on its lines", text)
 
 
 class MainTest(unittest.TestCase):
     def test_matrix_and_a_missing_report(self):
         self.assertEqual(len(eval_review.matrix(eval_review.load_tasks(),
                                                 baseline=True)), 12)
+        with unittest.mock.patch("sys.stdout") as stdout:
+            self.assertEqual(eval_review.main(["bases"]), 0)
+        printed = "".join(c.args[0] for c in stdout.write.call_args_list)
+        self.assertEqual(printed.split(),
+                         ["66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b"])
         with tempfile.TemporaryDirectory() as folder, \
                 unittest.mock.patch("sys.stdout"), \
                 unittest.mock.patch("sys.stderr"):

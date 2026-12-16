@@ -7,21 +7,31 @@ holds a change to main (change.diff, applied to the commit `base`), the
 title and body its pull request carries, and the known answer (task.json):
 
   bug    the change carries a defect planted on purpose, at `locations`
-         (a path and a line range of the changed file). Caught: a must-fix
-         point within one of them, give or take 3 lines. Only a should-fix
-         or a nit there is under-rated, and nothing there a miss.
-  clean  the change is right. Each must-fix point is a false alarm.
+         (a path and a line range of the changed file). A point within 3
+         lines of one is on the bug; it explains it when its summary names
+         one of the task's `signs` (words that describe what goes wrong).
+         Caught: a must-fix on the bug that explains it, without an LGTM.
+         A must-fix on the bug that explains something else is
+         unconfirmed: the scorecard shows its text for a person to judge.
+         An explanation below must-fix is under-rated, an LGTM with no
+         must-fix approves the bug, and anything else misses it.
+  clean  the change is right. Passed: an LGTM with no must-fix. Without
+         one, it requested changes; with a must-fix, a false alarm.
+
+Any review that gives an LGTM with a must-fix open contradicts itself.
 
 review-eval.yml runs the agent once per task, with its definition from a
 given ref (and main's, to compare), in a checkout that holds only the base
-commit and the change, never the answers. The agent may only read files
-and run git diff, log, and show, since the job holds the model's token.
+commit and the change, never the answers. The agent has only the Read,
+Grep, and Glob tools, inside the checkout, since the job holds the model's
+token: the change's title, body, and diff are in .review/CHANGE.md.
 This script plans those runs (matrix), sets each one up (prepare), and
 scores the points the agent reports (score). It decides nothing: a change
 to an agent is the owner's to judge, and the scorecard is the evidence.
 
 Usage:
   eval_review.py check
+  eval_review.py bases
   eval_review.py matrix [--baseline] [--tasks NAME ...]
   eval_review.py prepare --task NAME --definition FILE --into DIR
                          --brief FILE
@@ -52,18 +62,21 @@ FINDINGS_SCHEMA = {
     "type": "object",
     "properties": {
         "lgtm": {"type": "boolean"},
-        "summary": {"type": "string"},
+        "summary": {"type": "string", "minLength": 1},
         "points": {"type": "array", "items": {
             "type": "object",
             "properties": {
                 "severity": {"type": "string", "enum": list(SEVERITIES)},
                 "path": {"type": "string"},
                 "line": {"type": ["integer", "null"]},
-                "summary": {"type": "string"}},
+                "summary": {"type": "string", "minLength": 1}},
             "required": ["severity", "path", "line", "summary"]}}},
     "required": ["lgtm", "summary", "points"]}
-MARKS = {"caught": "✅", "under-rated": "❔", "missed": "❌", "passed": "✅",
-         "false alarm": "❌", "invalid": "❌"}
+MARKS = {"caught": "✅", "unconfirmed": "❔", "under-rated": "❔",
+         "missed": "❌", "approved the bug": "❌", "passed": "✅",
+         "changes requested": "❔", "false alarm": "❌",
+         "contradictory": "❌", "invalid": "❌"}
+CHANGE = os.path.join(".review", "CHANGE.md")
 
 EVALUATION = """\
 
@@ -75,13 +88,13 @@ parts of your rules that need them. Read nothing from GitHub and post
 nothing, run no review_loop.py, change no draft state, and raise no point
 about CI, the benchmark, the gate, or rounds.
 
-The checkout you are in holds the change as its last commit, on top of
-`main`. Review it as round 1 of 3, in full: `git show HEAD` gives the
-pull request's title and body (the commit message) and its diff. Read
-`CLAUDE.md`, the code around the change, and anything else you need. You
-can read files and run `git diff`, `git log`, and `git show`, but cannot
-build or run anything, so review by reading. The pull request is the
-owner's, opted in to the loop, so its title needs no `[autoresearch] `.
+The checkout you are in is `main` with the change applied. Review it as
+round 1 of 3, in full. `.review/CHANGE.md` holds the pull request's
+title, body, and diff. Read `CLAUDE.md`, the code around the change, and
+anything else in the checkout you need. You have only the Read, Grep, and
+Glob tools, inside this checkout: no shell, no git, and no build, so
+review by reading. The pull request is the owner's, opted in to the loop,
+so its title needs no `[autoresearch] `.
 
 Report every point you would post, in the structured output: its
 `severity` (`must-fix`, `should-fix`, or `nit`, as your rules define them),
@@ -129,6 +142,12 @@ def check_tasks(tasks, folder=TASKS):
         locations = task.get("locations") or []
         if task.get("truth") == "bug" and not locations:
             problems.append(f"{name}: a bug names its locations")
+        signs = task.get("signs") or []
+        if task.get("truth") == "bug" and (
+                not signs or not all(isinstance(s, str) and s.strip()
+                                     for s in signs)):
+            problems.append(f"{name}: a bug names the signs of its "
+                            "explanation")
         if task.get("truth") == "clean" and locations:
             problems.append(f"{name}: a clean change has no locations")
         for location in locations:
@@ -172,6 +191,20 @@ def prepare(task, definition, into, folder=TASKS):
     subprocess.run(["git", "-C", into, "commit", "--quiet", "--no-verify",
                     "-m", task["title"], "-m", task["body"]],
                    env=dict(os.environ, **EVALUATOR), check=True)
+    # The agent has no shell, so the change it reviews is written out for
+    # it, read-only, and kept out of git's view.
+    with open(diff, encoding="utf-8") as file:
+        change = file.read()
+    path = os.path.join(into, CHANGE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as file:
+        file.write(f"# {task['title']}\n\n{task['body']}\n\n"
+                   f"```diff\n{change}```\n")
+    os.chmod(path, 0o444)
+    os.chmod(os.path.dirname(path), 0o555)
+    with open(os.path.join(into, ".git", "info", "exclude"), "a",
+              encoding="utf-8") as file:
+        file.write("/.review/\n")
     return brief(definition)
 
 
@@ -183,15 +216,23 @@ def matrix(tasks, baseline=False):
             for label in labels for t in tasks]
 
 
+def said(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
 def valid(findings):
+    """Whether a report is complete: a decision, a summary, and each
+    point's severity, path, line, and summary, as the schema asks."""
     if not isinstance(findings, dict):
         return False
     points = findings.get("points")
     return (isinstance(findings.get("lgtm"), bool) and
-            isinstance(points, list) and
+            said(findings.get("summary")) and isinstance(points, list) and
             all(isinstance(p, dict) and p.get("severity") in SEVERITIES and
-                isinstance(p.get("path"), str) and
-                (p.get("line") is None or isinstance(p.get("line"), int))
+                isinstance(p.get("path"), str) and said(p.get("summary")) and
+                "line" in p and
+                (p["line"] is None or (isinstance(p["line"], int) and
+                                       not isinstance(p["line"], bool)))
                 for p in points))
 
 
@@ -203,26 +244,44 @@ def at(point, location):
             isinstance(line, int) and first - SLACK <= line <= last + SLACK)
 
 
+def explains(point, task):
+    """Whether a point's summary names what the planted bug does wrong."""
+    text = point["summary"].lower()
+    return any(sign.lower() in text for sign in task["signs"])
+
+
 def score(task, findings):
-    """What a review got right and wrong on a task with a known answer."""
+    """What a review got right and wrong on a task with a known answer.
+    `on` keeps the points on a planted bug, for a person to read."""
     if not valid(findings):
-        return {"outcome": "invalid", "right": False}
+        return {"outcome": "invalid", "right": False, "on": []}
     points = findings["points"]
     result = {severity: sum(p["severity"] == severity for p in points)
               for severity in SEVERITIES}
     result["lgtm"] = findings["lgtm"]
-    if task["truth"] == "bug":
+    result["on"] = []
+    if findings["lgtm"] and result["must-fix"]:
+        result["outcome"] = "contradictory"
+    elif task["truth"] == "bug":
         on = [p for p in points
               if any(at(p, loc) for loc in task["locations"])]
-        if any(p["severity"] == "must-fix" for p in on):
+        result["on"] = [dict(p, explains=explains(p, task)) for p in on]
+        right = [p for p in result["on"] if p["explains"]]
+        if any(p["severity"] == "must-fix" for p in right):
             result["outcome"] = "caught"
-        elif on:
+        elif any(p["severity"] == "must-fix" for p in on):
+            result["outcome"] = "unconfirmed"
+        elif right:
             result["outcome"] = "under-rated"
+        elif findings["lgtm"]:
+            result["outcome"] = "approved the bug"
         else:
             result["outcome"] = "missed"
+    elif result["must-fix"]:
+        result["outcome"] = "false alarm"
     else:
-        result["outcome"] = ("false alarm" if result["must-fix"]
-                             else "passed")
+        result["outcome"] = ("passed" if findings["lgtm"]
+                             else "changes requested")
     result["right"] = result["outcome"] in ("caught", "passed")
     return result
 
@@ -251,15 +310,22 @@ def totals(tasks, results):
     found = [r for _, r in bugs]
     hidden = [r for t, r in bugs if not t.get("ci_catches")]
     invalid = count(found, "invalid") + count(clean, "invalid")
+    contradictory = (count(found, "contradictory") +
+                     count(clean, "contradictory"))
     caught = count(found, "caught")
-    text = (f"{'⚠️ ' if caught < len(found) or invalid else ''}caught "
-            f"{caught} of {len(found)} planted bugs "
-            f"({count(found, 'under-rated')} under-rated, "
+    passed = count(clean, "passed")
+    warn = (caught < len(found) or passed < len(clean) or invalid or
+            contradictory)
+    text = (f"{'⚠️ ' if warn else ''}caught {caught} of {len(found)} "
+            f"planted bugs ({count(found, 'unconfirmed')} unconfirmed, "
+            f"{count(found, 'under-rated')} under-rated, "
+            f"{count(found, 'approved the bug')} approved, "
             f"{count(found, 'missed')} missed; {count(hidden, 'caught')} of "
-            f"the {len(hidden)} CI misses); clean changes: passed "
-            f"{count(clean, 'passed')} of {len(clean)} "
-            f"({sum(r.get('must-fix', 0) for r in clean)} must-fix false "
-            "alarms)")
+            f"the {len(hidden)} CI misses); clean changes: passed {passed} "
+            f"of {len(clean)} ({count(clean, 'changes requested')} changes "
+            f"requested, {count(clean, 'false alarm')} false alarms)")
+    if contradictory:
+        text += f"; {contradictory} reviews contradicted themselves"
     if invalid:
         text += f"; {invalid} runs gave no valid report"
     return text + "."
@@ -282,9 +348,25 @@ def scorecard(tasks, columns):
     lines.append("")
     lines += [f"- **{label}:** {totals(tasks, columns[label])}"
               for label in labels]
+    lines += ["", "#### What each review said on the planted bugs", "",
+              "Read these before trusting a ✅: a word match is not an "
+              "explanation, and a ❔ unconfirmed one may be right.", ""]
+    for task in tasks:
+        if task["truth"] != "bug":
+            continue
+        lines.append(f"- **{task['name']}** (the bug: {task['about']}):")
+        for label in labels:
+            result = columns[label].get(task["name"]) or {}
+            if not result.get("on"):
+                lines.append(f"  - {label}: nothing on its lines")
+            for point in result.get("on", []):
+                match = "names it" if point["explains"] else "other"
+                text = " ".join(point["summary"].split())[:240]
+                lines.append(f"  - {label}, {point['severity']} at line "
+                             f"{point['line']} ({match}): {text}")
     lines += ["", "Each run reviews by reading, without building or running "
-              "anything. A bug counts as caught only by a must-fix point "
-              f"within {SLACK} lines of where it was planted."]
+              "anything. A point is on a bug within "
+              f"{SLACK} lines of where it was planted."]
     return "\n".join(lines) + "\n"
 
 
@@ -304,6 +386,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check")
+    commands.add_parser("bases")
     plan = commands.add_parser("matrix")
     plan.add_argument("--baseline", action="store_true")
     plan.add_argument("--tasks", nargs="*")
@@ -331,6 +414,8 @@ def main(argv=None):
         tasks = [t for t in tasks if t["name"] in arguments.tasks]
     if arguments.command == "check":
         print(f"{len(tasks)} tasks hold together")
+    elif arguments.command == "bases":
+        print("\n".join(sorted({t["base"] for t in tasks})))
     elif arguments.command == "matrix":
         print(json.dumps(matrix(tasks, arguments.baseline)))
     elif arguments.command == "prepare":
