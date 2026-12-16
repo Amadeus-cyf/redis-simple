@@ -344,6 +344,14 @@ run are code with tests, and only the agent itself uses Claude.
 - **Where agents run:** their definitions give the GitHub API calls for
   GitHub Actions (GraphQL, `gh pr ready`) and for the cloud routine, whose
   proxy blocks GraphQL (`ccr/` endpoints).
+- **Whose posts count:** only the owner's side (GitHub's
+  `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) speaks for the
+  owner. On a public repository anyone can comment, so a stranger's post,
+  tagged or not, starts no step, answers no review, and counts as no round
+  or LGTM (`next_step.TRUSTED`, `by_review_agent`).
+- **Permission mode:** the agents run in auto mode (`--permission-mode
+  auto`). `allowed_bots` turns the action's default off, and its fallback
+  refuses every command that is not read-only.
 - **The agents' posts:** in GitHub Actions they post as `claude[bot]`.
   `next_step.py` and `review_loop.py` read that account's tagged posts as
   the agents', and any other bot's as a bot's.

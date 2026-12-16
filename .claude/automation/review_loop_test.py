@@ -1042,6 +1042,12 @@ class TagsTest(unittest.TestCase):
             self.assertEqual(review_loop.first_line(line + "\r\nx"),
                              next_step.first_line(line + "\nx"))
 
+    def test_a_strangers_post_is_left_out_as_next_step_leaves_it(self):
+        for body in self.LINES + ["Looks good"]:
+            self.assertIsNone(review_loop.poster(body, "stranger", "NONE"))
+            self.assertEqual(review_loop.poster(body, OWNER, "OWNER"),
+                             next_step.poster(body, OWNER, "OWNER"), body)
+
     def test_poster_reads_as_next_step(self):
         for body in self.LINES + ["  [review agent] ok", "Looks good", "",
                                   "[implementation agent] Hi"]:
