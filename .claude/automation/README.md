@@ -15,7 +15,7 @@ defined in `.claude/agents/`.
 
 Contents: [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
 [Pull requests it drives](#pull-requests-it-drives) ·
-[The review loop](#the-review-loop) ·
+[The review loop](#the-review-loop) · [Agent evaluation](#agent-evaluation) ·
 [Merges, CI fixes, and the benchmark](#merges-ci-fixes-and-the-benchmark) ·
 [Runs GitHub starts](#runs-github-starts) · [Cost and limits](#cost-and-limits)
 · [Coordinator (GitHub Actions)](#coordinator-github-actions) ·
@@ -165,6 +165,34 @@ its title, tag included, unless it is removed in GitHub's merge box.
 - **The table.** `review_loop.py` keeps one `🔍 **Review loop**` comment per
   pull request: a row for each round and fix, a `Now:` line with what the
   loop waits for, and a `Caps:` line with the rounds, reviews, and fixes used.
+
+## Agent evaluation
+
+Run from the repository root with Python 3 and an authenticated `gh`.
+The report is read-only and has no effect on the gate or agent schedule.
+
+```sh
+python3 .claude/automation/eval_agent.py --limit 10 --save snapshot.json
+python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.json
+```
+
+- Select the newest `auto/` PRs, including closed ones, or repeat `--pr N`
+  for a fixed sample. Other same-repo PRs count only for review.
+- Each non-repair `auto/` PR with `Benchmark-Targets` is one published
+  experiment. A gain needs green CI and a full matching verdict artifact.
+  The report includes unresolved experiments and counts merged gains separately.
+- The [evaluation skill](../skills/evaluate-autoresearch/SKILL.md) covers
+  independent judgments of ideas, correctness and missed defects. Omit
+  `--audit` for observations alone. Replaying a snapshot works offline.
+- Runner minutes include all attempts of CI and benchmark runs on each
+  selected head, plus the rerun from main cited by its benchmark comment,
+  even on a CI repair. Each run counts once. Use `--rates FILE` for a JSON
+  map of runner labels to USD per minute.
+- `--runs N` samples the latest N live agent runs on main across the repository
+  (default 20, zero disables it). Only final aggregate usage and cost are
+  retained from transcripts. Missing usage stays unmeasured. Coordinator
+  outcome counts include infrastructure failures. They cannot establish
+  who caused a failure.
 
 ## Merges, CI fixes, and the benchmark
 
@@ -522,6 +550,7 @@ read. Their docstrings hold the details.
 | Script | Does |
 | --- | --- |
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
+| `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
 | `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |

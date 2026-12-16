@@ -146,3 +146,5 @@ The code follows Google C++ style without exceptions.
 [docs/development.md](docs/development.md) covers tooling, style, and CI;
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
+[Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
+for experiment outcomes, review quality and resource use.
