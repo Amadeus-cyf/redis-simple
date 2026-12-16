@@ -12,6 +12,7 @@
     "latency-p50/pipeline 16 / SET": 20.0,
     "latency-p99": 25.0,
     "latency-p99/4 I/O threads, pipeline 16 / SET": 45.0,
+    "latency-p99/AOF always, no pipeline / SET": null,
     "latency-p99/AOF always, pipeline 16 / SET": null,
     "bytes-per-key": 0.5,
     "memory": 1.0

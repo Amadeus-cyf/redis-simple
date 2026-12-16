@@ -313,8 +313,9 @@ or a key's TTL move them more than the rest of their metric:
   - `throughput/AOF always, pipeline 16 / SET` 40%
   - `latency-p50/pipeline 16 / SET` 20%
   - `latency-p99/4 I/O threads, pipeline 16 / SET` 45%
-  - `latency-p99/AOF always, pipeline 16 / SET` none: its tail went past
-    +100% even on two measurements.
+  - `latency-p99/AOF always, no pipeline / SET` and
+    `latency-p99/AOF always, pipeline 16 / SET` none: their tails went past
+    +100% even on two measurements (the first under the pooled interval).
 - Linux arm64:
   - `cpu/AOF always, pipeline 16` 20%
   - `cpu/AOF everysec, no pipeline` 15%
@@ -337,6 +338,14 @@ Where the tolerances come from:
   measured again, every one cleared, and no regression; the half-band rule
   this replaces found one in the third, a p99 row that moved +9.8% and then
   +13.9% with nothing changed.
+- **Pooled latency rows** keep the tolerances set for the median interval,
+  but for `latency-p99/AOF always, no pipeline / SET`. In seven same-build
+  runs (the three above, #184's 49499633177 and 49812388378, and the judge
+  records' two of 2026-12-16), 10 latency rows in 4 runs stay outside them on
+  two measurements, against 3 in 2 with the median interval. Re-derived from
+  six runs and tried on the seventh, in turn, they still leave 5 rows in 4
+  runs (per metric) or 9 in 5 (per row). A run's own second measurement
+  counts, else the median of other runs' rounds standing in for it.
 - **The median interval** holds the median 89% to 90% of the time on simulated
   normal, heavy-tailed, and skewed noise for 5 to 20 rounds (the judge's tests
   check it); without the interpolation, five rounds' interval would be their
@@ -448,22 +457,16 @@ one workload, with rounds at 6.7 and 7.7 ms. So:
 - Each round's own percentile, the range in the table, is read from its
   distribution the same way: `redis-benchmark` prints the top of the histogram
   bucket instead, which can lie above the pooled value.
-
-For the latency interval, `pooled_interval` draws as many rounds as the job
-measured, with replacement. Each draw keeps the base, head and second base
-together, including all their requests. Five rounds give 3,125 possible draws
-and 126 distinct pools, weighted by how often each occurs. With more rounds
-the judge uses 4,096 draws with a fixed seed so Confirm and the final judgment
-agree on the same inputs.
-
-For each base the judge takes the 5th and 95th percentiles of the resampled
-head/base changes. The reported range includes both intervals and both
-observed changes. A row passes the tolerance check only if it passes against
-both bases. With so few rounds, coverage is approximate and resampling cannot
-account for stalls absent from the measurements.
-
-In the three same-build runs above, 324 of 339 initial latency intervals
-with tolerances included zero. The judge requested a second measurement for
-12 rows, up from 6 with median intervals. Only 6 of the 12 had recorded
-second measurements. Four cleared and two stayed unclear. The rows share
-runners, so these counts describe only those runs.
+- **Draws** (`pooled_interval`): as many rounds as the job measured, with
+  replacement, each keeping its base, head, and second base together with all
+  their requests. Five rounds give all 3,125 draws (126 distinct pools,
+  weighted); more give 4,096 with a fixed seed, so Confirm and the verdict
+  agree.
+- **Bound:** the 5th to 95th percentile of the draws' head/base changes,
+  against each base, widened to both observed changes; the row must be within
+  its tolerance against both bases. With so few rounds coverage is
+  approximate, and no draw holds a stall the rounds did not see.
+- **Controls:** in the three same-build runs, 321 of 336 latency intervals
+  with a tolerance include zero (302 of 339 with the median interval), and 11
+  rows are measured again (6 before). The rows share runners, so the counts
+  describe only those runs; "Tolerances" has what they cost.

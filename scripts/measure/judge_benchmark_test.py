@@ -4,6 +4,7 @@
 Run with: python3 -m unittest discover -s scripts/measure -p '*_test.py'
 """
 
+import itertools
 import json
 import math
 import os
@@ -597,6 +598,53 @@ class JudgeTest(unittest.TestCase):
         draws = judge_benchmark.resamples(10)
         judge_benchmark.resamples.cache_clear()
         self.assertEqual(draws, judge_benchmark.resamples(10))
+
+    def test_pooled_interval_spans_5th_to_95th_percentile_of_draws(self):
+        def rounds(*ms):
+            return [[[value, 1000]] for value in ms]
+        base = rounds(1.0, 1.2, 1.1, 1.4, 1.3)
+        head = rounds(1.1, 1.5, 1.0, 1.9, 1.2)
+        again = rounds(1.3, 1.0, 1.2, 1.1, 1.4)
+        # Every draw of five rounds, each build's pool built from its
+        # rounds' own distributions rather than judge_benchmark's indices.
+        low, high = math.inf, -math.inf
+        for other in (base, again):
+            changes = sorted(
+                math.log(latency_distribution.pooled_percentile(
+                    [head[i] for i in draw], 50) /
+                    latency_distribution.pooled_percentile(
+                        [other[i] for i in draw], 50))
+                for draw in itertools.product(range(5), repeat=5))
+            tail = int(len(changes) * 0.05)  # 156 of 3,125 draws
+            low, high = min(low, changes[tail]), max(high, changes[-1 - tail])
+        latency = latency_row("latency-p50", base, head, again)
+        pools = judge_benchmark.latency_pools(latency)
+        values = {name: pool.percentile(50) for name, pool in pools.items()}
+        observed = [math.log(values["head"] / values[name])
+                    for name in ("base", "again")]
+        # The observed changes lie inside, so the percentiles set the ends.
+        self.assertTrue(all(low < change < high for change in observed))
+        found = judge_benchmark.pooled_interval(pools, 50, values)
+        self.assertAlmostEqual(found[0], low)
+        self.assertAlmostEqual(found[1], high)
+
+    def test_pooled_interval_includes_the_observed_change(self):
+        def rounds(*slow):
+            # 1,000 requests a round, the slow ones at 3 ms.
+            return [[[1.0, 1000 - n], [3.0, 1000]] if n else [[1.0, 1000]]
+                    for n in slow]
+        # The base's five rounds hold 50 slow requests of 5,000, exactly
+        # 1%, so its p99 is 1 ms; the head's 55 put its p99 at 1.18 ms.
+        # A resample moves both builds' slow share by the same rounds, and
+        # few land the base right at 1%, so the 95th percentile of the
+        # draws' changes is only +15.66%.
+        base = rounds(0, 4, 6, 16, 24)
+        head = rounds(1, 5, 7, 17, 25)
+        found = judge_benchmark.judge_row(
+            self.bands, judge_benchmark.load_tolerances(), "Linux arm64",
+            latency_row("latency-p99", base, head, base))
+        self.assertEqual(found["change"], 18.18)
+        self.assertEqual(found["interval"], [0.1, 18.18])
 
     def test_latency_rows_without_every_distribution_use_medians(self):
         label = "pipeline 16 / SET"
