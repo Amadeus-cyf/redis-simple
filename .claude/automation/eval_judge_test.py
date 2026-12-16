@@ -81,6 +81,18 @@ class ScoreTest(unittest.TestCase):
                                                   regressions=[cpu])),
                          "missed")
 
+    def test_expected_rows_are_counted_from_the_run(self):
+        with tempfile.TemporaryDirectory() as runs:
+            for platform, tools in (("Linux x86_64", ["cpu", "cpu", "x"]),
+                                    ("Linux arm64", ["cpu"])):
+                with open(os.path.join(runs, f"{platform}--cpu.json"), "w",
+                          encoding="utf-8") as file:
+                    json.dump({"rows": [{"tool": t} for t in tools]}, file)
+            # PLANTED expects cpu on Linux x86_64 only.
+            self.assertEqual(eval_judge.expected_rows(runs, PLANTED), 2)
+            everywhere = dict(PLANTED, expect={"tools": ["cpu"]})
+            self.assertEqual(eval_judge.expected_rows(runs, everywhere), 3)
+
     def test_a_row_its_control_flagged_too_is_noise(self):
         cpu = row("cpu")
         noisy = verdict("unclear", unclear=[cpu])
@@ -99,8 +111,8 @@ class ScoreTest(unittest.TestCase):
         columns = {
             "baseline": {
                 "same": score(NO_CHANGE, verdict("incomplete")),
-                "slow": score(PLANTED, verdict("unclear",
-                                               unclear=[row("cpu")])),
+                "slow": eval_judge.score(PLANTED, verdict(
+                    "unclear", unclear=[row("cpu")]), expected=4),
                 "stall": score(EXPLORATORY, verdict("pass"))},
             "candidate": {
                 "same": score(NO_CHANGE, verdict("pass")),
@@ -110,15 +122,17 @@ class ScoreTest(unittest.TestCase):
         text = eval_judge.scorecard([NO_CHANGE, PLANTED, EXPLORATORY],
                                     columns)
         self.assertIn("**baseline:** ⚠️ caught 0 of 1 planted slowdowns "
-                      "(1 inconclusive, 0 missed); passed 0 of 1 no-change "
-                      "runs (1 incomplete, 0 false regressions, 0 unclear "
-                      "rows).", text)
+                      "(1 inconclusive, 0 missed; flagged 1 of their 4 "
+                      "rows); passed 0 of 1 no-change runs (1 incomplete, "
+                      "0 false regressions, 0 unclear rows).", text)
+        self.assertIn("| ❔ inconclusive: unclear; flagged 1 of its 4 rows "
+                      "(0 confirmed, 1 unclear) |", text)
         # The exploratory record is shown, but its invalid verdict is left
         # out of the totals with it.
         self.assertIn("**candidate:** caught 1 of 1 planted slowdowns "
-                      "(0 inconclusive, 0 missed); passed 1 of 1 no-change "
-                      "runs (0 incomplete, 0 false regressions, 0 unclear "
-                      "rows).", text)
+                      "(0 inconclusive, 0 missed; flagged 1 rows); passed "
+                      "1 of 1 no-change runs (0 incomplete, 0 false "
+                      "regressions, 0 unclear rows).", text)
         self.assertIn("| stall | slowdown in latency-p99 (exploratory, not "
                       "counted) | ❌ missed: pass", text)
         self.assertIn("❌ invalid verdict (no status)", text)

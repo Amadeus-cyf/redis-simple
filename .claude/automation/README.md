@@ -399,16 +399,20 @@ known, and compared with `main`'s judge.
 
 - **The records:** `eval/corpus.json` lists them, and `eval/runs/<name>/`
   keeps each run's measurement files (xz-compressed) and, for a planted
-  slowdown, its `planted.diff`. They hold 5 runs of no change and a steady
-  slowdown. A planted record names its `expect`ed tools and platforms, and
-  the no-change runs measured alongside it as `controls`.
-- **Exploratory records** are shown but not counted, until their expected
-  rows are shown to be the slowdown's: the 30 ms stall in one round of five
-  is one, since a no-change run flagged as many p99 rows.
+  slowdown, its `planted.diff`. They hold 5 runs of no change, a steady
+  slowdown, and a stall in one round of five (2 ms in every 10 ms). A
+  planted record names its `expect`ed tools and platforms, and the
+  no-change runs measured alongside it as `controls`.
+- **Check a planted record before it counts:** its raw rounds must show
+  the slowdown on its expected rows. A freeze every 500 ms did not: each
+  client waits for its reply, so only the requests in flight waited, too
+  few to move p99. Until checked, mark a record `exploratory` (shown, not
+  counted).
 - **The scorecard:** `eval_judge.py --baseline-ref origin/main` replays every
   record through this checkout's judge and `main`'s. Its totals count
   slowdowns caught and no-change runs passed apart, since a judge that
-  passes everything gets every no-change run right. A verdict no judge
+  passes everything gets every no-change run right, and how many of a
+  slowdown's rows each judge flagged. A verdict no judge
   gives (an error, an empty one) makes it exit 1.
 - **In CI:** the Quality job runs it for any pull request that changes the
   judge or the records, with `main`'s script and records, and fails only

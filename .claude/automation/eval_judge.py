@@ -212,9 +212,30 @@ def valid(verdict):
             rows(verdict, "unclear") is not None)
 
 
-def score(entry, verdict, controls=()):
+def expected_rows(runs, entry):
+    """How many rows a planted slowdown should show in: its tools' rows on
+    its platforms, in the run's measurement files (not the measurements
+    taken again). A judge's verdict lists only the rows it flags, so this
+    is what tells "flagged 9 of 38" from "flagged 9"."""
+    expect = entry["expect"]
+    tools = set(expect["tools"])
+    platforms = (expect.get("platforms") or
+                 PLATFORMS[entry.get("platforms", "all")])
+    count = 0
+    for platform in platforms:
+        for part in PARTS:
+            path = os.path.join(runs, f"{platform}--{part}.json")
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as file:
+                    count += sum(row.get("tool") in tools
+                                 for row in json.load(file).get("rows", []))
+    return count
+
+
+def score(entry, verdict, controls=(), expected=None):
     """What a verdict got right and wrong for an entry with a known
-    answer. `controls` are the judge's verdicts on the entry's controls."""
+    answer. `controls` are the judge's verdicts on the entry's controls,
+    and `expected` how many rows a planted slowdown should show in."""
     if not valid(verdict):
         status = verdict.get("status") if isinstance(verdict, dict) else None
         return {"status": str(status or "no status"), "outcome": "invalid",
@@ -247,6 +268,7 @@ def score(entry, verdict, controls=()):
 
         result["confirmed"] = sum(planted(row) for row in regressions)
         result["unsure"] = sum(planted(row) for row in unclear)
+        result["expected"] = expected
         if status == "regression" and result["confirmed"]:
             result["outcome"] = "caught"
         elif status in FLAGGED and (result["confirmed"] or
@@ -265,9 +287,12 @@ def cell(result):
     if result["outcome"] == "invalid":
         return f"{mark} invalid verdict ({result['status']})"
     if "confirmed" in result:
-        return (f"{mark} {result['outcome']}: {result['status']}, "
-                f"{result['confirmed']} confirmed and {result['unsure']} "
-                "unclear rows of the slowdown")
+        of = (f" of its {result['expected']}" if result.get("expected")
+              else "")
+        return (f"{mark} {result['outcome']}: {result['status']}; flagged "
+                f"{result['confirmed'] + result['unsure']}{of} rows "
+                f"({result['confirmed']} confirmed, {result['unsure']} "
+                "unclear)")
     return (f"{mark} {result['outcome']}: {result['status']}, "
             f"{result['regressions']} regressions, {result['unclear']} "
             "unclear")
@@ -299,10 +324,14 @@ def totals(entries, results):
 
     caught = count(planted, "caught")
     invalid = count(planted, "invalid") + count(quiet, "invalid")
+    flagged = sum(r.get("confirmed", 0) + r.get("unsure", 0)
+                  for r in planted)
+    rows = sum(r.get("expected") or 0 for r in planted)
     text = (f"{'⚠️ ' if caught < len(planted) or invalid else ''}caught "
             f"{caught} of {len(planted)} planted slowdowns "
             f"({count(planted, 'inconclusive')} inconclusive, "
-            f"{count(planted, 'missed')} missed); passed "
+            f"{count(planted, 'missed')} missed; flagged {flagged}"
+            f"{f' of their {rows}' if rows else ''} rows); passed "
             f"{count(quiet, 'passed')} of {len(quiet)} no-change runs "
             f"({count(quiet, 'incomplete')} incomplete, "
             f"{sum(r['regressions'] for r in quiet)} false regressions, "
@@ -346,15 +375,18 @@ def evaluate(judges, entries, corpus, everything=None):
             needed.setdefault(control, by_name[control])
     columns = {}
     for name, folder in judges.items():
-        verdicts = {}
+        verdicts, expected = {}, {}
         for entry in needed.values():
             with tempfile.TemporaryDirectory() as scratch:
                 runs = unpack(corpus, entry["name"], scratch)
                 verdicts[entry["name"]] = run_judge(
                     folder, runs, entry.get("platforms", "all"))
+                if entry["truth"] == "regression":
+                    expected[entry["name"]] = expected_rows(runs, entry)
         columns[name] = {
             entry["name"]: score(entry, verdicts[entry["name"]],
-                                 [verdicts[c] for c in controls_of(entry)])
+                                 [verdicts[c] for c in controls_of(entry)],
+                                 expected.get(entry["name"]))
             for entry in entries}
     return columns
 
