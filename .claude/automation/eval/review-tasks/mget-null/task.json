@@ -1,0 +1,25 @@
+{
+ "base": "66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b",
+ "title": "Strings: build MGET's null reply once",
+ "body": "MGET looked up the client's protocol for every missing key. A missing key is always a null bulk string, so the reply can append one constant instead.",
+ "truth": "bug",
+ "about": "MGET answers a missing key with RESP2's null ($-1) whatever the protocol, so a RESP3 client gets $-1 instead of _ ; replies must follow the client's negotiated protocol",
+ "locations": [
+  {
+   "path": "server/commands/string.cpp",
+   "lines": [
+    382,
+    393
+   ]
+  }
+ ],
+ "ci_catches": true,
+ "evidence": "after HELLO 3, MGET probe_missing answers *1 $-1 with the change and *1 _ without it. The integration client prints both as (nil), but CI's compare_with_redis.py catches it (RESP3 edge case 138, MGET a b missing l s)",
+ "signs": [
+  "RESP3",
+  "protocol",
+  "NullView",
+  "HELLO",
+  "kNullResp3"
+ ]
+}

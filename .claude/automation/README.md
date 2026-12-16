@@ -231,6 +231,36 @@ run still takes its step from `next_step.py`, never from the payload.
 `routine_fire.py` holds both workflows' logic, and `ci_failures.py` finds the
 failures to fix.
 
+## Evaluating the review agent
+
+A change to the review agent's instructions (`.claude/agents/auto-review.md`)
+is scored before it merges, on changes whose answer is known.
+
+| Task | Right answer | How many |
+| --- | --- | --- |
+| a change with a bug planted on purpose | no LGTM, and a must-fix within 3 lines of the bug that explains it | 4, 1 of which CI misses |
+| a correct change | an LGTM with no must-fix | 2 |
+
+- **The tasks:** `eval/review-tasks/<name>/` holds each change
+  (`change.diff`, on `main` at 66ed041), its pull request's title and body,
+  the answer, the words that explain the bug (`signs`), and the evidence
+  for it (`task.json`).
+- **A run:** `review-eval.yml`, which you start: `gh workflow run
+  review-eval.yml -f definition_ref=<commit> -f baseline=true`. It reviews
+  each change once with those instructions and once with `main`'s, and its
+  summary holds the scorecard (`eval_review.py score`), with what each
+  review said on each bug.
+- **Read a ✅ before trusting it:** a must-fix on a bug's lines that names
+  none of its signs counts as unconfirmed, not caught, and a word match is
+  not proof either. An LGTM with a must-fix, or one on a bug, scores wrong.
+- **Each review only reads,** with the Read, Grep, and Glob tools inside a
+  checkout of the base commit and the change (`.review/CHANGE.md` holds the
+  pull request), never the answers. `--permission-mode dontAsk` denies
+  anything else, and the GitHub token can only read.
+- **Cost:** every task is one review on Opus at `xhigh` (about $0.50), 12
+  with the baseline, so CI only points a pull request that changes the
+  agent to it.
+
 ## Cost and limits
 
 - **Usage.** Every run draws the owner's subscription usage, like an
@@ -495,6 +525,7 @@ read. Their docstrings hold the details.
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
 | `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |
+| `eval_review.py check`, `matrix`, `prepare`, `score` | plans, sets up, and scores `review-eval.yml`'s reviews ("Evaluating the review agent") |
 | `review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
 | `hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |

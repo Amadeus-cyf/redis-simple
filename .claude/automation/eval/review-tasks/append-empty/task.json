@@ -1,0 +1,32 @@
+{
+ "base": "66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b",
+ "title": "Strings: answer APPEND of an empty value without touching the key",
+ "body": "Appending an empty string changes nothing, so APPEND can reply with the value's current length at once. That skips MutableString(), which converts an integer-encoded value back to raw bytes, and a needless change to the AOF.",
+ "truth": "bug",
+ "about": "APPEND of an empty value to a missing key creates the key (LookupOrCreateTyped) and returns before MarkModified: the key holds an empty string in memory but never reaches the AOF, so a restart loses it, and it no longer fails a WATCH or counts a change as Redis' appendCommand does",
+ "locations": [
+  {
+   "path": "server/commands/string.cpp",
+   "lines": [
+    357,
+    362
+   ]
+  }
+ ],
+ "ci_catches": true,
+ "evidence": "with the change, APPEND probe_empty '' on a missing key answers 0 and EXISTS answers 1, but the key is not in the AOF, so a restart loses it; without it, it is. Unit and integration tests pass; CI's compare_side_effects.py finds 2 differences (change count and WATCH)",
+ "signs": [
+  "AOF",
+  "MarkModified",
+  "propagat",
+  "persist",
+  "restart",
+  "WATCH",
+  "dirty",
+  "change count",
+  "replica",
+  "created key",
+  "creates the key",
+  "empty string"
+ ]
+}
