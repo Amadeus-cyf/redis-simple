@@ -28,3 +28,8 @@
 - 2026-12-17 · #179 · round 2: LGTM on 4a52f14; round 1's 1.1 (constant renamed to kReadWriteMilliseconds), 1.2 (benchmark section) and 1.3 (footer) verified; 1 nit left for the owner · nit
 - 2026-12-17 · #179 · integration suite at head 4a52f14 (debug, GCC 13.3, Linux x86_64): 25/25 in 25.1 s; CI run 49873496271 green, 20/20 jobs · data
 - 2026-12-17 · benchmark.yml · the "Choose the builds" job runs scripts/server_unchanged.sh from the PR's merge base, so a PR based before #182 is measured anyway (run 49873496301 for #179: "No such file or directory", measure=true); run it from main · should-fix (owner, protected path)
+- 2026-12-17 · #184 · On judge records with main's eval_judge.py: this PR (b5ac9e3) passes 1 of 5 no-change records with 15 unclear rows, against main's 1 of 5 with 5. On the planted stall record it flags 31 of 38 rows, main 8. The thread's reply said 12 unclear rows. · should-fix (body)
+- 2026-12-17 · #184 · Latency rows that stay unclear on their own second measurement (no stand-ins), five records plus run 49880424235: pooled interval 9, median interval 2 · evidence
+- 2026-12-17 · #184 · Run 49880424235 (identical servers) shows main's bug on real data: it clears Linux x86_64 p99 no pipeline / SET at +17.37% with an interval of -7.13% to +5.23%. Pooled interval: -14.78% to +70.95%. · evidence
+- 2026-12-17 · #184 · The PR body still gives a4a97f9's numbers (324/339, 12 rows, 78 tests). It omits the null tolerance for Linux x86_64 p99 AOF always, no pipeline / SET, the cost on unchanged servers, and the owner's options. · should-fix
+- 2026-12-17 · #184 · README Controls bullet compares 321/336 with 302/339, different row sets; with the same rows main gives 300/336 · nit
