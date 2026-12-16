@@ -335,8 +335,17 @@ REVIEW_TAGS = ("🔍", "[review agent]", "Automated review")
 IMPLEMENTATION_TAGS = ("🛠", "[implementation agent]")
 
 
-def poster(body, login):
-    """Who wrote a post: "bot", "review", "implementation", "owner", None."""
+# Who may speak for the owner on this public repository: GitHub's
+# author_association of the post. Anyone else's post, tagged or not, is a
+# stranger's: neither the owner's nor an agent's, so it cannot start a
+# step, answer a review, or forge one. A post without the field (recorded
+# test data; GitHub's API always sends it) is read as before.
+TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def poster(body, login, association=None):
+    """Who wrote a post: "bot", "review", "implementation", "owner", None
+    (an empty post, or a stranger's)."""
     if login.endswith("[bot]"):
         text = (body or "").lstrip()
         if login == AGENT_BOT and text.startswith(REVIEW_TAGS):
@@ -344,6 +353,8 @@ def poster(body, login):
         if login == AGENT_BOT and text.startswith(IMPLEMENTATION_TAGS):
             return "implementation"
         return "bot"
+    if association is not None and association not in TRUSTED:
+        return None
     text = (body or "").lstrip()
     if not text:
         return None
@@ -409,7 +420,8 @@ def open_threads(review_comments):
     threads = {}
     for index, comment in enumerate(sorted(
             review_comments, key=lambda c: c.get("created_at") or "")):
-        if poster(comment.get("body"), comment["user"]["login"]) != "review":
+        if poster(comment.get("body"), comment["user"]["login"],
+                  comment.get("author_association")) != "review":
             continue
         root = comment.get("in_reply_to_id")
         if root is None:
@@ -420,6 +432,15 @@ def open_threads(review_comments):
     return sum(not closed for closed in threads.values())
 
 
+def by_review_agent(item):
+    """Whether a review or an inline comment is the review agent's: tagged,
+    and posted by claude[bot] or from the owner's side (poster()). A
+    stranger's post with the same tag counts as no review."""
+    login = (item.get("user") or {}).get("login") or ""
+    return poster(item.get("body"), login,
+                  item.get("author_association")) == "review"
+
+
 def review_events(reviews, review_comments=()):
     """The review agent's tagged reviews, oldest first. A round says whether
     it raised no points (raised_no_points()). A tagged review lists its
@@ -428,6 +449,9 @@ def review_events(reviews, review_comments=()):
     points (review_comments) count toward the review whose
     pull_request_review_id they carry, or else the latest tagged one
     posted by then."""
+    reviews = [review for review in reviews if by_review_agent(review)]
+    review_comments = [comment for comment in review_comments
+                       if by_review_agent(comment)]
     events = []
     tagged = []  # (event, review, what its round tag has after the head)
     legacy_rounds = 0
@@ -494,13 +518,15 @@ def posts(reviews, issue_comments, review_comments):
     owner hands it back (merge_left reads it on its own)."""
     found = []
     for review in reviews:
-        who = poster(review.get("body"), review["user"]["login"])
+        who = poster(review.get("body"), review["user"]["login"],
+                     review.get("author_association"))
         if who and review.get("submitted_at"):
             found.append((review["submitted_at"], who))
     for comment in issue_comments + review_comments:
         if (comment.get("body") or "").startswith(MERGE_LEFT):
             continue
-        who = poster(comment.get("body"), comment["user"]["login"])
+        who = poster(comment.get("body"), comment["user"]["login"],
+                     comment.get("author_association"))
         if who:
             found.append((comment["created_at"], who))
     return sorted(found)

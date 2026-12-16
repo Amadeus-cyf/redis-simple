@@ -198,10 +198,16 @@ jobs:
           # auto-research environment.
           allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
+          # allowed_bots turns the action's default, auto mode, off: it then
+          # asks for approval no one can give, and refuses every command
+          # that is not read-only. Auto mode is opted in again here; the
+          # agents follow only the owner's and collaborators' posts
+          # (next_step.TRUSTED), so a stranger's text directs nothing.
           claude_args: |
             --model claude-opus-5-5
             --effort xhigh
             --max-turns 400
+            --permission-mode auto
             --json-schema '${{ needs.decide.outputs.schema }}'
       # The transcript of every agent run, kept 90 days: what it read, ran,
       # and changed, for the owner to audit.

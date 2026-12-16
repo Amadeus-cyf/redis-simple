@@ -294,11 +294,15 @@ def stored_versions(comments):
             all(_valid_version(v) for v in versions)}
 
 
-def poster(body, login):
+def poster(body, login, association=None):
     """review, implementation, owner, or None (a bot, an empty review, this
-    table): next_step.py's reading, which decides whose turn it is."""
+    table, a stranger's post): next_step.py's reading, which decides whose
+    turn it is."""
     text = (body or "").lstrip()
     if not text or MARKER in text:
+        return None
+    if (not login.endswith("[bot]") and association is not None and
+            association not in next_step.TRUSTED):
         return None
     if login.endswith("[bot]"):
         # In GitHub Actions the agents post as the Claude GitHub App
@@ -392,7 +396,8 @@ class Loop:
         the new version starts at `now`, the first run that sees it, but
         never after the next tagged review, which the edit came before, and
         never before the version it follows."""
-        reviews = sorted((r for r in reviews if r.get("submitted_at")),
+        reviews = sorted((r for r in reviews if r.get("submitted_at") and
+                          next_step.by_review_agent(r)),
                          key=lambda r: (r["submitted_at"], r["id"]))
         tagged = [r for r in reviews if parse_tag(r.get("body")) or
                   str(r["id"]) in stored]
@@ -480,8 +485,9 @@ class Loop:
         # for that review when it is not posted yet.
         for comment in self.review_comments:
             point = self.points.get(comment.get("in_reply_to_id"))
-            if not point or poster(comment.get("body"),
-                                   comment["user"]["login"]) != "review":
+            if not point or poster(
+                    comment.get("body"), comment["user"]["login"],
+                    comment.get("author_association")) != "review":
                 continue
             later = range(point["event"] + 1, len(self.events))
             if not later:
@@ -523,13 +529,15 @@ class Loop:
         """(time, who, kind, item) for every tagged or owner post."""
         found = []
         for review in reviews:
-            who = poster(review.get("body"), review["user"]["login"])
+            who = poster(review.get("body"), review["user"]["login"],
+                         review.get("author_association"))
             if who and review.get("submitted_at"):
                 found.append((review["submitted_at"], who, "review", review))
         for kind, items in (("issue", self.issue_comments),
                             ("inline", self.review_comments)):
             for item in items:
-                who = poster(item.get("body"), item["user"]["login"])
+                who = poster(item.get("body"), item["user"]["login"],
+                             item.get("author_association"))
                 if who:
                     found.append((item["created_at"], who, kind, item))
         return sorted(found, key=lambda post: (post[0], post[1]))
