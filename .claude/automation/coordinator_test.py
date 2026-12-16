@@ -512,7 +512,7 @@ class ChainAndNoticeTest(unittest.TestCase):
         self.assertFalse(coordinator.first_notice(make_plan(REVIEW), []))
         text = coordinator.notice(held, "https://run")
         self.assertIn(coordinator.NOTIFY_TAG, text)
-        self.assertIn("`retry` set to 175", text)
+        self.assertIn("`auto-research-retry`", text)
         # Held again after the owner's retry, the owner is told again.
         again = make_plan(REVIEW, protected=["scripts/measure/"], retry=175)
         self.assertTrue(coordinator.first_notice(again, log))
@@ -575,6 +575,18 @@ class BriefTest(unittest.TestCase):
         self.assertIn("git show FETCH_HEAD:tried-and-rejected.md", section)
 
 
+class RetryLabelTest(unittest.TestCase):
+    def test_labeled_retry_takes_the_lowest_labeled_pull_request(self):
+        rest = unittest.mock.Mock()
+        rest.get.return_value = [{"number": 184, "pull_request": {}},
+                                 {"number": 179, "pull_request": {}},
+                                 {"number": 5}]
+        self.assertEqual(coordinator.labeled_retry(rest, "o/r"), 179)
+        self.assertIn("labels=auto-research-retry", rest.get.call_args[0][0])
+        rest.get.return_value = [{"number": 5}]
+        self.assertIsNone(coordinator.labeled_retry(rest, "o/r"))
+
+
 class CommandsTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -595,6 +607,10 @@ class CommandsTest(unittest.TestCase):
             return_value=("b" * 40, "feature", []))
         facts.start()
         self.addCleanup(facts.stop)
+        labeled = unittest.mock.patch.object(coordinator, "labeled_retry",
+                                             return_value=None)
+        self.labeled = labeled.start()
+        self.addCleanup(labeled.stop)
 
     def write(self, name, data):
         path = os.path.join(self.root, name)
@@ -649,6 +665,41 @@ class CommandsTest(unittest.TestCase):
         line = coordinator.log_line(plan_, "success", run={"run": 1},
                                     report={}, after=None)
         self.assertEqual(line["retry"], 175)
+
+    def test_the_retry_label_releases_a_held_pull_request(self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+        self.write("state/runs.jsonl", "".join(
+            json.dumps(record(earlier, key=key, pr=175, head="b" * 40,
+                              outcome="no-progress",
+                              needs_owner=index == 2)) + "\n"
+            for index in range(3)))
+        self.assertIsNone(self.decide(REVIEW)[0]["agent"])
+        self.labeled.return_value = 175
+        plan_, _ = self.decide(REVIEW)
+        self.assertEqual((plan_["agent"], plan_["retry"],
+                          plan_["retry_label"]), ("auto-review", 175, 175))
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success")
+        self.assertEqual(line["retry"], 175)
+        self.assertIn("retry_label=175\n", self.outputs())
+
+    def test_the_label_waits_for_main_and_for_a_run_that_is_not_smoke(
+            self):
+        self.labeled.return_value = 175
+        for environment in ({"KIND": "smoke"}, {"REF": "feature"},
+                            {"AUTO_RESEARCH_MODE": "off"}):
+            self.labeled.reset_mock()
+            with unittest.mock.patch.dict(os.environ, environment):
+                plan_, _ = self.decide(REVIEW)
+            self.labeled.assert_not_called()
+            self.assertIsNone(plan_["retry_label"], environment)
+        # A retry input is honored first, and the label stays for later.
+        self.labeled.reset_mock()
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "179"}):
+            plan_, _ = self.decide(REVIEW)
+        self.labeled.assert_not_called()
+        self.assertEqual((plan_["retry"], plan_["retry_label"]), (179, None))
 
     def test_a_retry_that_is_not_a_number_or_comes_with_smoke_is_refused(
             self):
@@ -709,7 +760,7 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("notify_pr=179\n", self.outputs())
         self.assertEqual(line["notice_key"], key)
         with open(os.path.join(out, "notify.md"), encoding="utf-8") as file:
-            self.assertIn("`retry` set to 179", file.read())
+            self.assertIn("`auto-research-retry`", file.read())
 
     def test_a_feature_test_on_a_branch_is_logged_with_its_branch(self):
         with unittest.mock.patch.dict(os.environ, {"REF": "my-feature"}):

@@ -39,7 +39,7 @@ on:
         required: false
         default: ''
       retry:
-        description: 'A held pull request number: release its hold once you fixed what stopped it, so the queue takes it up again with its tries counted from zero (not with kind smoke)'
+        description: 'A held pull request number to release (not with kind smoke). The label auto-research-retry does the same and cannot be lost: a run waiting behind another is dropped when a third queues'
         required: false
         default: ''
   workflow_run:
@@ -309,6 +309,16 @@ jobs:
           done
           echo "::error::could not append to the auto-research-state branch"
           exit 1
+      # The release is in the run log now, so the label that asked for it
+      # comes off; until then, a later run would honor it again.
+      - name: Take the retry label off
+        if: steps.record.outputs.retry_label != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.record.outputs.retry_label }}
+        run: |
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/labels/auto-research-retry" --silent ||
+            echo "::warning::Could not take auto-research-retry off #${NUMBER}; the next run releases it again"
       - name: Start the next run
         if: steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
         env:

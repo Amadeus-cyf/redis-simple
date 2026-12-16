@@ -355,7 +355,7 @@ run are code with tests, and only the agent itself uses Claude.
 | Agents a day outside scheduled runs | 12 |
 | After a usage limit | no agent for 30 minutes |
 | Failed agents a day | 3, then none until the next day |
-| Tries at one step that leave it where it was | 3, then the owner is told on the pull request (a notice that does not arrive is sent again by later runs), and later runs skip it until its head changes (`next_step.py --skip`) or the owner starts a run, not a smoke run, with `retry` set to its number |
+| Tries at one step that leave it where it was | 3, then the owner is told on the pull request (a notice that does not arrive is sent again by later runs), and later runs skip it until its head changes (`next_step.py --skip`) or the owner adds the label `auto-research-retry` to it (main's next run releases it, then takes the label off). A `retry` input does the same, but GitHub drops a run waiting behind another when a third queues, input and all |
 | An `auto/` pull request that changes the coordinator, the agents, or the judge (`PROTECTED`) | goes to the owner |
 
 What it keeps:
