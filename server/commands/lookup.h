@@ -25,6 +25,9 @@ struct TypedLookup {
 [[gnu::always_inline]] inline TypedLookup<const db::RedisObject> LookupTyped(
     db::RedisDb* const db, std::string_view key,
     db::RedisObject::ObjectType type) {
+  // The first lookup drops the key if it has expired, so the second sees
+  // only a live value.
+  db->LookupKey(key);
   const db::RedisObject* const object = db->LookupKey(key);
   if (object == nullptr) {
     return {};
