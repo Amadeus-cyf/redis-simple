@@ -467,6 +467,6 @@ one workload, with rounds at 6.7 and 7.7 ms. So:
   its tolerance against both bases. With so few rounds coverage is
   approximate, and no draw holds a stall the rounds did not see.
 - **Controls:** in the three same-build runs, 321 of 336 latency intervals
-  with a tolerance include zero (302 of 339 with the median interval), and 11
+  with a tolerance include zero (300 of 336 with the median interval), and 11
   rows are measured again (6 before). The rows share runners, so the counts
   describe only those runs; "Tolerances" has what they cost.
