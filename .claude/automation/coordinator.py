@@ -65,6 +65,11 @@ from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 REPOSITORY = "Amadeus-cyf/redis-simple"
+# The owner's request to release a held pull request. A label is GitHub
+# state, so it outlasts the run that should honor it: GitHub keeps one
+# waiting run per concurrency group and drops the one before it, inputs
+# and all, so a dispatch's retry input can be lost.
+RETRY_LABEL = "auto-research-retry"
 TOKYO = datetime.timezone(datetime.timedelta(hours=9), "Asia/Tokyo")
 
 MODES = ("off", "dry-run", "live")
@@ -696,10 +701,10 @@ def notice(plan_, run_url):
             f"The auto-research automation stopped driving this pull "
             f"request: {plan_['why']}.\n\nIts step was `{plan_['action']}` "
             f"(`{plan_['key']}`). Run: {run_url}\n\n"
-            f"Once what stopped it is fixed, start the auto-research "
-            f"workflow with `retry` set to {plan_['pr']}: that releases the "
-            f"hold, and the queue takes the step up again with its tries "
-            f"counted from zero.\n")
+            f"Once what stopped it is fixed, add the label "
+            f"`{RETRY_LABEL}` to this pull request: the next run releases "
+            f"the hold, and the queue takes the step up again with its "
+            f"tries counted from zero.\n")
 
 
 def due_notice(plan_):
@@ -835,6 +840,16 @@ def pull_facts(rest, repository, number):
     return head, branch, protected
 
 
+def labeled_retry(rest, repository):
+    """The lowest-numbered open pull request labeled RETRY_LABEL, or None."""
+    issues = rest.get(f"repos/{repository}/issues?labels={RETRY_LABEL}"
+                      "&state=open&per_page=20")
+    # The issues API lists pull requests too, each with a pull_request key.
+    numbers = sorted(issue["number"] for issue in issues
+                     if "pull_request" in issue)
+    return numbers[0] if numbers else None
+
+
 def main_sha():
     result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
                             capture_output=True, text=True, check=False)
@@ -887,6 +902,16 @@ def command_decide(arguments, now=None):
                   "release a hold: start the retry without kind smoke")
     if refuse:
         retry = None
+    # Without a retry input, main's runs honor the label. A branch's run
+    # keeps a log of its own, so it leaves the label for main's.
+    label = None
+    if (retry is None and refuse is None and env["mode"] != "off" and
+            kind != "smoke" and env["ref"] == "main"):
+        try:
+            label = labeled_retry(Rest(), REPOSITORY)
+        except (RestError, KeyError, TypeError):
+            label = None
+        retry = label
     upstream = None
     if (kind == "scheduled" and env["mode"] != "off" and
             not arguments.decision):
@@ -908,6 +933,7 @@ def command_decide(arguments, now=None):
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse)
     result["hint"] = env["hint"][:300]
+    result["retry_label"] = label
     result["notify"] = bool(first_notice(result, log))
     result["notice_pending"] = (None if result["notify"] or
                                 env["mode"] == "off" else unsent_notice(log))
@@ -983,6 +1009,8 @@ def command_record(arguments):
         write_text(os.path.join(arguments.out, "notify.md"),
                    notice(due, env["run_url"]))
         write_output("notify_pr", str(due["pr"]))
+    # Record logs the release before the workflow takes the label off.
+    write_output("retry_label", str(plan_.get("retry_label") or ""))
     write_output("outcome", outcome)
     write_output("chain", "true" if should_chain(plan_, outcome,
                                                  after_decision) else "false")
