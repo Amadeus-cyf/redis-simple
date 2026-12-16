@@ -27,7 +27,8 @@ A run's rules (README.md, "Coordinator"):
   one an event starts) only moves open ones along or fixes CI.
 - Limits: at most 12 agents a day outside scheduled runs. No agent for 30
   minutes after a usage limit. None for the rest of the day after 3 failed
-  agents. A step that 3 agents left where it was goes to the owner.
+  agents. A step that 3 agents left where it was goes to the owner, until
+  the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
   judges the automation (PROTECTED). One that does goes to the owner.
 
@@ -38,7 +39,9 @@ Usage:
   coordinator.py output --name NAME --file FILE  (a file as a step output)
 
 Environment: AUTO_RESEARCH_MODE, EVENT (github.event_name), KIND (the
-dispatch's kind input), HINT, REF (the run's branch: main, or one a feature
+dispatch's kind input), HINT, RETRY (the dispatch's retry input: a held
+pull request to release, refused with kind smoke or anything but a
+number), REF (the run's branch: main, or one a feature
 test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
 record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
 when claude-code-action started Claude, which it skips for a workflow file
@@ -246,12 +249,26 @@ def own_log(log, mode, ref):
             (record.get("ref") or "main") == ref]
 
 
+def since_retry(log, pr):
+    """The log from the owner's last retry of pull request `pr` on, that
+    run's own line included: what came before it no longer counts against
+    the pull request's step."""
+    start = 0
+    for index, record in enumerate(log):
+        if pr and record.get("retry") == pr:
+            start = index
+    return log[start:]
+
+
 def held_prs(log):
     """`N@head` for each pull request a run handed to the owner, at the head
     it was held on: next_step.py's --skip, so it does not hold up the
-    others. A new head is a new step, and counts again."""
+    others. A new head is a new step, and counts again, and so does a run
+    the owner started with the pull request as its retry."""
     held = {}
     for record in log:
+        if record.get("retry"):
+            held.pop(record["retry"], None)
         if record.get("needs_owner") and record.get("pr"):
             held[record["pr"]] = record.get("head") or ""
     return [f"{pr}@{head[:12]}" if head else str(pr)
@@ -327,12 +344,14 @@ def label_for(plan_):
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
-         ref="main"):
+         ref="main", retry=None, refuse=None):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
     its branch, and why. A run on a branch other than main is a feature
     test: it only plans, apart from a smoke run, so the automation on main
-    stays the only one that acts."""
+    stays the only one that acts. `retry` is a held pull request the owner
+    released: its step's earlier tries no longer count. `refuse` is why the
+    run's own inputs were refused, which holds it."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
     if ref != "main" and kind != "smoke" and mode == "live":
@@ -353,6 +372,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         "why": "",
         "needs_owner": False,
         "ref": ref,
+        "retry": retry,
     }
 
     def hold(why, needs_owner=False):
@@ -362,6 +382,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
 
     if mode not in ("dry-run", "live"):
         return hold("the automation is off (AUTO_RESEARCH_MODE)")
+    if refuse:
+        return hold(refuse)
     if kind == "smoke":
         result.update(agent="smoke", why="checks the agents' environment",
                       branch=f"auto/smoke-{run_number}")
@@ -381,8 +403,9 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     f"automation ({', '.join(protected)}), so the owner "
                     "reviews it before any agent takes another step",
                     needs_owner=True)
+    history = [] if pr and retry == pr else since_retry(log, pr)
     tries = sum(record.get("key") == result["key"] and
-                record.get("outcome") in FAILED for record in log)
+                record.get("outcome") in FAILED for record in history)
     if tries >= STEP_ATTEMPTS:
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
@@ -390,7 +413,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         # The step is only a benchmark run, which needs no agent, and the
         # agents' token may not start one anyway.
         runs = sum(record.get("key") == result["key"] and
-                   record.get("outcome") == "dispatched" for record in log)
+                   record.get("outcome") == "dispatched"
+                   for record in history)
         if runs >= DISPATCH_LIMIT:
             return hold(f"{runs} full benchmark runs for this head left its "
                         "verdict inconclusive, so it goes to the owner",
@@ -596,6 +620,8 @@ def log_line(plan_, outcome, *, run, report, after):
     line = {key: plan_.get(key) for key in (
         "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
         "agent", "dispatch", "why", "needs_owner")}
+    if plan_.get("retry"):
+        line["retry"] = plan_["retry"]
     line.update(run)
     line["outcome"] = outcome
     if after is not None:
@@ -618,18 +644,70 @@ def should_chain(plan_, outcome, after_decision):
             after_decision.get("action") in EVENT_ACTIONS)
 
 
+def told(record, key):
+    """Whether a log line says the owner was told about the held step
+    `key`: its notice was delivered, or the line is older than delivery
+    being logged (no notice_key), when holding was taken as telling."""
+    if "notice_key" in record:
+        return record["notice_key"] == key and bool(record.get("notice_sent"))
+    return record.get("key") == key and bool(record.get("needs_owner"))
+
+
 def first_notice(plan_, log):
-    """Whether the owner has not yet been told about this held step."""
-    return plan_.get("needs_owner") and not any(
-        record.get("key") == plan_["key"] and record.get("needs_owner")
-        for record in log)
+    """Whether the owner has not yet been told about this held step, since
+    they last released it."""
+    pr = plan_.get("pr")
+    if not plan_.get("needs_owner"):
+        return False
+    if pr and plan_.get("retry") == pr:
+        return True
+    return not any(told(record, plan_["key"])
+                   for record in since_retry(log, pr))
+
+
+def unsent_notice(log):
+    """The latest held step whose notice did not reach the owner and was
+    not delivered since, while its pull request is still held: what the
+    run sends instead. Only lines that log delivery count, so a hold from
+    before that is never sent again."""
+    held = {}
+    for record in log:
+        if record.get("retry"):
+            held.pop(record["retry"], None)
+        if record.get("needs_owner") and record.get("pr"):
+            held[record["pr"]] = record.get("head")
+    for index in range(len(log) - 1, -1, -1):
+        record = log[index]
+        key, pr = record.get("notice_key"), record.get("notice_pr")
+        if not key or record.get("notice_sent") or pr not in held:
+            continue
+        if any(told(later, key) for later in log[index + 1:]):
+            continue
+        hold_line = next((r for r in reversed(log[:index + 1])
+                          if r.get("key") == key and r.get("needs_owner")),
+                         record)
+        return {"pr": pr, "key": key, "action": hold_line.get("action"),
+                "why": hold_line.get("why")}
+    return None
 
 
 def notice(plan_, run_url):
     return (f"{NOTIFY_TAG} · needs you\n\n"
             f"The auto-research automation stopped driving this pull "
             f"request: {plan_['why']}.\n\nIts step was `{plan_['action']}` "
-            f"(`{plan_['key']}`). Run: {run_url}\n")
+            f"(`{plan_['key']}`). Run: {run_url}\n\n"
+            f"Once what stopped it is fixed, start the auto-research "
+            f"workflow with `retry` set to {plan_['pr']}: that releases the "
+            f"hold, and the queue takes the step up again with its tries "
+            f"counted from zero.\n")
+
+
+def due_notice(plan_):
+    """The held step this run tells the owner about: its own, or one an
+    earlier run could not deliver."""
+    if plan_.get("notify") and plan_.get("pr"):
+        return plan_
+    return plan_.get("notice_pending")
 
 
 def summary_markdown(plan_, outcome=None, line=None):
@@ -643,6 +721,12 @@ def summary_markdown(plan_, outcome=None, line=None):
         rows.append(("Branch", f"`{plan_['branch']}`"))
     if plan_.get("dispatch"):
         rows.append(("Benchmark run", f"for #{plan_['dispatch']}"))
+    if plan_.get("retry"):
+        rows.append(("Released", f"#{plan_['retry']}'s hold (retry): its "
+                     "step's tries count from this run"))
+    due = due_notice(plan_)
+    if due:
+        rows.append(("Owner notice", f"on #{due['pr']}, for `{due['key']}`"))
     if outcome:
         rows.append(("Outcome", outcome))
     if line and line.get("summary"):
@@ -757,6 +841,13 @@ def main_sha():
     return result.stdout.strip() or os.environ.get("GITHUB_SHA", "")
 
 
+def pull_number(text):
+    """A pull request number from the retry input (`179` or `#179`), or
+    None."""
+    text = text.strip().lstrip("#")
+    return int(text) if text.isdigit() and int(text) > 0 else None
+
+
 def environment():
     mode = os.environ.get("AUTO_RESEARCH_MODE", "off")
     return {
@@ -764,6 +855,8 @@ def environment():
         "event": os.environ.get("EVENT", ""),
         "requested": os.environ.get("KIND", "auto"),
         "hint": os.environ.get("HINT", ""),
+        "retry": pull_number(os.environ.get("RETRY", "")),
+        "retry_text": os.environ.get("RETRY", "").strip(),
         "run": {"run": int(os.environ.get("RUN_ID") or 0),
                 "attempt": int(os.environ.get("RUN_ATTEMPT") or 1)},
         "run_number": int(os.environ.get("RUN_NUMBER") or 0),
@@ -785,12 +878,22 @@ def command_decide(arguments, now=None):
         mode = "dry-run"
     log = own_log(everything, mode, env["ref"])
     kind = run_kind(now, env["event"], env["requested"], log)
+    retry, refuse = env["retry"], None
+    if env["retry_text"] and retry is None:
+        refuse = (f"the retry input must be a pull request number, not "
+                  f"{env['retry_text'][:40]!r}")
+    elif retry and kind == "smoke":
+        refuse = ("a smoke run checks the agents' environment and cannot "
+                  "release a hold: start the retry without kind smoke")
+    if refuse:
+        retry = None
     upstream = None
     if (kind == "scheduled" and env["mode"] != "off" and
             not arguments.decision):
         upstream = upstream_check(arguments.out)
+    retried = [{"retry": retry}] if retry else []
     decision, failed = next_decision(upstream, arguments.decision,
-                                     skip=held_prs(log))
+                                     skip=held_prs(log + retried))
     head, branch, protected = None, None, []
     pr = decision.get("pr")
     if pr and not failed and env["mode"] != "off":
@@ -802,9 +905,12 @@ def command_decide(arguments, now=None):
     result = plan(decision, kind=kind, mode=env["mode"], log=log, now=now,
                   main_sha=main_sha(), head=head, pr_branch=branch,
                   protected=protected, failed=failed,
-                  run_number=env["run_number"], ref=env["ref"])
+                  run_number=env["run_number"], ref=env["ref"],
+                  retry=retry, refuse=refuse)
     result["hint"] = env["hint"][:300]
     result["notify"] = bool(first_notice(result, log))
+    result["notice_pending"] = (None if result["notify"] or
+                                env["mode"] == "off" else unsent_notice(log))
     write_text(os.path.join(arguments.out, "decision.json"),
                json.dumps(decision, indent=1, ensure_ascii=False) + "\n")
     write_text(os.path.join(arguments.out, "plan.json"),
@@ -867,10 +973,16 @@ def command_record(arguments):
                "".join(f"{entry}\n" for entry in ledger_lines(report)))
     write_text(os.path.join(arguments.out, "subject.txt"),
                f"{plan_['label']}: {outcome}\n")
-    if plan_.get("notify") and plan_.get("pr"):
+    due = due_notice(plan_)
+    if due:
+        # The Record job posts it, and append marks the line notice_sent
+        # once it is delivered: a notice that fails is sent again.
+        line["notice_key"], line["notice_pr"] = due["key"], due["pr"]
+        write_text(os.path.join(arguments.out, "line.json"),
+                   json.dumps(line, ensure_ascii=False) + "\n")
         write_text(os.path.join(arguments.out, "notify.md"),
-                   notice(plan_, env["run_url"]))
-        write_output("notify_pr", str(plan_["pr"]))
+                   notice(due, env["run_url"]))
+        write_output("notify_pr", str(due["pr"]))
     write_output("outcome", outcome)
     write_output("chain", "true" if should_chain(plan_, outcome,
                                                  after_decision) else "false")
@@ -898,6 +1010,11 @@ def command_append(arguments, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     runs = os.path.join(arguments.into, "runs.jsonl")
     line = read_text(os.path.join(arguments.record, "line.json")).strip()
+    if line and os.path.exists(os.path.join(arguments.record,
+                                            "notice-sent")):
+        record = json.loads(line)
+        record["notice_sent"] = True
+        line = json.dumps(record, ensure_ascii=False)
     lines = prune(read_text(runs).splitlines(), now)
     if line:
         lines.append(line)

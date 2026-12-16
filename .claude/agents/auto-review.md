@@ -41,12 +41,15 @@ as an independent reviewer would. Do that one review, report, and stop.
   review body you post, after the first line and before any last line
   given below. GitHub shows nothing for it, and `routine-fire.yml` starts
   no run for a review that has it.
-- GraphQL is blocked: use `gh api` REST calls under
-  `repos/Amadeus-cyf/redis-simple/`. Diff: `pulls/<n>/files`. Threads:
-  `GET pulls/<n>/ccr/review_threads`; reply with
-  `POST pulls/<n>/comments/<id>/replies`; resolve with
-  `POST pulls/<n>/ccr/comments/<id>/resolve`. Draft or open:
-  `POST pulls/<n>/ccr/ready_for_review`, `POST pulls/<n>/ccr/convert_to_draft`.
+- Use `gh` under `repos/Amadeus-cyf/redis-simple/`. Diff: `pulls/<n>/files`.
+  Reply to a thread with `POST pulls/<n>/comments/<id>/replies`. The rest
+  depends on where you run:
+
+  | | GitHub Actions (`GITHUB_ACTIONS` is `true`) | The cloud routine (GraphQL blocked) |
+  | --- | --- | --- |
+  | List threads | GraphQL (`gh api graphql`, `pullRequest.reviewThreads`: each thread's `id` and `isResolved`, its comments' `databaseId`) | `GET pulls/<n>/ccr/review_threads` |
+  | Resolve a thread | the `resolveReviewThread` mutation | `POST pulls/<n>/ccr/comments/<id>/resolve` |
+  | Draft, ready | `gh pr ready <n> --undo`, `gh pr ready <n>` | `POST pulls/<n>/ccr/convert_to_draft`, `POST pulls/<n>/ccr/ready_for_review` |
 - Post a review with `gh api repos/Amadeus-cyf/redis-simple/pulls/<n>/reviews
   --input <json>`: `event: COMMENT` (the owner's account cannot approve its
   own pull request), `commit_id` the head SHA, inline comments (`path`,

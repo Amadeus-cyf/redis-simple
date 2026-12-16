@@ -38,6 +38,10 @@ on:
         description: 'Why this run started; logged as data, never acted on'
         required: false
         default: ''
+      retry:
+        description: 'A held pull request number: release its hold once you fixed what stopped it, so the queue takes it up again with its tries counted from zero (not with kind smoke)'
+        required: false
+        default: ''
   workflow_run:
     workflows: [ci, benchmark]
     types: [completed]
@@ -112,6 +116,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
           HINT: ${{ inputs.hint }}
+          RETRY: ${{ inputs.retry }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -186,6 +191,12 @@ jobs:
           CLAUDE_BRANCH: ${{ needs.decide.outputs.branch }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The action refuses a run a bot started. This workflow's own
+          # runs are started by github-actions (the Record job's next run)
+          # and by CI that claude[bot]'s pushes started. No one else's run
+          # reaches this job: it runs only on main, through the
+          # auto-research environment.
+          allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
             --model claude-opus-5-5
@@ -223,7 +234,7 @@ jobs:
       checks: read
       contents: write       # appends to the auto-research-state branch
       issues: write         # tells the owner on a pull request it holds
-      pull-requests: read
+      pull-requests: write  # a pull request's comments need it too
       statuses: read
 
     steps:
@@ -261,6 +272,18 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .claude/automation/coordinator.py record --plan "${RUNNER_TEMP}/plan/plan.json" --out "${RUNNER_TEMP}/record"
+      # Before the log, so the run's line says whether the notice arrived:
+      # one that did not is sent again by the next run (unsent_notice).
+      - name: Tell the owner on the pull request
+        id: notice
+        if: steps.record.outputs.notify_pr != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.record.outputs.notify_pr }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/comments" -F "body=@${RUNNER_TEMP}/record/notify.md" --silent
+          touch "${RUNNER_TEMP}/record/notice-sent"
       # One writer at a time (the concurrency group), so a push fails only
       # when the branch moved under it: fetch again and retry.
       - name: Append to the run log
@@ -286,14 +309,13 @@ jobs:
           done
           echo "::error::could not append to the auto-research-state branch"
           exit 1
-      - name: Tell the owner on the pull request
-        if: steps.record.outputs.notify_pr != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ steps.record.outputs.notify_pr }}
-        run: gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/comments" -F "body=@${RUNNER_TEMP}/record/notify.md" --silent
       - name: Start the next run
         if: steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run auto-research.yml --ref main -f kind=auto -f "hint=after run ${GITHUB_RUN_ID}"
+      - name: Fail when the owner could not be told
+        if: steps.notice.outcome == 'failure'
+        run: |
+          echo "::error::Could not tell the owner on #${{ steps.record.outputs.notify_pr }}; the next run sends the notice again."
+          exit 1
