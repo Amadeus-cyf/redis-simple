@@ -121,11 +121,28 @@ class RusageInfoV4(ctypes.Structure):
                 ("after", ctypes.c_uint64 * 4)]
 
 
+def physical_cores(cpus, root="/sys/devices/system/cpu"):
+    """The CPUs grouped by the physical core they share (hyperthreads),
+    from Linux's topology files; each CPU alone when they cannot be read."""
+    cores = {}
+    for cpu in cpus:
+        try:
+            with open(f"{root}/cpu{cpu}/topology/core_id") as file:
+                core = file.read().strip()
+            with open(f"{root}/cpu{cpu}/topology/physical_package_id") as file:
+                core = file.read().strip() + ":" + core
+        except OSError:
+            core = str(cpu)
+        cores.setdefault(core, []).append(cpu)
+    return sorted(cores.values())
+
+
 def cpu_sets():
-    """On Linux, the CPUs the server and redis-benchmark each run on: the
-    client, one thread, on the last CPU, and the server, its I/O threads
-    included, on the others, so the two do not take turns on one core.
-    None for both with fewer than 2 CPUs, off Linux, or with
+    """On Linux, the CPUs the server and redis-benchmark each run on, so
+    the two do not take turns on one core: the client, one thread, gets the
+    last physical core (all its hyperthreads), and the server, its I/O
+    threads included, the others. With one physical core, the client takes
+    the last CPU. None for both with fewer than 2 CPUs, off Linux, or with
     MEASURE_PIN_CPUS=0."""
     if (not hasattr(os, "sched_getaffinity") or
             os.environ.get("MEASURE_PIN_CPUS") == "0"):
@@ -133,7 +150,13 @@ def cpu_sets():
     cpus = sorted(os.sched_getaffinity(0))
     if len(cpus) < 2:
         return None, None
-    return set(cpus[:-1]), {cpus[-1]}
+    cores = physical_cores(cpus)
+    client = set(cores[-1]) if len(cores) > 1 else {cpus[-1]}
+    server = set(cpus) - client
+    print(f"compare_builds.py: {len(cpus)} CPUs on {len(cores)} cores "
+          f"{cores}; server on {sorted(server)}, redis-benchmark on "
+          f"{sorted(client)}", file=sys.stderr)
+    return server, client
 
 
 SERVER_CPUS, CLIENT_CPUS = cpu_sets()
