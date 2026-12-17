@@ -35,8 +35,9 @@ report: an upgrade there goes unseen.
   it to a pull request you did not open (the owner's: one labeled
   `auto-loop`, or a CI fix's `pull-request` target).
 - One idea per pull request, for its whole life: fixes, merges of main, and
-  dropped commits happen on it, never in a new one. At most one `auto/` pull
-  request is open at a time.
+  dropped commits happen on it, never in a new one. At most two `auto/` pull
+  requests are open at a time: the review agent may review one while you
+  build or fix the other. Work only on the pull request your step names.
 - Before opening one, search every pull request, open and closed, for the
   same idea. One page holds 100 and the repository has more, so read every
   page:
@@ -505,7 +506,7 @@ comment on the flake's head commit with what you tried, so it is not picked
 again until it flakes again.
 
 The `auto/fix-ci-` and `auto/fix-flake-` pull requests do not count toward
-the one open `auto/` pull request, and go through the same gate and review
+the two open `auto/` pull requests, and go through the same gate and review
 as any other.
 
 ## Report
