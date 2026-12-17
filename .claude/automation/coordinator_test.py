@@ -926,5 +926,49 @@ class CommandsTest(unittest.TestCase):
             self.assertIn("auto-research-state", f.read())
 
 
+
+class FocusTest(unittest.TestCase):
+    def test_implementation_runs_take_turns_a_feature_first(self):
+        self.assertEqual(coordinator.implement_focus([]), "feature")
+        done = record(MONDAY_1500, action="implement", focus="feature",
+                      agent="auto-implement")
+        self.assertEqual(coordinator.implement_focus([done]), "performance")
+        # A run that did nothing still took its turn.
+        stuck = dict(done, focus="performance", outcome="no-progress")
+        self.assertEqual(coordinator.implement_focus([done, stuck]),
+                         "feature")
+        # One a limit or a cancel cut short keeps it.
+        for outcome in ("usage-limit", "cancelled", "skipped", "none"):
+            cut = dict(done, focus="performance", outcome=outcome)
+            self.assertEqual(coordinator.implement_focus([done, cut]),
+                             "performance", outcome)
+        # Other steps do not count.
+        other = record(MONDAY_1500, action="review", focus="feature")
+        self.assertEqual(coordinator.implement_focus([other]), "feature")
+
+    def test_the_plan_the_log_and_the_brief_carry_it(self):
+        log = [record(MONDAY_1500, action="implement", focus="feature",
+                      agent="auto-implement")]
+        plan_ = make_plan(IMPLEMENT, kind="scheduled", log=log)
+        self.assertEqual(plan_["focus"], "performance")
+        line = coordinator.log_line(plan_, "success", run={}, report={},
+                                    after=None)
+        self.assertEqual(line["focus"], "performance")
+        text = coordinator.brief(plan_, IMPLEMENT, "You implement.")
+        self.assertIn("## This run's focus: performance", text)
+        feature = make_plan(IMPLEMENT, kind="scheduled")
+        text = coordinator.brief(feature, IMPLEMENT, "You implement.")
+        self.assertIn("## This run's focus: a Redis feature", text)
+        self.assertIn("redis_gaps.py --limit 20", text)
+        # Only an implementation run that may start has one.
+        for held in (make_plan(IMPLEMENT), make_plan(REVIEW)):
+            self.assertNotIn("focus", held)
+            self.assertNotIn("focus", coordinator.log_line(
+                held, "none", run={}, report={}, after=None))
+        self.assertNotIn("This run's focus",
+                         coordinator.brief(make_plan(REVIEW), REVIEW,
+                                           "Review."))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -224,3 +224,110 @@ class ChoiceTest(unittest.TestCase):
         self.assertEqual(eval_agent.idea_quality([], {}), [])
         with self.assertRaises(ValueError):
             eval_agent.idea_quality([], {"stale": {"worthwhile": True, "reason": "x"}})
+
+
+class ForecastTest(unittest.TestCase):
+    TARGET = "instructions/collections"
+
+    def run_row(self, run, opened=None, forecast=4.5, selected=True):
+        row = {"run": run, "attempt": 1, "main": "a" * 40,
+               "agent": "auto-implement", "outcome": "success",
+               "started": True, "usage": None,
+               "ideas": eval_idea.recorded([dict(selection(selected),
+                                                 forecast_pct=forecast)])}
+        if opened is not None:
+            row["opened"] = opened
+        return row
+
+    def experiment(self, number, targets=(TARGET,), measured=None,
+                   verdict="pass"):
+        row = {"pr": number, "head": "b" * 40, "auto": True,
+               "experiment": True, "targets": list(targets),
+               "verdict": verdict, "state": "open", "ci": "success",
+               "reviews": 0, "verified": 0, "findings": 0,
+               "jobs": {"seconds": {}, "partial": True}}
+        if measured is not None:
+            row["measured"] = measured
+        return row
+
+    def test_the_log_keeps_the_pr_an_implementation_run_opened(self):
+        line = ChoiceTest().log([selection()])
+        self.assertNotIn("opened", line)
+        for bad in (True, "193", 0, -1, None):
+            line = coordinator.log_line(ChoiceTest.plan, "success", run={},
+                                        report={"pr": bad}, after=None)
+            self.assertNotIn("opened", line)
+        line = coordinator.log_line(ChoiceTest.plan, "success", run={},
+                                    report={"pr": 193}, after=None)
+        self.assertEqual(line["opened"], 193)
+        review = dict(ChoiceTest.plan, action="review", agent="auto-review")
+        self.assertNotIn("opened", coordinator.log_line(
+            review, "success", run={}, report={"pr": 193}, after=None))
+        # The evaluator reads it back from the log.
+        log = json.dumps(dict(line, run=9, attempt=1, ideas=[]))
+        rest = mock.Mock()
+        rest.get.return_value = {"encoding": "base64",
+                                 "content": base64.b64encode(log.encode())}
+        rest.get_all.return_value = []
+        self.assertEqual(agent_evidence.activity(rest, 5)[0]["opened"], 193)
+
+    def test_only_a_trusted_verdicts_changes_count(self):
+        state = {"targets": [
+            {"target": self.TARGET, "platforms": {
+                "Linux x86_64": {"change": -4.0, "met": True},
+                "Linux arm64": {"change": None, "met": False}}},
+            {"target": "cpu/collections", "platforms": {}}]}
+        self.assertEqual(agent_evidence.measured_targets(state),
+                         {self.TARGET: {"Linux x86_64": -4.0}})
+        self.assertEqual(agent_evidence.measured_targets({}), {})
+
+    def test_each_forecast_beside_its_measurement(self):
+        both = {"Linux x86_64": -4.0, "Linux arm64": -3.0}
+        activity = [
+            self.run_row(1, opened=200),
+            self.run_row(2),
+            self.run_row(3, opened=201),
+            self.run_row(4, opened=202),
+            self.run_row(5, opened=203),
+            self.run_row(6, opened=204, selected=False),
+            self.run_row(7, opened=205, forecast=1.0)]
+        pulls = [self.experiment(200, measured={self.TARGET: both}),
+                 dict(self.experiment(201), experiment=False),
+                 self.experiment(202, targets=["cpu/collections"]),
+                 self.experiment(203, verdict="pending"),
+                 self.experiment(205, measured={self.TARGET: both},
+                                 verdict="no-gain")]
+        text = "\n".join(eval_agent.forecasts(activity, pulls))
+        self.assertIn("| 1 | #200 | `instructions/collections` | +4.50% | "
+                      "Linux arm64 +3.00%, Linux x86_64 +4.00% | pass |", text)
+        self.assertIn("| 2 | — | `instructions/collections` | +4.50% | — | "
+                      "no PR opened |", text)
+        self.assertIn("#201 is not a published experiment", text)
+        self.assertIn("#202 did not declare instructions/collections", text)
+        self.assertIn("no trusted verdict yet (pending)", text)
+        self.assertNotIn("| 6 |", text)  # nothing chosen
+        self.assertIn("Chosen ideas with a measured gain | 2/6", text)
+        # 4.5 against 3.5, and 1.0 against 3.5.
+        self.assertIn("Forecast error | 1.75 points, -0.75 on average", text)
+        # Only the forecast that reached the 2% target is checked.
+        self.assertIn("met it on every platform | 1/1 (100.0%)", text)
+        self.assertEqual(eval_agent.forecasts([self.run_row(1)][:0], pulls), [])
+        report = eval_agent.report({"as_of": "now", "pulls": pulls,
+                                    "activity": activity})
+        self.assertIn("## Forecasts against measurements", report)
+
+    def test_a_run_s_pr_is_observed_even_outside_the_sample(self):
+        rest = mock.Mock()
+        rest.get.return_value = {"workflow_runs": []}
+        seen = []
+
+        def observe(_rest, number, *_):
+            seen.append(number)
+            return {"pr": number}
+        with mock.patch.object(agent_evidence, "recent", return_value=[10]), \
+                mock.patch.object(agent_evidence, "activity",
+                                  return_value=[self.run_row(1, opened=7),
+                                                self.run_row(2, opened=10)]), \
+                mock.patch.object(agent_evidence, "observe", side_effect=observe):
+            agent_evidence.collect(rest, None, 1, 5)
+        self.assertEqual(seen, [10, 7])

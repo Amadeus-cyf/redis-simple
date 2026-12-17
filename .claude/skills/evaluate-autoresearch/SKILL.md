@@ -95,6 +95,17 @@ Report coverage and sample size. These are agent-reported proposals recorded
 at the end of the run. Wording may reveal the choice, and the log cannot
 prove when the forecast was made or that every idea was reported.
 
+## Compare forecasts with measurements
+
+The report's "Forecasts against measurements" table sets each chosen idea's
+forecast beside the gain its PR's benchmark measured on that target. The run
+log names the PR each implementation run opened, and the snapshot adds that
+PR even when it falls outside the PR sample. The gain is the mean of the
+measured platforms, positive for an improvement. It comes only from a
+trusted verdict on a target the PR declared. A positive average error means
+the forecasts ran high. Report how many chosen ideas have a measurement
+before reading the error.
+
 ## Independent PR checks
 
 For a requested quality audit, use the full head SHA in the snapshot.

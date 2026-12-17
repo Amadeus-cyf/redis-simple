@@ -133,6 +133,12 @@ FAILED = frozenset({"failure", "cancelled", "no-progress"})
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "skipped"})
+# What an implementation run works on, in turns (the owner's choice): a
+# command the latest Redis has and this server lacks (redis_gaps.py), or a
+# performance idea. A turn passes once a run's agent finished, whatever it
+# did; a run that a usage limit or a cancel cut short keeps its turn.
+FOCUSES = ("feature", "performance")
+TURN_TAKEN = frozenset({"success", "no-progress", "failure", "dry-run"})
 
 ATTRIBUTION = (
     "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
@@ -204,6 +210,28 @@ HARD_RULES = """\
 {attribution}
   Every pull request body ends with this line:
   {footer}"""
+
+FOCUS_BRIEFS = {
+    "feature": """\
+## This run's focus: a Redis feature
+
+Implementation runs take turns between a feature from the latest Redis and
+a performance idea, and this one is a feature run. Run
+`python3 .claude/automation/redis_gaps.py --limit 20`: it lists the commands
+the latest Redis has and this server lacks, in the families it covers,
+newest first. Take the first one that no open or closed `auto/` pull
+request, the ledger, or "Tried and rejected" already covers, and follow
+your definition's rules for a Redis feature. When it lists nothing you can
+take, do a performance idea instead and say so in your summary.""",
+    "performance": """\
+## This run's focus: performance
+
+Implementation runs take turns between a feature from the latest Redis and
+a performance idea, and this one is a performance run: step 2's
+performance work. When no idea passes the screen, add a Redis feature
+instead (`python3 .claude/automation/redis_gaps.py`, the first gap no pull
+request or note covers) and say so in your summary.""",
+}
 
 SMOKE_BRIEF = """\
 The auto-research coordinator started you in GitHub Actions to check that
@@ -357,6 +385,17 @@ def label_for(plan_):
     return f"{plan_['action']} {target}"
 
 
+def implement_focus(log):
+    """The focus of the next implementation run: the other one than the
+    last implementation run's whose turn was taken, a feature first."""
+    for record in reversed(log):
+        if (record.get("action") == "implement" and
+                record.get("focus") in FOCUSES and
+                record.get("outcome") in TURN_TAKEN):
+            return FOCUSES[1 - FOCUSES.index(record["focus"])]
+    return FOCUSES[0]
+
+
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
          ref="main", retry=None, refuse=None):
@@ -467,6 +506,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     result.update(agent=agent, why="due",
                   branch=branch_for(action, decision, pr_branch, main_sha,
                                     now, run_number))
+    if action == "implement":
+        result["focus"] = implement_focus(log)
     result["label"] = label_for(result)
     return result
 
@@ -560,6 +601,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
                   "you post, after its first line and before any line your "
                   "rules say must come last, so that GitHub does not start "
                   "another run for your own review."]
+    if plan_.get("focus") in FOCUS_BRIEFS:
+        lines += ["", FOCUS_BRIEFS[plan_["focus"]]]
     if plan_["agent"] == "auto-implement":
         lines += ["", "## Notes", "", notes or "(none yet)"]
     lines += [
@@ -652,6 +695,8 @@ def log_line(plan_, outcome, *, run, report, after):
     line = {key: plan_.get(key) for key in (
         "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
         "agent", "dispatch", "why", "needs_owner")}
+    if plan_.get("focus"):
+        line["focus"] = plan_["focus"]
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
     line.update(run)
@@ -660,6 +705,11 @@ def log_line(plan_, outcome, *, run, report, after):
         ideas = eval_idea.recorded(report.get("ideas"), capture=True)
         if ideas:
             line["ideas"] = ideas
+        # The PR it opened, so a forecast can meet its measurement
+        # (eval_agent.py). The agent's word: the evaluator checks the PR.
+        opened = report.get("pr")
+        if type(opened) is int and opened > 0:
+            line["opened"] = opened
     if after is not None:
         line["next"] = after
     if report.get("summary"):

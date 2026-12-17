@@ -773,7 +773,10 @@ Before committing, run the relevant build and tests.
   `[autoresearch] Area: what changes`) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
   at `xhigh` effort and point to this file and the skills instead of
-  copying them. `.claude/automation/next_step.py` decides each run's step
+  copying them. Its implementation runs take turns between a command the
+  latest Redis has and this server lacks (`.claude/automation/redis_gaps.py`,
+  in the command families the server covers, newest first) and a
+  performance idea. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
   `auto-review.md`), its judge-changed paths (benchmark.yml's), the
   name it knows a dispatched benchmark run by (benchmark.yml's `run-name`),
