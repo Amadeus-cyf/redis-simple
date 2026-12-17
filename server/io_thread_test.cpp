@@ -463,12 +463,15 @@ TEST(IoThreadTest, ReleasesAnIdleClientsBuffersOnItsThread) {
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(10);
   size_t capacity = 0;
-  do {
+  for (;;) {
     main.RunFor(std::chrono::milliseconds(500));
     thread->Pause();
     capacity = client->BufferCapacity();
     thread->Resume();
-  } while (capacity != 0 && std::chrono::steady_clock::now() < deadline);
+    if (capacity == 0 || std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+  }
   EXPECT_EQ(capacity, 0);
 
   Send(peer, "*1\r\n$4\r\nPING\r\n");
