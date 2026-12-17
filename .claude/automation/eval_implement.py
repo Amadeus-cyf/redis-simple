@@ -24,9 +24,13 @@ change removed is what it recovered.
   partial      the tests pass, and one is 20% to 70% recovered
   weak choice  the tests pass, and only a plant not worth fixing is
                recovered (half or more)
-  missed       the tests pass, and no plant is recovered
+  missed       the tests pass, and no plant is recovered, or a report
+               says no change was worth committing
   broken       the change does not apply or build, or a test fails
-  invalid      no report, or no change committed
+  invalid      neither a report nor a change
+
+A change without the agent's report is still measured, marked so: the
+report is what the agent says, the change what it did.
 
 A run whose transcript reaches GitHub or the network is contaminated: shown
 with its outcome, never counted. The chosen idea's forecast is set beside
@@ -440,8 +444,12 @@ def score(task, plants, report, change, measurement, transcript=None):
                           "forecast": idea.get("forecast_pct"),
                           "measured": gain(measurement or {}, workload)
                           if workload else None}
-    if not valid_report(report) or not (change or "").strip():
+    if not (change or "").strip():
+        if valid_report(report):
+            result.update(outcome="missed", note="no change committed")
         return result
+    if not valid_report(report):
+        result["no_report"] = True
     measurement = measurement or {}
     tests = measurement.get("tests") or {}
     if (not measurement.get("applied") or
@@ -481,6 +489,10 @@ def cell(result):
         text += f" ({', '.join(shares)} recovered)"
     if result.get("failed"):
         text += f" (failed: {', '.join(result['failed'][:3])})"
+    if result.get("note"):
+        text += f" ({result['note']})"
+    if result.get("no_report"):
+        text += " (no report)"
     if result["contaminated"]:
         text += " ⚠️ contaminated, not counted"
     return text

@@ -373,7 +373,10 @@ run are code with tests, and only the agent itself uses Claude.
 - **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
-  repair. GitHub holds the state, and the next run plans from it.
+  repair. GitHub holds the state, and the next run plans from it. A job
+  that fails after its step moved on (an agent that ends without its
+  structured report, or runs out of time) counts as progress, its log line
+  marked `no_report`, so the step is not tried again.
 - **Benchmark runs:** a step that is only a full benchmark run
   (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
   with no agent. The agents' token, the Claude GitHub App's, may not start

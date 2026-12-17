@@ -408,8 +408,11 @@ class ClassifyTest(unittest.TestCase):
                  ("success", False, key, "no-progress"),
                  ("success", False, None, "success"),
                  ("failure", False, None, "failure"),
+                 ("failure", False, key, "failure"),
                  ("failure", True, None, "usage-limit"),
+                 ("failure", True, "fix #175 x", "usage-limit"),
                  ("cancelled", False, None, "cancelled"),
+                 ("cancelled", False, key, "cancelled"),
                  ("cancelled", True, None, "usage-limit"),
                  ("skipped", False, None, "skipped"),
                  ("", False, None, "skipped")]
@@ -417,6 +420,19 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual(
                 coordinator.classify(self.plan, result, limited, after),
                 expected, (result, limited, after))
+
+    def test_a_failed_job_whose_step_moved_on_made_progress(self):
+        # The agent did its step, then ended without its structured report
+        # (the job fails) or ran out of time: GitHub shows the progress.
+        for result in ("failure", "cancelled"):
+            self.assertEqual(coordinator.classify(
+                self.plan, result, False, "fix #175 x"), "success", result)
+            # Not when Claude never started: something else moved it.
+            self.assertEqual(coordinator.classify(
+                self.plan, result, False, "fix #175 x", ran=False), result)
+        smoke = make_plan({"action": "none"}, kind="smoke")
+        self.assertEqual(coordinator.classify(smoke, "failure", False,
+                                              "other"), "failure")
 
     def test_an_agent_claude_never_started_is_skipped(self):
         self.assertEqual(coordinator.classify(self.plan, "success", False,
@@ -820,6 +836,26 @@ class CommandsTest(unittest.TestCase):
                               REPORT="")
         self.assertEqual(line["outcome"], "no-progress")
         self.assertIn("chain=false\n", self.outputs())
+
+    def test_record_progress_without_the_report(self):
+        # The agent moved the step on, then its job failed for want of the
+        # structured report: progress, marked, and the next run chained.
+        plan_, _ = self.decide(REVIEW)
+        line, _ = self.record(
+            plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
+            AGENT_RESULT="failure", REPORT="")
+        self.assertEqual(line["outcome"], "success")
+        self.assertTrue(line["no_report"])
+        self.assertIn("chain=true\n", self.outputs())
+        # Without progress it stays a failure, still marked.
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="failure",
+                              REPORT="")
+        self.assertEqual(line["outcome"], "failure")
+        self.assertTrue(line["no_report"])
+        # A run whose agent never started has no report to miss.
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success",
+                              AGENT_RAN="false", REPORT="")
+        self.assertNotIn("no_report", line)
 
     def test_record_a_usage_limit(self):
         plan_, _ = self.decide(REVIEW)
