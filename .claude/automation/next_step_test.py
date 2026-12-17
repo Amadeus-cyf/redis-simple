@@ -270,6 +270,22 @@ class NextStepTest(unittest.TestCase):
         # Without the option, one decision, as before.
         self.assertEqual(self.run_main()[1]["pr"], 123)
 
+    def test_a_ci_fix_first_still_shows_the_pull_requests_steps(self):
+        def decide(state, now):
+            if state.get("ci"):
+                return {"action": "fix-flake", "pr": None}
+            if state["prs"]:
+                return {"action": "review", "pr": state["prs"][0]["number"]}
+            return {"action": "implement", "pr": None}
+        state = {"prs": [{"number": 5}, {"number": 6}], "ci": {"x": 1}}
+        with unittest.mock.patch.object(next_step, "decide", decide):
+            steps = next_step.alternatives(state, NOW, 5)
+        self.assertEqual([(s["action"], s["pr"]) for s in steps],
+                         [("fix-flake", None), ("review", 5), ("review", 6),
+                          ("implement", None)])
+        with unittest.mock.patch.object(next_step, "decide", decide):
+            self.assertEqual(len(next_step.alternatives(state, NOW, 2)), 2)
+
     def test_the_auto_limit_counts_and_names_the_extra_ones(self):
         pulls = [{"number": n, "head": {"ref": f"auto/{n}",
                                         "repo": {"full_name": REPOSITORY}},

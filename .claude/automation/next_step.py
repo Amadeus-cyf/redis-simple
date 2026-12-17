@@ -1598,17 +1598,29 @@ def decide(state, now):
 def alternatives(state, now, count):
     """decide()'s step, then the steps that would come next with each
     earlier step's pull request left out, up to `count` in all: what a
-    second agent may take at the same time. No request is made again: the
-    gathered state is decided anew."""
-    decisions, skip = [], set()
+    second agent may take at the same time. After a step with no pull
+    request (a CI fix the scan found, or new work), the next is decided
+    once more without the CI scan's steps, so the pull requests' steps
+    behind it show. No request is made again: the gathered state is
+    decided anew."""
+    decisions, skip, quiet = [], set(), False
     for _ in range(count):
-        decision = decide({**state, "prs": [pr for pr in state["prs"]
-                                            if pr["number"] not in skip]},
-                          now)
-        decisions.append(decision)
-        if not decision.get("pr") or decision["pr"] in skip:
+        current = {**state, "prs": [pr for pr in state["prs"]
+                                    if pr["number"] not in skip]}
+        if quiet:
+            current.update(ci=None, main_ci=None)
+        decision = decide(current, now)
+        if decisions and ((decision.get("action"), decision.get("pr")) ==
+                          (decisions[-1].get("action"),
+                           decisions[-1].get("pr"))):
             break
-        skip.add(decision["pr"])
+        decisions.append(decision)
+        if decision.get("pr") and decision["pr"] not in skip:
+            skip.add(decision["pr"])
+        elif quiet:
+            break
+        else:
+            quiet = True
     return decisions
 
 
