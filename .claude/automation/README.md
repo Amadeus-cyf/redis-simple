@@ -386,6 +386,10 @@ server, whose cost is known.
   unit and integration tests. A plant is recovered by the share of its added
   instructions the change removed. The chosen idea's forecast is shown
   beside the measured gain, with each run's cost.
+- **Scoring again:** `gh workflow run implementation-eval.yml -f
+  rescore=<run id>` scores an earlier run's saved results with the current
+  scorer and starts no agent: after a scorer change, or to save the finds
+  of a run made before finds existed.
 - **Real gains found on the way:** an evaluation cannot open a pull request,
   so a change that undoes no plant but gains at least 2% on its own target,
   passing every test and touching no protected path, is saved as a find
