@@ -176,6 +176,68 @@ def idea_quality(activity, audit):
         f"{rate(len(worthwhile - chosen), len(judged - chosen))} |", ""]
 
 
+def forecasts(activity, pulls):
+    """Each chosen idea's forecast beside its PR's measured gain on the
+    forecast's target: a positive gain is an improvement, as in eval_idea.
+    The measurement comes only from a trusted verdict on the PR the run
+    opened, and only for a target the PR declared."""
+    by_pr = {p["pr"]: p for p in pulls}
+    lines, errors, reached = [], [], []
+    for run in activity:
+        chosen = [c for c in run.get("ideas") or [] if c["selected"]]
+        if not chosen:
+            continue
+        card = chosen[0]
+        target, forecast = card["target"], card["forecast_pct"]
+        number = run.get("opened")
+        pull = by_pr.get(number)
+        measured = "—"
+        if number is None:
+            result = "no PR opened"
+        elif not pull or not pull.get("experiment"):
+            result = f"#{number} is not a published experiment"
+        elif target not in pull.get("targets", []):
+            result = f"#{number} did not declare {target}"
+        elif target not in pull.get("measured", {}):
+            result = f"no trusted verdict yet ({pull.get('verdict', 'none')})"
+        else:
+            tool, _ = eval_idea.judge().parse_target(target)
+            sign = 1 if tool in eval_idea.judge().HIGHER_IS_BETTER else -1
+            gains = {platform: sign * change for platform, change in
+                     sorted(pull["measured"][target].items())}
+            measured = ", ".join(f"{platform} {gain:+.2f}%"
+                                 for platform, gain in gains.items())
+            result = pull["verdict"]
+            mean = sum(gains.values()) / len(gains)
+            if forecast is not None:
+                errors.append(forecast - mean)
+                if forecast >= card["gate_pct"]:
+                    reached.append(all(g >= card["gate_pct"]
+                                       for g in gains.values()))
+        shown = "none" if forecast is None else f"{forecast:+.2f}%"
+        pr = "—" if number is None else f"#{number}"
+        lines.append(f"| {run['run']} | {pr} | `{target}` | {shown} | "
+                     f"{measured} | {result} |")
+    if not lines:
+        return []
+    error = (f"{sum(abs(e) for e in errors) / len(errors):.2f} points, "
+             f"{sum(errors) / len(errors):+.2f} on average (positive: the "
+             "forecast was higher)" if errors else "n/a")
+    return [
+        "## Forecasts against measurements", "",
+        "Each implementation run's chosen idea, its forecast from "
+        "`eval_idea.py check`, and the gain its PR's benchmark measured on "
+        "that target, as the mean of the measured platforms.", "",
+        "| Measure | Result |", "| --- | ---: |",
+        f"| Chosen ideas with a measured gain | "
+        f"{fraction(len(errors), len(lines))} |",
+        f"| Forecast error | {error} |",
+        f"| Forecasts reaching the target that met it on every platform | "
+        f"{rate(sum(reached), len(reached))} |", "",
+        "| Run | PR | Target | Forecast | Measured gain | Result |",
+        "| --- | --- | --- | ---: | --- | --- |", *lines, ""]
+
+
 def report(data, audit=None, rates=None, idea_audit=None):
     pulls = data["pulls"]
     scores = assess(pulls, [] if audit is None else audit)
@@ -231,6 +293,7 @@ def report(data, audit=None, rates=None, idea_audit=None):
         "n/a means there is no denominator. CI and tagged verification "
         "provide evidence for the first table only.", "",
         *idea_quality(data["activity"], {} if idea_audit is None else idea_audit),
+        *forecasts(data["activity"], pulls),
         "## Pull requests", "",
         "| PR | Head | Scope | State | CI | Benchmark | Verified / findings |",
         "| --- | --- | --- | --- | --- | --- | ---: |"]

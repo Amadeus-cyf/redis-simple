@@ -191,6 +191,9 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
   the proposals independently, then pass the labels to `eval_agent.py`
   with `--idea-audit FILE`. The report separates selected and rejected ideas
   in the recent runs from measured gains on published PRs.
+- The run log also keeps the PR each implementation run opened. The report
+  sets the chosen idea's forecast beside the gain its PR's benchmark
+  measured on that target, from a trusted verdict only.
 - Runner minutes include all attempts of CI and benchmark runs on each
   selected head, plus the rerun from main cited by its benchmark comment,
   even on a CI repair. Each run counts once. Use `--rates FILE` for a JSON
