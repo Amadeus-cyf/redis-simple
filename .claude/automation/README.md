@@ -13,7 +13,7 @@ This folder holds the routine's prompt (`routine-prompt.md`), the scripts a run
 uses to choose its step, and their tests. The two agents a run starts are
 defined in `.claude/agents/`.
 
-Contents: [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
+Contents: [At a glance](#at-a-glance) · [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
 [Pull requests it drives](#pull-requests-it-drives) ·
 [The review loop](#the-review-loop) · [Agent evaluation](#agent-evaluation) ·
 [Merges, CI fixes, and the benchmark](#merges-ci-fixes-and-the-benchmark) ·
@@ -21,6 +21,57 @@ Contents: [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) �
 · [Coordinator (GitHub Actions)](#coordinator-github-actions) ·
 [Evaluating the automation](#evaluating-the-automation) ·
 [Owner setup](#owner-setup) · [Scripts](#scripts)
+
+## At a glance
+
+How the parts fit, as the GitHub Actions coordinator runs them
+(`AUTO_RESEARCH_MODE=live`; "Coordinator (GitHub Actions)" has the details):
+
+```mermaid
+flowchart LR
+  T["Triggers: hourly, CI or benchmark ends,<br/>main moves, the owner comments"] --> D
+  subgraph C["auto-research.yml (coordinator.py)"]
+    D["Decide: next_step.py<br/>picks one step"] --> A["Agent: auto-implement<br/>or auto-review"]
+    A --> R["Record: outcome,<br/>run log, next run"]
+  end
+  G[("GitHub: pull requests, reviews,<br/>labels, CI, verdicts")] --> D
+  L[("Run log and ledger:<br/>auto-research-state branch")] --> D
+  A -->|"commits, reviews, comments"| G
+  R --> L
+  G --> V["ci.yml and benchmark.yml<br/>(the judge, from main)"]
+  V --> T
+  O(("Owner")) -->|"merges, labels, comments"| G
+```
+
+The life of an `auto/` pull request (a labeled one joins at "Ready"):
+
+```mermaid
+flowchart TD
+  S["Scheduled run, Sun, Tue, Thu:<br/>implement or upgrade"] --> P["Draft: one idea,<br/>measured and tested"]
+  P --> Ready["Ready for review"]
+  Ready --> Gate{"CI passed and<br/>benchmark pass?"}
+  Gate -->|"CI fails"| FixCI["fix-ci"] --> Gate
+  Gate -->|"unclear or incomplete"| Full["Full benchmark run"] --> Gate
+  Gate -->|"regression"| Look["Investigate and fix,<br/>at most twice"] --> Gate
+  Gate -->|"no-gain"| Closed["Closed, with the numbers"]
+  Gate -->|"pass"| Round["Review round k of N,<br/>then the final check"]
+  Round -->|"points to fix"| Fix["Answer each point,<br/>push, mark ready"] --> Gate
+  Round -->|"LGTM"| Merged["Ready to merge:<br/>the owner merges"]
+  Round -->|"caps reached, or not ready"| Owner["Left to the owner"]
+```
+
+- **When main moves,** a merge (`fix`) comes first, wherever the pull
+  request is.
+- **A step tried three times without progress** is held and the owner told on
+  the pull request; the label `auto-research-retry` releases it.
+- **Each part is evaluated on its own** ("Evaluating the automation"):
+
+  | Part | Evaluated by |
+  | --- | --- |
+  | Benchmark judge | `eval_judge.py` on saved runs with known answers, in CI when the judge changes |
+  | Review agent | `review-eval.yml` on changes with planted bugs |
+  | Implementation agent | `implementation-eval.yml` on slowdowns planted in the server |
+  | Live outcomes and costs | `eval_agent.py` on recent pull requests and runs |
 
 ## How a run works
 
