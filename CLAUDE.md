@@ -768,9 +768,10 @@ Before committing, run the relevant build and tests.
   a planted record only once its expected rows are shown to be the
   slowdown's (until then it is exploratory). Never edit a record to make a
   judge pass.
-- The auto-research automation (a cloud routine that opens and reviews one
-  `auto/` pull request at a time, each titled
-  `[autoresearch] Area: what changes`) starts the agents defined in
+- The auto-research automation (in GitHub Actions; it opens and reviews
+  `auto/` pull requests, each titled `[autoresearch] Area: what changes`,
+  with up to two open while its two agents work side by side on different
+  ones) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
   at `xhigh` effort and point to this file and the skills instead of
   copying them. Its implementation runs take turns between a command the

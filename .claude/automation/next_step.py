@@ -138,8 +138,12 @@ the routine for a pull request that needs a merge when main moves, and
 again when CI ends on a pull request it drives, so the merges a push to
 main calls for follow each other.
 
-At most one auto/ pull request is open at a time; with more, the oldest is
-handled and the others are listed; --pr decides for one given pull request,
+At most one auto/ pull request is open at a time (--max-auto N allows N,
+as the coordinator's two agents do: one being built, one in review); with
+more, the oldest are handled and the others are listed. --alternatives N
+prints a list: the step, then the steps that would come next with each
+earlier step's pull request left out, from the state already gathered,
+for a second agent to take at the same time; --pr decides for one given pull request,
 on any branch, instead of the driven ones (the CI scan still runs).
 benchmark.yml skips a branch that is not an auto/ one, so there a change
 that is not docs only reads "missing" until a dispatch measures it. Pull
@@ -1024,26 +1028,26 @@ def unchecked(upstream):
             if item.get("error")]
 
 
-def handled(pulls, repository):
+def handled(pulls, repository, max_auto=1):
     """The open pull requests the automation drives, as (the order they are
-    handled in, the auto/ ones that count toward the one auto/ pull
-    request). Only the oldest auto/ one is handled."""
+    handled in, the auto/ ones that count toward the limit of `max_auto`
+    open auto/ pull requests). Only the oldest `max_auto` are handled."""
     driven = sorted((p for p in pulls if ci_failures.driven(p, repository)),
                     key=lambda p: p["number"])
     fixes = [p for p in driven if ci_failures.is_fix(p["head"]["ref"])]
     auto = [p for p in driven if p["head"]["ref"].startswith(BRANCH_PREFIX)
             and p not in fixes]
     opted = [p for p in driven if p not in fixes and p not in auto]
-    return fixes + opted + auto[:1], auto
+    return fixes + opted + auto[:max_auto], auto
 
 
 def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
-           number=None):
+           number=None, max_auto=1):
     """What the decision reads: the driven pull requests' states, in the
     order they are handled (handled()), or with number, that pull
     request's alone (any branch's)."""
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
-    order, auto = handled(pulls, repository)
+    order, auto = handled(pulls, repository, max_auto)
     # "auto" counts toward the one auto/ pull request; "prs" is the order
     # the pull requests are handled in. With number, that pull request is
     # both, alone, so no upgrade or implement step follows it.
@@ -1051,12 +1055,12 @@ def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
     numbers = [p["number"] for p in order]
     if number is not None:
         counted, numbers = [number], [number]
-    state = {"auto": counted,
+    state = {"auto": counted, "max_auto": max_auto,
              "upstream": mark_covered(upstream, pulls),
              "unchecked": unchecked(upstream),
              "prs": [pr_state(rest, repository, n, root, sleep)
                      for n in numbers]}
-    if not counted:
+    if len(counted) < max_auto and number is None:
         state["main_ci"] = main_ci(rest, repository)
         if any(not item["covered_by"] for item in state["upstream"]):
             mark_rejected(state["upstream"], rest.get_all(
@@ -1577,7 +1581,8 @@ def decide(state, now):
         waiting.append({"pr": pr["number"], "reason": step["reason"]})
     if merging[1:]:
         step["merges_waiting"] = [pr["number"] for pr in merging[1:]]
-    if step is None or (step["action"] == "none" and not state["auto"]):
+    if step is None or (step["action"] == "none" and
+                        len(state["auto"]) < state.get("max_auto", 1)):
         step = decide_step(state, now)
         if waiting:
             step["prs_waiting"] = waiting
@@ -1588,6 +1593,23 @@ def decide(state, now):
     if state.get("ci_error"):
         decision["ci_errors"] = [state["ci_error"]]
     return decision
+
+
+def alternatives(state, now, count):
+    """decide()'s step, then the steps that would come next with each
+    earlier step's pull request left out, up to `count` in all: what a
+    second agent may take at the same time. No request is made again: the
+    gathered state is decided anew."""
+    decisions, skip = [], set()
+    for _ in range(count):
+        decision = decide({**state, "prs": [pr for pr in state["prs"]
+                                            if pr["number"] not in skip]},
+                          now)
+        decisions.append(decision)
+        if not decision.get("pr") or decision["pr"] in skip:
+            break
+        skip.add(decision["pr"])
+    return decisions
 
 
 def rounds_for(pr):
@@ -1656,10 +1678,12 @@ def decide_step(state, now):
     if pr["mergeable_unknown"]:
         decision["reason"] += ("; GitHub has not said yet whether the "
                                f"branch conflicts with {base_name(pr)}")
-    if len(state["auto"]) > 1:
-        decision["others"] = state["auto"][1:]
-        decision["reason"] += (f"; {len(state['auto']) - 1} more auto/ pull "
-                               "requests are open: only one should be")
+    limit = state.get("max_auto", 1)
+    if len(state["auto"]) > limit:
+        decision["others"] = state["auto"][limit:]
+        decision["reason"] += (f"; {len(state['auto']) - limit} more auto/ "
+                               f"pull requests are open: at most {limit} "
+                               "should be")
     waiting = [item for item in state["upstream"] if not item["covered_by"]]
     if waiting:
         decision["upstream"] = waiting
@@ -1703,6 +1727,11 @@ def main():
     parser.add_argument("--pr", type=int, help="decide for this pull "
                         "request (any branch) instead of the oldest open "
                         "auto/ one")
+    parser.add_argument("--max-auto", type=int, default=1,
+                        help="open auto/ pull requests allowed (default 1)")
+    parser.add_argument("--alternatives", type=int, default=0,
+                        help="print a list of up to N steps, each leaving "
+                        "out the earlier ones' pull requests")
     arguments = parser.parse_args()
     upstream, upstream_error = None, None
     if arguments.upstream:
@@ -1711,10 +1740,15 @@ def main():
     # wrong still prints a decision: one that starts nothing.
     try:
         state = gather(Rest(), arguments.repository, upstream,
-                       number=arguments.pr)
+                       number=arguments.pr, max_auto=arguments.max_auto)
         state["prs"] = [pr for pr in state["prs"]
                         if not skipped(pr, arguments.skip)]
-        decision = decide(state, datetime.datetime.now(datetime.timezone.utc))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if arguments.alternatives > 0:
+            print(json.dumps(alternatives(state, now, arguments.alternatives),
+                             indent=1, ensure_ascii=False))
+            return 0
+        decision = decide(state, now)
     except Exception as error:  # pylint: disable=broad-except
         if not isinstance(error, RestError):
             traceback.print_exc()

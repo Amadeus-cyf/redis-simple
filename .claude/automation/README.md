@@ -153,8 +153,9 @@ since a failed benchmark run fires nothing.
 ## Pull requests it drives
 
 - **Its own:** branches `auto/…`, with titles that start `[autoresearch] `
-  (`[autoresearch] Area: what changes`). At most one is open, not counting
-  CI and flake fixes (`auto/fix-ci-…`, `auto/fix-flake-…`).
+  (`[autoresearch] Area: what changes`). At most two are open (one being
+  built while the other is reviewed), not counting CI and flake fixes
+  (`auto/fix-ci-…`, `auto/fix-flake-…`).
 - **Every other one from this repository's branches,** never a fork's, once
   it has the `auto-loop` label. `auto-loop.yml` adds the label when a pull
   request is ready for review (opened ready, or marked ready from a draft),
@@ -429,6 +430,14 @@ run are code with tests, and only the agent itself uses Claude.
   run. Runs queue, one at a time.
 - **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
   plans and logs every run but starts no agent; `live` starts them.
+- **Two agents at once:** Decide takes the first step due and, for the other
+  agent, the next one due on another pull request (`next_step.py
+  --alternatives`, `plan_second`). Agent and Agent 2 run side by side, so
+  the review agent reviews one pull request while the implementation agent
+  builds or fixes another, or starts the next idea on a scheduled run. Both
+  count toward one daily cap; Record logs each (the second as `slot: 2`) and
+  judges a pull request's step by that pull request's next step, and new
+  work by whether its branch opened a pull request.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
   repair. GitHub holds the state, and the next run plans from it. A job
   that fails after its step moved on (an agent that ends without its

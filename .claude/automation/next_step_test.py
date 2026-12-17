@@ -253,6 +253,33 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(self.run_main("--skip", "123@0000000")[1]["pr"], 123)
         self.assertNotEqual(self.run_main("--skip", "123")[1].get("pr"), 123)
 
+    def test_alternatives_give_a_second_agent_another_step(self):
+        # The recorded auto/ pull request's step, then, with it left out
+        # and room for a second auto/ pull request, new work: what the
+        # implementation agent takes while the review agent reviews. Room
+        # for new work reads main's CI too (a failure there is the work).
+        self.responses[f"{BASE}/actions/workflows/ci.yml/runs?branch=main"
+                       "&event=push&per_page=10"] = {"workflow_runs": []}
+        status, steps, _ = self.run_main("--alternatives", "3",
+                                         "--max-auto", "2")
+        self.assertEqual(status, 0)
+        self.assertEqual(steps[0]["pr"], 123)
+        self.assertEqual(len(steps), 2)
+        self.assertIsNone(steps[1]["pr"])
+        self.assertIn(steps[1]["action"], ("implement", "upgrade"))
+        # Without the option, one decision, as before.
+        self.assertEqual(self.run_main()[1]["pr"], 123)
+
+    def test_the_auto_limit_counts_and_names_the_extra_ones(self):
+        pulls = [{"number": n, "head": {"ref": f"auto/{n}",
+                                        "repo": {"full_name": REPOSITORY}},
+                  "labels": []} for n in (7, 8, 9)]
+        order, auto = next_step.handled(pulls, REPOSITORY, max_auto=2)
+        self.assertEqual([p["number"] for p in order], [7, 8])
+        self.assertEqual(len(auto), 3)
+        self.assertEqual([p["number"] for p in next_step.handled(
+            pulls, REPOSITORY)[0]], [7])
+
     def test_recorded_pull_request(self):
         # As recorded, an untagged reply came after the implementation
         # agent's last post: the owner's, so the implementation agent

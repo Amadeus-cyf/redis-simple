@@ -105,6 +105,13 @@ AGENTS = {
     "review": "auto-review",
     "final-check": "auto-review",
 }
+# The two agents run side by side (the owner's choice), never on one pull
+# request: a run takes the first step due and, for the other agent, the
+# next one due on another pull request (next_step.py --alternatives). So
+# the implementation agent may start the next idea while the review agent
+# reviews the last: up to MAX_AUTO open auto/ pull requests.
+MAX_AUTO = 2
+ALTERNATIVES = 4
 # The steps a run other than a scheduled one takes: they move an open pull
 # request along or fix CI. New pull requests wait for a scheduled run.
 EVENT_ACTIONS = frozenset({"fix-ci", "fix", "close", "ready", "review",
@@ -183,8 +190,11 @@ HARD_RULES = """\
   close a labeled one only on its `no-gain` verdict. The owner merges.
   Never touch a fork's pull request. Leave every other pull request and
   branch alone.
-- At most one open `auto/` pull request, not counting CI fixes
-  (`auto/fix-ci-…`, `auto/fix-flake-…`) or labeled pull requests. One pull
+- At most two open `auto/` pull requests (MAX_AUTO: one being built while
+  the other is reviewed), not counting CI fixes (`auto/fix-ci-…`,
+  `auto/fix-flake-…`) or labeled pull requests. The other agent may work
+  on another pull request at the same time: touch only the one your step
+  names. One pull
   request per idea for its whole life: fixes, merges of main, and dropped
   commits all happen on it.
 - Nothing from the notes' "Tried and rejected", the ledger, an `auto/` pull
@@ -697,6 +707,8 @@ def log_line(plan_, outcome, *, run, report, after):
         "agent", "dispatch", "why", "needs_owner")}
     if plan_.get("focus"):
         line["focus"] = plan_["focus"]
+    if plan_.get("slot"):
+        line["slot"] = plan_["slot"]
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
     line.update(run)
@@ -877,16 +889,21 @@ def run_script(name, *arguments, stdout=subprocess.PIPE):
                           check=False)
 
 
-def next_decision(upstream=None, path=None, skip=()):
+def next_decision(upstream=None, path=None, skip=(), pr=None):
     """next_step.py's decision and whether it failed, leaving out the pull
-    requests `skip` names (held_prs). A decision read from `path` stands in
-    for running it."""
+    requests `skip` names (held_prs), or for pull request `pr` alone. A
+    decision read from `path` stands in for running it."""
     if path:
         decision = json.loads(read_text(path))
+        if isinstance(decision, list):
+            decision = decision[0]
         return decision, str(decision.get("reason", "")).startswith("error:")
     arguments = ["--upstream", upstream] if upstream else []
     for held in skip:
         arguments += ["--skip", held]
+    arguments += ["--max-auto", str(MAX_AUTO)]
+    if pr:
+        arguments += ["--pr", str(pr)]
     result = run_script("next_step.py", *arguments)
     try:
         decision = json.loads(result.stdout)
@@ -907,6 +924,93 @@ def upstream_check(out):
     with open(path, "w", encoding="utf-8") as file:
         run_script("check_upstream.py", "--json", stdout=file)
     return path
+
+
+def next_decisions(upstream=None, path=None, skip=()):
+    """next_step.py's step and its alternatives (the steps due with the
+    earlier ones' pull requests left out), and whether it failed."""
+    if path:
+        data = json.loads(read_text(path))
+        steps = data if isinstance(data, list) else [data]
+        return steps, str(steps[0].get("reason", "")).startswith("error:")
+    arguments = ["--upstream", upstream] if upstream else []
+    for held in skip:
+        arguments += ["--skip", held]
+    result = run_script("next_step.py", *arguments, "--max-auto",
+                        str(MAX_AUTO), "--alternatives", str(ALTERNATIVES))
+    try:
+        data = json.loads(result.stdout)
+        steps = data if isinstance(data, list) and data else [data]
+    except ValueError:
+        tail = result.stderr.strip().splitlines()[-1:] or ["no output"]
+        steps = [{"action": "none", "pr": None,
+                  "reason": f"error: next_step.py printed no decision: "
+                            f"{tail[0]}"}]
+    failed = (result.returncode != 0 or not isinstance(steps[0], dict) or
+              str(steps[0].get("reason", "")).startswith("error:"))
+    return steps, failed
+
+
+def second_step(steps, first):
+    """The other agent's step: the first alternative it takes, on another
+    pull request, or None. A step that is only a benchmark run stays for
+    a run's first slot."""
+    agent = AGENTS.get(first.get("action") or "none")
+    if agent is None:
+        return None
+    for step in steps[1:]:
+        other = AGENTS.get(step.get("action") or "none")
+        if (other and other != agent and step.get("dispatch") != "benchmark"
+                and (step.get("pr") is None or
+                     step.get("pr") != first.get("pr"))):
+            return step
+    return None
+
+
+def plan_second(steps, first_step, first, *, kind, env, log, now):
+    """The other agent's plan and step, or None: beside the run's first
+    plan `first`, on another pull request, counted with it against the
+    day's caps, and only when it may start an agent."""
+    if (not first["agent"] or first["agent"] == "smoke" or
+            first.get("dispatch") or env["mode"] == "off"):
+        return None
+    step = second_step(steps, first_step)
+    if step is None:
+        return None
+    head, branch, protected = None, None, []
+    if step.get("pr"):
+        try:
+            head, branch, protected = pull_facts(Rest(), REPOSITORY,
+                                                 step["pr"])
+        except (RestError, KeyError):
+            return None
+    started = {key: first.get(key) for key in (
+        "time", "kind", "mode", "ref", "action", "pr", "agent", "focus")}
+    started["outcome"] = "running"
+    second = plan(step, kind=kind, mode=env["mode"], log=log + [started],
+                  now=now, main_sha=first["main"], head=head,
+                  pr_branch=branch, protected=protected,
+                  run_number=env["run_number"], ref=env["ref"])
+    if not second["agent"]:
+        return None
+    second.update(hint=first.get("hint", ""), retry_label=None, slot=2,
+                  notify=bool(first_notice(second, log)),
+                  notice_pending=None)
+    return second, step
+
+
+def opened_key(rest, plan_, repository=REPOSITORY):
+    """For new work (implement, upgrade): "opened #N" once a pull request
+    from the run's branch exists, else the plan's key, so Record sees
+    progress though, with room for another auto/ pull request, the same
+    step may still be due. None when GitHub cannot say."""
+    owner = repository.split("/")[0]
+    try:
+        pulls = rest.get(f"repos/{repository}/pulls?state=all&head={owner}:"
+                         f"{plan_['branch']}&per_page=5")
+    except RestError:
+        return None
+    return f"opened #{pulls[0]['number']}" if pulls else plan_["key"]
 
 
 def pull_facts(rest, repository, number):
@@ -998,8 +1102,9 @@ def command_decide(arguments, now=None):
             not arguments.decision):
         upstream = upstream_check(arguments.out)
     retried = [{"retry": retry}] if retry else []
-    decision, failed = next_decision(upstream, arguments.decision,
-                                     skip=held_prs(log + retried))
+    steps, failed = next_decisions(upstream, arguments.decision,
+                                   skip=held_prs(log + retried))
+    decision = steps[0]
     head, branch, protected = None, None, []
     pr = decision.get("pr")
     if pr and not failed and env["mode"] != "off":
@@ -1018,20 +1123,25 @@ def command_decide(arguments, now=None):
     result["notify"] = bool(first_notice(result, log))
     result["notice_pending"] = (None if result["notify"] or
                                 env["mode"] == "off" else unsent_notice(log))
-    write_text(os.path.join(arguments.out, "decision.json"),
-               json.dumps(decision, indent=1, ensure_ascii=False) + "\n")
-    write_text(os.path.join(arguments.out, "plan.json"),
-               json.dumps(result, indent=1, ensure_ascii=False) + "\n")
-    if result["agent"]:
-        definition = ("" if result["agent"] == "smoke"
-                      else agent_definition(result["agent"]))
-        notes = notes_section(
-            read_text(os.path.join(arguments.state, "ledger.md")),
-            read_text(os.path.join(arguments.state,
-                                   "tried-and-rejected.md")))
-        write_text(os.path.join(arguments.out, "brief.md"),
-                   brief(result, decision, definition, notes=notes,
-                         run_url=env["run_url"]))
+    second = None if failed else plan_second(
+        steps, decision, result, kind=kind, env=env, log=log, now=now)
+    notes = notes_section(
+        read_text(os.path.join(arguments.state, "ledger.md")),
+        read_text(os.path.join(arguments.state, "tried-and-rejected.md")))
+    for suffix, (plan_, step) in (("", (result, decision)),
+                                  ("-2", second or (None, None))):
+        if plan_ is None:
+            continue
+        write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
+                   json.dumps(step, indent=1, ensure_ascii=False) + "\n")
+        write_text(os.path.join(arguments.out, f"plan{suffix}.json"),
+                   json.dumps(plan_, indent=1, ensure_ascii=False) + "\n")
+        if plan_["agent"]:
+            definition = ("" if plan_["agent"] == "smoke"
+                          else agent_definition(plan_["agent"]))
+            write_text(os.path.join(arguments.out, f"brief{suffix}.md"),
+                       brief(plan_, step, definition, notes=notes,
+                             run_url=env["run_url"]))
     write_output("agent", result["agent"] or "")
     write_output("run", "true" if runs_agent(result) else "false")
     write_output("dispatch_pr", str(result["dispatch"])
@@ -1040,7 +1150,16 @@ def command_decide(arguments, now=None):
     write_output("branch", result["branch"])
     write_output("label", result["label"])
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
+    plan_2 = second[0] if second else None
+    write_output("agent_2", plan_2["agent"] if plan_2 else "")
+    write_output("run_2", "true" if plan_2 and runs_agent(plan_2) else "false")
+    write_output("branch_2", plan_2["branch"] if plan_2 else "")
+    write_output("label_2", plan_2["label"] if plan_2 else "")
+    write_output("schema_2", json.dumps(report_schema(plan_2), separators=(
+        ",", ":")) if plan_2 else "")
     write_summary(summary_markdown(result))
+    if plan_2:
+        write_summary(summary_markdown(plan_2))
     print(json.dumps(result, indent=1, ensure_ascii=False))
     return 0
 
@@ -1054,7 +1173,10 @@ def command_record(arguments):
                                         plan_["agent"] == "smoke")
     after_decision, after_key = None, None
     if ran and plan_["agent"] != "smoke":
-        decision, failed = next_decision(path=arguments.decision)
+        # A pull request's step is judged by that pull request's next step
+        # (the other agent's may come first overall).
+        decision, failed = next_decision(path=arguments.decision,
+                                         pr=plan_.get("pr"))
         if not failed:
             after_decision = decision
             head = None
@@ -1067,6 +1189,11 @@ def command_record(arguments):
             after_key = step_key(decision.get("action") or "none",
                                  decision.get("pr"), head or plan_["main"],
                                  decision.get("round"))
+        if (plan_["action"] in ("implement", "upgrade") and
+                not arguments.decision):
+            opened = opened_key(Rest(), plan_)
+            if opened is not None:
+                after_key = opened
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
                        os.environ.get("USAGE_LIMIT") == "true", after_key,
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
