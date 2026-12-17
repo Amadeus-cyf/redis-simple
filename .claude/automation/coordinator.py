@@ -55,6 +55,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -154,6 +155,25 @@ STREAK_OUTCOMES = FAILED | {"decide-error"}
 # did; a run that a usage limit or a cancel cut short keeps its turn.
 FOCUSES = ("feature", "performance")
 TURN_TAKEN = frozenset({"success", "no-progress", "failure", "dry-run"})
+
+# Every auto/ pull request carries one label for its kind: the
+# implementation agent gives it when it opens one, and Record labels one
+# still without by pr_kind's rules. (name, color, description)
+KIND_LABELS = {
+    "ci fix": ("autoresearch: ci fix", "d73a4a",
+               "A CI or flaky-test fix the auto-research automation opened"),
+    "performance": ("autoresearch: performance", "0e8a16",
+                    "An optimization the auto-research automation measured"),
+    "feature": ("autoresearch: feature", "1d76db",
+                "A Redis command or option the auto-research automation "
+                "added"),
+    "upgrade": ("autoresearch: upgrade", "fbca04",
+                "An upgrade (Redis, the toolchain, a dependency) the "
+                "auto-research automation opened"),
+    "other": ("autoresearch: other", "c5def5",
+              "Docs, tests, style, or another change the auto-research "
+              "automation opened"),
+}
 
 ATTRIBUTION = (
     "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
@@ -1036,6 +1056,60 @@ def upstream_check(out):
     return path
 
 
+def pr_kind(branch, body, files):
+    """An auto/ pull request's kind (KIND_LABELS), for one its agent did
+    not label: a CI fix or an upgrade by its branch, a performance idea by
+    its Benchmark-Targets line, a Redis feature by a command it adds to the
+    command table, and anything else as other."""
+    name = branch.split("/", 1)[-1]
+    if name.startswith(("fix-ci-", "fix-flake-")):
+        return "ci fix"
+    if re.match(r"\d{4}-\d{2}-\d{2}-upgrade-", name):
+        return "upgrade"
+    if re.search(r"^Benchmark-Targets:", body or "", re.MULTILINE):
+        return "performance"
+    for file in files:
+        if (file.get("filename") == "server/commands/command.cpp" and
+                re.search(r'^\+\s*\w+Command\(\s*"[A-Z]',
+                          file.get("patch") or "", re.MULTILINE)):
+            return "feature"
+    return "other"
+
+
+def unlabeled_kinds(rest, repository=REPOSITORY):
+    """[(number, kind)]: each open auto/ pull request from this repository
+    without a kind label, and the kind it should carry."""
+    names = {name for name, _, _ in KIND_LABELS.values()}
+    found = []
+    for pull in rest.get_all(f"repos/{repository}/pulls?state=open"):
+        if (not pull["head"]["ref"].startswith("auto/") or
+                (pull["head"].get("repo") or {}).get("full_name") !=
+                repository or
+                {label.get("name") for label in pull.get("labels") or []}
+                & names):
+            continue
+        files = rest.get_all(f"repos/{repository}/pulls/{pull['number']}"
+                             "/files")
+        found.append((pull["number"],
+                      pr_kind(pull["head"]["ref"], pull.get("body"), files)))
+    return found
+
+
+def command_labels(arguments):
+    """Writes the kind labels Record adds, one tab-separated line each:
+    pull request, label, color, description. None when GitHub cannot say:
+    a label never fails a run."""
+    try:
+        found = unlabeled_kinds(Rest())
+    except (RestError, KeyError, TypeError) as error:
+        print(f"labels: {error}", file=sys.stderr)
+        found = []
+    write_text(arguments.out, "".join(
+        f"{number}\t" + "\t".join(KIND_LABELS[kind]) + "\n"
+        for number, kind in found))
+    return 0
+
+
 def next_decisions(upstream=None, path=None, skip=()):
     """next_step.py's step and its alternatives (the steps due with the
     earlier ones' pull requests left out), and whether it failed."""
@@ -1425,12 +1499,14 @@ def main(argv=None):
                         help="a checkout of the state branch")
     append.add_argument("--record", required=True,
                         help="the record command's --out folder")
+    labels = commands.add_parser("labels")
+    labels.add_argument("--out", required=True)
     output = commands.add_parser("output")
     output.add_argument("--name", required=True)
     output.add_argument("--file", required=True)
     arguments = parser.parse_args(argv)
     return {"decide": command_decide, "record": command_record,
-            "append": command_append,
+            "append": command_append, "labels": command_labels,
             "output": command_output}[arguments.command](arguments)
 
 

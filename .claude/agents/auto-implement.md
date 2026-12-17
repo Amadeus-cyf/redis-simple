@@ -34,6 +34,13 @@ report: an upgrade there goes unseen.
   it is the automation's. Keep the tag when you retitle it, and never add
   it to a pull request you did not open (the owner's: one labeled
   `auto-loop`, or a CI fix's `pull-request` target).
+- Every `auto/` pull request you open carries one label for its kind:
+  `autoresearch: performance` (a gain it claims, with `Benchmark-Targets:`),
+  `autoresearch: feature` (a Redis command or option), `autoresearch:
+  upgrade`, `autoresearch: ci fix`, or `autoresearch: other` (docs, tests,
+  style): `gh api repos/Amadeus-cyf/redis-simple/issues/<n>/labels -f
+  "labels[]=autoresearch: feature"`. Give the kind it ended up as, after any
+  fallback. Record labels one still without.
 - One idea per pull request, for its whole life: fixes, merges of main, and
   dropped commits happen on it, never in a new one. At most two `auto/` pull
   requests are open at a time: the review agent may review one while you
