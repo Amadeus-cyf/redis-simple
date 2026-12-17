@@ -440,5 +440,23 @@ class ReleasedAfterTest(unittest.TestCase):
             self.released_after("v1.0.0", "0" * 39 + "1")
 
 
+
+class PinnedActionTest(unittest.TestCase):
+    def test_a_commit_pin_counts_by_its_release_comment(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, ".github", "workflows"))
+            with open(os.path.join(root, ".github", "workflows", "a.yml"),
+                      "w", encoding="utf-8") as file:
+                file.write(
+                    "      - uses: actions/checkout@v7\n"
+                    "        uses: anthropics/claude-code-action@"
+                    + "b" * 40 + "  # v1.0.298\n"
+                    # A commit without its release cannot be tracked.
+                    "      - uses: other/action@" + "c" * 40 + "\n")
+            self.assertEqual(check_upstream.actions_used(root),
+                             {"actions/checkout": 7,
+                              "anthropics/claude-code-action": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
