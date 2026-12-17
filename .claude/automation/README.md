@@ -472,13 +472,16 @@ known, and compared with `main`'s judge.
 | --- | --- | --- |
 | a run of `main` against itself | a clean pass | `incomplete` that flags nothing; any flagged row is a false alarm |
 | a slowdown planted on purpose | `regression`, confirmed on an expected row its controls did not flag | only `unclear` there is inconclusive |
+| a planted slowdown removed (a gain), judged with the `targets` its PR would declare | a clean pass when the gain meets them (`met`), `no-gain` when it falls short | `incomplete`; a regression or unclear verdict is a false alarm |
 
 - **The records:** `eval/corpus.json` lists them, and `eval/runs/<name>/`
   keeps each run's measurement files (xz-compressed) and, for a planted
   slowdown, its `planted.diff`. They hold 5 runs of no change, a steady
-  slowdown, and a stall in one round of five (2 ms in every 10 ms). A
-  planted record names its `expect`ed tools and platforms, and the
-  no-change runs measured alongside it as `controls`.
+  slowdown, a stall in one round of five (2 ms in every 10 ms), three
+  small planted slowdowns in the server's code (a second key lookup, a
+  copied bulk reply, a copied ZADD member), and the same three removed as
+  gains. A planted record names its `expect`ed tools and platforms, and
+  the no-change runs measured alongside it as `controls`.
 - **Check a planted record before it counts:** its raw rounds must show
   the slowdown on its expected rows. A freeze every 500 ms did not: each
   client waits for its reply, so only the requests in flight waited, too
@@ -486,20 +489,26 @@ known, and compared with `main`'s judge.
   counted).
 - **The scorecard:** `eval_judge.py --baseline-ref origin/main` replays every
   record through this checkout's judge and `main`'s. Its totals count
-  slowdowns caught and no-change runs passed apart, since a judge that
-  passes everything gets every no-change run right, and how many of a
-  slowdown's rows each judge flagged. A verdict no judge
+  slowdowns caught, no-change runs passed, and gains credited or rejected
+  apart, since a judge that passes everything gets every no-change run
+  right, and how many of a slowdown's rows each judge flagged. A verdict no judge
   gives (an error, an empty one) makes it exit 1.
 - **In CI:** the Quality job runs it for any pull request that changes the
   judge or the records, with `main`'s script and records, and fails only
   when the scorer does. The numbers are the owner's evidence, not a gate.
-- **Adding a record:** a pull request the owner merges. The right kinds are
-  a benchmark dispatch with `base` and `head` the same commit, which posts
-  a neutral check, or a planted slowdown on a throwaway branch, dispatched
-  from that branch (`--ref`) so its failing verdict lands there, with its
-  diff as `planted.diff` and its controls. A record is never edited to make
-  a judge pass. `.claude/automation/` is a protected path, so an `auto/`
-  pull request that touches one goes to the owner.
+- **Adding a record:** a pull request the owner merges. A record is never
+  edited to make a judge pass. `.claude/automation/` is a protected path, so
+  an `auto/` pull request that touches one goes to the owner. The right
+  kinds are:
+  - no change: a dispatch with `base` and `head` the same commit, which
+    posts a neutral check;
+  - a planted slowdown: a throwaway branch, dispatched from that branch
+    (`--ref`) so its failing verdict lands there, with its diff as
+    `planted.diff` and its controls;
+  - a gain: the same plant reversed (`base` the plant, `head` its parent,
+    with `targets`), also from a throwaway branch. A `no-gain` or `unclear`
+    verdict fails the run, and from `main` that lands on `main`'s latest
+    commit.
 - **A replay's limit:** it cannot measure rows again, so a row the Confirm
   step would settle stays `unclear` unless the recorded run measured it
   again too.

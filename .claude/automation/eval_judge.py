@@ -19,6 +19,13 @@ measurement files (the measure jobs' PLATFORM--PART.json, xz-compressed):
               such rows is inconclusive, and anything else a miss. An
               "exploratory" record is shown but left out of the totals,
               until its expected rows are shown to be the slowdown's.
+  gain        the head removes a cost planted in the base, and "targets"
+              is what such a pull request would declare (judged with
+              --targets, as the benchmark workflow judges one). "met" says
+              whether the gain reaches the targets. Right: a clean pass for
+              a gain that meets them ("credited"), and no-gain for one
+              that falls short ("rejected"); a regression or unclear
+              verdict is a false alarm.
 
 Each judge replays every run, and the scorecard compares a candidate judge
 with a baseline (main's), entry by entry. The numbers decide nothing: a
@@ -58,7 +65,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
 CORPUS = os.path.join(".claude", "automation", "eval")
 MEASURE = os.path.join("scripts", "measure")
-TRUTHS = ("no-change", "regression")
+TRUTHS = ("no-change", "regression", "gain")
 # What judge_benchmark.py can say about a run it judges. "none" and
 # "judge-changed" need options a replay never passes, and "error" means
 # the judge could not judge: on a recorded run, all three are invalid.
@@ -73,6 +80,7 @@ PLATFORMS = {"linux": ("Linux x86_64", "Linux arm64"),
 PARTS = ("cpu", "memory")
 MARKS = {"passed": "✅", "incomplete": "➖", "false alarm": "❌",
          "caught": "✅", "inconclusive": "❔", "missed": "❌",
+         "credited": "✅", "rejected": "✅", "over-credited": "❌",
          "invalid": "❌"}
 
 
@@ -159,6 +167,14 @@ def check_corpus(entries, folder):
                 problems.append(f"{name}: a counted regression names the "
                                 "no-change records measured alongside it "
                                 "(controls)")
+        if entry.get("truth") == "gain":
+            if not isinstance(entry.get("targets"), str) or not entry[
+                    "targets"].strip():
+                problems.append(f"{name}: a gain names the targets its "
+                                "pull request would declare (targets)")
+            if not isinstance(entry.get("met"), bool):
+                problems.append(f"{name}: a gain says whether it meets its "
+                                "targets (met: true or false)")
         problems += check_files(folder, entry)
     return problems
 
@@ -174,15 +190,17 @@ def unpack(folder, name, into):
     return into
 
 
-def run_judge(judge_folder, runs, platforms="all"):
+def run_judge(judge_folder, runs, platforms="all", targets=None):
     """The verdict a judge gives a run's files, as judge_benchmark.py writes
-    it to --output. Each judge runs in a process of its own, so two versions
-    never share a module."""
+    it to --output, for a change that declares `targets` if given. Each
+    judge runs in a process of its own, so two versions never share a
+    module."""
     with tempfile.TemporaryDirectory() as scratch:
         output = os.path.join(scratch, "verdict.json")
+        claimed = ["--targets", targets] if targets else []
         result = subprocess.run(
             [sys.executable, os.path.join(judge_folder, "judge_benchmark.py"),
-             runs, "--platforms", platforms, "--output", output],
+             runs, "--platforms", platforms, *claimed, "--output", output],
             capture_output=True, text=True, check=False)
         if not os.path.exists(output):
             raise RuntimeError(f"{judge_folder}: no verdict for {runs}: "
@@ -245,7 +263,17 @@ def score(entry, verdict, controls=(), expected=None):
     unclear = rows(verdict, "unclear")
     result = {"status": status, "regressions": len(regressions),
               "unclear": len(unclear)}
-    if entry["truth"] == "no-change":
+    if entry["truth"] == "gain":
+        if status in ("regression", "unclear"):
+            result["outcome"] = "false alarm"
+        elif status == "incomplete":
+            result["outcome"] = "incomplete"
+        elif entry["met"]:
+            result["outcome"] = "credited" if status in CLEAN else "missed"
+        else:
+            result["outcome"] = ("rejected" if status == "no-gain" else
+                                 "over-credited")
+    elif entry["truth"] == "no-change":
         flagged = status in FLAGGED or regressions or unclear
         if flagged:
             result["outcome"] = "false alarm"
@@ -276,7 +304,8 @@ def score(entry, verdict, controls=(), expected=None):
             result["outcome"] = "inconclusive"
         else:
             result["outcome"] = "missed"
-    result["right"] = result["outcome"] in ("passed", "caught")
+    result["right"] = result["outcome"] in ("passed", "caught",
+                                            "credited", "rejected")
     return result
 
 
@@ -301,6 +330,10 @@ def cell(result):
 def answer(entry):
     if entry["truth"] == "no-change":
         return "no change"
+    if entry["truth"] == "gain":
+        return (f"gain on {entry['targets']}, "
+                + ("meets its target" if entry["met"] else
+                   "below its target"))
     expect = entry["expect"]
     text = f"slowdown in {', '.join(expect['tools'])}"
     if expect.get("platforms"):
@@ -318,16 +351,22 @@ def totals(entries, results):
              if results.get(e["name"]) and not e.get("exploratory")]
     planted = [r for e, r in pairs if e["truth"] == "regression"]
     quiet = [r for e, r in pairs if e["truth"] == "no-change"]
+    real = [r for e, r in pairs if e["truth"] == "gain" and e["met"]]
+    small = [r for e, r in pairs if e["truth"] == "gain" and not e["met"]]
 
     def count(group, outcome):
         return sum(r["outcome"] == outcome for r in group)
 
     caught = count(planted, "caught")
-    invalid = count(planted, "invalid") + count(quiet, "invalid")
+    invalid = sum(count(group, "invalid")
+                  for group in (planted, quiet, real, small))
     flagged = sum(r.get("confirmed", 0) + r.get("unsure", 0)
                   for r in planted)
     rows = sum(r.get("expected") or 0 for r in planted)
-    text = (f"{'⚠️ ' if caught < len(planted) or invalid else ''}caught "
+    wrong = (caught < len(planted) or
+             count(real, "credited") < len(real) or
+             count(small, "rejected") < len(small))
+    text = (f"{'⚠️ ' if wrong or invalid else ''}caught "
             f"{caught} of {len(planted)} planted slowdowns "
             f"({count(planted, 'inconclusive')} inconclusive, "
             f"{count(planted, 'missed')} missed; flagged {flagged}"
@@ -336,6 +375,14 @@ def totals(entries, results):
             f"({count(quiet, 'incomplete')} incomplete, "
             f"{sum(r['regressions'] for r in quiet)} false regressions, "
             f"{sum(r['unclear'] for r in quiet)} unclear rows)")
+    if real or small:
+        alarms = count(real, "false alarm") + count(small, "false alarm")
+        text += (f"; credited {count(real, 'credited')} of {len(real)} "
+                 f"gains that meet their target and rejected "
+                 f"{count(small, 'rejected')} of {len(small)} that fall "
+                 f"short ({alarms} false alarms, "
+                 f"{count(real, 'missed')} missed, "
+                 f"{count(small, 'over-credited')} over-credited)")
     if invalid:
         text += f"; {invalid} invalid verdicts"
     return text + "."
@@ -380,7 +427,8 @@ def evaluate(judges, entries, corpus, everything=None):
             with tempfile.TemporaryDirectory() as scratch:
                 runs = unpack(corpus, entry["name"], scratch)
                 verdicts[entry["name"]] = run_judge(
-                    folder, runs, entry.get("platforms", "all"))
+                    folder, runs, entry.get("platforms", "all"),
+                    entry.get("targets"))
                 if entry["truth"] == "regression":
                     expected[entry["name"]] = expected_rows(runs, entry)
         columns[name] = {

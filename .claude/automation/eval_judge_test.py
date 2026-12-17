@@ -24,6 +24,10 @@ PLANTED = {"name": "slow", "truth": "regression", "platforms": "linux",
            "expect": {"tools": ["cpu"], "platforms": ["Linux x86_64"]}}
 EXPLORATORY = {"name": "stall", "truth": "regression", "exploratory": True,
                "platforms": "linux", "expect": {"tools": ["latency-p99"]}}
+GAIN = {"name": "fast", "truth": "gain", "platforms": "linux",
+        "targets": "instructions/pipelined-get", "met": True}
+SMALL = dict(GAIN, name="faster", targets="instructions/collections",
+             met=False)
 
 
 def row(tool, platform="Linux x86_64", label="SET"):
@@ -105,6 +109,23 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual((result["outcome"], result["confirmed"]),
                          ("caught", 1))
 
+    def test_a_gain_is_credited_only_when_it_meets_its_target(self):
+        for status in ("pass", "pass-partial"):
+            self.assertEqual(outcome(GAIN, verdict(status)), "credited")
+            self.assertEqual(outcome(SMALL, verdict(status)),
+                             "over-credited")
+        self.assertEqual(outcome(GAIN, verdict("no-gain")), "missed")
+        self.assertEqual(outcome(SMALL, verdict("no-gain")), "rejected")
+        for task in (GAIN, SMALL):
+            for given in (verdict("regression", regressions=[row("cpu")]),
+                          verdict("unclear", unclear=[row("cpu")])):
+                self.assertEqual(outcome(task, given), "false alarm")
+            self.assertEqual(outcome(task, verdict("incomplete")),
+                             "incomplete")
+            self.assertEqual(outcome(task, {}), "invalid")
+        self.assertTrue(eval_judge.score(SMALL, verdict("no-gain"))["right"])
+        self.assertFalse(eval_judge.score(GAIN, verdict("no-gain"))["right"])
+
     def test_scorecard_totals(self):
         def score(entry, given):
             return eval_judge.score(entry, given)
@@ -145,6 +166,18 @@ class ScoreTest(unittest.TestCase):
             "stall": score(EXPLORATORY, verdict("pass"))}})
         self.assertIn("No counted planted slowdown among these records",
                       only)
+        gains = eval_judge.scorecard([NO_CHANGE, GAIN, SMALL], {"candidate": {
+            "same": score(NO_CHANGE, verdict("pass")),
+            "fast": score(GAIN, verdict("pass")),
+            "faster": score(SMALL, verdict("pass"))}})
+        self.assertIn("| fast | gain on instructions/pipelined-get, meets "
+                      "its target | ✅ credited: pass", gains)
+        self.assertIn("| faster | gain on instructions/collections, below "
+                      "its target | ❌ over-credited: pass", gains)
+        self.assertIn("; credited 1 of 1 gains that meet their target and "
+                      "rejected 0 of 1 that fall short (0 false alarms, 0 "
+                      "missed, 1 over-credited).", gains)
+        self.assertIn("**candidate:** ⚠️ caught 0 of 0", gains)
 
 
 class CorpusTest(unittest.TestCase):
@@ -178,7 +211,9 @@ class CorpusTest(unittest.TestCase):
                   "platforms": "linux"},
                  dict(PLANTED, name="lost", controls=["nowhere"],
                       expect={"tools": ["cpu"],
-                              "platforms": ["macOS arm64"]})], folder)
+                              "platforms": ["macOS arm64"]}),
+                 {"name": "vague", "truth": "gain", "platforms": "linux",
+                  "targets": " ", "met": "yes"}], folder)
         self.assertIn("same: named twice", problems)
         self.assertTrue(any(p.startswith("odd: truth") for p in problems))
         self.assertTrue(any("expect.tools" in p for p in problems))
@@ -192,6 +227,10 @@ class CorpusTest(unittest.TestCase):
                       problems)
         self.assertTrue(any(p.startswith("lost: expect.platforms")
                             for p in problems))
+        self.assertIn("vague: a gain names the targets its pull request "
+                      "would declare (targets)", problems)
+        self.assertIn("vague: a gain says whether it meets its targets "
+                      "(met: true or false)", problems)
 
     def test_unpack_decompresses(self):
         with tempfile.TemporaryDirectory() as into:
@@ -219,7 +258,18 @@ class RunJudgeTest(unittest.TestCase):
                           open(output, "w"))
                 """)
             got = eval_judge.run_judge(folder, folder, "linux")
-        self.assertEqual(got, {"status": "pass", "platforms": "linux"})
+            self.assertEqual(got, {"status": "pass", "platforms": "linux"})
+            # A gain's record declares its targets, as its PR would.
+            self.fake_judge(folder, """\
+                import json, sys
+                output = sys.argv[sys.argv.index("--output") + 1]
+                targets = sys.argv[sys.argv.index("--targets") + 1]
+                json.dump({"status": "pass", "targets": targets},
+                          open(output, "w"))
+                """)
+            got = eval_judge.run_judge(folder, folder, "linux",
+                                       "instructions/large-values")
+        self.assertEqual(got["targets"], "instructions/large-values")
 
     def test_a_judge_without_a_verdict_is_an_error(self):
         with tempfile.TemporaryDirectory() as folder:
