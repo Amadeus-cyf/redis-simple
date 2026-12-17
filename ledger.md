@@ -46,3 +46,6 @@
 - 2026-12-17 · automation · the Agent job's git extraheader is still DEFAULT_WORKFLOW_TOKEN (not GH_TOKEN); committed #191 through the git data API with the App token (tree 986b9971 matched the local commit), and its ci run queued as claude[bot] with no approval · tooling
 - 2026-12-17 · #191 · LLVM 23.1.7 → 23.1.8: both pinned SHA-256 sums match GitHub's asset digests and the SLSA records (X64 086f7f95…4e3d9e, ARM64 95845541…5f2b5b); CI passed with clang-tidy 23.1.8 (146 files, no findings) and the Clang 23.1.8 fuzz suite (17 of 17) · LGTM round 1, no points
 - 2026-12-17 · review tooling · scripts/server_unchanged.sh reads changed paths on stdin and waits forever if given an argument; pipe it `git diff --name-only <base> <head>` · tooling note
+- 2026-12-17 · #192 · eval_idea.py check rejects callgrind function names over 300 chars, which covers hot templated code: 40/921 names in a collections-style profile, Dict<…CompactString…> 422 chars at 6.0% self, request_parser::Parse 331 chars at 2.65% self · should-fix
+- 2026-12-17 · #192 · eval_idea's report SCHEMA has no maxItems/maxLength, so recorded() silently drops a whole comparison with >3 ideas or a >300-char field · nit
+- 2026-12-17 · #192 · new proposal-check paragraph in auto-implement.md sits after step 3, apart from step 2's hot_functions.py filter it extends · nit
