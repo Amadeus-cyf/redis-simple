@@ -128,7 +128,7 @@ Formatting is pinned to clang-format 23, so local and CI output stay the
 same:
 
 - **Linux:** `scripts/install_llvm.sh build/llvm` installs the LLVM release CI
-  pins (23.1.7) from LLVM's GitHub releases, checked against the SHA-256 it
+  pins (23.1.8) from LLVM's GitHub releases, checked against the SHA-256 it
   pins. It keeps clang, clang-format, clang-tidy, run-clang-tidy, and clang's
   resource directory, about 560 MB of the 2 GB archive, and reuses an
   existing installation of that version.
