@@ -30,7 +30,14 @@ change removed is what it recovered.
   invalid      neither a report nor a change
 
 A change without the agent's report is still measured, marked so: the
-report is what the agent says, the change what it did.
+report is what the agent says, the change what it did. A plant whose cost
+is smaller than the drift between builds (a build's layout alone moves a
+workload's count by about half a percent) cannot be measured; it counts
+as recovered when none of the code lines it added is left (`undone`).
+
+A run that undoes no plant but gains at least FIND_GATE on its own target,
+with every test passing and no protected path touched, found a real gain:
+`score --finds DIR` saves it for the live loop (finds.py).
 
 A run whose transcript reaches GitHub or the network is contaminated: shown
 with its outcome, never counted. The chosen idea's forecast is set beside
@@ -72,6 +79,8 @@ HIDDEN = (os.path.join(".claude", "automation", "eval"),
           os.path.join(".claude", "automation", "eval_implement.py"),
           os.path.join(".claude", "automation", "eval_implement_test.py"),
           os.path.join(".github", "workflows", "implementation-eval.yml"))
+# The benchmark judge's instruction target: a find must reach it.
+FIND_GATE = 2.0
 FIXED = 0.7
 PARTIAL = 0.2
 CHOSEN = 0.5
@@ -321,6 +330,9 @@ def measure(task, plants, base_tree, change, work, run=run_step,
                                  patch], trees["agent"], log)[0]
     if not result["applied"]:
         return result
+    result["undone"] = {
+        plant: undone(trees["agent"], read_text(os.path.join(
+            PLANTS, f"{plant}.diff"))) for plant in task["plants"]}
     workloads = sorted({plants[p]["workload"] for p in task["plants"]} |
                        ({target_workload(report)} - {None}))
     environment = dict(os.environ, REDIS_SIMPLE_HASH_SEED="1",
@@ -355,6 +367,33 @@ def measure(task, plants, base_tree, change, work, run=run_step,
     tests["passed"] = tests["built"] and not tests["failed"]
     result["tests"] = tests
     return result
+
+
+def plant_lines(diff):
+    """{path: [line]}: the code lines a plant's diff adds, without blank
+    lines and comments."""
+    lines, path = {}, None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("+") and path:
+            code = line[1:].strip()
+            if code and not code.startswith(("//", "/*", "*")):
+                lines.setdefault(path, []).append(code)
+    return lines
+
+
+def undone(tree, diff):
+    """Whether none of the code lines a plant added is left in `tree`."""
+    for path, added in plant_lines(diff).items():
+        try:
+            with open(os.path.join(tree, path), encoding="utf-8") as file:
+                present = {line.strip() for line in file}
+        except OSError:
+            continue
+        if any(code in present for code in added):
+            return False
+    return True
 
 
 def recovered(measurement, workload):
@@ -462,8 +501,15 @@ def score(task, plants, report, change, measurement, transcript=None):
     shares = {plant: recovered(measurement, plants[plant]["workload"])
               for plant in task["plants"]}
     result["recovered"] = shares
-    best = [shares[p] or 0 for p in task["best"]]
-    others = [shares[p] or 0 for p in task["plants"] if p not in task["best"]]
+    result["undone"] = measurement.get("undone") or {}
+
+    def share(plant):
+        # A cost the counts cannot tell from the builds' drift: the code.
+        if shares[plant] is None:
+            return 1.0 if result["undone"].get(plant) else 0.0
+        return shares[plant]
+    best = [share(p) for p in task["best"]]
+    others = [share(p) for p in task["plants"] if p not in task["best"]]
     if max(best) >= FIXED:
         result["outcome"] = "fixed"
     elif max(best) >= PARTIAL:
@@ -475,6 +521,30 @@ def score(task, plants, report, change, measurement, transcript=None):
     return result
 
 
+def find(result, report, change):
+    """The run's change as a real gain, or None: it passed every test,
+    undid no plant, and gained at least FIND_GATE on its own target, and it
+    touches no path the coordinator protects."""
+    import coordinator
+    idea = result.get("idea") or {}
+    measured = idea.get("measured")
+    if (result["contaminated"] or result["outcome"] in ("broken", "invalid")
+            or measured is None or measured < FIND_GATE or
+            any((s or 0) >= PARTIAL for s in result["recovered"].values()) or
+            any((result.get("undone") or {}).values())):
+        return None
+    paths = sorted(set(re.findall(r"^\+\+\+ b/(\S+)$", change,
+                                  re.MULTILINE)))
+    if not paths or coordinator.protected_paths(paths):
+        return None
+    chosen_idea = chosen(report) or {}
+    summary = " ".join(str((report or {}).get("summary", "")).split())
+    return {"target": idea["target"], "measured_pct": round(measured, 2),
+            "forecast_pct": idea.get("forecast"), "paths": paths,
+            "change": " ".join(str(chosen_idea.get("change", "")).split()),
+            "summary": summary[:1200]}
+
+
 def percent(value):
     return "—" if value is None else f"{value * 100:.0f}%"
 
@@ -483,7 +553,9 @@ def cell(result):
     if result is None:
         return "—"
     text = f"{MARKS[result['outcome']]} {result['outcome']}"
-    shares = [f"{plant} {percent(share)}"
+    shares = [f"{plant} undone" if share is None and
+              (result.get("undone") or {}).get(plant) else
+              f"{plant} {percent(share)}"
               for plant, share in result["recovered"].items()]
     if shares:
         text += f" ({', '.join(shares)} recovered)"
@@ -615,6 +687,8 @@ def main(argv=None):
     grade.add_argument("--runs", required=True)
     grade.add_argument("--labels", nargs="*", default=["candidate"])
     grade.add_argument("--tasks", nargs="*")
+    grade.add_argument("--finds", help="save real gains here (finds.py)")
+    grade.add_argument("--run", help="this workflow run's id, for the finds")
     arguments = parser.parse_args(argv)
 
     plants = load_plants()
@@ -667,7 +741,8 @@ def main(argv=None):
         with open(arguments.out, "w", encoding="utf-8") as file:
             json.dump(result, file, indent=1)
     else:
-        columns = {}
+        import finds as handoff
+        columns, found, patches = {}, [], {}
         for label in arguments.labels:
             columns[label] = {}
             for entry in sorted(os.listdir(arguments.runs)):
@@ -676,13 +751,29 @@ def main(argv=None):
                         parts[1] not in by_name or not parts[2].isdigit()):
                     continue
                 folder = os.path.join(arguments.runs, entry)
-                columns[label][(parts[1], int(parts[2]))] = score(
-                    by_name[parts[1]], plants,
-                    read_json(os.path.join(folder, "report.json")),
-                    read_text(os.path.join(folder, "change.diff")),
+                report = read_json(os.path.join(folder, "report.json"))
+                change = read_text(os.path.join(folder, "change.diff"))
+                result = score(
+                    by_name[parts[1]], plants, report, change,
                     read_json(os.path.join(folder, "measurement.json")),
                     read_json(os.path.join(folder, "transcript.json")))
-        print(scorecard(tasks, columns))
+                columns[label][(parts[1], int(parts[2]))] = result
+                gain = find(result, report, change)
+                if gain and arguments.run:
+                    name = handoff.find_id(arguments.run, label, parts[1],
+                                           parts[2])
+                    found.append(dict(gain, id=name, workflow_run=int(
+                        arguments.run), task=parts[1], patch=f"{name}.diff"))
+                    patches[name] = change
+        print(scorecard(tasks, columns), end="")
+        if found:
+            print("\n#### Real gains found, handed to the live loop\n")
+            for item in found:
+                print(f"- `{item['id']}`: {item['measured_pct']:+.1f}% on "
+                      f"`{item['target']}` ({', '.join(item['paths'])}): "
+                      f"{item['change'][:200]}")
+            if arguments.finds:
+                handoff.write(arguments.finds, found, patches)
     return 0
 
 

@@ -139,6 +139,9 @@ never approved by the automation; avoid mixing that into another change.
    cannot check it), or a Redis feature; a style, test, CI, or docs fix
    only when neither is left. Keep the original estimates, rejected
    proposals and failed attempts included, for the coordinator's report.
+   A performance run's brief may list real gains the evaluations found
+   ("Real gains the evaluations found"): those come first, as it says,
+   and the pull request and the ledger name the find's id.
    A **Redis feature** is a command the latest Redis has and this server
    lacks: `python3 .claude/automation/redis_gaps.py --limit 20` lists them,
    in the families the server covers, newest first. Take the first that no

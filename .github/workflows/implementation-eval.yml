@@ -318,7 +318,8 @@ jobs:
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
           # shellcheck disable=SC2086
           python3 .claude/automation/eval_implement.py score --runs runs \
-            --labels ${LABELS} "${arguments[@]}" | tee scorecard.md
+            --labels ${LABELS} --finds finds --run "${GITHUB_RUN_ID}" \
+            "${arguments[@]}" | tee scorecard.md
           cat scorecard.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
@@ -326,3 +327,12 @@ jobs:
           name: scorecard
           path: scorecard.md
           retention-days: 90
+      # A real gain an agent found here, which this isolated run cannot
+      # publish: the coordinator's next performance run takes it from this
+      # artifact (finds.py) and opens the pull request through every gate.
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('finds/finds.json') != ''
+        with:
+          name: finds
+          path: finds/
+          retention-days: 30
