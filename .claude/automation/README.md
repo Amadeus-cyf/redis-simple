@@ -450,6 +450,11 @@ run are code with tests, and only the agent itself uses Claude.
   owner. On a public repository anyone can comment, so a stranger's post,
   tagged or not, starts no step, answers no review, and counts as no round
   or LGTM (`next_step.TRUSTED`, `by_review_agent`).
+- **The agents' action** is pinned to a release's commit
+  (`claude-code-action@<sha>  # v1.0.298`): a new release of the `v1` tag
+  once turned a default off without notice. Dependabot proposes each
+  update, and CI points such a pull request at a smoke run after merging
+  (`-f kind=smoke`), before the next scheduled run.
 - **Permission mode:** the agents run in auto mode (`--permission-mode
   auto`). `allowed_bots` turns the action's default off, and its fallback
   refuses every command that is not read-only.

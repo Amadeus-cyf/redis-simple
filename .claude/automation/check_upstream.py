@@ -252,14 +252,17 @@ def check_submodule(rest, root, run, name, path, repository):
 
 
 def actions_used(root):
-    """{owner/repo: major version} for every action the workflows use."""
+    """{owner/repo: major version} for every action the workflows use: by
+    its tag (`@v7`), or pinned to a commit with its release as a comment
+    (`@<sha>  # v1.0.298`), as Dependabot keeps a pin."""
     used = {}
     for path in sorted(glob.glob(os.path.join(root, ".github/workflows",
                                               "*.yml"))):
         with open(path) as file:
-            for match in re.finditer(r"uses: *([\w.-]+/[\w.-]+)@v(\d+)\b",
-                                     file.read()):
-                used[match[1]] = int(match[2])
+            for match in re.finditer(
+                    r"uses: *([\w.-]+/[\w.-]+)@(?:v(\d+)\b|[0-9a-f]{40}"
+                    r"[ \t]+#[ \t]*v(\d+)\b)", file.read()):
+                used[match[1]] = int(match[2] or match[3])
     return used
 
 
