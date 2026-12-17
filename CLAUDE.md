@@ -761,7 +761,10 @@ Before committing, run the relevant build and tests.
   `main`'s judge, in CI's Quality job. Add a record only by a pull request
   the owner merges: a run of a commit against itself, or a slowdown planted
   on a throwaway branch, dispatched from that branch, with the tools it
-  shows in and the no-change runs measured alongside it as controls. Count
+  shows in and the no-change runs measured alongside it as controls, or
+  that slowdown reversed as a gain (base the plant, head its parent), with
+  the targets its pull request would declare and whether the gain meets
+  them, also dispatched from a throwaway branch, never `main`. Count
   a planted record only once its expected rows are shown to be the
   slowdown's (until then it is exploratory). Never edit a record to make a
   judge pass.

@@ -224,8 +224,70 @@ class EvidenceTest(unittest.TestCase):
         with mock.patch.object(evidence.review_loop, "gather", return_value=data):
             row = evidence.observe(fixtures.FakeRest({}), 1, fixtures.NOW, [])
         self.assertFalse(row["auto"])
+        self.assertFalse(row["labeled"])
         self.assertFalse(row["experiment"])
         self.assertNotIn("jobs", row)
+
+    def test_the_loops_labeled_prs_are_selected_for_review_only(self):
+        # #192: a codex/ branch the owner labeled auto-loop, which the loop
+        # reviewed and fixed. An unlabeled branch and a fork's stay out.
+        repo = {"full_name": evidence.REPOSITORY}
+        loop = {"name": next_step.ci_failures.OPT_IN_LABEL}
+        labeled = {"number": 192, "state": "closed", "merged_at": "2026-12-17",
+                   "body": "Benchmark-Targets: " + TARGET, "labels": [loop],
+                   "head": {"ref": "codex/idea-evaluation", "sha": HEAD,
+                            "repo": repo}}
+        plain = {"number": 190, "labels": [],
+                 "head": {"ref": "auto-research-trust", "repo": repo}}
+        fork = {"number": 189, "labels": [loop],
+                "head": {"ref": "codex/x", "repo": None}}
+        rest = mock.Mock()
+        rest.get.return_value = [labeled, plain, fork]
+        self.assertEqual(evidence.recent(rest, 5), [192])
+        data = {"pull": labeled, "reviews": [], "issue_comments": [],
+                "review_comments": [], "commits": []}
+        with mock.patch.object(evidence.review_loop, "gather", return_value=data):
+            row = evidence.observe(fixtures.FakeRest({}), 192, fixtures.NOW, [])
+        self.assertEqual((row["auto"], row["labeled"], row["experiment"]),
+                         (False, True, False))
+        self.assertNotIn("jobs", row)
+        # Its review round counts; its author is not the agent's submission.
+        reviewed = dict(row, reviews=2, findings=3, verified=3)
+        text = eval_agent.report(snapshot(submission(), reviewed))
+        self.assertIn("| labeled, review only | merged |", text)
+        self.assertIn("must-fix or should-fix point | 4/6", text)
+        self.assertIn("Review recall | n/a | 0/2", text)
+        self.assertIn("Correct implementations | n/a | 0/1", text)
+        self.assertIn("1.5 runner minutes", text)
+
+    def test_the_auto_prs_bound_the_window_and_unreviewed_labels_drop(self):
+        repo = {"full_name": evidence.REPOSITORY}
+        loop = [{"name": next_step.ci_failures.OPT_IN_LABEL}]
+
+        def pull(number, ref, labels=()):
+            return {"number": number, "labels": list(labels),
+                    "head": {"ref": ref, "repo": repo}}
+        rest = mock.Mock()
+        rest.get.return_value = [
+            pull(195, "codex/a", loop), pull(194, "auto/a"),
+            pull(193, "owner", loop), pull(192, "auto/b"),
+            pull(191, "older", loop)]
+        self.assertEqual(evidence.recent(rest, 2), [195, 194, 193, 192])
+        self.assertEqual(evidence.recent(rest, 1), [195, 194])
+        rows = {194: {"pr": 194, "labeled": False, "reviews": 0},
+                195: {"pr": 195, "labeled": True, "reviews": 0},
+                193: {"pr": 193, "labeled": True, "reviews": 1}}
+        rest.get.return_value = {"workflow_runs": []}
+        with mock.patch.object(evidence, "recent",
+                               return_value=[195, 194, 193]), \
+                mock.patch.object(evidence, "observe",
+                                  side_effect=lambda _r, n, *_: rows[n]):
+            # Labeled but never reviewed: the loop did nothing there.
+            self.assertEqual([p["pr"] for p in evidence.collect(
+                rest, None, 2, 0)["pulls"]], [194, 193])
+            # A PR named with --pr stays.
+            self.assertEqual([p["pr"] for p in evidence.collect(
+                rest, [195], 2, 0)["pulls"]], [195])
 
     def test_only_current_complete_target_evidence_earns_a_gain(self):
         data = {"pull": {"number": 1, "head": {"sha": HEAD}},
