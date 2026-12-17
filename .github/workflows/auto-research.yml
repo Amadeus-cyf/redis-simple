@@ -346,6 +346,20 @@ jobs:
           elif [[ -n "${open}" ]]; then
             gh issue close "${open}" --repo "${GITHUB_REPOSITORY}" --comment "Run ${RUN_URL} made progress again."
           fi
+      # Every auto/ pull request carries one label for its kind; the
+      # implementation agent gives it, and this labels one still without.
+      - name: Label auto/ pull requests by kind
+        if: github.ref == 'refs/heads/main' && vars.AUTO_RESEARCH_MODE == 'live'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .claude/automation/coordinator.py labels --out "${RUNNER_TEMP}/labels.tsv"
+          while IFS=$'\t' read -r number label color description; do
+            gh label create "${label}" --repo "${GITHUB_REPOSITORY}" --color "${color}" \
+              --description "${description}" 2> /dev/null || :
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" -f "labels[]=${label}" --silent
+          done < "${RUNNER_TEMP}/labels.tsv"
       # The release is in the run log now, so the label that asked for it
       # comes off; until then, a later run would honor it again.
       - name: Take the retry label off

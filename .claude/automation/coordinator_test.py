@@ -1069,5 +1069,58 @@ class FindsTest(unittest.TestCase):
             plain, IMPLEMENT, "You implement."))
 
 
+
+class KindLabelTest(unittest.TestCase):
+    TABLE = [{"filename": "server/commands/command.cpp",
+              "patch": '@@ -1 +1,2 @@\n+    WriteCommand("HGETEX", h, VariableArity(3), OneKey()),\n'}]
+
+    def test_each_kind_by_its_rule(self):
+        kind = coordinator.pr_kind
+        self.assertEqual(kind("auto/fix-ci-4a52f14", "", []), "ci fix")
+        self.assertEqual(kind("auto/fix-flake-4a52f14", "", []), "ci fix")
+        self.assertEqual(kind("auto/2026-12-17-upgrade-153", "", []),
+                         "upgrade")
+        self.assertEqual(kind("auto/2026-12-17-implement-9",
+                              "x\nBenchmark-Targets: instructions/x\n", []),
+                         "performance")
+        self.assertEqual(kind("auto/2026-12-17-implement-9", "", self.TABLE),
+                         "feature")
+        # A command table edit that adds no command is not a feature.
+        edit = [{"filename": "server/commands/command.cpp",
+                 "patch": "+  // a comment\n"}]
+        self.assertEqual(kind("auto/2026-12-17-implement-9", "", edit),
+                         "other")
+
+    def test_only_unlabeled_auto_prs_from_here_get_one(self):
+        repo = {"full_name": coordinator.REPOSITORY}
+        pulls = [
+            {"number": 1, "head": {"ref": "auto/fix-ci-a", "repo": repo},
+             "labels": []},
+            {"number": 2, "head": {"ref": "auto/2026-12-17-implement-9",
+                                   "repo": repo},
+             "labels": [{"name": "autoresearch: feature"}]},
+            {"number": 3, "head": {"ref": "feature", "repo": repo},
+             "labels": []},
+            {"number": 4, "head": {"ref": "auto/x", "repo": None},
+             "labels": []},
+            {"number": 5, "head": {"ref": "auto/2026-12-17-implement-9",
+                                   "repo": repo}, "labels": [], "body": ""}]
+        rest = unittest.mock.Mock()
+        rest.get_all.side_effect = lambda path: (
+            pulls if path.endswith("state=open") else self.TABLE)
+        self.assertEqual(coordinator.unlabeled_kinds(rest),
+                         [(1, "ci fix"), (5, "feature")])
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch.object(coordinator, "Rest",
+                                           return_value=rest):
+            out = os.path.join(folder, "labels.tsv")
+            coordinator.main(["labels", "--out", out])
+            with open(out, encoding="utf-8") as file:
+                lines = file.read().splitlines()
+        self.assertEqual(lines[0].split("\t")[:3],
+                         ["1", "autoresearch: ci fix", "d73a4a"])
+        self.assertEqual(len(lines), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

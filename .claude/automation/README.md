@@ -155,6 +155,12 @@ since a failed benchmark run fires nothing.
 - **Its own:** branches `auto/…`, with titles that start `[autoresearch] `
   (`[autoresearch] Area: what changes`). At most one is open, not counting
   CI and flake fixes (`auto/fix-ci-…`, `auto/fix-flake-…`).
+- **A label for its kind,** one on every `auto/` pull request: `autoresearch:
+  ci fix`, `performance`, `feature`, `upgrade`, or `other`. The
+  implementation agent gives it when it opens one, after any fallback, and
+  Record labels one still without (`coordinator.pr_kind`: a CI fix or an
+  upgrade by its branch, performance by its `Benchmark-Targets:` line, a
+  feature by a command it adds to the command table).
 - **Every other one from this repository's branches,** never a fork's, once
   it has the `auto-loop` label. `auto-loop.yml` adds the label when a pull
   request is ready for review (opened ready, or marked ready from a draft),
