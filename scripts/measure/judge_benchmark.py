@@ -17,17 +17,15 @@ change compares the builds' medians, except a p50 or p99 latency row that
 carries its rounds' latency distributions: that one compares each build's
 percentile of all its rounds' requests together (latency_distribution.py).
 
-Not finding a regression is not enough to pass: every row must show it is
-within its tolerance (tolerances.json, per platform and metric, which the
-verdict's "Guarantee" lines state). Each round runs base, head, and base
-again, so each round gives the head's change against the two base runs
-around it, log(head / sqrt(base * base again)), which cancels a drift of
-the runner within the round. The order statistics of those per-round
-changes, interpolated, give a distribution-free interval of 90% for their
-median (median_interval), and the row is within its tolerance when the
-interval's worse end is: then a slowdown larger than the tolerance is ruled
-out with 90% confidence. A row that is not within it, and is no regression,
-is unclear. The measure job measures that row's workload again on the same
+Each row with a tolerance (tolerances.json) must show that its interval's
+worse end is within that tolerance. For pooled latency, resample whole
+rounds and compare the pooled head percentile to each of the two pooled
+base percentiles (pooled_interval). Other rows use the median of per-round
+changes, log(head / sqrt(base * base again)), to cancel runner drift
+within a round (median_interval). The intervals are nominally 90% per row.
+
+A row outside its tolerance with no confirmed regression is unclear.
+The measure job measures that row's workload again on the same
 runner (benchmark.yml's "Confirm" step, which takes the workloads from
 --suspects) and writes PLATFORM--PART--confirm.json, and the row is judged
 again on both measurements' rounds together: within its tolerance, it is
@@ -45,8 +43,8 @@ Statuses, the first that applies:
                  count, by more than 1%, and bytes per key, by more than
                  0.25%): more instructions, CPU, latency or memory, or less
                  throughput; or an unclear row's two measurements together
-                 show a change that counts, or a slowdown beyond its
-                 tolerance with 90% confidence
+                 show a change that counts or an interval wholly beyond
+                 the tolerance
   unclear        a row is not shown within its tolerance, and no second
                  measurement settled it
   no-gain        a target named with --targets does not show its gain
@@ -55,9 +53,13 @@ Statuses, the first that applies:
 """
 
 import argparse
+import collections
+import functools
+import itertools
 import json
 import math
 import os
+import random
 import statistics
 import sys
 
@@ -68,8 +70,7 @@ BANDS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "noise_bands.json")
 TOLERANCES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "tolerances.json")
-# The least coverage of a row's interval for the median of its per-round
-# changes.
+# Nominal confidence for a single row.
 CONFIDENCE = 0.90
 # compare_builds.py's measurements, which every platform's cpu job reports.
 LATENCY_TOOLS = {"cpu", "throughput", "latency-p50", "latency-p99"}
@@ -148,23 +149,6 @@ def load_tolerances():
         return json.load(file)
 
 
-def round_values(row):
-    """{build: each round's value}: for a latency row that carries every
-    build's distributions, each round's percentile read from its own
-    distribution, as benchmark_rounds.py reads the pooled one; else the
-    row's runs."""
-    distributions = row.get("distributions") or {}
-    percentile = PERCENTILES.get(row["tool"])
-    names = ("base", "head", "again")
-    if percentile is not None and all(distributions.get(name)
-                                      for name in names):
-        return {name: [latency_distribution.pooled_percentile(
-            [distribution], percentile)
-            for distribution in distributions[name] if distribution]
-            for name in names}
-    return row["runs"]
-
-
 def round_changes(values):
     """Each round's log change of the head against the base runs around
     it, from {build: each round's value}."""
@@ -204,27 +188,80 @@ def median_interval(values):
             (1 - inner) * high + inner * values[count - k - 1])
 
 
-def pooled(row):
-    """{build: the percentile of all its rounds' requests} for a latency
-    row that carries distributions for every build, else None."""
-    distributions = row.get("distributions") or {}
-    percentile = PERCENTILES.get(row["tool"])
-    if percentile is None or not all(
-            any(distributions.get(name) or ())
-            for name in ("base", "head", "again")):
+@functools.lru_cache(maxsize=8)
+def resamples(count):
+    """Round indices with replacement and each sample's multiplicity."""
+    if count == 5:
+        # Just 126 distinct pools among the 5**5 ordered samples.
+        draws = itertools.product(range(count), repeat=count)
+    else:
+        # Use the same draws in --suspects and the final verdict.
+        random_source = random.Random(0)
+        draws = (random_source.choices(range(count), k=count)
+                 for _ in range(4096))
+    return collections.Counter(tuple(sorted(draw)) for draw in draws)
+
+
+def pooled_interval(pools, percentile, values):
+    """Outer limits of paired bootstrap intervals against both bases.
+
+    Use the same round indices in all three pools. Resampling requests
+    independently would split up a stall that affected a whole round.
+    """
+    count = len(pools["base"].distributions)
+    if count < 5 or min(values.values()) <= 0:
         return None
-    return {name: latency_distribution.pooled_percentile(
-        distributions[name], percentile)
-        for name in ("base", "head", "again")}
+    changes = {"base": [], "again": []}
+    for indices, weight in resamples(count).items():
+        head = pools["head"].percentile(percentile, indices)
+        for name, sample in changes.items():
+            base = pools[name].percentile(percentile, indices)
+            if min(base, head) <= 0:
+                return None
+            sample.extend([math.log(head / base)] * weight)
+
+    # A percentile interval can exclude its own point estimate. Always
+    # include the observed changes, even for a very skewed tail.
+    observed = [math.log(values["head"] / values[name]) for name in changes]
+    low, high = min(observed), max(observed)
+    for sample in changes.values():
+        sample.sort()
+        tail = int(len(sample) * (1 - CONFIDENCE) / 2)
+        low = min(low, sample[tail])
+        high = max(high, sample[-1 - tail])
+    return low, high
+
+
+def latency_pools(row):
+    """One pool per build when every round has all three distributions."""
+    distributions = row.get("distributions") or {}
+    count = len(row["runs"]["base"])
+    names = ("base", "head", "again")
+    for name in names:
+        rounds = distributions.get(name)
+        if (not rounds or len(rounds) != count or not all(rounds) or
+                len(row["runs"][name]) != count):
+            return None
+    return {name: latency_distribution.Pool(distributions[name])
+            for name in names}
 
 
 def judge_row(bands, tolerances, platform, row):
     runs = row["runs"]
     base, head, again = runs["base"], runs["head"], runs["again"]
-    change, noise = percent(base, head), percent(base, again)
-    if values := pooled(row):
+    percentile = PERCENTILES.get(row["tool"])
+    if percentile and (pools := latency_pools(row)):
+        values = {name: pool.percentile(percentile)
+                  for name, pool in pools.items()}
         change = (values["head"] / values["base"] - 1) * 100
         noise = (values["again"] / values["base"] - 1) * 100
+        interval = pooled_interval(pools, percentile, values)
+    else:
+        change, noise = percent(base, head), percent(base, again)
+        # Legacy rows have only runs. Partial distributions cannot support
+        # a paired interval and must not clear a latency row.
+        interval = (None if percentile and row.get("distributions") else
+                    median_interval(round_changes(runs)))
     band = band_for(bands, platform, row["tool"], row["label"])
     # Without a band, such as a macOS instruction count, nothing is known of
     # the row's noise, so its changes are never confirmed.
@@ -238,24 +275,23 @@ def judge_row(bands, tolerances, platform, row):
               "label": row["label"], "change": round(change, 2),
               "aa": round(noise, 2), "band": band, "confirmed": confirmed,
               "better": sign * change > 0, "worse": sign * change < 0}
-    judged.update(equivalence(row, tolerance_for(
+    judged.update(equivalence(row["tool"], interval, tolerance_for(
         tolerances, platform, row["tool"], row["label"])))
     judged["unclear"] = (not is_regression(judged) and
                          judged["within"] is False)
     return judged
 
 
-def equivalence(row, tolerance):
-    """The interval of the row's per-round change in percent, its worse
+def equivalence(tool, interval, tolerance):
+    """The interval of the row's change in percent, its worse
     and better ends as slowdowns (positive when worse), and whether the
     worse end is within the tolerance (None without one)."""
-    interval = median_interval(round_changes(round_values(row)))
     found = {"tolerance": tolerance, "interval": None, "worse_bound": None,
              "better_bound": None, "within": None}
     if interval is not None:
         low, high = ((math.exp(end) - 1) * 100 for end in interval)
         found["interval"] = [round(low, 2), round(high, 2)]
-        if row["tool"] in HIGHER_IS_BETTER:
+        if tool in HIGHER_IS_BETTER:
             found["worse_bound"], found["better_bound"] = -low, -high
         else:
             found["worse_bound"], found["better_bound"] = high, low
@@ -317,6 +353,11 @@ def settle(rows, sources, confirms, bands, tolerances):
                       if (r["tool"], r["label"]) ==
                       (row["tool"], row["label"])), None)
         if again is None:
+            continue
+        # A missing measurement's distributions would silently switch the
+        # combined verdict back to medians.
+        if (bool(source.get("distributions")) !=
+                bool(again.get("distributions"))):
             continue
         both = judge_row(bands, tolerances, row["platform"],
                          together(source, again))
@@ -502,7 +543,7 @@ def summary(verdict):
         bounds = ", ".join(f"{TOOL_NAMES.get(tool, tool)} {value:g}%"
                            for tool, value in tools.items())
         lines.append(f"- Guarantee, {platform}: no slowdown beyond "
-                     f"{bounds} (90% confidence)")
+                     f"{bounds} (nominal 90% intervals per row)")
     return "\n".join(lines)
 
 

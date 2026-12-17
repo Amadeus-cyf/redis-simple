@@ -79,6 +79,19 @@ class PercentileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ld.pooled_percentile([(), ()], 99)
 
+    def test_resampling_preserves_request_weights_and_interpolation(self):
+        fast = [(1.0, 100), (2.0, 200)]
+        slow = [(1.5, 50), (3.0, 100)]
+        pool = ld.Pool([fast, slow])
+        # Two fast rounds and one slow have 350 requests by 1.5 ms,
+        # including 150 from each fast round. The 99th percentile is
+        # 95 requests into the slow round.
+        self.assertAlmostEqual(pool.percentile(70, [0, 0, 1]), 1.5)
+        self.assertAlmostEqual(pool.percentile(99, [0, 0, 1]), 2.85)
+        self.assertAlmostEqual(pool.percentile(99, [0, 0]), 1.98)
+        self.assertAlmostEqual(pool.percentile(50, [1]), 1.5)
+        self.assertAlmostEqual(pool.percentile(100, [0]), 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

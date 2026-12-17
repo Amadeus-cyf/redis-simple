@@ -237,7 +237,7 @@ change), and fails only on a verdict against the change:
 | `pass` | every row is within its tolerance ("Tolerances"), and every target shows its gain | passes | success |
 | `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead | passes | success |
 | `no-gain` | a target does not show its gain | fails | failure |
-| `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row ("Tolerances") shows a change that counts, or a slowdown beyond its tolerance with 90% confidence, on both measurements together | fails | failure |
+| `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row ("Tolerances") shows a change that counts, or an interval wholly beyond its tolerance, on both measurements together | fails | failure |
 | `unclear` | a row is not shown within its tolerance ("Tolerances"), even on both measurements' rounds when its job measured it again | fails | failure |
 | `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds | passes, with a warning that names what is missing | neutral |
 | `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | passes, with a warning | neutral |
@@ -284,29 +284,28 @@ macOS x86_64 HSET throughput down 33.0%, inside that row's 44.9% band.
 - **The verdict's "Guarantee" lines** state the slowdowns each platform
   rules out, for each platform all of whose rows are within their tolerances.
 
-How a row shows it:
+The judge uses nominal 90% intervals for individual rows. The confidence
+level does not apply to all rows simultaneously.
 
-1. Each round gives the head's change against the two base runs around it,
-   `log(head / sqrt(base × base again))`, which cancels a drift of the runner
-   within the round. A latency row's per-round values are each round's
-   percentile, read from its distribution as the pooled one is.
-2. The order statistics of those changes give a distribution-free 90%
-   interval for their median (`median_interval`, interpolated as
-   Hettmansperger and Sheather do between the pair that holds it at least
-   that often and the next pair in).
-3. The row is within its tolerance when the interval's worse end is: a
-   slowdown larger than the tolerance is then ruled out with 90% confidence.
+1. For **pooled p50 and p99**, the judge resamples whole rounds and recomputes
+   the percentile of all their requests for each build. It compares the head
+   with each of the two bases and takes the outer limits of the two intervals
+   ("Pooled latency"). A stall can move the pooled p99 even when most rounds
+   were fast.
+2. For **other rows**, including older results without distributions, each
+   round gives `log(head / sqrt(base × base again))` to cancel drift within
+   the round. The judge estimates the median with an order statistic interval
+   (`median_interval`, interpolated as Hettmansperger and Sheather do).
+3. A row is within tolerance when the interval's worse end is within it.
 4. A row that is not, and is no regression, is unclear. Its measure job
    measures that workload again at once, on the same runner with the same
    builds (the Confirm step: `judge_benchmark.py --suspects` names the
    workloads, for `benchmark_rounds.py --workloads`), and writes
    `PLATFORM--PART--confirm.json`.
-5. The verdict judges the row on both measurements' rounds together, which
-   doubles them and makes the interval robust to one stray round: within its
-   tolerance it is cleared ("Within its tolerance when measured again"); a
-   change that counts, or the whole interval beyond the tolerance, is a
-   `regression`; otherwise it stays `unclear`, and `next_step.py` dispatches a
-   full run.
+5. The judge recomputes the interval on both measurements' rounds together.
+   It clears a row within tolerance. A change that counts or an interval
+   wholly beyond tolerance means `regression`. Otherwise the row stays
+   `unclear` and `next_step.py` dispatches a full run.
 
 These rows have their own tolerance, since the runner's disk syncs, threads,
 or a key's TTL move them more than the rest of their metric:
@@ -320,8 +319,9 @@ or a key's TTL move them more than the rest of their metric:
   - `throughput/AOF always, pipeline 16 / SET` 40%
   - `latency-p50/pipeline 16 / SET` 20%
   - `latency-p99/4 I/O threads, pipeline 16 / SET` 45%
-  - `latency-p99/AOF always, pipeline 16 / SET` none: its tail went past
-    +100% even on two measurements.
+  - `latency-p99/AOF always, no pipeline / SET` and
+    `latency-p99/AOF always, pipeline 16 / SET` none: their tails went past
+    +100% even on two measurements (the first under the pooled interval).
 - Linux arm64:
   - `cpu/AOF always, pipeline 16` 20%
   - `cpu/AOF everysec, no pipeline` 15%
@@ -337,14 +337,22 @@ Where the tolerances come from:
   12-05 (for memory and bytes per key, only the 7 after #147 fixed how they
   are read). Another run's rounds of the same row stood in for a second
   measurement.
-- **The result:** a pull request that changes nothing has about 4 rows
+- **Before pooled intervals**, a pull request that changed nothing had about 4 rows
   measured again, mostly macOS throughput and p50 and Linux x86_64 p99, and
   none stayed outside its tolerance on two measurements. Replayed with their
   own same-runner second measurements, the three runs had 2, 7, and 2 rows
   measured again, every one cleared, and no regression; the half-band rule
   this replaces found one in the third, a p99 row that moved +9.8% and then
   +13.9% with nothing changed.
-- **The interval** holds the median 89% to 90% of the time on simulated
+- **Pooled latency rows** keep the tolerances set for the median interval,
+  but for `latency-p99/AOF always, no pipeline / SET`. In seven same-build
+  runs (the three above, #184's 49499633177 and 49812388378, and the judge
+  records' two of 2026-12-16), 10 latency rows in 4 runs stay outside them on
+  two measurements, against 3 in 2 with the median interval. Re-derived from
+  six runs and tried on the seventh, in turn, they still leave 5 rows in 4
+  runs (per metric) or 9 in 5 (per row). A run's own second measurement
+  counts, else the median of other runs' rounds standing in for it.
+- **The median interval** holds the median 89% to 90% of the time on simulated
   normal, heavy-tailed, and skewed noise for 5 to 20 rounds (the judge's tests
   check it); without the interpolation, five rounds' interval would be their
   whole range.
@@ -455,3 +463,16 @@ one workload, with rounds at 6.7 and 7.7 ms. So:
 - Each round's own percentile, the range in the table, is read from its
   distribution the same way: `redis-benchmark` prints the top of the histogram
   bucket instead, which can lie above the pooled value.
+- **Draws** (`pooled_interval`): as many rounds as the job measured, with
+  replacement, each keeping its base, head, and second base together with all
+  their requests. Five rounds give all 3,125 draws (126 distinct pools,
+  weighted); more give 4,096 with a fixed seed, so Confirm and the verdict
+  agree.
+- **Bound:** the 5th to 95th percentile of the draws' head/base changes,
+  against each base, widened to both observed changes; the row must be within
+  its tolerance against both bases. With so few rounds coverage is
+  approximate, and no draw holds a stall the rounds did not see.
+- **Controls:** in the three same-build runs, 321 of 336 latency intervals
+  with a tolerance include zero (300 of 336 with the median interval), and 11
+  rows are measured again (6 before). The rows share runners, so the counts
+  describe only those runs; "Tolerances" has what they cost.
