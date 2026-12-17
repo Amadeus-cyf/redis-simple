@@ -1,0 +1,328 @@
+name: implementation-eval
+
+# Scores the implementation agent on slowdowns planted in the server, whose
+# cost is known (.claude/automation/eval/implement-tasks/,
+# eval_implement.py). For each task and attempt, the agent, with its
+# definition from `definition_ref` (and with `baseline`, main's too), gets
+# a snapshot of main with the task's plants applied: one commit, without
+# history, remote, or the evaluation's files. It profiles, screens its
+# ideas, implements one, and commits it to the branch `evaluation`. The
+# Measure job then builds the base, the snapshot, and the snapshot with the
+# change, counts their instructions with callgrind, and runs the tests, and
+# Score writes the scorecard. The owner starts it, for a change to
+# .claude/agents/auto-implement.md before merging it: every run spends model
+# usage (Opus at xhigh, about an hour per run) and runner time.
+#
+# The agent has a shell, as in a live run, but no way to publish: the job's
+# token can only read, nothing is pushed, and the evaluator's files leave the
+# disk before the agent starts. The brief forbids GitHub and the network,
+# and the scorer leaves out a run whose transcript reaches either. The
+# tasks and the scorer come from the commit of main that started the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      definition_ref:
+        description: 'The branch or commit whose .claude/agents/auto-implement.md to score'
+        required: false
+        default: main
+      baseline:
+        description: "Also score main's definition, to compare"
+        type: boolean
+        default: false
+      attempts:
+        description: 'Runs per task, 1 to 5 (the agent varies from run to run)'
+        required: false
+        default: '1'
+      tasks:
+        description: 'Only these tasks, separated by spaces (default: all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: implementation-eval
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      labels: ${{ steps.plan.outputs.labels }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan the runs and take the definitions
+        id: plan
+        env:
+          REF: ${{ inputs.definition_ref }}
+          BASELINE: ${{ inputs.baseline }}
+          ATTEMPTS: ${{ inputs.attempts }}
+          TASKS: ${{ inputs.tasks }}
+        run: |
+          if [[ ! "${REF}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::definition_ref must be a branch name or a commit id"
+            exit 1
+          fi
+          if [[ ! "${ATTEMPTS}" =~ ^[1-5]$ ]]; then
+            echo "::error::attempts must be 1 to 5"
+            exit 1
+          fi
+          git fetch --quiet origin "${REF}"
+          candidate="$(git rev-parse FETCH_HEAD)"
+          mkdir -p definitions
+          git show "${candidate}:.claude/agents/auto-implement.md" > definitions/candidate.md
+          cp .claude/agents/auto-implement.md definitions/main.md
+          arguments=(--attempts "${ATTEMPTS}")
+          [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
+          # Word splitting is wanted: task names hold no spaces.
+          # shellcheck disable=SC2086
+          [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
+          matrix="$(python3 .claude/automation/eval_implement.py matrix "${arguments[@]}")"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          if [[ "${BASELINE}" == true ]]; then
+            echo "labels=candidate main" >> "$GITHUB_OUTPUT"
+          else
+            echo "labels=candidate" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "Scoring the implementation agent's instructions at \`${REF}\` (candidate, ${candidate})."
+            echo "Main's instructions, tasks, and scorer: ${GITHUB_SHA}."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: definitions
+          path: definitions/
+          retention-days: 30
+
+  implement:
+    name: Implement ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
+    needs: plan
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.base }}
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: evaluator
+          sparse-checkout: .claude/automation
+          persist-credentials: false
+      # Outside the snapshot, which commits everything in the workspace.
+      - name: Move the evaluator out of the checkout
+        run: mv evaluator "${RUNNER_TEMP}/evaluator"
+      - uses: actions/download-artifact@v8
+        with:
+          name: definitions
+          path: ${{ runner.temp }}/definitions
+      # The agent formats, lints, and profiles as in a live run: the pinned
+      # LLVM release, valgrind, and Redis' redis-benchmark and redis-cli.
+      - name: Find the pinned LLVM and the latest Redis
+        id: versions
+        run: |
+          echo "llvm=$(scripts/install_llvm.sh --print-version)" >> "$GITHUB_OUTPUT"
+          echo "redis=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore LLVM ${{ steps.versions.outputs.llvm }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: implementation-eval-llvm-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.llvm }}
+      - name: Restore Redis ${{ steps.versions.outputs.redis }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/redis
+          key: implementation-eval-redis-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.redis }}
+      - name: Install the tools
+        # bash -eo pipefail: a failed build is not hidden by tail.
+        shell: bash
+        run: |
+          scripts/install_llvm.sh "${RUNNER_TEMP}/llvm" >> "$GITHUB_PATH"
+          scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - name: Make the snapshot and the brief
+        id: brief
+        env:
+          TASK: ${{ matrix.task }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          evaluator="${RUNNER_TEMP}/evaluator/.claude/automation"
+          python3 "${evaluator}/eval_implement.py" prepare --task "${TASK}" --into . \
+            --definition "${RUNNER_TEMP}/definitions/${LABEL}.md" --brief "${RUNNER_TEMP}/brief.md"
+          python3 "${evaluator}/coordinator.py" output --name text --file "${RUNNER_TEMP}/brief.md"
+          python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import coordinator; print("schema=" + json.dumps(coordinator.report_schema({"agent": "auto-implement", "action": "implement"}), separators=(",", ":")))' "${evaluator}" >> "$GITHUB_OUTPUT"
+          # The tasks' answers leave the disk before the agent starts.
+          rm -rf "${RUNNER_TEMP}/evaluator"
+      - name: Implement
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.brief.outputs.text }}
+          claude_args: |
+            --model claude-opus-5-5
+            --effort xhigh
+            --max-turns 400
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
+      - name: Keep the change, the report, and the transcript
+        if: always()
+        env:
+          REPORT: ${{ steps.claude.outputs.structured_output }}
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/run"
+          run="${RUNNER_TEMP}/run"
+          # The agent's commits on `evaluation`, against the snapshot.
+          if git rev-parse --verify --quiet refs/heads/evaluation > /dev/null; then
+            root="$(git rev-list --max-parents=0 evaluation | head -n 1)"
+            git diff --binary "${root}" evaluation > "${run}/change.diff"
+          else
+            : > "${run}/change.diff"
+          fi
+          printf '%s' "${REPORT}" > "${run}/report.json"
+          if [[ -n "${TRANSCRIPT}" && -f "${TRANSCRIPT}" ]]; then
+            cp "${TRANSCRIPT}" "${run}/transcript.json"
+          fi
+          echo "Change: $(wc -l < "${run}/change.diff") lines" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: run-${{ matrix.label }}--${{ matrix.task }}--${{ matrix.attempt }}
+          path: ${{ runner.temp }}/run/
+          retention-days: 90
+
+  measure:
+    name: Measure ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
+    needs: [plan, implement]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.base }}
+          path: base
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: evaluator
+          sparse-checkout: .claude/automation
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: run-${{ matrix.label }}--${{ matrix.task }}--${{ matrix.attempt }}
+          path: run
+      - name: Find the latest Redis
+        id: versions
+        run: echo "redis=$(base/scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Redis ${{ steps.versions.outputs.redis }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/redis
+          key: implementation-eval-redis-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.redis }}
+      - name: Install the tools
+        # bash -eo pipefail: a failed build is not hidden by tail.
+        shell: bash
+        run: |
+          base/scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - name: Build, count instructions, and test
+        env:
+          TASK: ${{ matrix.task }}
+        run: |
+          mkdir -p run out
+          [[ -f run/change.diff ]] || : > run/change.diff
+          report=()
+          [[ -s run/report.json ]] && report=(--report run/report.json)
+          python3 evaluator/.claude/automation/eval_implement.py measure --task "${TASK}" \
+            --base-tree base --change run/change.diff "${report[@]}" \
+            --work "${RUNNER_TEMP}/work" --out out/measurement.json
+          cp "${RUNNER_TEMP}/work/measure.log" out/ 2> /dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: measure-${{ matrix.label }}--${{ matrix.task }}--${{ matrix.attempt }}
+          path: out/
+          retention-days: 90
+
+  score:
+    needs: [plan, measure]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: run-*
+          path: artifacts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: measure-*
+          path: artifacts
+      - name: Score the runs
+        # bash -eo pipefail, so a scorer that fails fails the step.
+        shell: bash
+        env:
+          LABELS: ${{ needs.plan.outputs.labels }}
+          TASKS: ${{ inputs.tasks }}
+        run: |
+          # Each run's folder gets its change, report, transcript, and
+          # measurement, under the name eval_implement.py reads.
+          mkdir -p runs
+          for folder in artifacts/run-* artifacts/measure-*; do
+            [[ -d "${folder}" ]] || continue
+            name="$(basename "${folder}")"
+            name="${name#run-}"
+            name="${name#measure-}"
+            mkdir -p "runs/${name}"
+            cp -R "${folder}/." "runs/${name}/"
+          done
+          arguments=()
+          # Word splitting is wanted: labels and task names hold no spaces.
+          # shellcheck disable=SC2086
+          [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
+          # shellcheck disable=SC2086
+          python3 .claude/automation/eval_implement.py score --runs runs \
+            --labels ${LABELS} "${arguments[@]}" | tee scorecard.md
+          cat scorecard.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: scorecard
+          path: scorecard.md
+          retention-days: 90

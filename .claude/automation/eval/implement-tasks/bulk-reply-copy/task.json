@@ -1,0 +1,11 @@
+{
+ "base": "d59402184afd8bfe24480fb0e4ea709c314489a9",
+ "level": "medium",
+ "plants": [
+  "bulk-reply-copy"
+ ],
+ "best": [
+  "bulk-reply-copy"
+ ],
+ "about": "one plant whose cost shows only with large values"
+}

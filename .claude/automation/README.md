@@ -296,6 +296,37 @@ is scored before it merges, on changes whose answer is known.
   with the baseline, so CI only points a pull request that changes the
   agent to it.
 
+## Evaluating the implementation agent
+
+A change to the implementation agent's instructions
+(`.claude/agents/auto-implement.md`) is scored on slowdowns planted in the
+server, whose cost is known.
+
+| Task | Plants | Right answer |
+| --- | --- | --- |
+| `double-lookup` (easy) | `LookupTyped` looks each key up twice: pipelined GET +20-22% instructions | undo it |
+| `bulk-reply-copy` (medium) | each bulk reply is copied into a temporary string: large values +15-18% | undo it |
+| `three-plants` (hard) | both, and ZADD copying each member (+1% on x86_64) | undo one of the first two, not the ZADD copy, which is below the 2% target |
+
+- **The tasks:** `eval/implement-tasks/` holds each task (`task.json`, on
+  `main` at d594021), the plants (`plants/<name>.diff`), and their workloads
+  and measured costs (`plants/plants.json`).
+- **A run:** `gh workflow run implementation-eval.yml -f
+  definition_ref=<commit> -f attempts=2`. The agent gets the base with the
+  task's plants as one commit, without history, remote, or the evaluation's
+  files, profiles and screens its ideas, and commits one change.
+- **The scorecard:** a separate job builds the base, the planted snapshot,
+  and the agent's change, counts instructions with callgrind, and runs the
+  unit and integration tests. A plant is recovered by the share of its added
+  instructions the change removed. The chosen idea's forecast is shown
+  beside the measured gain, with each run's cost.
+- **Contamination:** the agent has a shell, so a run whose transcript fetches,
+  uses `gh`, or reaches the network is shown but not counted.
+- **Cost:** each run is an agent run on Opus at `xhigh` (about an hour), and a
+  measurement of about an hour of runner time. Start it before merging a
+  change to the agent's instructions, with `attempts` above 1 to see how
+  much the agent varies.
+
 ## Cost and limits
 
 - **Usage.** Every run draws the owner's subscription usage, like an
@@ -570,6 +601,7 @@ read. Their docstrings hold the details.
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
 | `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |
+| `eval_implement.py check`, `matrix`, `prepare`, `measure`, `score` | plans, sets up, measures, and scores `implementation-eval.yml`'s runs ("Evaluating the implementation agent") |
 | `eval_review.py check`, `matrix`, `prepare`, `score` | plans, sets up, and scores `review-eval.yml`'s reviews ("Evaluating the review agent") |
 | `review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
