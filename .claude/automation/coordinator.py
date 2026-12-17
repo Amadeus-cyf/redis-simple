@@ -133,6 +133,13 @@ FAILED = frozenset({"failure", "cancelled", "no-progress"})
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "skipped"})
+# After this many runs in a row that failed (or made no progress) since the
+# last that did, Record raises an issue with this label, so a stop that
+# holds every agent (an expired token, a broken setup) reaches the owner
+# however it happens. The next run with progress closes it.
+ALERT_STREAK = 3
+ALERT_LABEL = "auto-research-alert"
+STREAK_OUTCOMES = FAILED | {"decide-error"}
 
 ATTRIBUTION = (
     "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
@@ -728,6 +735,60 @@ def notice(plan_, run_url):
             f"tries counted from zero.\n")
 
 
+def failure_streak(log):
+    """The runs that failed since the last with progress, oldest first,
+    each as its time, step, pull request, outcome, and run. A usage limit,
+    a skip, and a run with nothing to do neither break nor extend it."""
+    streak = []
+    for record in reversed(log):
+        outcome = record.get("outcome")
+        if outcome == "success":
+            break
+        if outcome in STREAK_OUTCOMES:
+            streak.append({key: record.get(key) for key in
+                           ("time", "action", "pr", "outcome", "run")})
+    return list(reversed(streak))
+
+
+def alert(plan_, outcome):
+    """What Record does about the alert issue: "raise" once a live run on
+    main extends the failure streak to ALERT_STREAK, "clear" when one
+    makes progress, "" otherwise; and the streak, this run included."""
+    if plan_.get("mode") != "live" or plan_.get("ref") != "main" or \
+            plan_.get("kind") == "smoke":
+        return "", []
+    streak = list(plan_.get("streak") or [])
+    if outcome == "success":
+        return "clear", []
+    if outcome not in STREAK_OUTCOMES:
+        return "", streak
+    streak.append({"time": plan_.get("time"), "action": plan_.get("action"),
+                   "pr": plan_.get("pr"), "outcome": outcome,
+                   "run": "this run"})
+    return ("raise" if len(streak) >= ALERT_STREAK else ""), streak
+
+
+def alert_body(streak, run_url):
+    lines = [f"The auto-research automation's last {len(streak)} runs "
+             "failed or made no progress, so it may be stuck for every "
+             "agent (an expired token, a permission, a broken setup) and "
+             "not only one step. The next run that makes progress closes "
+             "this issue.", "",
+             "| When (UTC) | Step | Pull request | Outcome | Run |",
+             "| --- | --- | --- | --- | --- |"]
+    for item in streak[-10:]:
+        pr = f"#{item['pr']}" if item.get("pr") else "—"
+        run = (f"[{item['run']}]({run_url})" if item.get("run") == "this run"
+               else str(item.get("run") or "—"))
+        lines.append(f"| {str(item.get('time') or '')[:16]} | "
+                     f"{item.get('action') or '—'} | {pr} | "
+                     f"{item.get('outcome')} | {run} |")
+    lines += ["", "Read the failed runs' Agent job first: a model that "
+              "never started points at the setup (the token, the "
+              "environment, the action), not at a step."]
+    return "\n".join(lines) + "\n"
+
+
 def due_notice(plan_):
     """The held step this run tells the owner about: its own, or one an
     earlier run could not deliver."""
@@ -956,6 +1017,7 @@ def command_decide(arguments, now=None):
     result["hint"] = env["hint"][:300]
     result["retry_label"] = label
     result["notify"] = bool(first_notice(result, log))
+    result["streak"] = failure_streak(log)[-10:]
     result["notice_pending"] = (None if result["notify"] or
                                 env["mode"] == "off" else unsent_notice(log))
     write_text(os.path.join(arguments.out, "decision.json"),
@@ -1030,6 +1092,11 @@ def command_record(arguments):
         write_text(os.path.join(arguments.out, "notify.md"),
                    notice(due, env["run_url"]))
         write_output("notify_pr", str(due["pr"]))
+    raise_or_clear, streak = alert(plan_, outcome)
+    if raise_or_clear == "raise":
+        write_text(os.path.join(arguments.out, "alert.md"),
+                   alert_body(streak, env["run_url"]))
+    write_output("alert", raise_or_clear)
     # Record logs the release before the workflow takes the label off.
     write_output("retry_label", str(plan_.get("retry_label") or ""))
     write_output("outcome", outcome)

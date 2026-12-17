@@ -315,6 +315,34 @@ jobs:
           done
           echo "::error::could not append to the auto-research-state branch"
           exit 1
+      # Three runs in a row without progress may mean every agent is stuck
+      # (an expired token, a broken setup), which no pull request's notice
+      # covers: one issue tells the owner, later failures only update it,
+      # and the next run with progress closes it.
+      - name: Raise or clear the alert
+        if: steps.record.outputs.alert != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALERT: ${{ steps.record.outputs.alert }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          label=auto-research-alert
+          open="$(gh api "repos/${GITHUB_REPOSITORY}/issues?labels=${label}&state=open" --jq '.[0].number // empty')"
+          if [[ "${ALERT}" == raise ]]; then
+            body="${RUNNER_TEMP}/record/alert.md"
+            if [[ -n "${open}" ]]; then
+              gh issue edit "${open}" --repo "${GITHUB_REPOSITORY}" --body-file "${body}"
+            else
+              gh label create "${label}" --repo "${GITHUB_REPOSITORY}" --color B60205 \
+                --description "The auto-research automation needs the owner" 2> /dev/null || :
+              printf '\ncc @%s\n' "${GITHUB_REPOSITORY_OWNER}" >> "${body}"
+              gh issue create --repo "${GITHUB_REPOSITORY}" --label "${label}" \
+                --title "auto-research needs attention: its runs keep failing" --body-file "${body}"
+            fi
+          elif [[ -n "${open}" ]]; then
+            gh issue close "${open}" --repo "${GITHUB_REPOSITORY}" --comment "Run ${RUN_URL} made progress again."
+          fi
       # The release is in the run log now, so the label that asked for it
       # comes off; until then, a later run would honor it again.
       - name: Take the retry label off

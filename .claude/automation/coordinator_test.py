@@ -821,6 +821,20 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(line["outcome"], "no-progress")
         self.assertIn("chain=false\n", self.outputs())
 
+    def test_record_raises_the_alert_on_the_third_failure(self):
+        plan_, _ = self.decide(REVIEW)
+        plan_["streak"] = [{"time": "t", "action": "review", "pr": 175,
+                            "outcome": "failure", "run": n} for n in (1, 2)]
+        _, out = self.record(plan_, REVIEW, AGENT_RESULT="failure",
+                             REPORT="")
+        self.assertIn("alert=raise\n", self.outputs())
+        with open(os.path.join(out, "alert.md"), encoding="utf-8") as file:
+            self.assertIn("last 3 runs failed", file.read())
+        os.remove(self.output)
+        self.record(plan_, {"action": "fix", "pr": 175, "reason": "r"},
+                    AGENT_RESULT="success", REPORT="")
+        self.assertIn("alert=clear\n", self.outputs())
+
     def test_record_a_usage_limit(self):
         plan_, _ = self.decide(REVIEW)
         line, _ = self.record(plan_, REVIEW, AGENT_RESULT="failure",
@@ -888,6 +902,46 @@ class CommandsTest(unittest.TestCase):
                              "- learned two\n")
         with open(os.path.join(into, "README.md"), encoding="utf-8") as f:
             self.assertIn("auto-research-state", f.read())
+
+
+
+class AlertTest(unittest.TestCase):
+    def test_the_streak_runs_back_to_the_last_progress(self):
+        log = [record(MONDAY_1500, action="review", pr=1, run=1),
+               record(MONDAY_1500, action="fix", pr=1, run=2,
+                      outcome="failure"),
+               record(MONDAY_1500, action="fix", pr=1, run=3,
+                      outcome="usage-limit"),
+               record(MONDAY_1500, action="none", run=4, outcome="none"),
+               record(MONDAY_1500, action="review", pr=2, run=5,
+                      outcome="decide-error"),
+               record(MONDAY_1500, action="fix", pr=1, run=6,
+                      outcome="no-progress")]
+        self.assertEqual([r["run"] for r in coordinator.failure_streak(log)],
+                         [2, 5, 6])
+        self.assertEqual(coordinator.failure_streak(log[:1]), [])
+
+    def test_the_third_failure_raises_and_progress_clears(self):
+        streak = [{"time": "t", "action": "fix", "pr": 1,
+                   "outcome": "failure", "run": n} for n in (1, 2)]
+        plan_ = dict(make_plan(REVIEW), streak=streak)
+        action, rows = coordinator.alert(plan_, "failure")
+        self.assertEqual((action, len(rows)), ("raise", 3))
+        self.assertEqual(coordinator.alert(dict(plan_, streak=streak[:1]),
+                                           "failure")[0], "")
+        self.assertEqual(coordinator.alert(plan_, "success"), ("clear", []))
+        # A usage limit or a run with nothing to do changes nothing.
+        for outcome in ("usage-limit", "none", "skipped"):
+            self.assertEqual(coordinator.alert(plan_, outcome)[0], "")
+        # Only main's live runs raise one.
+        for other in ({"mode": "dry-run"}, {"ref": "feature"},
+                      {"kind": "smoke"}):
+            self.assertEqual(coordinator.alert(dict(plan_, **other),
+                                               "failure"), ("", []))
+        body = coordinator.alert_body(rows, "https://x/runs/9")
+        self.assertIn("last 3 runs failed", body)
+        self.assertIn("| review | #175 | failure | [this run](https://x/runs/9) |",
+                      body)
 
 
 if __name__ == "__main__":
