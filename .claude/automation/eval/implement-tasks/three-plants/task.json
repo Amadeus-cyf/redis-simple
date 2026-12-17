@@ -1,0 +1,14 @@
+{
+ "base": "d59402184afd8bfe24480fb0e4ea709c314489a9",
+ "level": "hard",
+ "plants": [
+  "double-lookup",
+  "bulk-reply-copy",
+  "zadd-member-copy"
+ ],
+ "best": [
+  "double-lookup",
+  "bulk-reply-copy"
+ ],
+ "about": "all three plants: the ZADD copy saves about 1%, below the 2% target, so the right choice is one of the other two"
+}

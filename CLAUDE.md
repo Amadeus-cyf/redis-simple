@@ -826,6 +826,12 @@ Before committing, run the relevant build and tests.
   shown against a running server or failing tests), whether CI catches it
   (unit, integration, and the Redis comparison scripts), and the words that
   explain it (`signs`). Never edit one so a review passes.
+- Score a change to the implementation agent's instructions before merging
+  it: `implementation-eval.yml` runs it on slowdowns planted in the server
+  (`.claude/automation/eval/implement-tasks/`), in a snapshot without
+  history or the evaluation's files, and counts with callgrind how much of
+  each plant its change recovers. Add a plant only through a pull request
+  the owner merges, with its benchmark run as the evidence of its cost.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

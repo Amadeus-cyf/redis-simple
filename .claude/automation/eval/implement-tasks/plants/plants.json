@@ -1,0 +1,29 @@
+{
+ "double-lookup": {
+  "workload": "pipelined-get",
+  "about": "LookupTyped looks every key up twice",
+  "cost": {
+   "Linux x86_64": 22.46,
+   "Linux arm64": 20.03
+  },
+  "run": 49815231035
+ },
+ "bulk-reply-copy": {
+  "workload": "large-values",
+  "about": "Client::AddBulkReply copies each bulk reply into a temporary std::string",
+  "cost": {
+   "Linux x86_64": 15.14,
+   "Linux arm64": 18.12
+  },
+  "run": 49815214040
+ },
+ "zadd-member-copy": {
+  "workload": "collections",
+  "about": "ZADD copies each member into a std::string before adding it",
+  "cost": {
+   "Linux x86_64": 1.01,
+   "Linux arm64": 0.03
+  },
+  "run": 49815247775
+ }
+}
