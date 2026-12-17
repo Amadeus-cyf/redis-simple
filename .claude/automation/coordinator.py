@@ -650,6 +650,11 @@ def log_line(plan_, outcome, *, run, report, after):
         ideas = eval_idea.recorded(report.get("ideas"), capture=True)
         if ideas:
             line["ideas"] = ideas
+        # The PR it opened, so a forecast can meet its measurement
+        # (eval_agent.py). The agent's word: the evaluator checks the PR.
+        opened = report.get("pr")
+        if type(opened) is int and opened > 0:
+            line["opened"] = opened
     if after is not None:
         line["next"] = after
     if report.get("summary"):

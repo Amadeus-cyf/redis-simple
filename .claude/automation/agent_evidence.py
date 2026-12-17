@@ -87,12 +87,30 @@ def head_runs(rest, pull):
 def measurement(rest, data, runs, targets, dispatches):
     """Trust a complete, matching artifact only. An old pass cannot settle
     a newer pending run or a target changed by editing the PR body."""
+    status, run, _ = measure(rest, data, runs, targets, dispatches)
+    return status, run
+
+
+def measured_targets(state):
+    """{target: {platform: percent change}} from a verdict artifact."""
+    result = {}
+    for target in state.get("targets") or []:
+        platforms = {name: entry.get("change") for name, entry in
+                     (target.get("platforms") or {}).items()
+                     if isinstance(entry.get("change"), (int, float))}
+        if isinstance(target.get("target"), str) and platforms:
+            result[target["target"]] = platforms
+    return result
+
+
+def measure(rest, data, runs, targets, dispatches):
+    """measurement(), and the target changes a trusted verdict measured."""
     pull = data["pull"]
     number = pull["number"]
     comment = next_step.benchmark_comment(data["issue_comments"])
     if (comment and comment["head"] and
             not pull["head"]["sha"].startswith(comment["head"])):
-        return "missing", None
+        return "missing", None, {}
     state = next_step.benchmark_state(
         rest, REPOSITORY, number, pull["head"]["sha"], runs, dispatches,
         data["issue_comments"])
@@ -109,7 +127,9 @@ def measurement(rest, data, runs, targets, dispatches):
         elif status == "no-gain" and next_step.linux_only(
                 rest, REPOSITORY, state["run"]):
             status = "partial"
-    return status, state.get("run")
+    measured = (measured_targets(state) if status in
+                ("pass", "no-gain", "regression", "partial") else {})
+    return status, state.get("run"), measured
 
 
 def job_runs(rest, data, runs, dispatches, benchmark_run):
@@ -193,10 +213,13 @@ def observe(rest, number, now, dispatches):
     row["ci"] = (ci["conclusion"] if ci and ci["status"] == "completed"
                  else "pending" if ci else "missing")
     if experiment:
-        status, run = measurement(rest, data, runs, targets, dispatches)
+        status, run, measured = measure(rest, data, runs, targets,
+                                        dispatches)
         if len(found) != 1 or len(set(targets)) != len(targets):
-            status = "unverified"
+            status, measured = "unverified", {}
         row.update(targets=targets, verdict=status, benchmark_run=run)
+        if measured:
+            row["measured"] = measured
     ids = job_runs(rest, data, runs, dispatches, row.get("benchmark_run"))
     row["jobs"] = job_time(rest, ids)
     return row
@@ -283,6 +306,8 @@ def activity(rest, limit):
         if record["agent"] == "auto-implement" and record.get("action") == "implement":
             row.update(main=record.get("main"), attempt=record.get("attempt", 1),
                        ideas=eval_idea.recorded(record.get("ideas")))
+            if type(record.get("opened")) is int:
+                row["opened"] = record["opened"]
         result.append(row)
     return result
 
@@ -291,11 +316,18 @@ def collect(rest, numbers, limit, runs):
     now = datetime.datetime.now(datetime.timezone.utc)
     chosen = bool(numbers)
     numbers = list(dict.fromkeys(numbers)) if chosen else recent(rest, limit)
+    runs_seen = activity(rest, runs) if runs else []
+    # A forecast needs the PR its run opened, even outside the sample.
+    numbers += list(dict.fromkeys(
+        r["opened"] for r in runs_seen
+        if r.get("opened") and r["opened"] not in numbers))
     dispatches = rest.get(f"{BASE}/actions/workflows/benchmark.yml/runs"
                           "?event=workflow_dispatch&per_page=100")["workflow_runs"]
     pulls = [observe(rest, n, now, dispatches) for n in numbers]
     if not chosen:
-        pulls = [p for p in pulls if not p["labeled"] or p["reviews"]]
+        # auto-loop.yml labels nearly every same-repo PR: keep a labeled
+        # one only once the review loop reviewed it.
+        pulls = [p for p in pulls if not p.get("labeled") or p.get("reviews")]
     return {"as_of": now.isoformat(timespec="seconds"),
             "pulls": pulls,
-            "activity": activity(rest, runs) if runs else []}
+            "activity": runs_seen}
