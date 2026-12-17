@@ -19,20 +19,26 @@ import sys
 from pathlib import Path
 
 MAX_IDEAS = 3
+MAX_TEXT = 300
+MAX_CALCULATION = 400
 TEXT = ("target", "change", "evidence", "risk", "test", "new_evidence")
 HISTORY = ("new", "retry", "unchecked")
 # Only the implementation step reports proposals. Keep the public log small
 # and never copy raw profiles, arbitrary report fields or transcript text.
+# The schema carries recorded()'s limits, so the structured output refuses a
+# report that recorded() would drop and the agent can correct it.
 FIELDS = {
-    **{key: {"type": "string"} for key in TEXT},
+    **{key: {"type": "string", "maxLength": MAX_TEXT} for key in TEXT},
     "history": {"type": "string", "enum": list(HISTORY)},
-    "calculation": {"type": "string"},
+    "calculation": {"type": "string", "minLength": 1,
+                    "maxLength": MAX_CALCULATION},
     "forecast_pct": {"type": ["number", "null"]},
     "gate_pct": {"type": "number"},
     "selected": {"type": "boolean"},
 }
 SCHEMA = {
     "type": "array",
+    "maxItems": MAX_IDEAS,
     "items": {"type": "object", "properties": FIELDS,
               "required": list(FIELDS), "additionalProperties": False},
 }
@@ -45,9 +51,11 @@ def number(x):
         return False
 
 
-def clean(text):
-    if not isinstance(text, str) or len(text) > 300:
-        raise ValueError("use strings of at most 300 characters")
+def clean(text, limit=MAX_TEXT):
+    if not isinstance(text, str):
+        raise ValueError("expected a string")
+    if limit is not None and len(text) > limit:
+        raise ValueError(f"use strings of at most {limit} characters")
     return " ".join(text.split())
 
 
@@ -92,8 +100,10 @@ def estimate(item, profiles):
     calculation = "No usable baseline"
     if tool == "instructions":
         # Never use a match from another workload or a substring of a symbol.
+        # The name only selects a profile entry and is not recorded, so it
+        # has no length limit: templated names run past 1,000 characters.
         profile = profiles.get(label)
-        name = clean(item.get("function", ""))
+        name = clean(item.get("function", ""), limit=None)
         cut = item.get("cut_pct")
         if not number(cut) or not 0 <= cut <= 100:
             raise ValueError("cut_pct must be between 0 and 100")
@@ -104,7 +114,8 @@ def estimate(item, profiles):
                 (basis == "self" or profile.tracks_calls())):
             cost = profile.self_cost[name] if basis == "self" else profile.inclusive(name)
             gain = cost * cut / profile.total
-            calculation = f"{name} ({basis}): {cost}/{profile.total} × {cut}%"
+            # Numbers first, so truncating a long name keeps them.
+            calculation = f"{cost}/{profile.total} × {cut}% ({basis}): {name}"
     else:
         before, after = item.get("baseline"), item.get("forecast")
         if before is not None or after is not None:
@@ -116,7 +127,7 @@ def estimate(item, profiles):
     if gain is not None and not number(gain):
         raise ValueError("invalid gain")
     return dict(card, forecast_pct=gain, gate_pct=benchmark.TARGETS[tool][0],
-                calculation=calculation[:400])
+                calculation=calculation[:MAX_CALCULATION])
 
 
 def recorded(items, *, capture=False):
@@ -132,7 +143,8 @@ def recorded(items, *, capture=False):
             chosen = item["selected"]
             calculation = item["calculation"]
             if (not card["target"] or type(chosen) is not bool or
-                    not isinstance(calculation, str) or not 0 < len(calculation) <= 400 or
+                    not isinstance(calculation, str) or
+                    not 0 < len(calculation) <= MAX_CALCULATION or
                     not number(gate) or gate <= 0 or
                     (gain is not None and not number(gain))):
                 return []

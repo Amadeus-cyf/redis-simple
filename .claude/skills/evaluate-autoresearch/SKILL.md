@@ -14,7 +14,8 @@ For each proposal, check previous PRs, the ledger and rejected attempts.
 Use `history` of `new`, `retry` or `unchecked`. For a retry, give the original
 attempt and what changed in `new_evidence`. Explain why the change saves
 work, cite the baseline and justify the size of the saving. Name a risk
-and a test that could falsify the idea. Keep each field under 300 characters.
+and a test that could falsify the idea. Keep each text field under 300
+characters. `function` may be longer, since it only picks a profile entry.
 These records are public. Exclude secrets, raw logs and outcomes.
 
 Try this synthetic proposal with the repository's sample profile.

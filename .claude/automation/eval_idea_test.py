@@ -85,6 +85,32 @@ class ScreenTest(unittest.TestCase):
                                  "--profiles", str(DATA)]), 0)
             self.assertEqual(json.loads(stdout.getvalue())["decision"], "try")
 
+    def test_long_template_names_keep_their_numbers(self):
+        # callgrind names templated code in full: hot ones pass 400 characters.
+        name = ("redis_simple::containers::Dict<" + ", ".join(
+            ["std::__cxx11::basic_string<char, std::char_traits<char>, "
+             "std::allocator<char> >"] * 6) + ">::Find() const")
+        self.assertGreater(len(name), eval_idea.MAX_CALCULATION)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "binary-collections.cg").write_text(
+                f"events: Ir\nsummary: 1000\nfn=(1) {name}\n0 450\n"
+                "fn=(2) main\n0 550\n", encoding="utf-8")
+            path = Path(tmp) / "idea.json"
+            path.write_text(json.dumps(dict(PROPOSAL, function=name)), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(eval_idea.main(["check", str(path), "--profiles", tmp]), 0)
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result["decision"], "try")
+        calculation = result["idea"]["calculation"]
+        self.assertTrue(calculation.startswith("450/1000 × 10% (self): redis_simple::"))
+        self.assertEqual(len(calculation), eval_idea.MAX_CALCULATION)
+        line = coordinator.log_line(ChoiceTest.plan, "no-progress",
+                                    run={"run": 7, "attempt": 1}, after=None,
+                                    report={"ideas": [dict(result["idea"], selected=True)]})
+        self.assertEqual(line["ideas"][0]["calculation"], " ".join(calculation.split()))
+        with self.assertRaises(ValueError):
+            estimate(function=1)
+
 
 class ChoiceTest(unittest.TestCase):
     plan = dict(action="implement", agent="auto-implement", mode="live",
@@ -118,6 +144,22 @@ class ChoiceTest(unittest.TestCase):
                     [dict(item, calculation=" ")],
                     [selection(False, cut_pct=n) for n in range(4)]):
             self.assertNotIn("ideas", self.log(bad))
+
+    def test_schema_carries_the_logs_limits(self):
+        # The structured output refuses what recorded() would drop.
+        schema = coordinator.report_schema(self.plan)["properties"]["ideas"]
+        self.assertEqual(schema["maxItems"], eval_idea.MAX_IDEAS)
+        fields = schema["items"]["properties"]
+        self.assertEqual({fields[k]["maxLength"] for k in eval_idea.TEXT},
+                         {eval_idea.MAX_TEXT})
+        self.assertEqual(fields["calculation"]["maxLength"], eval_idea.MAX_CALCULATION)
+        longest = dict(selection(), risk="x" * eval_idea.MAX_TEXT,
+                       calculation="x" * eval_idea.MAX_CALCULATION)
+        self.assertIn("ideas", self.log([longest]))
+        too_long = "x" * (eval_idea.MAX_CALCULATION + 1)
+        self.assertNotIn("ideas", self.log([dict(longest, calculation=too_long)]))
+        most = [selection(False, cut_pct=n) for n in range(eval_idea.MAX_IDEAS)]
+        self.assertEqual(len(self.log(most)["ideas"]), eval_idea.MAX_IDEAS)
 
     def test_all_rejected_and_a_large_log(self):
         log = self.log([selection(False, cut_pct=2), selection(False, risk="")])
