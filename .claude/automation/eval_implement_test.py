@@ -228,9 +228,18 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(outcome(ONE, measurement=dict(measured(),
                                                        applied=False))
                          ["outcome"], "broken")
-        for report, change in ((None, "diff"), ({}, "diff"), (REPORT, "")):
-            self.assertEqual(outcome(ONE, report, change)["outcome"],
-                             "invalid")
+        self.assertEqual(outcome(ONE, None, "")["outcome"], "invalid")
+        self.assertEqual(outcome(ONE, {}, "")["outcome"], "invalid")
+        # A report that committed nothing chose no fix.
+        result = outcome(ONE, REPORT, "")
+        self.assertEqual((result["outcome"], result["note"]),
+                         ("missed", "no change committed"))
+        # A change is measured even when its report is missing.
+        for report in (None, {}):
+            result = outcome(ONE, report, "diff")
+            self.assertEqual((result["outcome"], result["no_report"]),
+                             ("fixed", True))
+            self.assertIn("(no report)", eval_implement.cell(result))
         # Only the plant not worth fixing: a weak choice.
         weak = measured(agent=1200, small=(1000, 1010, 1000))
         self.assertEqual(outcome(TWO, measurement=weak)["outcome"],

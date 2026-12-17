@@ -26,6 +26,10 @@ on:
         description: "Also score main's definition, to compare"
         type: boolean
         default: false
+      attempts:
+        description: 'Reviews per task, 1 to 5 (a review varies from run to run)'
+        required: false
+        default: '1'
       tasks:
         description: 'Only these tasks, separated by spaces (default: all)'
         required: false
@@ -46,6 +50,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       labels: ${{ steps.plan.outputs.labels }}
+      attempts: ${{ steps.plan.outputs.attempts }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,19 +61,25 @@ jobs:
         env:
           REF: ${{ inputs.definition_ref }}
           BASELINE: ${{ inputs.baseline }}
+          ATTEMPTS: ${{ inputs.attempts }}
           TASKS: ${{ inputs.tasks }}
         run: |
           if [[ ! "${REF}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::definition_ref must be a branch name or a commit id"
             exit 1
           fi
+          if [[ ! "${ATTEMPTS}" =~ ^[1-5]$ ]]; then
+            echo "::error::attempts must be 1 to 5"
+            exit 1
+          fi
+          echo "attempts=${ATTEMPTS}" >> "$GITHUB_OUTPUT"
           git fetch --quiet origin "${REF}"
           candidate="$(git rev-parse FETCH_HEAD)"
           mkdir -p definitions
           git show "${candidate}:.claude/agents/auto-review.md" > definitions/candidate.md
           cp .claude/agents/auto-review.md definitions/main.md
           printf 'candidate %s\nmain %s\n' "${candidate}" "${GITHUB_SHA}" > definitions/commits.txt
-          arguments=()
+          arguments=(--attempts "${ATTEMPTS}")
           [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
@@ -91,7 +102,7 @@ jobs:
           retention-days: 30
 
   review:
-    name: Review ${{ matrix.task }} (${{ matrix.label }})
+    name: Review ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
     needs: plan
     environment: auto-research
     runs-on: ubuntu-26.04
@@ -132,9 +143,13 @@ jobs:
           # The tasks' answers leave the disk before the agent starts; the
           # change it reviews is in .review/CHANGE.md, read-only.
           rm -rf evaluator
+      # A review that ends without its structured report fails this step:
+      # it is reviewed once more, a read-only review being cheap, and the
+      # job fails only when that one also gives none.
       - name: Review the change
         id: claude
-        uses: anthropics/claude-code-action@v1
+        continue-on-error: true
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # A read-only token, so the action needs no GitHub App token.
@@ -149,25 +164,48 @@ jobs:
             --permission-mode dontAsk
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
+      - name: Review again, since the first gave no report
+        id: again
+        if: always() && steps.claude.outputs.structured_output == ''
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.brief.outputs.text }}
+          claude_args: |
+            --model claude-opus-5-5
+            --effort xhigh
+            --max-turns 150
+            --tools "Read,Grep,Glob"
+            --allowedTools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
       - name: Keep the findings
         if: always()
         env:
-          FINDINGS: ${{ steps.claude.outputs.structured_output }}
-          FILE: ${{ matrix.label }}--${{ matrix.task }}.json
+          FINDINGS: ${{ steps.claude.outputs.structured_output || steps.again.outputs.structured_output }}
+          FILE: ${{ matrix.label }}--${{ matrix.task }}--${{ matrix.attempt }}.json
         run: |
           mkdir -p findings
           printf '%s' "${FINDINGS}" > "findings/${FILE}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: findings-${{ matrix.label }}-${{ matrix.task }}
+          name: findings-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}
           path: findings/
           retention-days: 90
       - uses: actions/upload-artifact@v7
         if: always() && steps.claude.outputs.execution_file != ''
         with:
-          name: transcript-${{ matrix.label }}-${{ matrix.task }}
+          name: transcript-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}
           path: ${{ steps.claude.outputs.execution_file }}
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.again.outputs.execution_file != ''
+        with:
+          name: transcript-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}-again
+          path: ${{ steps.again.outputs.execution_file }}
           retention-days: 90
 
   score:
@@ -190,9 +228,10 @@ jobs:
         shell: bash
         env:
           LABELS: ${{ needs.plan.outputs.labels }}
+          ATTEMPTS: ${{ needs.plan.outputs.attempts }}
           TASKS: ${{ inputs.tasks }}
         run: |
-          arguments=()
+          arguments=(--attempts "${ATTEMPTS}")
           # Word splitting is wanted: labels and task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})

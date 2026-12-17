@@ -337,10 +337,13 @@ is scored before it merges, on changes whose answer is known.
   the answer, the words that explain the bug (`signs`), and the evidence
   for it (`task.json`).
 - **A run:** `review-eval.yml`, which you start: `gh workflow run
-  review-eval.yml -f definition_ref=<commit> -f baseline=true`. It reviews
-  each change once with those instructions and once with `main`'s, and its
-  summary holds the scorecard (`eval_review.py score`), with what each
-  review said on each bug.
+  review-eval.yml -f definition_ref=<commit> -f baseline=true -f
+  attempts=3`. It reviews each change `attempts` times with those
+  instructions and as many with `main`'s, since a review varies from run to
+  run, and its summary holds the scorecard (`eval_review.py score`): a
+  column per attempt, each version's totals over all of them, and what each
+  review said on each bug. A review that ends without its report is run
+  once more.
 - **Read a ✅ before trusting it:** a must-fix on a bug's lines that names
   none of its signs counts as unconfirmed, not caught, and a word match is
   not proof either. An LGTM with a must-fix, or one on a bug, scores wrong.
@@ -348,9 +351,9 @@ is scored before it merges, on changes whose answer is known.
   checkout of the base commit and the change (`.review/CHANGE.md` holds the
   pull request), never the answers. `--permission-mode dontAsk` denies
   anything else, and the GitHub token can only read.
-- **Cost:** every task is one review on Opus at `xhigh` (about $0.50), 12
-  with the baseline, so CI only points a pull request that changes the
-  agent to it.
+- **Cost:** every task and attempt is one review on Opus at `xhigh` (about
+  $0.50): 6 tasks, times 2 with the baseline, times the attempts. CI only
+  points a pull request that changes the agent to it.
 
 ## Evaluating the implementation agent
 
@@ -427,7 +430,10 @@ run are code with tests, and only the agent itself uses Claude.
 - **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
-  repair. GitHub holds the state, and the next run plans from it.
+  repair. GitHub holds the state, and the next run plans from it. A job
+  that fails after its step moved on (an agent that ends without its
+  structured report, or runs out of time) counts as progress, its log line
+  marked `no_report`, so the step is not tried again.
 - **What a new pull request works on:** implementation runs take turns
   (`coordinator.implement_focus`, the owner's choice), a Redis feature
   first. A `feature` run adds a command the latest Redis has and this
@@ -450,6 +456,11 @@ run are code with tests, and only the agent itself uses Claude.
   owner. On a public repository anyone can comment, so a stranger's post,
   tagged or not, starts no step, answers no review, and counts as no round
   or LGTM (`next_step.TRUSTED`, `by_review_agent`).
+- **The agents' action** is pinned to a release's commit
+  (`claude-code-action@<sha>  # v1.0.298`): a new release of the `v1` tag
+  once turned a default off without notice. Dependabot proposes each
+  update, and CI points such a pull request at a smoke run after merging
+  (`-f kind=smoke`), before the next scheduled run.
 - **Permission mode:** the agents run in auto mode (`--permission-mode
   auto`). `allowed_bots` turns the action's default off, and its fallback
   refuses every command that is not read-only.

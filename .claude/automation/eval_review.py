@@ -32,11 +32,14 @@ to an agent is the owner's to judge, and the scorecard is the evidence.
 Usage:
   eval_review.py check
   eval_review.py bases
-  eval_review.py matrix [--baseline] [--tasks NAME ...]
+  eval_review.py matrix [--baseline] [--attempts N] [--tasks NAME ...]
   eval_review.py prepare --task NAME --definition FILE --into DIR
                          --brief FILE
   eval_review.py score --findings DIR [--labels LABEL ...]
-                       [--tasks NAME ...]
+                       [--attempts N] [--tasks NAME ...]
+A review varies from run to run, so `attempts` repeats each task: the
+scorecard has a column per attempt and each definition's totals over all
+of them.
 """
 
 import argparse
@@ -208,12 +211,14 @@ def prepare(task, definition, into, folder=TASKS):
     return brief(definition)
 
 
-def matrix(tasks, baseline=False):
-    """review-eval.yml's runs: each task with the candidate definition,
-    and with main's too when comparing."""
+def matrix(tasks, baseline=False, attempts=1):
+    """review-eval.yml's runs: each task and attempt with the candidate
+    definition, and with main's too when comparing."""
     labels = ["candidate"] + (["main"] if baseline else [])
-    return [{"task": t["name"], "base": t["base"], "label": label}
-            for label in labels for t in tasks]
+    return [{"task": t["name"], "base": t["base"], "label": label,
+             "attempt": attempt}
+            for label in labels for t in tasks
+            for attempt in range(1, attempts + 1)]
 
 
 def said(value):
@@ -297,12 +302,14 @@ def cell(result):
             f"{result['should-fix']} should-fix, {result['nit']} nits{lgtm}")
 
 
-def totals(tasks, results):
-    """One definition's totals: planted bugs and clean changes apart."""
-    bugs = [(t, results[t["name"]]) for t in tasks
-            if t["truth"] == "bug" and t["name"] in results]
-    clean = [results[t["name"]] for t in tasks
-             if t["truth"] == "clean" and t["name"] in results]
+def totals(tasks, results, runs=None):
+    """One definition's totals: planted bugs and clean changes apart.
+    `runs`, a list of such results, counts every attempt instead."""
+    runs = [results] if runs is None else runs
+    bugs = [(t, r[t["name"]]) for r in runs for t in tasks
+            if t["truth"] == "bug" and t["name"] in r]
+    clean = [r[t["name"]] for r in runs for t in tasks
+             if t["truth"] == "clean" and t["name"] in r]
 
     def count(group, outcome):
         return sum(r["outcome"] == outcome for r in group)
@@ -348,6 +355,12 @@ def scorecard(tasks, columns):
     lines.append("")
     lines += [f"- **{label}:** {totals(tasks, columns[label])}"
               for label in labels]
+    # With attempts, each definition's totals over all of them.
+    names = sorted({label.split(" #")[0] for label in labels
+                    if " #" in label})
+    lines += [f"- **{name}, every attempt:** " + totals(tasks, None, [
+        columns[label] for label in labels
+        if label.split(" #")[0] == name]) for name in names]
     lines += ["", "#### What each review said on the planted bugs", "",
               "Read these before trusting a ✅: a word match is not an "
               "explanation, and a ❔ unconfirmed one may be right.", ""]
@@ -370,8 +383,8 @@ def scorecard(tasks, columns):
     return "\n".join(lines) + "\n"
 
 
-def findings_file(folder, label, task):
-    return os.path.join(folder, f"{label}--{task}.json")
+def findings_file(folder, label, task, attempt=1):
+    return os.path.join(folder, f"{label}--{task}--{attempt}.json")
 
 
 def read_findings(path):
@@ -389,6 +402,7 @@ def main(argv=None):
     commands.add_parser("bases")
     plan = commands.add_parser("matrix")
     plan.add_argument("--baseline", action="store_true")
+    plan.add_argument("--attempts", type=int, default=1)
     plan.add_argument("--tasks", nargs="*")
     setup = commands.add_parser("prepare")
     setup.add_argument("--task", required=True)
@@ -398,6 +412,7 @@ def main(argv=None):
     grade = commands.add_parser("score")
     grade.add_argument("--findings", required=True)
     grade.add_argument("--labels", nargs="*", default=["candidate"])
+    grade.add_argument("--attempts", type=int, default=1)
     grade.add_argument("--tasks", nargs="*")
     arguments = parser.parse_args(argv)
 
@@ -405,6 +420,9 @@ def main(argv=None):
     problems = check_tasks(tasks)
     if problems:
         print("\n".join(problems), file=sys.stderr)
+        return 1
+    if not 1 <= getattr(arguments, "attempts", 1) <= 5:
+        print("attempts must be 1 to 5", file=sys.stderr)
         return 1
     if getattr(arguments, "tasks", None):
         unknown = set(arguments.tasks) - {t["name"] for t in tasks}
@@ -417,7 +435,8 @@ def main(argv=None):
     elif arguments.command == "bases":
         print("\n".join(sorted({t["base"] for t in tasks})))
     elif arguments.command == "matrix":
-        print(json.dumps(matrix(tasks, arguments.baseline)))
+        print(json.dumps(matrix(tasks, arguments.baseline,
+                                arguments.attempts)))
     elif arguments.command == "prepare":
         task = next((t for t in tasks if t["name"] == arguments.task), None)
         if task is None:
@@ -428,9 +447,14 @@ def main(argv=None):
         with open(arguments.brief, "w", encoding="utf-8") as file:
             file.write(text)
     else:
-        columns = {label: {t["name"]: score(t, read_findings(
-            findings_file(arguments.findings, label, t["name"])))
-            for t in tasks} for label in arguments.labels}
+        columns = {}
+        for label in arguments.labels:
+            for attempt in range(1, arguments.attempts + 1):
+                column = (f"{label} #{attempt}" if arguments.attempts > 1
+                          else label)
+                columns[column] = {t["name"]: score(t, read_findings(
+                    findings_file(arguments.findings, label, t["name"],
+                                  attempt))) for t in tasks}
         print(scorecard(tasks, columns))
         broken = [f"{label} on {name}" for label, results in columns.items()
                   for name, result in results.items()
