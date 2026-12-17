@@ -113,8 +113,11 @@ never approved by the automation; avoid mixing that into another change.
 ## implement
 
 1. If `reason` says main's CI fails, fixing it is the change.
-2. Otherwise choose one idea. Performance first, filtered before you spend
-   effort: profile the workloads with
+2. Otherwise choose one idea, on the brief's focus: `feature` (a Redis
+   feature, below) or `performance` (performance when the brief names
+   none). The coordinator alternates them, and each falls back to the
+   other when it has nothing to do. For performance, filter ideas before
+   you spend effort: profile the workloads with
    `PROFILE_OUTPUT_DIR=<dir> scripts/measure/profile_server.sh`, and keep an
    idea only if `.claude/automation/hot_functions.py <dir> --function <name>`
    says the function it changes can reach the 2% gate (exit 0). Exit 2 means
@@ -132,9 +135,27 @@ never approved by the automation; avoid mixing that into another change.
    most one `try` on its evidence, likely gain, and correctness risk. When
    no performance idea passes, take a memory idea, which goes straight to
    `eval_idea.py check` with a baseline and forecast (`hot_functions.py`
-   cannot check it), or a Redis parity (a missing command or option),
-   style, test, CI, or docs fix. Keep the original estimates, rejected
+   cannot check it), or a Redis feature; a style, test, CI, or docs fix
+   only when neither is left. Keep the original estimates, rejected
    proposals and failed attempts included, for the coordinator's report.
+   A **Redis feature** is a command the latest Redis has and this server
+   lacks: `python3 .claude/automation/redis_gaps.py --limit 20` lists them,
+   in the families the server covers, newest first. Take the first that no
+   open or closed `auto/` pull request, ledger line, or "Tried and
+   rejected" entry covers. Commands that share their code (a command and
+   its blocking form) may go together; a large one (per-field TTLs) goes as
+   a series of pull requests, one open at a time, each complete and useful
+   alone. Match Redis exactly, every option, reply, and error: read the
+   release's `src/commands/<name>.json` and its source. Follow the
+   `add-command` skill (table, handler, change count, AOF and RDB for new
+   state, tests, the differential scripts' cases, the README's coverage
+   list), and check it against the latest Redis with
+   `redis-differential-check`. It claims no gain (no `Benchmark-Targets:`
+   line), but the benchmark must show no regression. A command that cannot
+   fit this server (it needs replication, a second database, or a family
+   the owner has not opened) goes to "Tried and rejected" with why; new
+   families (streams, pub/sub, geo, bitmaps, HyperLogLog, scripting) wait
+   for the owner.
 3. Once a month (the notes record the date), read the "C++ Version" section
    of https://google.github.io/styleguide/cppguide.html; when it allows a
    standard newer than the project's, that move is the idea.
