@@ -237,7 +237,8 @@ def report(data, audit=None, rates=None, idea_audit=None):
     repo = f"https://github.com/{evidence.REPOSITORY}"
     for p in pulls:
         scope = ("experiment" if p["experiment"] else
-                 "other auto/" if p["auto"] else "review only")
+                 "other auto/" if p["auto"] else
+                 "labeled, review only" if p.get("labeled") else "review only")
         review = (f"{p['verified']}/{p['findings']}" if p["findings"]
                   else "No findings" if p["reviews"] else "—")
         verdict = p.get("verdict", "—")
@@ -262,7 +263,8 @@ def main(argv=None):
                        help="replay a saved JSON file offline")
     group.add_argument("--pr", type=int, action="append",
                        help="PR number, repeatable")
-    group.add_argument("--limit", type=int, help="latest auto/ PRs (default 10)")
+    group.add_argument("--limit", type=int, help="latest auto/ PRs (default 10), with the "
+                       "auto-loop PRs the loop reviewed since")
     parser.add_argument("--runs", type=int, default=20,
                         help="live agent runs, 0 skips")
     parser.add_argument("--save", type=Path, help="save the observations as JSON")
