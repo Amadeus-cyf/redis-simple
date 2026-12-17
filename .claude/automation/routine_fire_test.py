@@ -991,7 +991,10 @@ class FireTest(unittest.TestCase):
         headers = email.message.Message()
         if retry_after is not None:
             headers["Retry-After"] = retry_after
-        return urllib.error.HTTPError(URL, status, "error", headers, None)
+        # A real error carries the response's body, which fire() closes;
+        # Python 3.9 cannot close an error made without one.
+        return urllib.error.HTTPError(URL, status, "error", headers,
+                                      io.BytesIO(b""))
 
     def test_without_its_secrets_it_only_says_so(self):
         self.assertEqual(self.fire(url=""), 0)
