@@ -337,10 +337,13 @@ is scored before it merges, on changes whose answer is known.
   the answer, the words that explain the bug (`signs`), and the evidence
   for it (`task.json`).
 - **A run:** `review-eval.yml`, which you start: `gh workflow run
-  review-eval.yml -f definition_ref=<commit> -f baseline=true`. It reviews
-  each change once with those instructions and once with `main`'s, and its
-  summary holds the scorecard (`eval_review.py score`), with what each
-  review said on each bug.
+  review-eval.yml -f definition_ref=<commit> -f baseline=true -f
+  attempts=3`. It reviews each change `attempts` times with those
+  instructions and as many with `main`'s, since a review varies from run to
+  run, and its summary holds the scorecard (`eval_review.py score`): a
+  column per attempt, each version's totals over all of them, and what each
+  review said on each bug. A review that ends without its report is run
+  once more.
 - **Read a ✅ before trusting it:** a must-fix on a bug's lines that names
   none of its signs counts as unconfirmed, not caught, and a word match is
   not proof either. An LGTM with a must-fix, or one on a bug, scores wrong.
@@ -348,9 +351,9 @@ is scored before it merges, on changes whose answer is known.
   checkout of the base commit and the change (`.review/CHANGE.md` holds the
   pull request), never the answers. `--permission-mode dontAsk` denies
   anything else, and the GitHub token can only read.
-- **Cost:** every task is one review on Opus at `xhigh` (about $0.50), 12
-  with the baseline, so CI only points a pull request that changes the
-  agent to it.
+- **Cost:** every task and attempt is one review on Opus at `xhigh` (about
+  $0.50): 6 tasks, times 2 with the baseline, times the attempts. CI only
+  points a pull request that changes the agent to it.
 
 ## Evaluating the implementation agent
 

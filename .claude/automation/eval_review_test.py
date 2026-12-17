@@ -247,6 +247,43 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("  - main: nothing on its lines", text)
 
 
+class AttemptsTest(unittest.TestCase):
+    def test_each_attempt_is_a_column_and_the_totals_count_them_all(self):
+        tasks = eval_review.load_tasks()
+        self.assertEqual(len(eval_review.matrix(tasks, attempts=3)),
+                         3 * len(tasks))
+        self.assertEqual(
+            {run["attempt"] for run in eval_review.matrix(tasks, attempts=2)},
+            {1, 2})
+        self.assertTrue(eval_review.findings_file("f", "main", "t", 2)
+                        .endswith("main--t--2.json"))
+        hidden = dict(BUG, name="hidden")
+        columns = {
+            "candidate #1": {"hidden": eval_review.score(
+                hidden, report(point("must-fix"))),
+                "clean": eval_review.score(CLEAN, report(lgtm=True))},
+            "candidate #2": {"hidden": eval_review.score(hidden, None),
+                             "clean": eval_review.score(
+                                 CLEAN, report(lgtm=True))}}
+        text = eval_review.scorecard([hidden, CLEAN], columns)
+        self.assertIn("- **candidate, every attempt:** ⚠️ caught 1 of 2 "
+                      "planted bugs", text)
+        self.assertIn("clean changes: passed 2 of 2", text)
+        self.assertIn("1 runs gave no valid report.", text)
+        # One attempt keeps the plain label and no combined line.
+        single = eval_review.scorecard([hidden, CLEAN], {
+            "candidate": columns["candidate #1"]})
+        self.assertNotIn("every attempt", single)
+
+    def test_attempts_are_one_to_five(self):
+        with unittest.mock.patch("sys.stdout"), \
+                unittest.mock.patch("sys.stderr"):
+            self.assertEqual(eval_review.main(["matrix", "--attempts", "6"]),
+                             1)
+            self.assertEqual(eval_review.main(["matrix", "--attempts", "2"]),
+                             0)
+
+
 class MainTest(unittest.TestCase):
     def test_matrix_and_a_missing_report(self):
         self.assertEqual(len(eval_review.matrix(eval_review.load_tasks(),
