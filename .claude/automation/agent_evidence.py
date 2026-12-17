@@ -296,8 +296,11 @@ def activity(rest, limit):
         if (record.get("agent") in ("auto-implement", "auto-review") and
                 record.get("outcome") not in ("skipped", "none", "dry-run")
                 and record.get("run")):
-            records.pop(record["run"], None)
-            records[record["run"]] = record
+            # A run's two agents (slot 2, coordinator.plan_second) count
+            # apart; a run's attempts, once.
+            key = (record["run"], record.get("slot", 1))
+            records.pop(key, None)
+            records[key] = record
     result = []
     for record in list(records.values())[-limit:]:
         run = record["run"]

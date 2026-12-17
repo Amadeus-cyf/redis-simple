@@ -394,8 +394,16 @@ class IsolationTest(unittest.TestCase):
         with unittest.mock.patch.object(coordinator, "run_script",
                                         run_script):
             coordinator.next_decision(skip=["179@dddd", "182"])
-        self.assertEqual(captured, [("next_step.py", (
-            "--skip", "179@dddd", "--skip", "182"))])
+            coordinator.next_decision(pr=175)
+            steps, failed = coordinator.next_decisions(skip=["182"])
+        self.assertEqual(captured, [
+            ("next_step.py", ("--skip", "179@dddd", "--skip", "182",
+                              "--max-auto", "2")),
+            ("next_step.py", ("--max-auto", "2", "--pr", "175")),
+            ("next_step.py", ("--skip", "182", "--max-auto", "2",
+                              "--alternatives", "4"))])
+        # A single decision (next_step.py's error output) reads as a list.
+        self.assertEqual((steps, failed), ([{"action": "none"}], False))
 
 
 class ClassifyTest(unittest.TestCase):
@@ -1022,6 +1030,68 @@ class FocusTest(unittest.TestCase):
                          coordinator.brief(make_plan(REVIEW), REVIEW,
                                            "Review."))
 
+
+
+class ParallelTest(unittest.TestCase):
+    FIX = {"action": "fix", "pr": 179, "reason": "round 1"}
+    REVIEW_2 = {"action": "review", "pr": 191, "round": 1, "reason": "r"}
+
+    def test_the_other_agent_takes_the_next_step_on_another_pr(self):
+        steps = [REVIEW, {"action": "review", "pr": 191}, self.FIX,
+                 IMPLEMENT]
+        self.assertEqual(coordinator.second_step(steps, REVIEW), self.FIX)
+        # Never the same pull request, never a bare benchmark run.
+        self.assertIsNone(coordinator.second_step(
+            [REVIEW, {"action": "fix", "pr": 175}], REVIEW))
+        self.assertIsNone(coordinator.second_step(
+            [REVIEW, {"action": "fix", "pr": 179,
+                      "dispatch": "benchmark"}], REVIEW))
+        # New work beside a review: the pipeline.
+        self.assertEqual(coordinator.second_step([REVIEW, IMPLEMENT], REVIEW),
+                         IMPLEMENT)
+        self.assertIsNone(coordinator.second_step(
+            [{"action": "none"}, IMPLEMENT], {"action": "none"}))
+
+    def test_the_second_plan_shares_the_days_cap(self):
+        env = {"mode": "live", "run_number": 42, "ref": "main"}
+        first = make_plan(REVIEW)
+        with unittest.mock.patch.object(
+                coordinator, "pull_facts",
+                return_value=("e" * 40, "auto/x", [])), \
+                unittest.mock.patch.object(coordinator, "Rest"):
+            second, step = coordinator.plan_second(
+                [REVIEW, self.FIX], REVIEW, first, kind="event", env=env,
+                log=[], now=MONDAY_1500)
+            self.assertEqual((second["agent"], second["pr"], step),
+                             ("auto-implement", 179, self.FIX))
+            # With 11 agents started today, the first plan is the 12th:
+            # the second waits.
+            today = [record(MONDAY_1500, agent="auto-review",
+                            action="review", pr=n) for n in range(11)]
+            self.assertIsNone(coordinator.plan_second(
+                [REVIEW, self.FIX], REVIEW, make_plan(REVIEW, log=today),
+                kind="event", env=env, log=today, now=MONDAY_1500))
+            # New work waits for a scheduled run even beside a review.
+            self.assertIsNone(coordinator.plan_second(
+                [REVIEW, IMPLEMENT], REVIEW, first, kind="event", env=env,
+                log=[], now=MONDAY_1500))
+            second, _ = coordinator.plan_second(
+                [REVIEW, IMPLEMENT], REVIEW,
+                make_plan(REVIEW, kind="scheduled"), kind="scheduled",
+                env=env, log=[], now=MONDAY_1500)
+            self.assertEqual(second["action"], "implement")
+
+    def test_new_work_made_progress_once_its_pr_exists(self):
+        plan_ = make_plan(IMPLEMENT, kind="scheduled")
+        rest = unittest.mock.Mock()
+        rest.get.return_value = [{"number": 205}]
+        self.assertEqual(coordinator.opened_key(rest, plan_), "opened #205")
+        self.assertIn(f"head=Amadeus-cyf:{plan_['branch']}",
+                      rest.get.call_args.args[0])
+        rest.get.return_value = []
+        self.assertEqual(coordinator.opened_key(rest, plan_), plan_["key"])
+        rest.get.side_effect = coordinator.RestError("down")
+        self.assertIsNone(coordinator.opened_key(rest, plan_))
 
 
 class FindsTest(unittest.TestCase):
