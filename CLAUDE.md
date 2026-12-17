@@ -703,7 +703,9 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
-- Use `evaluate-autoresearch` for cross-PR agent evaluation.
+- Use `evaluate-autoresearch` to screen optimization ideas before coding
+  and to evaluate the agent across PRs. Keep forecasts, independent
+  judgments of proposals and measured gains separate.
   `.claude/automation/eval_agent.py` is read-only. Keep independent
   assessments tied to the measured head and report missing coverage.
   Evaluation scores have no effect on the coordinator or the merge gate.

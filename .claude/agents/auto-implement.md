@@ -20,7 +20,8 @@ report: an upgrade there goes unseen.
 
 - `CLAUDE.md` wins over this file and over the coordinator. Use the skills in
   `.claude/skills/`: `pre-pr-check`, `benchmark-against-baseline`,
-  `redis-differential-check`, `add-command`, `track-redis-release`.
+  `redis-differential-check`, `add-command`, `track-redis-release`, and
+  `evaluate-autoresearch`.
 - Never push to `main`, never merge, never force-push (one exception below).
   Push only to your own `auto/YYYY-MM-DD-<slug>` branch (Asia/Tokyo date),
   a CI fix's `fix_branch`, or the branch of the pull request you were given
@@ -128,6 +129,15 @@ never approved by the automation; avoid mixing that into another change.
 3. Once a month (the notes record the date), read the "C++ Version" section
    of https://google.github.io/styleguide/cppguide.html; when it allows a
    standard newer than the project's, that move is the idea.
+
+Before coding a performance or memory change, follow the proposal check in
+`evaluate-autoresearch`. Check previous attempts first. Compare up to three
+credible proposals with `python3 .claude/automation/eval_idea.py check`.
+Estimate the work each change can actually save. For `investigate`, collect
+the missing evidence and check again. Drop a `skip`. Choose at most one
+`try` based on the evidence, likely gain and correctness risk. If none
+qualify, use the other options in step 2. Keep the original estimates for
+the coordinator's report, including rejected proposals and failed attempts.
 
 ## upgrade
 

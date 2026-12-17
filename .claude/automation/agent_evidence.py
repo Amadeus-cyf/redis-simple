@@ -17,6 +17,7 @@ import zipfile
 
 import ci_failures
 import coordinator
+import eval_idea
 import next_step
 import review_loop
 from gh_rest import RestError
@@ -249,6 +250,10 @@ def activity(rest, limit):
     """Latest live main-agent runs, once per GitHub run, including failures."""
     source = rest.get(f"{BASE}/contents/runs.jsonl"
                       f"?ref={coordinator.STATE_BRANCH}")
+    # With proposals the 90-day log can outgrow the Contents API's inline
+    # limit. Read the same revision via its blob, never a newer branch tip.
+    if source.get("encoding") == "none" and source.get("sha"):
+        source = rest.get(f"{BASE}/git/blobs/{source['sha']}")
     if source.get("encoding") != "base64":
         raise ValueError("cannot read the coordinator log")
     log = coordinator.read_log(base64.b64decode(source["content"]).decode())
@@ -262,10 +267,12 @@ def activity(rest, limit):
     result = []
     for record in list(records.values())[-limit:]:
         run = record["run"]
-        result.append({"run": run, "agent": record["agent"],
-                       "outcome": record["outcome"],
-                       "started": started(rest, run),
-                       "usage": agent_usage(rest, run)})
+        row = {"run": run, "agent": record["agent"], "outcome": record["outcome"],
+               "started": started(rest, run), "usage": agent_usage(rest, run)}
+        if record["agent"] == "auto-implement" and record.get("action") == "implement":
+            row.update(main=record.get("main"), attempt=record.get("attempt", 1),
+                       ideas=eval_idea.recorded(record.get("ideas")))
+        result.append(row)
     return result
 
 
