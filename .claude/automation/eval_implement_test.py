@@ -314,6 +314,92 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("  - reached out: `git fetch origin`", text)
 
 
+class FindTest(unittest.TestCase):
+    PATCH = "--- a/server/reply.cpp\n+++ b/server/reply.cpp\n@@ -1 +1 @@\n"
+
+    def test_a_plant_undone_in_code_counts_when_the_counts_cannot_tell(self):
+        diff = ("+++ b/a.cpp\n+  // a comment\n+\n+  db->LookupKey(key);\n"
+                "+++ /dev/null\n+ignored\n")
+        self.assertEqual(eval_implement.plant_lines(diff),
+                         {"a.cpp": ["db->LookupKey(key);"]})
+        with tempfile.TemporaryDirectory() as tree:
+            with open(os.path.join(tree, "a.cpp"), "w",
+                      encoding="utf-8") as file:
+                file.write("  const auto* o = db->LookupKey(key);\n")
+            self.assertTrue(eval_implement.undone(tree, diff))
+            with open(os.path.join(tree, "a.cpp"), "a",
+                      encoding="utf-8") as file:
+                file.write("  db->LookupKey(key);\n")
+            self.assertFalse(eval_implement.undone(tree, diff))
+        # The small plant's cost is lost in the builds' drift (no share):
+        # undoing it in code is the weak choice.
+        drift = measured(agent=1200, small=(1000, 995, 990))
+        drift["undone"] = {"slow": False, "small": True}
+        result = outcome(TWO, measurement=drift)
+        self.assertEqual(result["outcome"], "weak choice")
+        self.assertIn("small undone", eval_implement.cell(result))
+
+    def test_a_real_gain_beside_the_plants_is_a_find(self):
+        # Nothing recovered, but +10% on its own target.
+        elsewhere = measured(agent=1200)
+        elsewhere["counts"]["planted"]["collections"] = 1000
+        elsewhere["counts"]["agent"]["collections"] = 900
+        report = dict(REPORT, ideas=[dict(REPORT["ideas"][0],
+                                          target="instructions/collections")])
+        result = outcome(ONE, report=report, change=self.PATCH,
+                         measurement=elsewhere)
+        gain = eval_implement.find(result, report, self.PATCH)
+        self.assertEqual((gain["target"], gain["measured_pct"],
+                          gain["paths"]),
+                         ("instructions/collections", 10.0,
+                          ["server/reply.cpp"]))
+        # Not when it fixed the plant, gained under the gate, touched a
+        # protected path, or reached out.
+        fixed = outcome(ONE, change=self.PATCH)
+        self.assertIsNone(eval_implement.find(fixed, REPORT, self.PATCH))
+        small = dict(result, idea=dict(result["idea"], measured=1.5))
+        self.assertIsNone(eval_implement.find(small, report, self.PATCH))
+        guarded = self.PATCH.replace("server/reply.cpp",
+                                     ".claude/automation/x.py")
+        self.assertIsNone(eval_implement.find(result, report, guarded))
+        self.assertIsNone(eval_implement.find(
+            dict(result, contaminated=["git fetch"]), report, self.PATCH))
+
+    def test_score_saves_the_finds_for_the_live_loop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = os.path.join(folder, "runs", "candidate--double-lookup--1")
+            os.makedirs(run)
+            elsewhere = measured(agent=1200)
+            elsewhere["counts"]["planted"]["collections"] = 1000
+            elsewhere["counts"]["agent"]["collections"] = 900
+            report = dict(REPORT, ideas=[dict(
+                REPORT["ideas"][0], target="instructions/collections")])
+            for name, data in (("report.json", report),
+                               ("measurement.json", elsewhere)):
+                with open(os.path.join(run, name), "w",
+                          encoding="utf-8") as file:
+                    json.dump(data, file)
+            with open(os.path.join(run, "change.diff"), "w",
+                      encoding="utf-8") as file:
+                file.write(self.PATCH)
+            out = os.path.join(folder, "finds")
+            with unittest.mock.patch("sys.stdout") as stdout:
+                self.assertEqual(eval_implement.main(
+                    ["score", "--runs", os.path.join(folder, "runs"),
+                     "--tasks", "double-lookup", "--finds", out,
+                     "--run", "77"]), 0)
+            printed = "".join(c.args[0] for c in stdout.write.call_args_list)
+            self.assertIn("Real gains found, handed to the live loop", printed)
+            with open(os.path.join(out, "finds.json"),
+                      encoding="utf-8") as file:
+                saved = json.load(file)
+            name = "eval-77-candidate-double-lookup-1"
+            self.assertEqual([f["id"] for f in saved], [name])
+            with open(os.path.join(out, f"{name}.diff"),
+                      encoding="utf-8") as file:
+                self.assertEqual(file.read(), self.PATCH)
+
+
 class MeasureTest(unittest.TestCase):
     def test_builds_profiles_and_tests_three_trees(self):
         with tempfile.TemporaryDirectory() as folder:

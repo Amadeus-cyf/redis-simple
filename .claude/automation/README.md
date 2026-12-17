@@ -379,6 +379,12 @@ server, whose cost is known.
   unit and integration tests. A plant is recovered by the share of its added
   instructions the change removed. The chosen idea's forecast is shown
   beside the measured gain, with each run's cost.
+- **Real gains found on the way:** an evaluation cannot open a pull request,
+  so a change that undoes no plant but gains at least 2% on its own target,
+  passing every test and touching no protected path, is saved as a find
+  (`finds` artifact, `finds.py`). The coordinator's next performance run
+  takes it first: its agent re-applies it to current main, measures it
+  again, and opens the pull request through every usual gate.
 - **Contamination:** the agent has a shell, so a run whose transcript fetches,
   uses `gh`, or reaches the network is shown but not counted.
 - **Cost:** each run is an agent run on Opus at `xhigh` (about an hour), and a
@@ -682,6 +688,7 @@ read. Their docstrings hold the details.
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
 | `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
 | `eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
+| `finds.py` | hands real gains an evaluation found to the next performance run (the `finds` artifact, gathered by Decide) |
 | `redis_gaps.py [--limit N] [--json]` | lists the commands the latest Redis has and this server lacks, in the families it covers, newest first, for a `feature` run |
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |

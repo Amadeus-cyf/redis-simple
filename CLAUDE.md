@@ -622,9 +622,11 @@ Before committing, run the relevant build and tests.
   in short steps, gives up on an attempt that has not connected in a
   second, and tries again; its reads then wait once, for up to 10 s,
   through `SO_RCVTIMEO`. `cli::RedisCli`, which the other integration
-  clients use, polls once, for at most a second, to connect and whenever a
-  read or write must wait. A missed wakeup in those last two fails the test
-  rather than hanging it.
+  clients use, polls once to connect, for at most a second, and whenever a
+  read or write must wait, for at most 10 s: on a slow runner the server's
+  main thread can wait on the disk or `fork` for over a second (a rewrite's
+  manifest syncs, `SAVE`), as Redis' does. A missed wakeup in those last
+  two fails the test rather than hanging it.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.
@@ -835,6 +837,9 @@ Before committing, run the relevant build and tests.
   history or the evaluation's files, and counts with callgrind how much of
   each plant its change recovers. Add a plant only through a pull request
   the owner merges, with its benchmark run as the evidence of its cost.
+  An evaluation never publishes anything itself: a real gain it finds goes
+  to the live loop's next performance run as a find (`finds.py`), which
+  re-measures it on main and opens the pull request through every gate.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
