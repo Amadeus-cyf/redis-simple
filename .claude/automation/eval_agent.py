@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import agent_evidence as evidence
+import eval_idea
 from gh_rest import Rest, RestError
 
 
@@ -135,7 +136,47 @@ def costs(pulls, activity, rates):
     return lines
 
 
-def report(data, audit=None, rates=None):
+def idea_quality(activity, audit):
+    """Keep proposal screening, selection and independent labels separate."""
+    rows = [r for r in activity if "ideas" in r]
+    cards = eval_idea.candidates(rows)
+    if not isinstance(audit, dict):
+        raise ValueError("expected an idea audit keyed by proposal ID")
+    for key, label in audit.items():
+        if (key not in cards or not isinstance(label, dict) or
+                type(label.get("worthwhile")) is not bool or
+                not isinstance(label.get("reason"), str) or not label["reason"].strip()):
+            raise ValueError("unknown, stale or incomplete idea audit")
+    if not rows:
+        return []
+    chosen = {key for key, card in cards.items() if card["selected"]}
+    decisions = {key: eval_idea.screen(card)[0] for key, card in cards.items()}
+    ready = {key for key, decision in decisions.items() if decision == "try"}
+    counts = collections.Counter(decisions.values())
+    worthwhile = {key for key, label in audit.items() if label["worthwhile"]}
+    judged = set(audit)
+    kept = len(chosen & worthwhile)
+    return [
+        "## Optimization ideas from recent implementation runs", "",
+        "These are agent-reported proposals, including those that never "
+        "became PRs. The screen checks for missing evidence and compares "
+        "the forecast with the target. "
+        "Only an independent audit judges whether an idea was worth trying.", "",
+        "| Measure | Result |", "| --- | ---: |",
+        f"| Implementation runs with proposals | "
+        f"{fraction(sum(bool(r['ideas']) for r in rows), len(rows))} |",
+        f"| Try / investigate / skip | "
+        f"{counts['try']} / {counts['investigate']} / {counts['skip']} |",
+        f"| Proposals selected for implementation | {fraction(len(chosen), len(cards))} |",
+        f"| Selected proposals meeting the screen | "
+        f"{fraction(len(chosen & ready), len(chosen))} |",
+        f"| Independently assessed proposals | {fraction(len(judged), len(cards))} |",
+        f"| Selected proposals judged worthwhile | {rate(kept, len(chosen & judged))} |",
+        f"| Unselected proposals judged worthwhile | "
+        f"{rate(len(worthwhile - chosen), len(judged - chosen))} |", ""]
+
+
+def report(data, audit=None, rates=None, idea_audit=None):
     pulls = data["pulls"]
     scores = assess(pulls, [] if audit is None else audit)
     auto = [p for p in pulls if p["auto"]]
@@ -189,6 +230,7 @@ def report(data, audit=None, rates=None):
         f"{len(audits)}/{len(reviewed)} reviewed PRs |", "",
         "n/a means there is no denominator. CI and tagged verification "
         "provide evidence for the first table only.", "",
+        *idea_quality(data["activity"], {} if idea_audit is None else idea_audit),
         "## Pull requests", "",
         "| PR | Head | Scope | State | CI | Benchmark | Verified / findings |",
         "| --- | --- | --- | --- | --- | --- | ---: |"]
@@ -225,6 +267,7 @@ def main(argv=None):
                         help="live agent runs, 0 skips")
     parser.add_argument("--save", type=Path, help="save the observations as JSON")
     parser.add_argument("--audit", type=Path, help="independent audit JSON")
+    parser.add_argument("--idea-audit", type=Path, help="blind proposal labels by ID")
     parser.add_argument("--rates", type=Path, help="runner USD/minute JSON")
     args = parser.parse_args(argv)
     if (args.runs < 0 or args.limit is not None and args.limit < 1 or
@@ -234,7 +277,8 @@ def main(argv=None):
         data = (read(args.snapshot) if args.snapshot else
                 evidence.collect(Rest(), args.pr, args.limit or 10, args.runs))
         text = report(data, read(args.audit) if args.audit else [],
-                      read(args.rates) if args.rates else {})
+                      read(args.rates) if args.rates else {},
+                      read(args.idea_audit) if args.idea_audit else {})
         if args.save:
             args.save.write_text(json.dumps(data, indent=2) + "\n",
                                  encoding="utf-8")

@@ -184,6 +184,13 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
 - The [evaluation skill](../skills/evaluate-autoresearch/SKILL.md) covers
   independent judgments of ideas, correctness and missed defects. Omit
   `--audit` for observations alone. Replaying a snapshot works offline.
+- Before coding, the implementation agent checks up to three optimization
+  ideas against the benchmark target. It reports the proposals and its
+  choice even if it opens no PR. The run log keeps these for 90 days.
+- `eval_idea.py blind snapshot.json` hides the choice and results. Review
+  the proposals independently, then pass the labels to `eval_agent.py`
+  with `--idea-audit FILE`. The report separates selected and rejected ideas
+  in the recent runs from measured gains on published PRs.
 - Runner minutes include all attempts of CI and benchmark runs on each
   selected head, plus the rerun from main cited by its benchmark comment,
   even on a CI repair. Each run counts once. Use `--rates FILE` for a JSON
@@ -559,6 +566,7 @@ read. Their docstrings hold the details.
 | --- | --- |
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
 | `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
+| `eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
 | `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |

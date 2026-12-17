@@ -61,6 +61,7 @@ import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import eval_idea  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -155,6 +156,15 @@ REPORT_SCHEMA = {
     "required": ["done", "summary", "left_for_owner", "ledger"],
     "additionalProperties": False,
 }
+
+
+def report_schema(plan_):
+    """Only new implementation runs can have an optimization shortlist."""
+    if plan_["agent"] == "auto-implement" and plan_["action"] == "implement":
+        return dict(REPORT_SCHEMA, properties=dict(
+            REPORT_SCHEMA["properties"], ideas=eval_idea.SCHEMA))
+    return REPORT_SCHEMA
+
 
 HARD_RULES = """\
 - Never merge, never push to `main`, and never force-push (the
@@ -566,6 +576,13 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         "each thing learned, such as a rejected idea with its numbers or a "
         "cause found, as `<date> · <PR or idea> · <what> · <numbers>`).",
     ]
+    if "ideas" in report_schema(plan_)["properties"]:
+        lines += [
+            "", "Include `ideas` for the optimization proposals you screened "
+            "before coding, even when no PR was opened. Copy up to three "
+            "`idea` objects from eval_idea.py check. Add `selected` to each, "
+            "true only for the one you chose to try. Keep the original "
+            "forecast even if the experiment failed. Use [] for other work."]
     return "\n".join(lines) + "\n"
 
 
@@ -629,6 +646,10 @@ def log_line(plan_, outcome, *, run, report, after):
         line["retry"] = plan_["retry"]
     line.update(run)
     line["outcome"] = outcome
+    if line["action"] == "implement" and line["agent"] == "auto-implement":
+        ideas = eval_idea.recorded(report.get("ideas"), capture=True)
+        if ideas:
+            line["ideas"] = ideas
     if after is not None:
         line["next"] = after
     if report.get("summary"):
@@ -958,7 +979,7 @@ def command_decide(arguments, now=None):
                  else "")
     write_output("branch", result["branch"])
     write_output("label", result["label"])
-    write_output("schema", json.dumps(REPORT_SCHEMA, separators=(",", ":")))
+    write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     write_summary(summary_markdown(result))
     print(json.dumps(result, indent=1, ensure_ascii=False))
     return 0
