@@ -177,7 +177,9 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
 ```
 
 - Select the newest `auto/` PRs, including closed ones, or repeat `--pr N`
-  for a fixed sample. Other same-repo PRs count only for review.
+  for a fixed sample. The newest ones also bring the `auto-loop` PRs
+  created since the oldest of them that the review loop reviewed. Those and
+  other same-repo PRs count only for review: the agent did not write them.
 - Each non-repair `auto/` PR with `Benchmark-Targets` is one published
   experiment. A gain needs green CI and a full matching verdict artifact.
   The report includes unresolved experiments and counts merged gains separately.

@@ -29,19 +29,27 @@ TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens",
 
 
 def recent(rest, limit):
-    """Newest auto/ submissions, including closed PRs and CI repairs."""
+    """The newest `limit` auto/ submissions, including closed PRs and CI
+    repairs, and the PRs labeled auto-loop created since the oldest of
+    them. auto-loop.yml labels nearly every same-repo PR, so collect()
+    keeps a labeled one only once the review loop has reviewed it."""
     numbers = []
+    submissions = 0
     page = 1
-    while len(numbers) < limit:
+    while True:
         pulls = rest.get(f"{BASE}/pulls?state=all&sort=created&direction=desc"
                          f"&per_page=100&page={page}")
-        numbers.extend(p["number"] for p in pulls
-                       if p["head"]["ref"].startswith(next_step.BRANCH_PREFIX)
-                       and ci_failures.driven(p, REPOSITORY))
+        for pull in pulls:
+            if not ci_failures.driven(pull, REPOSITORY):
+                continue
+            numbers.append(pull["number"])
+            if pull["head"]["ref"].startswith(next_step.BRANCH_PREFIX):
+                submissions += 1
+                if submissions == limit:
+                    return numbers
         if len(pulls) < 100:
-            break
+            return numbers
         page += 1
-    return numbers[:limit]
 
 
 def review(data, now):
@@ -171,7 +179,10 @@ def observe(rest, number, now, dispatches):
                        re.MULTILINE)
     targets = [t for line in found for t in next_step.claimed_targets(line)]
     experiment = auto and not ci_failures.is_fix(branch) and bool(targets)
+    # A labeled PR's author is not the agent: it counts for review only.
+    labeled = not auto and ci_failures.opted_in(pull)
     row = {"pr": number, "head": pull["head"]["sha"], "auto": auto,
+           "labeled": labeled,
            "state": "merged" if pull.get("merged_at") else pull["state"],
            "experiment": experiment, **review(data, now)}
     if not auto:
@@ -278,9 +289,13 @@ def activity(rest, limit):
 
 def collect(rest, numbers, limit, runs):
     now = datetime.datetime.now(datetime.timezone.utc)
-    numbers = list(dict.fromkeys(numbers)) if numbers else recent(rest, limit)
+    chosen = bool(numbers)
+    numbers = list(dict.fromkeys(numbers)) if chosen else recent(rest, limit)
     dispatches = rest.get(f"{BASE}/actions/workflows/benchmark.yml/runs"
                           "?event=workflow_dispatch&per_page=100")["workflow_runs"]
+    pulls = [observe(rest, n, now, dispatches) for n in numbers]
+    if not chosen:
+        pulls = [p for p in pulls if not p["labeled"] or p["reviews"]]
     return {"as_of": now.isoformat(timespec="seconds"),
-            "pulls": [observe(rest, n, now, dispatches) for n in numbers],
+            "pulls": pulls,
             "activity": activity(rest, runs) if runs else []}
