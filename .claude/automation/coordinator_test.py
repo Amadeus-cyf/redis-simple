@@ -970,5 +970,51 @@ class FocusTest(unittest.TestCase):
                                            "Review."))
 
 
+
+class FindsTest(unittest.TestCase):
+    FIND = {"id": "eval-7-candidate-bulk-reply-copy-1", "task": "t",
+            "target": "instructions/collections", "measured_pct": 10.7,
+            "change": "a digit table", "summary": "s",
+            "patch": "eval-7-candidate-bulk-reply-copy-1.diff"}
+
+    def test_decide_saves_the_untaken_finds_for_the_agent(self):
+        rest = unittest.mock.Mock()
+        rest.get.return_value = [
+            {"head": {"ref": "auto/x"}, "title": "t",
+             "body": "from eval-1-candidate-old-1"},
+            {"head": {"ref": "feature"}, "title": "", "body": None}]
+        with tempfile.TemporaryDirectory() as out, \
+                unittest.mock.patch.object(
+                    coordinator.handoff, "gather",
+                    return_value=[(self.FIND, "+++ b/a.cpp\n")]) as gather:
+            listed = coordinator.gather_finds(rest, MONDAY_1500,
+                                              "ledger text", out)
+            taken = gather.call_args.args[3]
+            self.assertIn("ledger text", taken)
+            self.assertIn("eval-1-candidate-old-1", taken)
+            with open(os.path.join(out, "finds", self.FIND["patch"]),
+                      encoding="utf-8") as file:
+                self.assertEqual(file.read(), "+++ b/a.cpp\n")
+        self.assertEqual(listed[0]["id"], self.FIND["id"])
+        self.assertNotIn("summary", listed[0])
+        rest.get.side_effect = coordinator.RestError("down")
+        self.assertEqual(coordinator.gather_finds(rest, MONDAY_1500, "",
+                                                  "/nowhere"), [])
+
+    def test_the_brief_and_the_log_name_them(self):
+        plan_ = dict(make_plan(IMPLEMENT, kind="scheduled"),
+                     focus="performance", finds=[self.FIND])
+        text = coordinator.brief(plan_, IMPLEMENT, "You implement.")
+        self.assertIn("## Real gains the evaluations found", text)
+        self.assertIn("+10.7% on `instructions/collections`", text)
+        self.assertIn("$RUNNER_TEMP/plan/finds/" + self.FIND["patch"], text)
+        line = coordinator.log_line(plan_, "success", run={}, report={},
+                                    after=None)
+        self.assertEqual(line["finds"], [self.FIND["id"]])
+        plain = make_plan(IMPLEMENT, kind="scheduled")
+        self.assertNotIn("Real gains", coordinator.brief(
+            plain, IMPLEMENT, "You implement."))
+
+
 if __name__ == "__main__":
     unittest.main()
