@@ -427,7 +427,10 @@ run are code with tests, and only the agent itself uses Claude.
 - **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
-  repair. GitHub holds the state, and the next run plans from it.
+  repair. GitHub holds the state, and the next run plans from it. A job
+  that fails after its step moved on (an agent that ends without its
+  structured report, or runs out of time) counts as progress, its log line
+  marked `no_report`, so the step is not tried again.
 - **What a new pull request works on:** implementation runs take turns
   (`coordinator.implement_focus`, the owner's choice), a Redis feature
   first. A `feature` run adds a command the latest Redis has and this

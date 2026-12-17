@@ -655,7 +655,17 @@ def classify(plan_, agent_result, usage_limit, after_key, ran=True,
             return "success"
         return "no-progress" if after_key == plan_["key"] else "success"
     if agent_result in ("failure", "cancelled"):
-        return "usage-limit" if usage_limit else agent_result
+        if usage_limit:
+            return "usage-limit"
+        # The job failed, as it does when the agent ends without its
+        # structured report, or ran out of time, but GitHub shows the step
+        # moved on: what the agent did counts, so its step is not tried
+        # again and the day's failures do not grow. Record marks the report
+        # missing.
+        if (ran and plan_["agent"] != "smoke" and after_key is not None and
+                after_key != plan_["key"]):
+            return "success"
+        return agent_result
     return "skipped"
 
 
@@ -1064,6 +1074,9 @@ def command_record(arguments):
                        dispatched=os.environ.get("DISPATCHED"))
     line = log_line(plan_, outcome, run=env["run"], report=report,
                     after=after_key)
+    if (ran and plan_["agent"] != "smoke" and not report and
+            os.environ.get("AGENT_RAN", "true") != "false"):
+        line["no_report"] = True
     write_text(os.path.join(arguments.out, "line.json"),
                json.dumps(line, ensure_ascii=False) + "\n")
     write_text(os.path.join(arguments.out, "ledger.txt"),
