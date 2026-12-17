@@ -374,6 +374,13 @@ run are code with tests, and only the agent itself uses Claude.
   plans and logs every run but starts no agent; `live` starts them.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
   repair. GitHub holds the state, and the next run plans from it.
+- **What a new pull request works on:** implementation runs take turns
+  (`coordinator.implement_focus`, the owner's choice), a Redis feature
+  first. A `feature` run adds a command the latest Redis has and this
+  server lacks, from the families it covers, newest first
+  (`redis_gaps.py`); a `performance` run takes a performance idea. Each
+  falls back to the other when it has nothing to do, and the log records
+  each run's `focus`. New families wait for the owner.
 - **Benchmark runs:** a step that is only a full benchmark run
   (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
   with no agent. The agents' token, the Claude GitHub App's, may not start
@@ -609,6 +616,7 @@ read. Their docstrings hold the details.
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
 | `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
 | `eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
+| `redis_gaps.py [--limit N] [--json]` | lists the commands the latest Redis has and this server lacks, in the families it covers, newest first, for a `feature` run |
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
 | `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |
