@@ -121,6 +121,37 @@ class RusageInfoV4(ctypes.Structure):
                 ("after", ctypes.c_uint64 * 4)]
 
 
+def cpu_sets():
+    """On Linux, the CPUs the server and redis-benchmark each run on: the
+    client, one thread, on the last CPU, and the server, its I/O threads
+    included, on the others, so the two do not take turns on one core.
+    None for both with fewer than 2 CPUs, off Linux, or with
+    MEASURE_PIN_CPUS=0."""
+    if (not hasattr(os, "sched_getaffinity") or
+            os.environ.get("MEASURE_PIN_CPUS") == "0"):
+        return None, None
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus) < 2:
+        return None, None
+    return set(cpus[:-1]), {cpus[-1]}
+
+
+SERVER_CPUS, CLIENT_CPUS = cpu_sets()
+
+
+def pin_client():
+    os.sched_setaffinity(0, CLIENT_CPUS)
+
+
+def start_server():
+    """Runs in the forked server before exec: its CPUs, and transparent
+    huge pages off."""
+    if SERVER_CPUS:
+        os.sched_setaffinity(0, SERVER_CPUS)
+    if PRCTL:
+        disable_transparent_huge_pages()
+
+
 def disable_transparent_huge_pages():
     """Runs in the forked server before exec; the setting survives exec.
     See the module docstring for why."""
@@ -138,7 +169,7 @@ class Server:
             [binary, "--port", str(port), "--dir", self.directory,
              "--save", "", *arguments],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            preexec_fn=disable_transparent_huge_pages if PRCTL else None)
+            preexec_fn=start_server if PRCTL or SERVER_CPUS else None)
         for _ in range(200):
             try:
                 with socket.create_connection(("127.0.0.1", port), 0.2) as s:
@@ -209,7 +240,8 @@ def run_benchmark(port, arguments):
     seed_arguments = ["--seed", seed] if seed else []
     out = subprocess.check_output(
         ["redis-benchmark", "-p", str(port), *seed_arguments, *arguments],
-        text=True, stderr=subprocess.DEVNULL)
+        text=True, stderr=subprocess.DEVNULL,
+        preexec_fn=pin_client if CLIENT_CPUS else None)
     return latency_distribution.parse_report(out)
 
 
