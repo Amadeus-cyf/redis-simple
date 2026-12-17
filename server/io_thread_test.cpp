@@ -455,12 +455,21 @@ TEST(IoThreadTest, ReleasesAnIdleClientsBuffersOnItsThread) {
   Send(peer, "*1\r\n$4\r\nPING\r\n");
   EXPECT_EQ(Receive(&main, peer, 7), "+PONG\r\n");
 
-  // Two rounds of the thread's sweeper pass with no request.
-  main.RunFor(std::chrono::milliseconds(2500));
-  // A paused thread touches no client, so this thread may read one.
-  thread->Pause();
-  EXPECT_EQ(client->BufferCapacity(), 0);
-  thread->Resume();
+  // The thread's once-a-second sweeper releases the buffers within two of
+  // its rounds with no request. A busy machine can delay its timer (CI's
+  // macOS Intel runner once took longer than 2.5 s), so wait for the
+  // release instead of a fixed time. A paused thread touches no client, so
+  // this thread may read one.
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  size_t capacity = 0;
+  do {
+    main.RunFor(std::chrono::milliseconds(500));
+    thread->Pause();
+    capacity = client->BufferCapacity();
+    thread->Resume();
+  } while (capacity != 0 && std::chrono::steady_clock::now() < deadline);
+  EXPECT_EQ(capacity, 0);
 
   Send(peer, "*1\r\n$4\r\nPING\r\n");
   EXPECT_EQ(Receive(&main, peer, 7), "+PONG\r\n");
