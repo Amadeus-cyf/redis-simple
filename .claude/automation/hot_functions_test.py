@@ -129,7 +129,10 @@ class HotFunctionsTest(unittest.TestCase):
         shares = self.shares(result, "aarch64-collections")
         self.assertFalse([name for name in shares if name.endswith("'2")])
         self.assertEqual(shares[NOW], (0.3, None))
-        self.assertEqual(shares[APPEND], (3.0, None))
+        # Only now(), Poll, and the functions above them lose their
+        # inclusive cost: AppendBulkString calls neither, so its memcpy
+        # (the copy a self share hides in libc) counts.
+        self.assertEqual(shares[APPEND], (3.0, 50.0))
         self.assertEqual(sum(s for s, _ in shares.values()), 100.0)
         matches = {m["name"]: m for m in entry["matches"]}
         self.assertEqual(list(matches), [NOW, APPEND])
@@ -137,9 +140,20 @@ class HotFunctionsTest(unittest.TestCase):
         self.assertIsNone(matches[NOW]["reachable"])
         self.assertIsNone(matches[NOW]["needed_cut"])
         self.assertTrue(matches[APPEND]["reachable"])
-        self.assertEqual(matches[APPEND]["needed_cut"], 66.7)
+        self.assertEqual(matches[APPEND]["needed_cut"], 4.0)
         self.assertTrue(result["reachable"])
         self.assertTrue(result["unknown"])
+
+    def test_lost_returns_taint_only_their_callers(self):
+        profile = hot_functions.load([LOST_RETURNS])["aarch64-collections"]
+        distrusted = profile.distrusted()
+        self.assertIn(NOW, distrusted)
+        for name in ("main", "redis_simple::event_loop::Loop::Run()",
+                     "redis_simple::event_loop::EpollPoller::Poll(timespec*)"):
+            self.assertIn(name, distrusted)
+        self.assertNotIn(APPEND, distrusted)
+        self.assertTrue(profile.trusts(APPEND))
+        self.assertFalse(profile.trusts(NOW))
 
     def test_main_exit_status(self):
         for path, wanted, status in (

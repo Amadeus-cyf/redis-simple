@@ -111,7 +111,7 @@ def estimate(item, profiles):
         if basis not in ("self", "inclusive"):
             raise ValueError("basis must be self or inclusive")
         if (profile and profile.total > 0 and name in profile.names() and
-                (basis == "self" or profile.tracks_calls())):
+                (basis == "self" or profile.trusts(name))):
             cost = profile.self_cost[name] if basis == "self" else profile.inclusive(name)
             gain = cost * cut / profile.total
             # Numbers first, so truncating a long name keeps them.
