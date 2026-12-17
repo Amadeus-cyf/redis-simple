@@ -466,17 +466,27 @@ jobs:
       # covers: one issue tells the owner, later failures only update it,
       # and the next run with progress closes it.
       - name: Raise or clear the alert
-        if: steps.record.outputs.alert != ''
+        if: steps.record.outputs.alert != '' || steps.record_2.outputs.alert != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          ALERT: ${{ steps.record.outputs.alert }}
+          ALERT_1: ${{ steps.record.outputs.alert }}
+          ALERT_2: ${{ steps.record_2.outputs.alert }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           label=auto-research-alert
+          # Either agent's run raises it; either one's progress clears it.
+          body="${RUNNER_TEMP}/record/alert.md"
+          if [[ "${ALERT_1}" == raise || "${ALERT_2}" == raise ]]; then
+            ALERT=raise
+            [[ "${ALERT_1}" == raise ]] || body="${RUNNER_TEMP}/record-2/alert.md"
+          elif [[ "${ALERT_1}" == clear || "${ALERT_2}" == clear ]]; then
+            ALERT=clear
+          else
+            exit 0
+          fi
           open="$(gh api "repos/${GITHUB_REPOSITORY}/issues?labels=${label}&state=open" --jq '.[0].number // empty')"
           if [[ "${ALERT}" == raise ]]; then
-            body="${RUNNER_TEMP}/record/alert.md"
             if [[ -n "${open}" ]]; then
               gh issue edit "${open}" --repo "${GITHUB_REPOSITORY}" --body-file "${body}"
             else

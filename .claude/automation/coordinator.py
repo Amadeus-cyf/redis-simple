@@ -1104,6 +1104,7 @@ def plan_second(steps, first_step, first, *, kind, env, log, now):
     if not second["agent"]:
         return None
     second.update(hint=first.get("hint", ""), retry_label=None, slot=2,
+                  streak=first.get("streak", []),
                   notify=bool(first_notice(second, log)),
                   notice_pending=None)
     return second, step
