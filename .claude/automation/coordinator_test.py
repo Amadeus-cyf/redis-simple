@@ -660,7 +660,8 @@ class CommandsTest(unittest.TestCase):
     def test_a_waiting_find_takes_the_next_implementation_run(self):
         find = {"id": "eval-7-candidate-t-1", "task": "t",
                 "target": "instructions/collections", "measured_pct": 10.7,
-                "change": "a digit table", "patch": "eval-7-candidate-t-1.diff"}
+                "change": "a digit table",
+                "patch": "eval-7-candidate-t-1.diff"}
         with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
                 unittest.mock.patch.object(coordinator, "gather_finds",
                                            return_value=[find]):
