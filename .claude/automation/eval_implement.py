@@ -765,6 +765,12 @@ def main(argv=None):
                     found.append(dict(gain, id=name, workflow_run=int(
                         arguments.run), task=parts[1], patch=f"{name}.diff"))
                     patches[name] = change
+        if not any(columns.values()):
+            # Every run left its results, or failed in a job GitHub shows;
+            # none at all means they were not where this looked.
+            print(f"error: no run results under {arguments.runs} for "
+                  f"{', '.join(arguments.labels)}", file=sys.stderr)
+            return 1
         print(scorecard(tasks, columns), end="")
         if found:
             print("\n#### Real gains found, handed to the live loop\n")
