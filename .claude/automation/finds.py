@@ -11,10 +11,11 @@ Nothing else leaves the evaluation.
 The coordinator's Decide job, which may read the repository's artifacts,
 gathers the recent finds that no ledger line, "Tried and rejected" entry,
 or `auto/` pull request names yet (gather), and gives them to the next
-implementation run's agent, whose turn becomes a performance one. That
-agent applies each to current main, measures it again, and opens the pull
-request through every usual gate: CI, the benchmark judge, the review loop,
-and the owner's merge.
+implementation run's agent: a feature turn becomes a performance one for a
+find no run was offered yet, and one offered before goes to performance
+turns only. That agent applies each to current main, measures it again,
+and opens the pull request through every usual gate: CI, the benchmark
+judge, the review loop, and the owner's merge.
 """
 
 import datetime

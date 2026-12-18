@@ -434,6 +434,17 @@ def implement_focus(log):
     return FOCUSES[0]
 
 
+def offered_finds(log):
+    """The ids of the finds earlier implementation runs were offered, in
+    runs whose turn was taken. A run a limit or a cancel cut short was not
+    offered them, as it did not take its turn (implement_focus)."""
+    return {id_ for record in log
+            if record.get("action") == "implement" and
+            record.get("outcome") in TURN_TAKEN and
+            isinstance(record.get("finds"), list)
+            for id_ in record["finds"] if isinstance(id_, str)}
+
+
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
          ref="main", retry=None, refuse=None):
@@ -1321,17 +1332,23 @@ def command_decide(arguments, now=None):
             continue
         # Real gains the evaluations found go to the next implementation
         # run, in either slot, whatever its turn: a measured gain needs no
-        # search, so a feature turn waiting for one becomes a performance
-        # turn, and the turns alternate from there.
+        # search, so a feature turn becomes a performance turn for a find
+        # no earlier run was offered, and the turns alternate from there.
+        # One offered before that still waits goes only to performance
+        # turns, so it cannot hold features back for as long as it waits.
         if (plan_["agent"] == "auto-implement" and plan_.get("focus") and
                 plan_["mode"] in ("live", "dry-run") and
                 env["ref"] == "main"):
-            plan_["finds"] = gather_finds(Rest(), now, ledger + rejected,
-                                          arguments.out)
-            if plan_["finds"] and plan_["focus"] != "performance":
+            found = gather_finds(Rest(), now, ledger + rejected,
+                                 arguments.out)
+            offered = offered_finds(log)
+            if (plan_["focus"] != "performance" and
+                    any(find["id"] not in offered for find in found)):
                 plan_["focus"] = "performance"
                 plan_["why"] += ("; a real gain an evaluation found takes "
                                  "this implementation run")
+            if plan_["focus"] == "performance":
+                plan_["finds"] = found
         write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
                    json.dumps(step, indent=1, ensure_ascii=False) + "\n")
         write_text(os.path.join(arguments.out, f"plan{suffix}.json"),

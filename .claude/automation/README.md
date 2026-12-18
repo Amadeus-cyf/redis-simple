@@ -464,7 +464,8 @@ run are code with tests, and only the agent itself uses Claude.
   (`coordinator.implement_focus`, the owner's choice), a Redis feature
   first. A `feature` run adds a command the latest Redis has and this
   server lacks, from the families it covers, newest first
-  (`redis_gaps.py`); a `performance` run takes a performance idea. Each
+  (`redis_gaps.py`); a `performance` run takes a performance idea. A find
+  no run was offered yet makes a feature turn a performance one. Each
   falls back to the other when it has nothing to do, and the log records
   each run's `focus`. New families wait for the owner.
 - **Benchmark runs:** a step that is only a full benchmark run
@@ -708,7 +709,7 @@ read. Their docstrings hold the details.
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
 | `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
 | `eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
-| `finds.py` | hands real gains an evaluation found to the next performance run (the `finds` artifact, gathered by Decide) |
+| `finds.py` | hands real gains an evaluation found to the next implementation run (the `finds` artifact, gathered by Decide) |
 | `redis_gaps.py [--limit N] [--json]` | lists the commands the latest Redis has and this server lacks, in the families it covers, newest first, for a `feature` run |
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
