@@ -393,9 +393,10 @@ server, whose cost is known.
 - **Real gains found on the way:** an evaluation cannot open a pull request,
   so a change that undoes no plant but gains at least 2% on its own target,
   passing every test and touching no protected path, is saved as a find
-  (`finds` artifact, `finds.py`). The coordinator's next performance run
-  takes it first: its agent re-applies it to current main, measures it
-  again, and opens the pull request through every usual gate.
+  (`finds` artifact, `finds.py`). The next implementation run takes it
+  first, even on a feature turn (which becomes a performance one): its
+  agent re-applies it to current main, measures it again, and opens the
+  pull request through every usual gate.
 - **Contamination:** the agent has a shell, so a run whose transcript fetches,
   uses `gh`, or reaches the network is shown but not counted.
 - **Cost:** each run is an agent run on Opus at `xhigh` (about an hour), and a

@@ -1319,14 +1319,19 @@ def command_decide(arguments, now=None):
                                   ("-2", second or (None, None))):
         if plan_ is None:
             continue
-        # Real gains the evaluations found go to the implementation
-        # agent's performance turn, in either slot.
-        if (plan_["agent"] == "auto-implement" and
-                plan_.get("focus") == "performance" and
+        # Real gains the evaluations found go to the next implementation
+        # run, in either slot, whatever its turn: a measured gain needs no
+        # search, so a feature turn waiting for one becomes a performance
+        # turn, and the turns alternate from there.
+        if (plan_["agent"] == "auto-implement" and plan_.get("focus") and
                 plan_["mode"] in ("live", "dry-run") and
                 env["ref"] == "main"):
             plan_["finds"] = gather_finds(Rest(), now, ledger + rejected,
                                           arguments.out)
+            if plan_["finds"] and plan_["focus"] != "performance":
+                plan_["focus"] = "performance"
+                plan_["why"] += ("; a real gain an evaluation found takes "
+                                 "this implementation run")
         write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
                    json.dumps(step, indent=1, ensure_ascii=False) + "\n")
         write_text(os.path.join(arguments.out, f"plan{suffix}.json"),

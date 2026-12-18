@@ -657,6 +657,28 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(out, "plan.json"), encoding="utf-8") as file:
             return json.load(file), out
 
+    def test_a_waiting_find_takes_the_next_implementation_run(self):
+        find = {"id": "eval-7-candidate-t-1", "task": "t",
+                "target": "instructions/collections", "measured_pct": 10.7,
+                "change": "a digit table", "patch": "eval-7-candidate-t-1.diff"}
+        with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
+                unittest.mock.patch.object(coordinator, "gather_finds",
+                                           return_value=[find]):
+            plan_, out = self.decide(IMPLEMENT)
+        # The first turn is a feature's; the find takes it.
+        self.assertEqual(plan_["focus"], "performance")
+        self.assertIn("a real gain an evaluation found", plan_["why"])
+        self.assertEqual(plan_["finds"], [find])
+        with open(os.path.join(out, "brief.md"), encoding="utf-8") as file:
+            text = file.read()
+        self.assertIn("## This run's focus: performance", text)
+        self.assertIn("## Real gains the evaluations found", text)
+        with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
+                unittest.mock.patch.object(coordinator, "gather_finds",
+                                           return_value=[]):
+            plan_, _ = self.decide(IMPLEMENT)
+        self.assertEqual(plan_["focus"], "feature")
+
     def test_decide_writes_the_plan_brief_and_outputs(self):
         plan_, out = self.decide(REVIEW)
         self.assertEqual(plan_["agent"], "auto-review")
