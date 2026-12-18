@@ -138,6 +138,10 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
 #   dispatched   the step was a full benchmark run (next_step.py's
 #                "dispatch"), and the coordinator started it
 FAILED = frozenset({"failure", "cancelled", "no-progress"})
+# Events claude-code-action refuses to run under ("Unsupported event type"):
+# a run they start takes only the steps that need no agent and hands an
+# agent's step to a run it dispatches (hand_off).
+AGENTLESS_EVENTS = frozenset({"push"})
 # A scheduled run that ended so has not done its day's run, so the next
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
@@ -550,6 +554,19 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     return result
 
 
+def hand_off(plan_, event):
+    """Leaves an agent's step to a dispatched run when this run's event is
+    one the agent's action refuses; the dispatched run plans again."""
+    if plan_ is None or event not in AGENTLESS_EVENTS or not runs_agent(plan_):
+        return
+    plan_.update(agent=None, branch="", handoff=True,
+                 why=f"an agent's step, which a `{event}` run cannot take "
+                 "(claude-code-action refuses the event): a run it "
+                 "dispatches takes it")
+    plan_.pop("focus", None)
+    plan_["label"] = label_for(plan_)
+
+
 def runs_agent(plan_):
     """Whether the Agent job runs: an agent is due, and the run is live,
     or a smoke run, which changes nothing."""
@@ -768,7 +785,9 @@ def should_chain(plan_, outcome, after_decision):
     """Whether to start the next run at once: the agent moved its step on,
     and the step now due is one a run other than a scheduled one takes.
     That run plans again with every limit, so this only saves the wait for
-    the next fire."""
+    the next fire. A step handed off (hand_off) always starts one."""
+    if plan_.get("handoff"):
+        return plan_["mode"] == "live"
     return (plan_["mode"] == "live" and plan_.get("agent") != "smoke" and
             outcome == "success" and after_decision is not None and
             after_decision.get("action") in EVENT_ACTIONS)
@@ -1311,6 +1330,8 @@ def command_decide(arguments, now=None):
                                 env["mode"] == "off" else unsent_notice(log))
     second = None if failed else plan_second(
         steps, decision, result, kind=kind, env=env, log=log, now=now)
+    hand_off(result, env["event"])
+    hand_off(second[0] if second else None, env["event"])
     ledger = read_text(os.path.join(arguments.state, "ledger.md"))
     rejected = read_text(os.path.join(arguments.state,
                                       "tried-and-rejected.md"))

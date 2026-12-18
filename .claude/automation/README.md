@@ -61,7 +61,9 @@ flowchart TD
 ```
 
 - **When main moves,** a merge (`fix`) comes first, wherever the pull
-  request is.
+  request is. claude-code-action refuses push events, so a run a push
+  starts takes only steps that need no agent and dispatches a run for an
+  agent's step (`hand_off`).
 - **A step tried three times without progress** is held and the owner told on
   the pull request; the label `auto-research-retry` releases it.
 - **Each part is evaluated on its own** ("Evaluating the automation"):

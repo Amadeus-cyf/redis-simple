@@ -657,6 +657,22 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(out, "plan.json"), encoding="utf-8") as file:
             return json.load(file), out
 
+    def test_a_push_hands_an_agents_step_to_a_dispatched_run(self):
+        # claude-code-action refuses a push event, so the run takes no
+        # agent's step and starts a run that can.
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "push"}):
+            plan_, out = self.decide(REVIEW)
+        self.assertIsNone(plan_["agent"])
+        self.assertTrue(plan_["handoff"])
+        self.assertIn("refuses the event", plan_["why"])
+        self.assertIn("run=false\n", self.outputs())
+        self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
+        self.assertTrue(coordinator.should_chain(plan_, "none", None))
+        self.assertEqual(coordinator.classify(plan_, "skipped", False, None),
+                         "none")
+        plan_["mode"] = "dry-run"
+        self.assertFalse(coordinator.should_chain(plan_, "none", None))
+
     def test_decide_writes_the_plan_brief_and_outputs(self):
         plan_, out = self.decide(REVIEW)
         self.assertEqual(plan_["agent"], "auto-review")
