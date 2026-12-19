@@ -349,6 +349,35 @@ class UsageTest(unittest.TestCase):
         counts["input_tokens"] = -1
         self.assertIsNone(evidence.usage(self.archive([result])))
 
+    def test_parallel_agents_get_their_own_usage_and_start_evidence(self):
+        first = {"mode": "live", "run": 42, "agent": "auto-review",
+                 "outcome": "success", "time": fixtures.NOW.isoformat()}
+        second = dict(first, slot=2, agent="auto-implement")
+        raw = "\n".join(json.dumps(row) for row in
+                        (first, second, dict(second, attempt=2),
+                         dict(second, slot="2"))).encode()
+        rest = mock.Mock()
+        rest.get.return_value = {"encoding": "base64", "content": base64.b64encode(raw)}
+        one = {"name": "transcript", "id": 71}
+        two = {"name": "transcript-2", "id": 72}
+        def download(path):
+            value = {71: 1, 72: 2}[int(path.split("/")[-2])]
+            return self.archive([dict(type="result", total_cost_usd=value,
+                                      usage=dict.fromkeys(evidence.TOKENS, value))])
+        rest.download.side_effect = download
+        for artifacts, expected in (([two, one], [1, 2]), ([two], [None, 2]),
+                                    ([one], [1, None]), ([one, two, two], [1, None]),
+                                    ([one, dict(two, expired=True)], [1, None])):
+            rest.get_all.return_value = artifacts
+            rows = evidence.activity(rest, 20)
+            self.assertEqual([r["slot"] for r in rows], [1, 2])
+            self.assertEqual([r["started"] for r in rows],
+                             [one in artifacts, len(artifacts) > 1 or two in artifacts])
+            self.assertEqual([(r["usage"] or {}).get("total_cost_usd")
+                              for r in rows], expected)
+            self.assertEqual([(r["usage"] or {}).get("input_tokens")
+                              for r in rows], expected)
+
     def test_multiple_transcripts_or_expired_data_are_not_attributed(self):
         rest = mock.Mock()
         artifact = {"name": "transcript", "id": 4}
