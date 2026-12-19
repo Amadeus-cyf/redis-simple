@@ -629,6 +629,13 @@ known, and compared with `main`'s judge.
 - **In CI:** the Quality job runs it for any pull request that changes the
   judge or the records, with `main`'s script and records, and fails only
   when the scorer does. The numbers are the owner's evidence, not a gate.
+- **Runner noise.** `latency-calibration.yml` compares CPU placement on the
+  two Linux runners. It runs on changes to itself or `calibrate_latency.py`
+  in this repository's pull requests and on manual dispatch. Each job uses
+  one server build for the pipelined string and collection workloads,
+  default then pinned and pinned then default. Its summary shows drift
+  and false alarms. The artifacts keep the raw rounds for 30 days.
+  See the `evaluate-autoresearch` skill for replay and interpretation.
 - **Adding a record:** a pull request the owner merges. A record is never
   edited to make a judge pass. `.claude/automation/` is a protected path, so
   an `auto/` pull request that touches one goes to the owner. The right
