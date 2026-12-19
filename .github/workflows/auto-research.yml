@@ -154,6 +154,7 @@ jobs:
     outputs:
       report: ${{ steps.claude.outputs.structured_output }}
       usage_limit: ${{ steps.usage.outputs.limit }}
+      usage_reset: ${{ steps.usage.outputs.reset }}
       # claude-code-action ends successfully without starting Claude when
       # it skips a run, as it does for a workflow file that differs from
       # main's, so Record tells a run from a skip by the transcript.
@@ -232,10 +233,7 @@ jobs:
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
-          if [ -n "${TRANSCRIPT}" ] && [ -f "${TRANSCRIPT}" ] &&
-              grep -qiE 'usage limit|hit your [a-z0-9-]+ limit|rate_limit_error' "${TRANSCRIPT}"; then
-            echo "limit=true" >> "$GITHUB_OUTPUT"
-          fi
+          git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
 
   # The other agent's step, beside the first on another pull request
   # (coordinator.plan_second): the review agent reviews one while the
@@ -258,6 +256,7 @@ jobs:
     outputs:
       report: ${{ steps.claude.outputs.structured_output }}
       usage_limit: ${{ steps.usage.outputs.limit }}
+      usage_reset: ${{ steps.usage.outputs.reset }}
       # claude-code-action ends successfully without starting Claude when
       # it skips a run, as it does for a workflow file that differs from
       # main's, so Record tells a run from a skip by the transcript.
@@ -336,10 +335,7 @@ jobs:
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
-          if [ -n "${TRANSCRIPT}" ] && [ -f "${TRANSCRIPT}" ] &&
-              grep -qiE 'usage limit|hit your [a-z0-9-]+ limit|rate_limit_error' "${TRANSCRIPT}"; then
-            echo "limit=true" >> "$GITHUB_OUTPUT"
-          fi
+          git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
 
   record:
     name: Record
@@ -381,6 +377,7 @@ jobs:
           AUTO_RESEARCH_MODE: ${{ vars.AUTO_RESEARCH_MODE }}
           AGENT_RESULT: ${{ needs.agent.result }}
           USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
+          USAGE_RESET: ${{ needs.agent.outputs.usage_reset }}
           AGENT_RAN: ${{ needs.agent.outputs.ran }}
           DISPATCHED: ${{ steps.dispatch.outcome }}
           REPORT: ${{ needs.agent.outputs.report }}
@@ -412,6 +409,7 @@ jobs:
           AUTO_RESEARCH_MODE: ${{ vars.AUTO_RESEARCH_MODE }}
           AGENT_RESULT: ${{ needs.agent_2.result }}
           USAGE_LIMIT: ${{ needs.agent_2.outputs.usage_limit }}
+          USAGE_RESET: ${{ needs.agent_2.outputs.usage_reset }}
           AGENT_RAN: ${{ needs.agent_2.outputs.ran }}
           DISPATCHED: ''
           REPORT: ${{ needs.agent_2.outputs.report }}
@@ -472,12 +470,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ALERT_1: ${{ steps.record.outputs.alert }}
           ALERT_2: ${{ steps.record_2.outputs.alert }}
+          RESET_1: ${{ steps.record.outputs.alert_reset }}
+          RESET_2: ${{ steps.record_2.outputs.alert_reset }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           label=auto-research-alert
           # Either agent's run raises it; either one's progress clears it.
           body="${RUNNER_TEMP}/record/alert.md"
-          if [[ "${ALERT_1}" == raise || "${ALERT_2}" == raise ]]; then
+          title="auto-research needs attention: its runs keep failing"
+          if [[ "${ALERT_1}" == quota || "${ALERT_2}" == quota ]]; then
+            ALERT=raise
+            title="auto-research paused until the model quota resets"
+            # The two jobs can see different reset times. Match Decide.
+            if [[ "${RESET_2:-0}" -gt "${RESET_1:-0}" ]]; then
+              body="${RUNNER_TEMP}/record-2/alert.md"
+            fi
+          elif [[ "${ALERT_1}" == raise || "${ALERT_2}" == raise ]]; then
             ALERT=raise
             [[ "${ALERT_1}" == raise ]] || body="${RUNNER_TEMP}/record-2/alert.md"
           elif [[ "${ALERT_1}" == clear || "${ALERT_2}" == clear ]]; then
@@ -488,13 +496,13 @@ jobs:
           open="$(gh api "repos/${GITHUB_REPOSITORY}/issues?labels=${label}&state=open" --jq '.[0].number // empty')"
           if [[ "${ALERT}" == raise ]]; then
             if [[ -n "${open}" ]]; then
-              gh issue edit "${open}" --repo "${GITHUB_REPOSITORY}" --body-file "${body}"
+              gh issue edit "${open}" --repo "${GITHUB_REPOSITORY}" --title "${title}" --body-file "${body}"
             else
               gh label create "${label}" --repo "${GITHUB_REPOSITORY}" --color B60205 \
                 --description "The auto-research automation needs the owner" 2> /dev/null || :
               printf '\ncc @%s\n' "${GITHUB_REPOSITORY_OWNER}" >> "${body}"
               gh issue create --repo "${GITHUB_REPOSITORY}" --label "${label}" \
-                --title "auto-research needs attention: its runs keep failing" --body-file "${body}"
+                --title "${title}" --body-file "${body}"
             fi
           elif [[ -n "${open}" ]]; then
             gh issue close "${open}" --repo "${GITHUB_REPOSITORY}" --comment "Run ${RUN_URL} made progress again."

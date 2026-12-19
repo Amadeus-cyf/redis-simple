@@ -25,10 +25,10 @@ A run's rules (README.md, "Coordinator"):
 - Kind: a scheduled run (once a day on Sunday, Tuesday, and Thursday, from
   01:00 Asia/Tokyo) may open new pull requests. Every other run (hourly, or
   one an event starts) only moves open ones along or fixes CI.
-- Limits: at most 12 agents a day outside scheduled runs. No agent for 30
-  minutes after a usage limit. None for the rest of the day after 3 failed
-  agents. A step that 3 agents left where it was goes to the owner, until
-  the owner starts a run with RETRY set to its pull request.
+- Limits: at most 12 agents a day outside scheduled runs. Wait for the
+  reported quota reset (30 minutes if unknown). Stop after 3 failed agents
+  until the next day. A step that 3 agents left where it was goes to the
+  owner until the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
   judges the automation (PROTECTED). One that does goes to the owner.
 
@@ -46,7 +46,7 @@ test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
 record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
 when claude-code-action started Claude, which it skips for a workflow file
 that differs from main's), USAGE_LIMIT ("true" when the transcript shows
-one), and REPORT (the agent's structured output).
+one), USAGE_RESET (Unix seconds if known) and REPORT (structured output).
 GITHUB_OUTPUT and GITHUB_STEP_SUMMARY are used when GitHub Actions sets them.
 --decision reads next_step.py's decision from a file instead of running it.
 """
@@ -64,6 +64,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
+import model_quota  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -87,7 +88,6 @@ STEP_ATTEMPTS = 3
 # goes to the owner: one that is incomplete or unclear again would
 # otherwise be dispatched again after every run.
 DISPATCH_LIMIT = 2
-USAGE_LIMIT_WAIT = datetime.timedelta(minutes=30)
 LOG_DAYS = 90
 LEDGER_LINES = 20
 LEDGER_LINE_LENGTH = 500
@@ -132,13 +132,15 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
 #   dry-run      an agent was due, and dry-run mode started none
 #   success      the agent ended and its step moved on
 #   no-progress  the agent ended, but the same step is still due
+#   unverified   GitHub could not confirm the next step
+#   quota-wait   a known limit deferred this step without starting an agent
 #   failure, cancelled  the agent's job failed or was cancelled (a timeout
 #                is a cancel)
 #   usage-limit  the agent stopped on a usage limit
 #   skipped      the plan chose an agent, but its job did not run
 #   dispatched   the step was a full benchmark run (next_step.py's
 #                "dispatch"), and the coordinator started it
-FAILED = frozenset({"failure", "cancelled", "no-progress"})
+FAILED = frozenset({"failure", "cancelled", "no-progress", "unverified"})
 # Events claude-code-action refuses to run under ("Unsupported event type"):
 # a run they start takes only the steps that need no agent and hands an
 # agent's step to a run it dispatches (relay).
@@ -146,7 +148,7 @@ AGENTLESS_EVENTS = frozenset({"push"})
 # A scheduled run that ended so has not done its day's run, so the next
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
-                     "skipped"})
+                     "skipped", "quota-wait", "unverified"})
 # After this many runs in a row that failed (or made no progress) since the
 # last that did, Record raises an issue with this label, so a stop that
 # holds every agent (an expired token, a broken setup) reaches the owner
@@ -371,6 +373,7 @@ def scheduled_due(now, log):
         return False
     return not any(record.get("kind") == "scheduled" and
                    same_day(record, now) and
+                   not record.get("quota_wait") and
                    record.get("outcome") not in RETRIED
                    for record in log)
 
@@ -506,6 +509,14 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if tries >= STEP_ATTEMPTS:
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
+    # A later record from the other slot may carry a shorter cooldown.
+    # Do not let it re-enable either agent before the longer reset.
+    until = now
+    for row in log:
+        if row.get("outcome") == "usage-limit":
+            start = parse_time(row["time"])
+            reset = model_quota.reset_time(row.get("usage_reset"), start)
+            until = max(until, reset or start + model_quota.FALLBACK)
     if decision.get("dispatch") == "benchmark" and action == "fix" and pr:
         # The step is only a benchmark run, which needs no agent, and the
         # agents' token may not start one anyway.
@@ -518,6 +529,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                         needs_owner=True)
         result.update(dispatch=pr, why=f"starts a full benchmark run for "
                       f"#{pr}: the coordinator does, with no agent")
+        if now < until:
+            result["quota_wait"] = True
         result["label"] = f"benchmark #{pr}"
         return result
     today = [record for record in log if same_day(record, now)]
@@ -528,15 +541,10 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if failures >= DAILY_FAILURE_CAP:
         return hold(f"{failures} agents failed or made no progress today: "
                     "none starts again until tomorrow (Asia/Tokyo)")
-    limited = [record for record in log
-               if record.get("outcome") == "usage-limit"]
-    if limited:
-        since = parse_time(limited[-1]["time"])
-        if now - since < USAGE_LIMIT_WAIT:
-            return hold(f"a usage limit stopped the agent at "
-                        f"{tokyo(since):%H:%M}; the next one starts from "
-                        f"{tokyo(since + USAGE_LIMIT_WAIT):%H:%M} "
-                        "(Asia/Tokyo)")
+    if now < until:
+        result["quota_wait"] = True
+        return hold(f"usage limit: agents resume from "
+                    f"{tokyo(until):%Y-%m-%d %H:%M} (Asia/Tokyo)")
     if kind != "scheduled":
         started = sum(bool(record.get("agent")) and
                       record.get("kind") != "scheduled" and
@@ -698,6 +706,8 @@ def classify(plan_, agent_result, usage_limit, after_key, ran=True,
         if plan_["mode"] != "live":
             return "dry-run"
         return "dispatched" if dispatched == "success" else "failure"
+    if plan_.get("quota_wait"):
+        return "quota-wait"
     if plan_.get("agent") is None:
         return ("decide-error" if plan_["why"].startswith("next_step.py")
                 else "none")
@@ -710,7 +720,7 @@ def classify(plan_, agent_result, usage_limit, after_key, ran=True,
             return "success" if (report or {}).get("done") is True \
                 else "failure"
         if after_key is None:
-            return "success"
+            return "unverified"
         return "no-progress" if after_key == plan_["key"] else "success"
     if agent_result in ("failure", "cancelled"):
         if usage_limit:
@@ -753,6 +763,10 @@ def log_line(plan_, outcome, *, run, report, after):
     line = {key: plan_.get(key) for key in (
         "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
         "agent", "dispatch", "why", "needs_owner")}
+    if plan_.get("quota_wait") and plan_.get("dispatch"):
+        # Recording a benchmark during a pause must not spend the day's
+        # scheduled opportunity to open a pull request.
+        line["quota_wait"] = True
     if plan_.get("focus"):
         line["focus"] = plan_["focus"]
     if plan_.get("slot"):
@@ -1323,6 +1337,24 @@ def command_decide(arguments, now=None):
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse)
+    # A paused agent cannot use slot one, the only slot that dispatches
+    # benchmarks. Consider the other due steps with all normal checks.
+    if result.get("quota_wait") and not result.get("dispatch") and not retry:
+        for step in steps[1:]:
+            if step.get("dispatch") != "benchmark" or not step.get("pr"):
+                continue
+            try:
+                head, branch, protected = pull_facts(Rest(), REPOSITORY,
+                                                     step["pr"])
+            except (RestError, KeyError):
+                continue
+            candidate = plan(step, kind=kind, mode=mode, log=log, now=now,
+                             main_sha=result["main"], head=head,
+                             pr_branch=branch, protected=protected,
+                             run_number=env["run_number"], ref=env["ref"])
+            if candidate.get("dispatch"):
+                decision, result = step, candidate
+                break
     result["hint"] = env["hint"][:300]
     result["retry_label"] = label
     result["notify"] = bool(first_notice(result, log))
@@ -1403,14 +1435,14 @@ def command_record(arguments):
                                             decision["pr"])
                 except (RestError, KeyError):
                     head = None
-            after_key = step_key(decision.get("action") or "none",
-                                 decision.get("pr"), head or plan_["main"],
-                                 decision.get("round"))
+            if not decision.get("pr") or head:
+                after_key = step_key(decision.get("action") or "none",
+                                     decision.get("pr"), head or plan_["main"],
+                                     decision.get("round"))
         if (plan_["action"] in ("implement", "upgrade") and
                 not arguments.decision):
             opened = opened_key(Rest(), plan_)
-            if opened is not None:
-                after_key = opened
+            after_key = opened
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
                        os.environ.get("USAGE_LIMIT") == "true", after_key,
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
@@ -1418,6 +1450,13 @@ def command_record(arguments):
                        dispatched=os.environ.get("DISPATCHED"))
     line = log_line(plan_, outcome, run=env["run"], report=report,
                     after=after_key)
+    reset = None
+    if outcome == "usage-limit":
+        raw = os.environ.get("USAGE_RESET", "")
+        if re.fullmatch(r"[0-9]{1,11}", raw):
+            reset = model_quota.reset_time(int(raw), parse_time(plan_["time"]))
+            if reset:
+                line["usage_reset"] = int(raw)
     if (ran and plan_["agent"] != "smoke" and not report and
             os.environ.get("AGENT_RAN", "true") != "false"):
         line["no_report"] = True
@@ -1438,7 +1477,17 @@ def command_record(arguments):
                    notice(due, env["run_url"]))
         write_output("notify_pr", str(due["pr"]))
     raise_or_clear, streak = alert(plan_, outcome)
-    if raise_or_clear == "raise":
+    if (reset and plan_["mode"] == "live" and plan_["ref"] == "main" and
+            plan_["kind"] != "smoke" and
+            reset - parse_time(plan_["time"]) >= model_quota.LONG_WAIT):
+        raise_or_clear = "quota"
+        write_output("alert_reset", str(line["usage_reset"]))
+        write_text(os.path.join(arguments.out, "alert.md"),
+                   f"The model quota is exhausted. Agent jobs will resume on "
+                   f"the first eligible trigger from "
+                   f"{tokyo(reset):%Y-%m-%d %H:%M} (Asia/Tokyo). "
+                   f"Benchmark dispatches can continue. Run {env['run_url']}\n")
+    elif raise_or_clear == "raise":
         write_text(os.path.join(arguments.out, "alert.md"),
                    alert_body(streak, env["run_url"]))
     write_output("alert", raise_or_clear)

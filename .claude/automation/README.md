@@ -500,7 +500,9 @@ run are code with tests, and only the agent itself uses Claude.
 | Scheduled run, the only one that opens pull requests | Sunday, Tuesday, and Thursday: the first fire from 01:00 Asia/Tokyo, again at the next fire if it failed |
 | Other runs | only `fix`, `fix-ci`, `ready`, `close`, `review`, and `final-check` |
 | Agents a day outside scheduled runs | 12 |
-| After a usage limit | no agent for 30 minutes |
+| After a usage limit | wait for the reset in the rejected quota event, or 30 minutes if missing. A wait of an hour or more raises one `auto-research-alert` issue |
+| During a quota wait | a due benchmark can run even behind a blocked agent, subject to the usual checks. Neither the wait nor that dispatch spends the scheduled turn |
+| Missing verification | a successful job with no verifiable next step counts as `unverified` toward retry limits and leaves alerts open |
 | Failed agents a day | 3, then none until the next day |
 | Tries at one step that leave it where it was | 3, then the owner is told on the pull request (a notice that does not arrive is sent again by later runs), and later runs skip it until its head changes (`next_step.py --skip`) or the owner adds the label `auto-research-retry` to it (main's next run releases it, then takes the label off). A `retry` input does the same, but GitHub drops a run waiting behind another when a third queues, input and all |
 | Runs in a row that failed or made no progress (`ALERT_STREAK`) | 3, then an issue labeled `auto-research-alert` tells the owner, since every agent may be stuck (an expired token, a broken setup); later failures update it, and the next run with progress closes it |
