@@ -470,6 +470,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ALERT_1: ${{ steps.record.outputs.alert }}
           ALERT_2: ${{ steps.record_2.outputs.alert }}
+          RESET_1: ${{ steps.record.outputs.alert_reset }}
+          RESET_2: ${{ steps.record_2.outputs.alert_reset }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           label=auto-research-alert
@@ -479,7 +481,10 @@ jobs:
           if [[ "${ALERT_1}" == quota || "${ALERT_2}" == quota ]]; then
             ALERT=raise
             title="auto-research paused until the model quota resets"
-            [[ "${ALERT_1}" == quota ]] || body="${RUNNER_TEMP}/record-2/alert.md"
+            # The two jobs can see different reset times. Match Decide.
+            if [[ "${RESET_2:-0}" -gt "${RESET_1:-0}" ]]; then
+              body="${RUNNER_TEMP}/record-2/alert.md"
+            fi
           elif [[ "${ALERT_1}" == raise || "${ALERT_2}" == raise ]]; then
             ALERT=raise
             [[ "${ALERT_1}" == raise ]] || body="${RUNNER_TEMP}/record-2/alert.md"

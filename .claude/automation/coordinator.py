@@ -373,6 +373,7 @@ def scheduled_due(now, log):
         return False
     return not any(record.get("kind") == "scheduled" and
                    same_day(record, now) and
+                   not record.get("quota_wait") and
                    record.get("outcome") not in RETRIED
                    for record in log)
 
@@ -508,6 +509,14 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if tries >= STEP_ATTEMPTS:
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
+    # A later record from the other slot may carry a shorter cooldown.
+    # Do not let it re-enable either agent before the longer reset.
+    until = now
+    for row in log:
+        if row.get("outcome") == "usage-limit":
+            start = parse_time(row["time"])
+            reset = model_quota.reset_time(row.get("usage_reset"), start)
+            until = max(until, reset or start + model_quota.FALLBACK)
     if decision.get("dispatch") == "benchmark" and action == "fix" and pr:
         # The step is only a benchmark run, which needs no agent, and the
         # agents' token may not start one anyway.
@@ -520,6 +529,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                         needs_owner=True)
         result.update(dispatch=pr, why=f"starts a full benchmark run for "
                       f"#{pr}: the coordinator does, with no agent")
+        if now < until:
+            result["quota_wait"] = True
         result["label"] = f"benchmark #{pr}"
         return result
     today = [record for record in log if same_day(record, now)]
@@ -530,14 +541,6 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if failures >= DAILY_FAILURE_CAP:
         return hold(f"{failures} agents failed or made no progress today: "
                     "none starts again until tomorrow (Asia/Tokyo)")
-    # A later record from the other slot may carry a shorter cooldown.
-    # Do not let it re-enable either agent before the longer reset.
-    until = now
-    for row in log:
-        if row.get("outcome") == "usage-limit":
-            start = parse_time(row["time"])
-            reset = model_quota.reset_time(row.get("usage_reset"), start)
-            until = max(until, reset or start + model_quota.FALLBACK)
     if now < until:
         result["quota_wait"] = True
         return hold(f"usage limit: agents resume from "
@@ -760,6 +763,10 @@ def log_line(plan_, outcome, *, run, report, after):
     line = {key: plan_.get(key) for key in (
         "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
         "agent", "dispatch", "why", "needs_owner")}
+    if plan_.get("quota_wait") and plan_.get("dispatch"):
+        # Recording a benchmark during a pause must not spend the day's
+        # scheduled opportunity to open a pull request.
+        line["quota_wait"] = True
     if plan_.get("focus"):
         line["focus"] = plan_["focus"]
     if plan_.get("slot"):
@@ -1330,6 +1337,24 @@ def command_decide(arguments, now=None):
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse)
+    # A paused agent cannot use slot one, the only slot that dispatches
+    # benchmarks. Consider the other due steps with all normal checks.
+    if result.get("quota_wait") and not result.get("dispatch") and not retry:
+        for step in steps[1:]:
+            if step.get("dispatch") != "benchmark" or not step.get("pr"):
+                continue
+            try:
+                head, branch, protected = pull_facts(Rest(), REPOSITORY,
+                                                     step["pr"])
+            except (RestError, KeyError):
+                continue
+            candidate = plan(step, kind=kind, mode=mode, log=log, now=now,
+                             main_sha=result["main"], head=head,
+                             pr_branch=branch, protected=protected,
+                             run_number=env["run_number"], ref=env["ref"])
+            if candidate.get("dispatch"):
+                decision, result = step, candidate
+                break
     result["hint"] = env["hint"][:300]
     result["retry_label"] = label
     result["notify"] = bool(first_notice(result, log))
@@ -1456,6 +1481,7 @@ def command_record(arguments):
             plan_["kind"] != "smoke" and
             reset - parse_time(plan_["time"]) >= model_quota.LONG_WAIT):
         raise_or_clear = "quota"
+        write_output("alert_reset", str(line["usage_reset"]))
         write_text(os.path.join(arguments.out, "alert.md"),
                    f"The model quota is exhausted. Agent jobs will resume on "
                    f"the first eligible trigger from "

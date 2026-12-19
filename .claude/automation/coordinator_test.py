@@ -860,6 +860,38 @@ class CommandsTest(unittest.TestCase):
             self.decide(step)
         self.assertIn("dispatch_pr=\n", self.outputs())
 
+    def test_benchmark_behind_a_paused_review_keeps_scheduled_turn(self):
+        reset = SUNDAY_0107 + datetime.timedelta(hours=4)
+        limited = record(SUNDAY_0107, outcome="usage-limit",
+                         usage_reset=int(reset.timestamp()))
+        os.makedirs(os.path.join(self.root, "state"))
+        self.write("state/runs.jsonl", limited)
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark"}
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "schedule"}):
+            for steps in ([REVIEW, step], [step, REVIEW]):
+                plan_, _ = self.decide(steps, now=SUNDAY_0107)
+                self.assertEqual(plan_["kind"], "scheduled")
+                self.assertEqual(plan_["dispatch"], 179)
+                self.assertIsNone(plan_["agent"])
+                line, _ = self.record(plan_, {}, DISPATCHED="success")
+                self.assertEqual(line["outcome"], "dispatched")
+                self.assertTrue(coordinator.scheduled_due(reset, [limited, line]))
+            plan_, _ = self.decide([REVIEW, step], now=reset)
+            self.assertEqual(plan_["agent"], "auto-review")
+            self.assertNotIn("dispatch", plan_)
+
+    def test_paused_review_cannot_dispatch_a_protected_alternative(self):
+        limited = record(MONDAY_1500, outcome="usage-limit")
+        os.makedirs(os.path.join(self.root, "state"))
+        self.write("state/runs.jsonl", limited)
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark"}
+        facts = [("b" * 40, "review", []), ("a" * 40, "auto/x", ["judge"])]
+        with unittest.mock.patch.object(coordinator, "pull_facts",
+                                        side_effect=facts):
+            plan_, _ = self.decide([REVIEW, step])
+        self.assertTrue(plan_["quota_wait"])
+        self.assertNotIn("dispatch", plan_)
+
     def test_decide_writes_no_brief_when_nothing_is_due(self):
         plan_, out = self.decide({"action": "none", "reason": "waiting"})
         self.assertIsNone(plan_["agent"])
@@ -954,6 +986,7 @@ class CommandsTest(unittest.TestCase):
                                 USAGE_LIMIT="true", USAGE_RESET=str(reset), REPORT="")
         self.assertEqual(line["usage_reset"], reset)
         self.assertIn("alert=quota", self.outputs())
+        self.assertIn(f"alert_reset={reset}\n", self.outputs())
         with open(os.path.join(out, "alert.md"), encoding="utf-8") as file:
             self.assertIn("2026-12-15 15:00", file.read())
         held = make_plan(REVIEW, now=MONDAY_1500 + datetime.timedelta(hours=1),
