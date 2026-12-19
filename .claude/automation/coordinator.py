@@ -207,8 +207,14 @@ REPORT_SCHEMA = {
 def report_schema(plan_):
     """Only new implementation runs can have an optimization shortlist."""
     if plan_["agent"] == "auto-implement" and plan_["action"] == "implement":
-        return dict(REPORT_SCHEMA, properties=dict(
-            REPORT_SCHEMA["properties"], ideas=eval_idea.SCHEMA))
+        properties = dict(REPORT_SCHEMA["properties"], ideas=eval_idea.SCHEMA)
+        required = list(REPORT_SCHEMA["required"])
+        if plan_.get("finds"):
+            required.append("attempted_finds")
+            properties["attempted_finds"] = {
+                "type": "array", "maxItems": len(plan_["finds"]),
+                "items": {"type": "string"}}
+        return dict(REPORT_SCHEMA, properties=properties, required=required)
     return REPORT_SCHEMA
 
 
@@ -437,6 +443,14 @@ def implement_focus(log):
                 record.get("outcome") in TURN_TAKEN):
             return FOCUSES[1 - FOCUSES.index(record["focus"])]
     return FOCUSES[0]
+
+
+def attempted_finds(log):
+    """A brief lists alternatives. Only a reported attempt uses priority."""
+    return {name for row in log if row.get("action") == "implement"
+            and row.get("outcome") in TURN_TAKEN
+            and isinstance(row.get("attempted_finds"), list)
+            for name in row["attempted_finds"] if isinstance(name, str)}
 
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
@@ -759,6 +773,10 @@ def log_line(plan_, outcome, *, run, report, after):
         line["slot"] = plan_["slot"]
     if plan_.get("finds"):
         line["finds"] = [find["id"] for find in plan_["finds"]]
+        attempted = report.get("attempted_finds")
+        if isinstance(attempted, list):
+            line["attempted_finds"] = [name for name in line["finds"]
+                                       if name in attempted]
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
     line.update(run)
@@ -906,7 +924,8 @@ def alert_body(streak, run_url):
     return "\n".join(lines) + "\n"
 
 
-def gather_finds(rest, now, notes, out, repository=REPOSITORY):
+def gather_finds(rest, now, notes, out, repository=REPOSITORY, *,
+                 attempted=()):
     """The real gains evaluations found (finds.py) that no note and no
     `auto/` pull request names yet, their patches saved into the plan
     folder `out` for the agent. None on any error: a find never fails a
@@ -920,7 +939,7 @@ def gather_finds(rest, now, notes, out, repository=REPOSITORY):
         return []
     listed = []
     for find, patch in handoff.gather(rest, repository, now, taken,
-                                      protected_paths):
+                                      protected_paths, attempted=attempted):
         os.makedirs(os.path.join(out, "finds"), exist_ok=True)
         write_text(os.path.join(out, "finds", find["patch"]), patch)
         listed.append({key: find.get(key) for key in (
@@ -946,7 +965,9 @@ def finds_section(listed):
               "When it still gains, open the pull request as usual and name "
               "the find's id in its body. When it does not, or it is wrong, "
               "add a ledger line naming the id and why. Either way the id "
-              "keeps it from being offered again."]
+              "keeps it from being offered again.",
+              "In `attempted_finds` report only IDs you actually tried, "
+              "including rejected patches. Use [] if you tried none."]
     return "\n".join(lines)
 
 
@@ -1341,14 +1362,21 @@ def command_decide(arguments, now=None):
                                   ("-2", second or (None, None))):
         if plan_ is None:
             continue
-        # Real gains the evaluations found go to the implementation
-        # agent's performance turn, in either slot.
-        if (plan_["agent"] == "auto-implement" and
-                plan_.get("focus") == "performance" and
+        # Only a fresh find can take a feature turn. Try it first on
+        # that turn. On regular performance turns keep the gain ranking.
+        if (plan_["agent"] == "auto-implement" and plan_.get("focus") and
                 plan_["mode"] in ("live", "dry-run") and
                 env["ref"] == "main"):
-            plan_["finds"] = gather_finds(Rest(), now, ledger + rejected,
-                                          arguments.out)
+            feature = plan_["focus"] == "feature"
+            attempted = attempted_finds(log) if feature else set()
+            found = gather_finds(Rest(), now, ledger + rejected,
+                                 arguments.out, attempted=attempted)
+            if feature and found and found[0]["id"] not in attempted:
+                plan_["focus"] = "performance"
+                plan_["why"] += ("; a real gain an evaluation found takes "
+                                 "this implementation run")
+            if plan_["focus"] == "performance":
+                plan_["finds"] = found
         write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
                    json.dumps(step, indent=1, ensure_ascii=False) + "\n")
         write_text(os.path.join(arguments.out, f"plan{suffix}.json"),
