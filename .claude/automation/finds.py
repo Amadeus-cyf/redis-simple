@@ -84,12 +84,13 @@ def read_artifact(data):
     return found
 
 
-def gather(rest, repository, now, taken, protected, limit=LIMIT):
+def gather(rest, repository, now, taken, protected, limit=LIMIT, *,
+           attempted=()):
     """[(find, patch)]: the finds of the last MAX_AGE's successful runs,
-    the largest gain first, leaving out one whose id `taken` (the notes and
-    the `auto/` pull requests' text) names, and one whose patch touches what
-    `protected` (coordinator.protected_paths) guards. Any error reading
-    them gives none: a find is never worth failing a run for."""
+    untried first when given attempts, then by gain. Leave out one whose
+    id `taken` (the notes and the `auto/` pull requests' text) names, and one
+    whose patch touches what `protected` (coordinator.protected_paths)
+    guards. Skip unreadable artifacts so a find cannot fail a run."""
     found = {}
     for workflow in WORKFLOWS:
         try:
@@ -120,5 +121,8 @@ def gather(rest, repository, now, taken, protected, limit=LIMIT):
                         protected(changed_paths(patch))):
                     continue
                 found[find["id"]] = (find, patch)
-    ranked = sorted(found.values(), key=lambda item: -item[0]["measured_pct"])
+    # Prioritize before the cutoff. Otherwise a full list of larger
+    # previously tried gains could hide every new one.
+    ranked = sorted(found.values(), key=lambda item: (
+        item[0]["id"] in attempted, -item[0]["measured_pct"]))
     return ranked[:limit]

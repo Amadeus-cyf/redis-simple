@@ -720,7 +720,7 @@ class CommandsTest(unittest.TestCase):
                 "target": "instructions/collections", "measured_pct": 10.7,
                 "change": "a digit table",
                 "patch": "eval-7-candidate-t-1.diff"}
-        other = dict(find, id="eval-8-candidate-u-1",
+        other = dict(find, id="eval-8-candidate-u-1", measured_pct=3.4,
                      patch="eval-8-candidate-u-1.diff")
         # Days back, so the day's scheduled run and caps stay out of it.
         older = MONDAY_1500 - datetime.timedelta(days=3)
@@ -732,12 +732,29 @@ class CommandsTest(unittest.TestCase):
         def decide(log, found, second=False):
             self.write("state/runs.jsonl",
                        "".join(json.dumps(line) + "\n" for line in log))
+            # Exercise the real ranking and cutoff with a saved result list.
+            rest = unittest.mock.Mock()
+            rest.get.side_effect = [
+                [], {"workflow_runs": [{"id": 1,
+                                        "created_at": older.isoformat()}]},
+                {"artifacts": [{"id": 2, "name": "finds"}]}]
+            entries = [(item, "+++ b/server/reply.cpp\n") for item in found]
             with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
-                    unittest.mock.patch.object(coordinator, "gather_finds",
-                                               return_value=found.copy()):
-                plan_, out = self.decide(IMPLEMENT)
-            with open(os.path.join(out, "brief.md"),
-                      encoding="utf-8") as file:
+                    unittest.mock.patch.object(coordinator, "Rest",
+                                               return_value=rest), \
+                    unittest.mock.patch.object(coordinator.handoff,
+                                               "read_artifact",
+                                               return_value=entries):
+                plan_, out = self.decide([REVIEW, IMPLEMENT] if second
+                                         else IMPLEMENT)
+            if second:
+                self.assertEqual(plan_["agent"], "auto-review")
+                with open(os.path.join(out, "plan-2.json"),
+                          encoding="utf-8") as file:
+                    plan_ = json.load(file)
+                self.assertEqual(plan_["slot"], 2)
+            brief = "brief-2.md" if second else "brief.md"
+            with open(os.path.join(out, brief), encoding="utf-8") as file:
                 return plan_, file.read()
 
         # A previously tried find leaves the next feature turn alone.
@@ -755,6 +772,12 @@ class CommandsTest(unittest.TestCase):
             self.assertLess(text.index(other["id"]), text.index(find["id"]))
             self.assertIn("attempted_finds", text)
             self.assertIn("attempted_finds", coordinator.report_schema(plan_)["required"])
+        # Untried results must rank before the three-patch cutoff, too.
+        larger = [dict(find, id=f"eval-{i}-t", patch=f"eval-{i}-t.diff")
+                  for i in range(coordinator.handoff.LIMIT)]
+        previous = dict(tried, attempted_finds=[row["id"] for row in larger])
+        plan_, _ = decide([previous], [*larger, other])
+        self.assertEqual(plan_["finds"], [other, *larger[:-1]])
         # A missing report or a failed start cannot spend priority.
         for outcome in ("failure", "success"):
             before = dict(tried, outcome=outcome, finds=[find["id"]])

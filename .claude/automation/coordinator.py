@@ -924,7 +924,8 @@ def alert_body(streak, run_url):
     return "\n".join(lines) + "\n"
 
 
-def gather_finds(rest, now, notes, out, repository=REPOSITORY):
+def gather_finds(rest, now, notes, out, repository=REPOSITORY, *,
+                 attempted=()):
     """The real gains evaluations found (finds.py) that no note and no
     `auto/` pull request names yet, their patches saved into the plan
     folder `out` for the agent. None on any error: a find never fails a
@@ -938,7 +939,7 @@ def gather_finds(rest, now, notes, out, repository=REPOSITORY):
         return []
     listed = []
     for find, patch in handoff.gather(rest, repository, now, taken,
-                                      protected_paths):
+                                      protected_paths, attempted=attempted):
         os.makedirs(os.path.join(out, "finds"), exist_ok=True)
         write_text(os.path.join(out, "finds", find["patch"]), patch)
         listed.append({key: find.get(key) for key in (
@@ -1366,15 +1367,14 @@ def command_decide(arguments, now=None):
         if (plan_["agent"] == "auto-implement" and plan_.get("focus") and
                 plan_["mode"] in ("live", "dry-run") and
                 env["ref"] == "main"):
+            feature = plan_["focus"] == "feature"
+            attempted = attempted_finds(log) if feature else set()
             found = gather_finds(Rest(), now, ledger + rejected,
-                                 arguments.out)
-            if plan_["focus"] == "feature":
-                attempted = attempted_finds(log)
-                found.sort(key=lambda find: find["id"] in attempted)
-                if found and found[0]["id"] not in attempted:
-                    plan_["focus"] = "performance"
-                    plan_["why"] += ("; a real gain an evaluation found takes "
-                                     "this implementation run")
+                                 arguments.out, attempted=attempted)
+            if feature and found and found[0]["id"] not in attempted:
+                plan_["focus"] = "performance"
+                plan_["why"] += ("; a real gain an evaluation found takes "
+                                 "this implementation run")
             if plan_["focus"] == "performance":
                 plan_["finds"] = found
         write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
