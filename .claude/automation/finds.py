@@ -11,9 +11,9 @@ Nothing else leaves the evaluation.
 The coordinator's Decide job, which may read the repository's artifacts,
 gathers the recent finds that no ledger line, "Tried and rejected" entry,
 or `auto/` pull request names yet (gather), and gives them to the next
-implementation run's agent: a feature turn becomes a performance one for a
-find no run was offered yet, and one offered before goes to performance
-turns only. That agent applies each to current main, measures it again,
+implementation run's agent. On a feature turn, untried finds take priority.
+Regular performance turns keep the gain order. The agent reports the IDs
+it tried, applies the patches to current main, measures them again,
 and opens the pull request through every usual gate: CI, the benchmark
 judge, the review loop, and the owner's merge.
 """

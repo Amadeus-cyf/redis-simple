@@ -715,7 +715,7 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide(IMPLEMENT)
         self.assertEqual(plan_["focus"], "feature")
 
-    def test_a_find_offered_before_leaves_the_feature_turn(self):
+    def test_a_find_tried_before_leaves_the_feature_turn(self):
         find = {"id": "eval-7-candidate-t-1", "task": "t",
                 "target": "instructions/collections", "measured_pct": 10.7,
                 "change": "a digit table",
@@ -725,40 +725,49 @@ class CommandsTest(unittest.TestCase):
         # Days back, so the day's scheduled run and caps stay out of it.
         older = MONDAY_1500 - datetime.timedelta(days=3)
         earlier = MONDAY_1500 - datetime.timedelta(days=2)
-        offered = record(earlier, action="implement", agent="auto-implement",
-                         focus="performance", finds=[find["id"]])
+        tried = record(earlier, action="implement", agent="auto-implement",
+                       focus="performance", attempted_finds=[find["id"]])
         os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
 
-        def decide(log, found):
+        def decide(log, found, second=False):
             self.write("state/runs.jsonl",
                        "".join(json.dumps(line) + "\n" for line in log))
             with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
                     unittest.mock.patch.object(coordinator, "gather_finds",
-                                               return_value=found):
+                                               return_value=found.copy()):
                 plan_, out = self.decide(IMPLEMENT)
             with open(os.path.join(out, "brief.md"),
                       encoding="utf-8") as file:
                 return plan_, file.read()
 
-        # The run after the one it was offered to is a feature's, and a
-        # find still waiting does not take it again.
-        plan_, text = decide([offered], [find])
+        # A previously tried find leaves the next feature turn alone.
+        plan_, text = decide([tried], [find])
         self.assertEqual(plan_["focus"], "feature")
         self.assertNotIn("a real gain", plan_["why"])
         self.assertNotIn("finds", plan_)
         self.assertNotIn("## Real gains the evaluations found", text)
         self.assertIn("## This run's focus: a Redis feature", text)
-        # A find no run was offered still takes it, and the brief lists both.
-        plan_, text = decide([offered], [find, other])
-        self.assertEqual(plan_["focus"], "performance")
-        self.assertEqual(plan_["finds"], [find, other])
-        # A performance turn still lists the one offered before.
+        # A new find takes the feature turn and is first in the brief.
+        for second in (False, True):
+            plan_, text = decide([tried], [find, other], second)
+            self.assertEqual(plan_["focus"], "performance")
+            self.assertEqual(plan_["finds"], [other, find])
+            self.assertLess(text.index(other["id"]), text.index(find["id"]))
+            self.assertIn("attempted_finds", text)
+            self.assertIn("attempted_finds", coordinator.report_schema(plan_)["required"])
+        # A missing report or a failed start cannot spend priority.
+        for outcome in ("failure", "success"):
+            before = dict(tried, outcome=outcome, finds=[find["id"]])
+            del before["attempted_finds"]
+            plan_, _ = decide([before], [find])
+            self.assertEqual(plan_["focus"], "performance")
+        # A performance turn still lists the one tried before.
         feature = record(earlier, action="implement", agent="auto-implement",
                          focus="feature")
-        plan_, text = decide([dict(offered, time=older.isoformat()), feature],
-                             [find])
+        plan_, text = decide([dict(tried, time=older.isoformat()), feature],
+                             [find, other])
         self.assertEqual(plan_["focus"], "performance")
-        self.assertEqual(plan_["finds"], [find])
+        self.assertEqual(plan_["finds"], [find, other])
         self.assertIn(f"`{find['id']}`", text)
 
     def test_decide_writes_the_plan_brief_and_outputs(self):
@@ -1111,22 +1120,22 @@ class FocusTest(unittest.TestCase):
         other = record(MONDAY_1500, action="review", focus="feature")
         self.assertEqual(coordinator.implement_focus([other]), "feature")
 
-    def test_only_runs_that_took_their_turn_were_offered_finds(self):
+    def test_only_attempts_on_completed_turns_use_priority(self):
         done = record(MONDAY_1500, action="implement", agent="auto-implement",
-                      focus="performance", finds=["eval-1-a-t-1"])
-        self.assertEqual(coordinator.offered_finds([done]), {"eval-1-a-t-1"})
-        stuck = dict(done, outcome="no-progress", finds=["eval-2-a-t-1"])
-        self.assertEqual(coordinator.offered_finds([done, stuck]),
+                      focus="performance", attempted_finds=["eval-1-a-t-1"])
+        self.assertEqual(coordinator.attempted_finds([done]), {"eval-1-a-t-1"})
+        stuck = dict(done, outcome="no-progress", attempted_finds=["eval-2-a-t-1"])
+        self.assertEqual(coordinator.attempted_finds([done, stuck]),
                          {"eval-1-a-t-1", "eval-2-a-t-1"})
         # One a limit or a cancel cut short never started on them.
         for outcome in ("usage-limit", "cancelled", "skipped", "none"):
             cut = dict(done, outcome=outcome)
-            self.assertEqual(coordinator.offered_finds([cut]), set(), outcome)
+            self.assertEqual(coordinator.attempted_finds([cut]), set(), outcome)
         # Other steps, and a damaged line, offer none.
         review = dict(done, action="review")
-        damaged = [dict(done, finds="eval-1-a-t-1"),
-                   dict(done, finds=[{"id": "eval-1-a-t-1"}])]
-        self.assertEqual(coordinator.offered_finds([review] + damaged), set())
+        damaged = [dict(done, attempted_finds="eval-1-a-t-1"),
+                   dict(done, attempted_finds=[{"id": "eval-1-a-t-1"}])]
+        self.assertEqual(coordinator.attempted_finds([review] + damaged), set())
 
     def test_the_plan_the_log_and_the_brief_carry_it(self):
         log = [record(MONDAY_1500, action="implement", focus="feature",
@@ -1244,6 +1253,19 @@ class FindsTest(unittest.TestCase):
         rest.get.side_effect = coordinator.RestError("down")
         self.assertEqual(coordinator.gather_finds(rest, MONDAY_1500, "",
                                                   "/nowhere"), [])
+
+    def test_only_reported_ids_from_the_plan_count_in_either_slot(self):
+        names = ["eval-7-a-t-1", "eval-8-a-t-1"]
+        for slot in (1, 2):
+            plan = dict(make_plan(IMPLEMENT, kind="scheduled"), slot=slot,
+                        finds=[dict(self.FIND, id=name) for name in names])
+            self.assertIn("attempted_finds", coordinator.report_schema(plan)["properties"])
+            for reported, expected in (([names[1], "unknown", names[1]], [names[1]]),
+                                       ([], []), (None, []), (names[0], [])):
+                line = coordinator.log_line(plan, "success", run={},
+                    report={"attempted_finds": reported}, after=None)
+                self.assertEqual(line["finds"], names)
+                self.assertEqual(coordinator.attempted_finds([line]), set(expected))
 
     def test_the_brief_and_the_log_name_them(self):
         plan_ = dict(make_plan(IMPLEMENT, kind="scheduled"),

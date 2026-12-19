@@ -467,9 +467,12 @@ run are code with tests, and only the agent itself uses Claude.
   first. A `feature` run adds a command the latest Redis has and this
   server lacks, from the families it covers, newest first
   (`redis_gaps.py`); a `performance` run takes a performance idea. A find
-  no run was offered yet makes a feature turn a performance one. Each
-  falls back to the other when it has nothing to do, and the log records
-  each run's `focus`. New families wait for the owner.
+  the agent has yet to try takes a feature turn and goes first. Each
+  falls back to the other when it has nothing to do. New families wait
+  for the owner.
+- The log records each run's `focus`, offered `finds` and the IDs reported
+  in `attempted_finds`. A regular performance turn ranks by measured gain.
+  Interrupted runs and untried alternatives retain their priority.
 - **Benchmark runs:** a step that is only a full benchmark run
   (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
   with no agent. The agents' token, the Claude GitHub App's, may not start
