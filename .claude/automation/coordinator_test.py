@@ -320,6 +320,24 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(make_plan(REVIEW, log=log, now=later)["agent"],
                          "auto-review")
 
+    def test_both_slots_wait_until_reset_and_preserve_the_scheduled_turn(self):
+        reset = SUNDAY_0107 + datetime.timedelta(hours=6)
+        limited = record(SUNDAY_0107, outcome="usage-limit", agent="auto-implement",
+                         usage_reset=int(reset.timestamp()), slot=2)
+        fallback = record(SUNDAY_0107, outcome="usage-limit", agent="auto-review")
+        log = [limited, fallback]
+        now = reset - datetime.timedelta(seconds=1)
+        for action in (REVIEW, IMPLEMENT):
+            held = make_plan(action, log=log, kind="scheduled", now=now)
+            self.assertIsNone(held["agent"])
+            outcome = coordinator.classify(held, "skipped", False, None)
+            self.assertEqual(outcome, "quota-wait")
+            log.append(dict(held, outcome=outcome))
+            self.assertTrue(coordinator.scheduled_due(reset, log))
+            self.assertTrue(make_plan(action, log=log, kind="scheduled", now=reset)["agent"])
+        step = dict(action="fix", pr=179, dispatch="benchmark", reason="retry")
+        self.assertEqual(make_plan(step, log=log, now=now)["dispatch"], 179)
+
     def test_twelve_agents_outside_the_scheduled_run_cap_the_day(self):
         earlier = MONDAY_1500 - datetime.timedelta(hours=2)
         log = [record(earlier, agent="auto-review", key=f"k{n}")
@@ -414,7 +432,7 @@ class ClassifyTest(unittest.TestCase):
         key = self.plan["key"]
         cases = [("success", False, "fix #175 x", "success"),
                  ("success", False, key, "no-progress"),
-                 ("success", False, None, "success"),
+                 ("success", False, None, "unverified"),
                  ("failure", False, None, "failure"),
                  ("failure", False, key, "failure"),
                  ("failure", True, None, "usage-limit"),
@@ -914,11 +932,33 @@ class CommandsTest(unittest.TestCase):
                               AGENT_RAN="false", REPORT="")
         self.assertNotIn("no_report", line)
 
+    def test_failed_head_lookup_cannot_clear_an_alert(self):
+        plan_, _ = self.decide(REVIEW)
+        with unittest.mock.patch.object(coordinator, "pull_facts",
+                                        side_effect=KeyError("head")):
+            line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success", REPORT="")
+        self.assertEqual(line["outcome"], "unverified")
+        self.assertNotIn("alert=clear", self.outputs())
+        self.assertNotIn("chain=true", self.outputs())
+
     def test_record_a_usage_limit(self):
         plan_, _ = self.decide(REVIEW)
         line, _ = self.record(plan_, REVIEW, AGENT_RESULT="failure",
                               USAGE_LIMIT="true", REPORT="")
         self.assertEqual(line["outcome"], "usage-limit")
+
+    def test_long_quota_pause_is_logged_and_alerted_once(self):
+        plan_, _ = self.decide(REVIEW)
+        reset = int(MONDAY_1500.timestamp()) + 86400
+        line, out = self.record(plan_, REVIEW, AGENT_RESULT="failure",
+                                USAGE_LIMIT="true", USAGE_RESET=str(reset), REPORT="")
+        self.assertEqual(line["usage_reset"], reset)
+        self.assertIn("alert=quota", self.outputs())
+        with open(os.path.join(out, "alert.md"), encoding="utf-8") as file:
+            self.assertIn("2026-12-15 15:00", file.read())
+        held = make_plan(REVIEW, now=MONDAY_1500 + datetime.timedelta(hours=1),
+                         log=[line])
+        self.assertEqual(coordinator.alert(held, "quota-wait")[0], "")
 
     def test_record_tells_the_owner_about_a_held_pull_request(self):
         with unittest.mock.patch.object(
