@@ -657,6 +657,41 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(out, "plan.json"), encoding="utf-8") as file:
             return json.load(file), out
 
+    def test_a_push_hands_an_agents_step_to_a_dispatched_run(self):
+        # claude-code-action refuses a push event, so the run takes no
+        # agent's step and starts a run that can.
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "push"}):
+            plan_, out = self.decide(REVIEW)
+        self.assertIsNone(plan_["agent"])
+        self.assertTrue(plan_["relayed"])
+        self.assertIn("refuses the event", plan_["why"])
+        self.assertIn("run=false\n", self.outputs())
+        self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
+        self.assertTrue(coordinator.should_chain(plan_, "none", None))
+        self.assertEqual(coordinator.classify(plan_, "skipped", False, None),
+                         "none")
+        plan_["mode"] = "dry-run"
+        self.assertFalse(coordinator.should_chain(plan_, "none", None))
+
+    def test_a_push_relays_both_agents_steps(self):
+        # The second slot is relayed too: Decide writes empty outputs for
+        # it, so neither Agent job starts on the push.
+        fix = {"action": "fix", "pr": 179, "reason": "round 1"}
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "push"}):
+            plan_, out = self.decide([REVIEW, fix])
+        with open(os.path.join(out, "plan-2.json"), encoding="utf-8") as file:
+            plan_2 = json.load(file)
+        self.assertIsNone(plan_["agent"])
+        self.assertIsNone(plan_2["agent"])
+        self.assertTrue(plan_2["relayed"])
+        outputs = self.outputs()
+        for line in ("run=false\n", "run_2=false\n", "agent_2=\n",
+                     "branch_2=\n"):
+            self.assertIn(line, outputs)
+        for name in ("brief.md", "brief-2.md"):
+            self.assertFalse(os.path.exists(os.path.join(out, name)))
+        self.assertTrue(coordinator.should_chain(plan_, "none", None))
+
     def test_a_waiting_find_takes_the_next_implementation_run(self):
         find = {"id": "eval-7-candidate-t-1", "task": "t",
                 "target": "instructions/collections", "measured_pct": 10.7,

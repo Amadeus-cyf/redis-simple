@@ -285,19 +285,22 @@ jobs:
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      actions: read   # the runs' artifacts, through gh
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: run-*
-          path: artifacts
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: measure-*
-          path: artifacts
+      # gh keeps each artifact in a folder of its own, named after it.
+      # download-artifact unpacks a pattern's only match straight into its
+      # path instead, which lost a one-run evaluation's results.
+      - name: Download the runs' results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+        run: gh run download "${RUN}" --repo "${GITHUB_REPOSITORY}" --dir artifacts -p 'run-*' -p 'measure-*'
       - name: Score the runs
         # bash -eo pipefail, so a scorer that fails fails the step.
         shell: bash
@@ -365,18 +368,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: run-*
-          path: artifacts
-          run-id: ${{ inputs.rescore }}
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: measure-*
-          path: artifacts
-          run-id: ${{ inputs.rescore }}
-          github-token: ${{ github.token }}
+      # gh keeps each artifact in a folder of its own, named after it.
+      # download-artifact unpacks a pattern's only match straight into its
+      # path instead, which lost a one-run evaluation's results.
+      - name: Download the runs' results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.rescore }}
+        run: gh run download "${RUN}" --repo "${GITHUB_REPOSITORY}" --dir artifacts -p 'run-*' -p 'measure-*'
       - name: Score the earlier run again
         shell: bash
         env:

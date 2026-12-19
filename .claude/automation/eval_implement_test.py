@@ -399,6 +399,18 @@ class FindTest(unittest.TestCase):
                       encoding="utf-8") as file:
                 self.assertEqual(file.read(), self.PATCH)
 
+    def test_score_fails_when_it_finds_no_results(self):
+        # As when the runs' artifacts were unpacked somewhere else.
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "runs", "unrelated"))
+            with unittest.mock.patch("sys.stdout"), \
+                    unittest.mock.patch("sys.stderr") as stderr:
+                self.assertEqual(eval_implement.main(
+                    ["score", "--runs", os.path.join(folder, "runs"),
+                     "--tasks", "double-lookup"]), 1)
+            printed = "".join(c.args[0] for c in stderr.write.call_args_list)
+            self.assertIn("no run results", printed)
+
 
 class MeasureTest(unittest.TestCase):
     def test_builds_profiles_and_tests_three_trees(self):
