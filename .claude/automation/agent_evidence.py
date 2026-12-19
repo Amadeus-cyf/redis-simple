@@ -249,12 +249,17 @@ def usage(archive):
     return numbers
 
 
-def agent_usage(rest, run):
-    """A transcript is named per run, not per attempt. Skip ambiguous runs."""
+def transcript_name(slot):
+    """The two upload steps use distinct artifact names, even if one fails."""
+    return "transcript" if slot == 1 else f"transcript-{slot}"
+
+
+def agent_usage(rest, run, slot=1):
+    """A transcript belongs to a run and slot. Skip ambiguous attempts."""
     try:
         artifacts = rest.get_all(f"{BASE}/actions/runs/{run}/artifacts",
                                  key="artifacts")
-        files = [a for a in artifacts if a["name"] == "transcript"]
+        files = [a for a in artifacts if a["name"] == transcript_name(slot)]
         if len(files) != 1 or files[0].get("expired"):
             return None
         artifact = files[0]
@@ -266,9 +271,9 @@ def agent_usage(rest, run):
         return None
 
 
-def started(rest, run):
-    """Whether Claude started in the run. The agent job uploads a
-    transcript whenever Claude wrote one, so a run without a transcript
+def started(rest, run, slot=1):
+    """Whether Claude started in the slot. The agent job uploads a
+    transcript whenever Claude wrote one, so a slot without a transcript
     stopped before Claude ran: the action refused it (a bot's run, a
     workflow that differs from main's) or its setup failed. An expired
     transcript still counts. None when the artifacts cannot be read."""
@@ -277,11 +282,11 @@ def started(rest, run):
                                  key="artifacts")
     except RestError:
         return None
-    return any(a.get("name") == "transcript" for a in artifacts)
+    return any(a.get("name") == transcript_name(slot) for a in artifacts)
 
 
 def activity(rest, limit):
-    """Latest live main-agent runs, once per GitHub run, including failures."""
+    """Latest live agents on main, once per run and slot, including failures."""
     source = rest.get(f"{BASE}/contents/runs.jsonl"
                       f"?ref={coordinator.STATE_BRANCH}")
     # With proposals the 90-day log can outgrow the Contents API's inline
@@ -298,14 +303,17 @@ def activity(rest, limit):
                 and record.get("run")):
             # A run's two agents (slot 2, coordinator.plan_second) count
             # apart; a run's attempts, once.
-            key = (record["run"], record.get("slot", 1))
+            slot = record.get("slot", 1)
+            if type(slot) is not int or slot not in (1, 2):
+                continue
+            key = (record["run"], slot)
             records.pop(key, None)
             records[key] = record
     result = []
-    for record in list(records.values())[-limit:]:
-        run = record["run"]
-        row = {"run": run, "agent": record["agent"], "outcome": record["outcome"],
-               "started": started(rest, run), "usage": agent_usage(rest, run)}
+    for (run, slot), record in list(records.items())[-limit:]:
+        row = {"run": run, "slot": slot, "agent": record["agent"],
+               "outcome": record["outcome"], "started": started(rest, run, slot),
+               "usage": agent_usage(rest, run, slot)}
         if record["agent"] == "auto-implement" and record.get("action") == "implement":
             row.update(main=record.get("main"), attempt=record.get("attempt", 1),
                        ideas=eval_idea.recorded(record.get("ideas")))
