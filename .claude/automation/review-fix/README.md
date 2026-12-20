@@ -9,7 +9,7 @@ research. Only the owner merges.
 
 | Agent | Steps | Responsibilities |
 | --- | --- | --- |
-| [auto-review](../../agents/auto-review.md) | `review`, `final-check` | Inspect the change independently, check evidence, post findings and update the review table. Leave code changes to the fixer. |
+| [auto-review](../../agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
 | [auto-fix](../../agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
 
 ## Pull requests it drives
@@ -80,7 +80,22 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
   with each round, what happens next and the remaining allowance.
   [review_body.py](review_body.py) parses the tagged findings.
 
-The Claude workflow uses `claude[bot]`. Reviews are comments. Retain the
+### Read-only review
+
+In either slot, [the reviewer](claude_review.py) reads trusted main, a
+text diff with context and a snapshot of the PR, checks and discussion.
+Only Read, Grep and Glob are available. The reviewer has no shell, branch
+credentials or publishing token. It cannot run a build or Redis parity
+tests. A check without evidence must be reported as blocked.
+
+[The publisher](codex_review.py) repeats the decision, checks the plan,
+head, base and discussion, validates the body and posts a comment review.
+It can return the PR to draft and update its review table. A changed
+judge goes to the owner. It cannot approve or merge. Changed context,
+unresolved legacy inline threads or a blocked verdict prevent publication.
+Use the [operator guide](../operations.md#review-publisher) for setup.
+
+Fixes still use `claude[bot]`. Reviews are comments. Retain the
 original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
 existing threads. Only `OWNER`, `MEMBER` and `COLLABORATOR` posts can
 speak for the owner. A stranger's tag conveys no authority.
@@ -89,8 +104,8 @@ speak for the owner. A stranger's tag conveys no authority.
 
 ### Conflicts and CI
 
-- The fixer merges the base into the PR branch. The reviewer checks
-  the resolution with `git show --remerge-diff`. If the fixer cannot
+- The fixer merges the base into the PR branch. A review needs evidence
+  of the resolution. If the fixer cannot
   preserve both sides' intent, it posts `cannot merge` and leaves the
   next push or comment to the owner.
 - When a stacked PR's base merges, retarget the PR to the merged base's

@@ -1,0 +1,148 @@
+"""Both review slots run without write privileges. Only a fresh plan may post."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+import claude_review as claude
+import codex_review as review
+import codex_review_test as fixtures
+import coordinator
+import review_step
+
+
+class ReadOnlyTest(unittest.TestCase):
+    def setUp(self):
+        case = fixtures.PublicationTest()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        self.case = case
+        self.plan = dict(fixtures.plan(log=[]), loop="review")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.write(self.plan)
+
+    def write(self, plan, step=fixtures.STEP, suffix=""):
+        (self.folder / f"plan{suffix}.json").write_text(json.dumps(plan))
+        (self.folder / f"decision{suffix}.json").write_text(json.dumps(step))
+
+    def test_only_the_assigned_live_slot_and_plan(self):
+        slot, digest, _, _ = claude.assignment(self.folder)
+        self.assertEqual(slot, "1")
+        self.write(dict(self.plan, slot=2), suffix="-2")
+        with self.assertRaises(ValueError):
+            claude.assignment(self.folder)
+        self.write(dict(self.plan, agent="auto-fix", action="fix"))
+        second = claude.assignment(self.folder)
+        self.assertEqual(second[0], "2")
+        self.assertNotEqual(second[1], digest)
+        self.write(dict(self.plan, slot=2), dict(fixtures.STEP, round=2), "-2")
+        self.assertNotEqual(claude.assignment(self.folder)[1], second[1])
+
+    def test_never_routes_other_roles_or_a_stale_decision(self):
+        for change in (dict(mode="dry-run"), dict(provider="codex"),
+                       dict(agent="auto-fix"), dict(agent=None)):
+            self.write(dict(self.plan, **change))
+            self.assertIsNone(claude.assignment(self.folder))
+        for change in (dict(loop="research"), dict(head="0" * 40),
+                       dict(pr=99), dict(ref="feature"), dict(action="fix")):
+            self.write(dict(self.plan, **change))
+            with self.assertRaises(ValueError):
+                claude.assignment(self.folder)
+
+    def test_preparation_materializes_only_data(self):
+        into = self.folder / "input"
+        with patch.object(coordinator, "next_decision", return_value=(fixtures.STEP, False)), \
+                patch.object(claude.subprocess, "check_output", return_value=b"+example") as git:
+            claude.prepare(self.case.rest, self.plan, fixtures.STEP, into)
+            self.assertIn("--no-textconv", git.call_args.args[0])
+            self.assertIn("--no-ext-diff", git.call_args.args[0])
+            self.assertEqual((into / "changes.diff").read_bytes(), b"+example")
+            self.assertEqual(review.digest((into / "context.json").read_text()),
+                             os.environ["SNAPSHOT"])
+            for data in (b"", b"Binary files a and b differ"):
+                git.return_value = data
+                with self.assertRaises(ValueError):
+                    claude.prepare(self.case.rest, self.plan, fixtures.STEP, into)
+        self.case.writer.send.assert_not_called()
+
+    def post(self, step=fixtures.STEP, result=None):
+        with patch.object(coordinator, "next_decision", return_value=(step, False)):
+            return review.publish(self.case.rest, self.case.writer, self.plan,
+                                  fixtures.STEP, result or self.case.clean, provider="claude")
+
+    def test_codex_token_does_not_authorize_claude(self):
+        with patch.dict(os.environ, REVIEW_PUBLISH_TOKEN=""), self.assertRaises(ValueError):
+            self.post()
+        self.case.writer.send.assert_not_called()
+
+    def test_rechecks_context_head_gates_and_report(self):
+        with patch.dict(os.environ, REVIEW_PUBLISH_TOKEN="review"):
+            for change in (dict(open_threads=1), dict(head="0"*40), dict(round=2),
+                           dict(ci={"state": "failure"}), dict(action="fix")):
+                with self.assertRaises(ValueError):
+                    self.post(dict(fixtures.STEP, **change))
+            for change in (dict(pr=42), dict(verdict="blocked"), dict(body="<!--x-->"),
+                           dict(verdict="changes"), dict(body="- **must-fix** a:1 issue")):
+                with self.assertRaises(ValueError):
+                    self.post(result=dict(self.case.clean, **change))
+            with patch.dict(self.case.pull, body="edited"), self.assertRaises(ValueError):
+                self.post()
+        self.case.writer.send.assert_not_called()
+
+    def test_comment_only_and_no_approval_on_a_changed_judge(self):
+        with patch.dict(os.environ, REVIEW_PUBLISH_TOKEN="review"):
+            self.assertTrue(self.post()["done"])
+            self.assertEqual(os.environ["GH_TOKEN"], "review")
+        body = self.case.writer.send.call_args_list[0].args[2]
+        self.assertEqual((body["event"], body["commit_id"]), ("COMMENT", fixtures.HEAD))
+        self.assertIn("Claude review", body["body"])
+        step = dict(fixtures.STEP, approvable=False, judge_changed=True)
+        text, comment = review.render(step, self.case.pull, self.case.clean, provider="claude")
+        self.assertIsNone(comment)
+        self.assertTrue(review_step._FINAL.match(text.splitlines()[0]))
+        self.assertIn("not ready", text)
+        self.assertNotIn("LGTM", text)
+
+    def test_publisher_rejects_replays_and_untrusted_artifacts(self):
+        env = dict(REVIEW_HASH=claude.assignment(self.folder)[1],
+                   GITHUB_REPOSITORY=review.REPO, GITHUB_REF="refs/heads/main",
+                   GITHUB_RUN_ATTEMPT="1", ANSWER=json.dumps(self.case.clean))
+        with patch.object(review, "publish") as publish, \
+                patch.object(sys, "argv", ["review", "publish", str(self.folder)]):
+            for change in (dict(REVIEW_HASH="tampered"), dict(GITHUB_RUN_ATTEMPT="2"),
+                           dict(GITHUB_REPOSITORY="fork"), dict(GITHUB_REF="refs/heads/dev")):
+                with patch.dict(os.environ, {**env, **change}), self.assertRaises(ValueError):
+                    claude.main()
+            publish.assert_not_called()
+
+    def test_workflow_boundaries_and_accounting(self):
+        workflow = (Path(coordinator.ROOT) / ".github/workflows/automation.yml").read_text()
+        model, post = workflow.split("\n  reviewer:\n")[1].split("\n  review_post:\n")
+        post = post.split("\n  codex:\n")[0]
+        for job in (model, post):
+            self.assertNotIn(": write", job)
+            self.assertIn("persist-credentials: false", job)
+            self.assertIn("github.run_attempt == 1", job)
+        for token in ("PUBLISH_TOKEN", "id-token", "CLAUDE_BRANCH", "permission-mode auto"):
+            self.assertNotIn(token, model)
+        for rule in ("--tools \"Read,Grep,Glob\"", "--permission-mode dontAsk",
+                     "--strict-mcp-config", "github_token: ${{ github.token }}",
+                     "contents: read", "'transcript-2' || 'transcript'"):
+            self.assertIn(rule, model)
+        self.assertNotIn("claude-code-action", post)
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", post)
+        self.assertIn("needs.review_input.outputs.snapshot", post)
+        self.assertIn("REVIEW_PUBLISH_TOKEN:", post)
+        self.assertIn('["auto-research", "auto-fix", "smoke"]', workflow)
+        self.assertIn("agent_2 == 'auto-fix'", workflow)
+        record = workflow.split("\n  record:\n")[1]
+        for slot in ("1", "2"):
+            self.assertEqual(record.count(f"review_slot == '{slot}'"), 5)

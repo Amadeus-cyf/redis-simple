@@ -761,6 +761,12 @@ Before committing, run the relevant build and tests.
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard
   rules in step with `routine-prompt.md` while both exist.
+- In Actions, the Claude reviewer in either slot gets read-only tools
+  and main's files plus a text diff. Only the separate publisher receives
+  `REVIEW_PUBLISH_TOKEN`. It validates the original plan and rechecks the
+  head, discussion and gates before posting a comment review. Keep
+  `review-fix/claude_review.py` and the shared publication checks in
+  `review-fix/codex_review.py` covered together. No reviewer runs PR code.
 - A rejected Claude quota pauses Claude until the reported reset
   (`.claude/automation/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of

@@ -26,6 +26,7 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 2. **The GitHub App.** Use the [Claude GitHub App][app] for agent pushes
    that should start CI. Check that it is installed for this repository.
+   Set up the [review publisher](#review-publisher) before live review.
 3. **Dry run and a smoke test.** The smoke test starts Claude and
    uses model allowance even in dry-run mode. It checks the agent's tools
    without changing a PR.
@@ -97,6 +98,24 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   hour away triggers an alert. A due benchmark can run during the wait
   without using the scheduled turn.
 
+## Review publisher
+
+Set `REVIEW_PUBLISH_TOKEN` in the main-only `auto-research` environment.
+Use a dedicated collaborator token for this repository with read and write
+access to pull requests and issues, read-only contents and no workflow
+writes. Check the collaborator has write access to the repository.
+The preflight checks for configuration before starting a paid review.
+
+```sh
+gh secret set REVIEW_PUBLISH_TOKEN --env auto-research --repo Amadeus-cyf/redis-simple
+```
+
+If a review stops, inspect Check review assignment, the transcript and
+Publish checked Claude review. A missing token prevents the model from
+starting. If older inline threads are open, have their reviewer verify
+and close them. Replan on changed context. Never grant a reviewer write
+access to bypass a blocked publication. The cloud routine is separate.
+
 ## Codex fallback
 
 Claude remains the default. To let Codex take one eligible step per run
@@ -149,14 +168,14 @@ cover both callers and the agent assignments.
 | --- | --- |
 | [Independent review](https://claude.com/resources/articles/introducing-claude-ship) | The reviewer gets the PR and gate evidence. Research notes stay with the research agent. A separate fixer answers findings. |
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
-| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | A separate publisher checks Codex proposals against the plan, branch and PR context. The Claude review and code jobs still share write permissions. The reviewer's no-push rule depends on instructions. |
+| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | In Actions the Claude reviewer and Codex proposals use read-only GitHub access. Separate publishers revalidate the plan and PR context. Claude code jobs still have write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises scripts and fixtures. Research and review model comparisons are manual. The fixer has no dedicated model task suite. |
 | [Outcome verification](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Local rejection evidence is agent-reported. A published gain requires independent checks on the same commit. |
 
 [Protected paths](coordinator.py) include agents, automation scripts,
 selected workflows and the benchmark judge. The coordinator applies
 this handoff to `auto/` PRs. The Claude action is pinned to a commit
-and runs in auto permission mode. After an action update, smoke-test
+and uses auto mode for code work. Read-only review uses `dontAsk`. After an action update, smoke-test
 the tools before the next live turn.
 
 ## Reading the outcome report

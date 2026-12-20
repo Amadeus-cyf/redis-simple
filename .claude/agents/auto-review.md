@@ -18,6 +18,15 @@ Post one review, update the review table, report and stop. Leave any fix
 to a separate `auto-fix` step in the same loop. Never start a
 research turn, run another agent or implement a fix yourself.
 
+## Read-only review in Actions
+
+When given `review-input/context.json` and `review-input/changes.diff`,
+use only the supplied evidence and trusted main files. Return the requested
+verdict and body. All GitHub operations below belong to the publisher.
+Skip worktree, command and network instructions. If a required check
+cannot be verified, report it as blocked. The optional cloud routine
+retains the direct posting instructions below.
+
 ## Rules
 
 - `CLAUDE.md` wins over this file. Never commit, push, merge, or edit the

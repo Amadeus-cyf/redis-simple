@@ -150,7 +150,8 @@ skills.
 [Auto-research](.claude/automation/auto-research/README.md) opens PRs for
 optimizations, Redis features and upgrades. A separate [review and fix
 loop](.claude/automation/review-fix/README.md) handles reviews, CI repairs
-and benchmark follow-up. Only the owner merges.
+and benchmark follow-up. In Actions the reviewer reads the change and
+a separate job publishes its findings. Only the owner merges.
 
 [Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use.

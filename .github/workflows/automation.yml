@@ -49,6 +49,8 @@ jobs:
     outputs:
       agent: ${{ steps.plan.outputs.agent }}
       codex: ${{ steps.plan.outputs.codex }}
+      review_slot: ${{ steps.plan.outputs.review_slot }}
+      review_hash: ${{ steps.plan.outputs.review_hash }}
       plan_hash: ${{ steps.plan.outputs.plan_hash }}
       run: ${{ steps.plan.outputs.run }}
       dispatch_pr: ${{ steps.plan.outputs.dispatch_pr }}
@@ -92,6 +94,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .claude/automation/coordinator.py decide --state state --out plan
+          python3 .claude/automation/review-fix/claude_review.py route plan
           if [[ -n "$CODEX_FALLBACK_LIMIT" ]]; then
             python3 .claude/automation/codex_fallback.py digest plan >> "$GITHUB_OUTPUT"
           fi
@@ -106,7 +109,9 @@ jobs:
     # step it takes is in Decide's summary and the run log.
     name: Agent
     needs: decide
-    if: needs.decide.outputs.run == 'true'
+    if: >-
+      needs.decide.outputs.run == 'true' &&
+      contains(fromJSON('["auto-research", "auto-fix", "smoke"]'), needs.decide.outputs.agent)
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
@@ -208,7 +213,9 @@ jobs:
   agent_2:
     name: Agent 2
     needs: decide
-    if: inputs.loop == 'review' && needs.decide.outputs.run_2 == 'true'
+    if: >-
+      inputs.loop == 'review' && needs.decide.outputs.run_2 == 'true' &&
+      needs.decide.outputs.agent_2 == 'auto-fix'
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
@@ -303,6 +310,143 @@ jobs:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
+
+  # Exactly one review slot, even when a fixer works in parallel.
+  review_input:
+    name: Check review assignment
+    needs: decide
+    if: >-
+      inputs.loop == 'review' && needs.decide.outputs.review_slot != '' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: auto-research
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      snapshot: ${{ steps.prepare.outputs.snapshot }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - name: Check the publisher is configured before spending model allowance
+        id: prepare
+        env:
+          CONFIGURED: ${{ secrets.REVIEW_PUBLISH_TOKEN != '' }}
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_HASH: ${{ needs.decide.outputs.review_hash }}
+        run: |
+          [[ "$CONFIGURED" == true ]] || { echo "::error::Configure REVIEW_PUBLISH_TOKEN before live reviews"; exit 1; }
+          python3 .claude/automation/review-fix/claude_review.py prepare "$RUNNER_TEMP/plan"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: review-input
+          path: review-input/
+          retention-days: 7
+
+  reviewer:
+    name: Read-only Claude review
+    needs: [decide, review_input]
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      answer: ${{ steps.claude.outputs.structured_output }}
+      ran: ${{ steps.claude.outputs.execution_file != '' }}
+      usage_limit: ${{ steps.usage.outputs.limit }}
+      usage_reset: ${{ steps.usage.outputs.reset }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: review-input
+          path: review-input
+      - name: Load the review criteria
+        id: brief
+        run: python3 .claude/automation/review-fix/claude_review.py prompt
+      - name: Inspect the change without publication access
+        id: claude
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        with:
+          github_token: ${{ github.token }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
+          prompt: ${{ steps.brief.outputs.text }}
+          claude_args: |
+            --model claude-opus-5-5
+            --effort xhigh
+            --max-turns 150
+            --tools "Read,Grep,Glob"
+            --allowedTools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: ${{ needs.decide.outputs.review_slot == '2' && 'transcript-2' || 'transcript' }}
+          path: ${{ steps.claude.outputs.execution_file }}
+          retention-days: 90
+      - name: Read the quota result
+        id: usage
+        if: always()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: python3 -I .claude/automation/model_quota.py >> "$GITHUB_OUTPUT"
+
+  review_post:
+    name: Publish checked Claude review
+    needs: [decide, review_input, reviewer]
+    if: >-
+      needs.reviewer.outputs.ran == 'true' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      report: ${{ steps.post.outputs.report }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - name: Recheck eligibility, head, gates and conversation
+        id: post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_PUBLISH_TOKEN: ${{ secrets.REVIEW_PUBLISH_TOKEN }}
+          REVIEW_HASH: ${{ needs.decide.outputs.review_hash }}
+          SNAPSHOT: ${{ needs.review_input.outputs.snapshot }}
+          ANSWER: ${{ needs.reviewer.outputs.answer }}
+        run: python3 .claude/automation/review-fix/claude_review.py publish "$RUNNER_TEMP/plan"
 
   # Only the main checkout supplies tools. Reviews inspect PR objects
   # read-only. Implementation runs work in a disposable checkout.
@@ -419,7 +563,7 @@ jobs:
 
   record:
     name: Record
-    needs: [decide, agent, agent_2, codex, publish]
+    needs: [decide, agent, agent_2, reviewer, review_post, codex, publish]
     if: always() && needs.decide.result == 'success'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -455,12 +599,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
-          AGENT_RESULT: ${{ needs.decide.outputs.codex == 'true' && needs.publish.result || needs.agent.result }}
-          USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
-          USAGE_RESET: ${{ needs.agent.outputs.usage_reset }}
-          AGENT_RAN: ${{ needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' && 'true' || needs.agent.outputs.ran }}
+          AGENT_RESULT: >-
+            ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.result != 'success' && needs.reviewer.result || needs.review_post.result) ||
+               needs.decide.outputs.codex == 'true' && needs.publish.result || needs.agent.result }}
+          USAGE_LIMIT: >-
+            ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.usage_limit) ||
+               needs.agent.outputs.usage_limit }}
+          USAGE_RESET: >-
+            ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.usage_reset) ||
+               needs.agent.outputs.usage_reset }}
+          AGENT_RAN: >-
+            ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.ran || 'false') ||
+               needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' && 'true' || needs.agent.outputs.ran }}
           DISPATCHED: ${{ steps.dispatch.outcome }}
-          REPORT: ${{ needs.publish.outputs.report || needs.agent.outputs.report }}
+          REPORT: >-
+            ${{ needs.decide.outputs.review_slot == '1' && (needs.review_post.outputs.report) ||
+               needs.publish.outputs.report || needs.agent.outputs.report }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -487,12 +641,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
-          AGENT_RESULT: ${{ needs.agent_2.result }}
-          USAGE_LIMIT: ${{ needs.agent_2.outputs.usage_limit }}
-          USAGE_RESET: ${{ needs.agent_2.outputs.usage_reset }}
-          AGENT_RAN: ${{ needs.agent_2.outputs.ran }}
+          AGENT_RESULT: >-
+            ${{ needs.decide.outputs.review_slot == '2' && (needs.reviewer.result != 'success' && needs.reviewer.result || needs.review_post.result) ||
+               needs.agent_2.result }}
+          USAGE_LIMIT: >-
+            ${{ needs.decide.outputs.review_slot == '2' && (needs.reviewer.outputs.usage_limit) ||
+               needs.agent_2.outputs.usage_limit }}
+          USAGE_RESET: >-
+            ${{ needs.decide.outputs.review_slot == '2' && (needs.reviewer.outputs.usage_reset) ||
+               needs.agent_2.outputs.usage_reset }}
+          AGENT_RAN: >-
+            ${{ needs.decide.outputs.review_slot == '2' && (needs.reviewer.outputs.ran || 'false') ||
+               needs.agent_2.outputs.ran }}
           DISPATCHED: ''
-          REPORT: ${{ needs.agent_2.outputs.report }}
+          REPORT: >-
+            ${{ needs.decide.outputs.review_slot == '2' && (needs.review_post.outputs.report) ||
+               needs.agent_2.outputs.report }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}

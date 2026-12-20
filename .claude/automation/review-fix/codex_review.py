@@ -1,4 +1,4 @@
-"""Read-only Codex review, then publication by a separate trusted job.
+"""Codex review preparation and shared publication for read-only reviewers.
 
 The model has neither a publishing token nor control of the destination,
 review tags, draft transition, or review event. Never execute the PR tree.
@@ -32,23 +32,27 @@ SCHEMA = {
 }
 
 
-def live(rest, plan, step):
+def live(rest, plan, step, *, provider="codex"):
     """Check the exact eligible review before spending and again before posting."""
     number, head = plan["pr"], plan["head"]
-    if (plan.get("provider") != "codex" or plan["agent"] != "auto-review" or
+    allowed = ("pass", "not-needed")
+    if provider == "claude":
+        allowed += ("judge-changed",)
+    if (provider not in ("claude", "codex") or
+            plan.get("provider", "claude") != provider or plan["agent"] != "auto-review" or
             plan["mode"] != "live" or plan["ref"] != "main" or
             plan["main"] != os.environ["GITHUB_SHA"] or
             step["action"] not in ("review", "final-check") or
             type(number) is not int or number < 1 or
             not re.fullmatch("[0-9a-f]{40}", head)):
-        raise ValueError("invalid fallback plan")
+        raise ValueError("invalid review plan")
     if plan.get("loop", "review") != "review":
         raise ValueError("reviews belong to the review loop")
     current, failed = coordinator.next_decision(pr=number, loop=plan.get("loop"))
     if (failed or current.get("pr") != number or current.get("head") != head or
             current.get("open_threads") != 0 or
             current.get("ci", {}).get("state") != "success" or
-            current.get("benchmark", {}).get("status") not in ("pass", "not-needed") or
+            current.get("benchmark", {}).get("status") not in allowed or
             any(current.get(key) != step.get(key) for key in
                 ("pr", "head", "action", "round", "max_rounds", "approvable",
                  "reviews_used", "fixes_used", "base", "branch"))):
@@ -105,12 +109,12 @@ test evidence or an incomplete diff. Never claim to have run tests.
 """)
 
 
-def render(step, pull, result):
+def render(step, pull, result, *, provider="codex"):
     """Validate the answer and let only verified gates produce a clean tag."""
     if not isinstance(result, dict) or set(result) != {"verdict", "body"}:
-        raise ValueError("invalid Codex report")
+        raise ValueError("invalid review report")
     if not isinstance(result["body"], str):
-        raise ValueError("invalid Codex report")
+        raise ValueError("invalid review report")
     text = result["body"].strip()
     if (not text or len(text) > 18000 or "<!--" in text or
             "🔍" in text or "**Conclusion:" in text or "\0" in text):
@@ -121,7 +125,8 @@ def render(step, pull, result):
         raise ValueError("invalid round")
     points = review_body.body_points(text)
     marker = coordinator.REVIEW_MARKER
-    contents = f"{marker}\n\nCodex review\n\n{text}"
+    name = {"claude": "Claude", "codex": "Codex"}[provider]
+    contents = f"{marker}\n\n{name} review\n\n{text}"
     if result["verdict"] == "changes":
         if final:
             contents += "\n\n**Conclusion: not ready**: unresolved must-fix points"
@@ -130,6 +135,12 @@ def render(step, pull, result):
         tag = (f"final check · head {head[:7]} · not ready after {total} rounds"
                if final else f"round {number} of {total} · head {head[:7]}")
         return f"{PREFIX}{tag}\n{contents}", None
+    if (provider == "claude" and result["verdict"] == "clean" and
+            not review_step.open_points(text) and not step["approvable"] and
+            (step.get("judge_changed") or step["benchmark"]["status"] == "judge-changed")):
+        return (f"{PREFIX}final check · head {head[:7]} · not ready: judge change\n"
+                f"{contents}\n\n**Conclusion: not ready**: the owner judges a "
+                "change to the benchmark judge", None)
     if (result["verdict"] != "clean" or review_step.open_points(text) or
             not step["approvable"] or step.get("judge_changed") or
             step["ci"]["state"] != "success" or step.get("open_threads") != 0 or
@@ -142,15 +153,15 @@ def render(step, pull, result):
             f"Head {head}, round {number} of {total}\n\n{text}\n\n{end}")
 
 
-def publish(rest, writer, plan, step, result):
-    current, pull = live(rest, plan, step)
+def publish(rest, writer, plan, step, result, *, provider="codex"):
+    current, pull = live(rest, plan, step, provider=provider)
     if digest(snapshot(rest, pull, current)) != os.environ["SNAPSHOT"]:
         raise ValueError("the review context changed")
-    body, comment = render(current, pull, result)
+    body, comment = render(current, pull, result, provider=provider)
     number, head = plan["pr"], plan["head"]
     # Only the trusted publisher gets a credential for the collaborator who
     # posts the tagged COMMENT. No approval event or branch writes.
-    authenticate(rest)
+    authenticate(rest, provider=provider)
     review = writer.send("POST", f"repos/{REPO}/pulls/{number}/reviews",
                          dict(event="COMMENT", commit_id=head, body=body))
     if not review_step.by_review_agent(review):
@@ -172,8 +183,9 @@ def publish(rest, writer, plan, step, result):
                 ledger=[], left_for_owner="")
 
 
-def authenticate(rest):
-    os.environ["GH_TOKEN"] = os.environ.pop("CODEX_PUBLISH_TOKEN")
+def authenticate(rest, *, provider="codex"):
+    secret = {"claude": "REVIEW_PUBLISH_TOKEN", "codex": "CODEX_PUBLISH_TOKEN"}[provider]
+    os.environ["GH_TOKEN"] = os.environ.pop(secret, "")
     if not os.environ["GH_TOKEN"]:
         raise ValueError("missing publisher credential")
     login = rest.get("user")["login"]
