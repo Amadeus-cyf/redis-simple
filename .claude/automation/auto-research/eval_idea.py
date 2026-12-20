@@ -44,6 +44,16 @@ SCHEMA = {
 }
 
 
+# A rejected experiment has measured values distinct from its forecast.
+REJECTION = {
+    "type": ["object", "null"],
+    "properties": {"target": {"type": "string", "maxLength": MAX_TEXT},
+                   "baseline": {"type": "number"}, "candidate": {"type": "number"}},
+    "required": ["target", "baseline", "candidate"],
+    "additionalProperties": False,
+}
+
+
 def number(x):
     try:
         return type(x) in (float, int) and math.isfinite(x)
@@ -165,6 +175,29 @@ def recorded(items, *, capture=False):
     if sum(item["selected"] for item in items) > 1:
         return []
     return [dict(c, selected=i["selected"]) for c, i in zip(cards, items)]
+
+
+def measured_rejection(ideas, measurement):
+    """Check the selected idea and recompute its local miss using the judge.
+    These values are agent-reported. Only a PR benchmark can prove a gain."""
+    if not isinstance(measurement, dict) or set(measurement) != set(REJECTION["required"]):
+        return None
+    before, after = measurement["baseline"], measurement["candidate"]
+    if not all(number(x) and x > 0 for x in (before, after)):
+        return None
+    cards = recorded(ideas, capture=True)
+    chosen = next((card for card in cards if card["selected"]), None)
+    if (not chosen or chosen["target"] != measurement["target"]
+            or screen(chosen)[0] != "try"):
+        return None
+    benchmark = judge()
+    tool, _ = benchmark.parse_target(chosen["target"])
+    sign = 1 if tool in benchmark.HIGHER_IS_BETTER else -1
+    gain = sign * (after - before) / before * 100
+    gate = chosen["gate_pct"]
+    if not number(gain) or gain >= gate or math.isclose(gain, gate, rel_tol=1e-12):
+        return None
+    return dict(measurement, gain_pct=gain, gate_pct=gate)
 
 
 def candidates(activity):

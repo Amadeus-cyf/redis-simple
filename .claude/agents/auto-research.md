@@ -207,3 +207,9 @@ Include any `unchecked` or `upstream_error` details. If you opened no PR,
 say why. Record each finding as `<date> · <PR or idea> · <what> · <numbers>`
 in the ledger output. Preserve original proposal estimates, including
 rejected ideas.
+
+For a completed `implement` experiment that misses its local gain target,
+keep the attempted idea selected. Give its measured baseline and candidate
+values in the same units, the target and the test command. Record the
+result in the ledger. Use the brief's `rejection` field when available.
+A forecast alone, a missing tool or an unfinished test does not qualify.

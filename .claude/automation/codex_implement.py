@@ -43,7 +43,7 @@ def schema(plan):
     fields = dict(FIELDS)
     if plan["agent"] == "auto-research" and plan["action"] == "implement":
         fields.update(result={"type": "string", "enum": ["done", "blocked", "rejected"]},
-                      ideas=eval_idea.SCHEMA,
+                      ideas=eval_idea.SCHEMA, rejection=eval_idea.REJECTION,
                       attempted_finds={"type": "array", "items": {"type": "string"}})
     return {"type": "object", "additionalProperties": False,
             "properties": fields, "required": list(fields)}
@@ -114,7 +114,9 @@ def prepare(rest, plan, step, folder):
     spec = schema(plan)
     Path("codex-schema.json").write_text(json.dumps(spec))
     proposals = ("Report ideas and attempted_finds, or empty arrays. Use rejected "
-                 "for a measured idea that should not ship."
+                 "only if a selected idea missed its target in a local measurement. "
+                 "Supply rejection with the same target, baseline and candidate in "
+                 "matching units, plus checks and a ledger entry. Otherwise use null."
                  if "ideas" in spec["properties"] else "")
     brief = (folder / "brief.md").read_text().rsplit("\n## Report\n", 1)[0]
     Path("codex-prompt.md").write_text(f"""Act as {plan['agent']} for the {step['action']} step.
@@ -205,11 +207,13 @@ def publish(rest, writer, plan, step, answer, folder, patch):
     if "ideas" in fields:
         report.update(ideas=answer["ideas"], attempted_finds=answer["attempted_finds"])
     if answer["result"] in ("blocked", "rejected"):
-        # A completed negative experiment is a result even without a PR.
-        report["rejected"] = (answer["result"] == "rejected" and
-                              action == "implement" and bool(answer["checks"].strip())
-                              and bool(answer["ledger"]))
+        # No patch may ship. Record validates the proposal and measurement
+        # against the same gate used for Claude after checking GitHub.
+        if answer["result"] == "rejected" and answer["checks"].strip():
+            report.update(rejected=True, rejection=answer["rejection"])
         return report
+    if answer.get("rejection") is not None:
+        raise ValueError("a rejected experiment cannot publish")
     if (answer["result"] != "done" or not answer["body"].strip()
             or not answer["checks"].strip() or not 1 <= len(title) <= 160
             or len(title.splitlines()) != 1):

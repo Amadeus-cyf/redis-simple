@@ -19,7 +19,8 @@ from codex_review_test import HEAD, LIMIT, NOW, STEP, plan
 NEW = fixtures.IMPLEMENT
 FIX = dict(STEP, action="fix", mark_ready=True, draft=True)
 RESULT = dict(result="done", title="Server: test a change", body="Addressed 1.1",
-              checks="Unit tests passed", ledger=[], ideas=[], attempted_finds=[])
+              checks="Unit tests passed", ledger=[], ideas=[], attempted_finds=[],
+              rejection=None)
 FIX_RESULT = {key: RESULT[key] for key in impl.FIELDS}
 
 

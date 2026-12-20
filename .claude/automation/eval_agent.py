@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import agent_evidence as evidence
+import coordinator
 import eval_idea
 from gh_rest import Rest, RestError
 
@@ -122,34 +123,37 @@ def costs(pulls, activity, rates):
     if fallback:
         lines.append(f"- {fallback} Codex fallback attempts. Check OpenAI API "
                      "billing separately. The token totals exclude Codex.")
-        lines += ["", "| Provider | Successful steps | Selected ideas | PRs opened |",
+        lines += ["", "| Provider | Completed steps | Selected ideas | PRs opened |",
                   "| --- | ---: | ---: | ---: |"]
         for provider in ("claude", "codex"):
             rows = [r for r in activity if r.get("provider", "claude") == provider]
             if rows:
-                successes = sum(r["outcome"] == "success" for r in rows)
+                successes = sum(r["outcome"] in coordinator.COMPLETED for r in rows)
                 selected = sum(any(c["selected"] for c in r.get("ideas", []))
                                for r in rows)
                 opened = sum(bool(r.get("opened")) for r in rows)
                 lines.append(f"| {provider} | {successes}/{len(rows)} | "
                              f"{selected} | {opened} |")
     if any(r.get("agent") for r in activity):
-        lines += ["", "| Agent | Successful steps |", "| --- | ---: |"]
+        lines += ["", "| Agent | Completed steps |", "| --- | ---: |"]
         for agent in ("auto-research", "auto-review", "auto-fix", "auto-implement"):
             rows = [r for r in activity if r.get("agent") == agent]
             if rows:
-                successes = sum(r["outcome"] == "success" for r in rows)
+                successes = sum(r["outcome"] in coordinator.COMPLETED for r in rows)
                 label = "auto-implement (legacy)" if agent == "auto-implement" else agent
                 lines.append(f"| {label} | {successes}/{len(rows)} |")
     if any(r.get("loop") for r in activity):
-        lines += ["", "| Loop | Successful steps |", "| --- | ---: |"]
+        lines += ["", "| Loop | Completed steps |", "| --- | ---: |"]
         for loop in ("research", "review", "unclassified"):
             rows = [r for r in activity if r.get("loop", "unclassified") == loop]
             if rows:
-                successes = sum(r["outcome"] == "success" for r in rows)
+                successes = sum(r["outcome"] in coordinator.COMPLETED for r in rows)
                 lines.append(f"| {loop} | {successes}/{len(rows)} |")
     if activity:
         outcomes = collections.Counter(r["outcome"] for r in activity)
+        if outcomes["rejected"]:
+            lines.append("Completed steps include measured rejections. "
+                         "These experiments opened no PR and earned no gain.")
         # A run without a transcript stopped before the model started.
         # Snapshots saved before this field existed leave it out.
         stopped = collections.Counter(r["outcome"] for r in activity

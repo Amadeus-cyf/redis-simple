@@ -146,6 +146,7 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
 #   skipped      the plan chose an agent, but its job did not run
 #   dispatched   the step was a full benchmark run (next_step.py's
 #                "dispatch"), and the coordinator started it
+COMPLETED = frozenset({"success", "rejected"})
 FAILED = frozenset({"failure", "cancelled", "no-progress", "unverified"})
 # Events claude-code-action refuses to run under ("Unsupported event type"):
 # a run they start takes only the steps that need no agent and hands an
@@ -216,7 +217,8 @@ def report_schema(plan_):
     """Only an optimization or feature turn can have an idea shortlist."""
     if plan_["agent"] == "auto-research" and plan_["action"] == "implement":
         return dict(REPORT_SCHEMA, properties=dict(
-            REPORT_SCHEMA["properties"], ideas=eval_idea.SCHEMA))
+            REPORT_SCHEMA["properties"], ideas=eval_idea.SCHEMA,
+            rejection=eval_idea.REJECTION))
     return REPORT_SCHEMA
 
 
@@ -526,8 +528,16 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     "reviews it before any agent takes another step",
                     needs_owner=True)
     history = [] if pr and retry == pr else since_retry(log, pr)
-    tries = sum(record.get("key") == result["key"] and
-                record.get("outcome") in FAILED for record in history)
+    tries = 0
+    for record in reversed(history):
+        if record.get("key") != result["key"]:
+            continue
+        # The next idea may start from the same main commit. A completed
+        # research turn ends the previous experiment's retry history.
+        if action == "implement" and record.get("outcome") in COMPLETED:
+            break
+        if record.get("outcome") in FAILED:
+            tries += 1
     if tries >= STEP_ATTEMPTS:
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
@@ -742,8 +752,28 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
             "before coding, even when no PR was opened. Copy up to three "
             "`idea` objects from eval_idea.py check. Add `selected` to each, "
             "true only for the one you chose to try. Keep the original "
-            "forecast even if the experiment failed. Use [] for other work."]
+            "forecast even if the experiment failed. Use [] for other work.",
+            "If a measured change missed its target and you opened no PR, "
+            "set done=true, pr=null and report rejection with the selected "
+            "target, baseline and candidate values in the same units. Include "
+            "the measurement in summary and ledger. Otherwise use rejection=null."]
     return "\n".join(lines) + "\n"
+
+
+def rejection_evidence(plan_, report):
+    """Only a completed research experiment can finish without an open PR."""
+    if (plan_.get("loop") != "research" or plan_.get("agent") != "auto-research"
+            or plan_.get("action") != "implement" or plan_.get("pr") is not None
+            or report.get("pr") is not None or not report.get("rejection")
+            or not isinstance(report.get("summary"), str) or not report["summary"].strip()
+            or not ledger_lines(report)):
+        return None
+    # Codex's publisher sets done only for publication. It separately
+    # confirms a non-publishing result with checks.
+    flag = "rejected" if plan_.get("provider") == "codex" else "done"
+    if report.get(flag) is not True:
+        return None
+    return eval_idea.measured_rejection(report.get("ideas"), report["rejection"])
 
 
 def classify(plan_, agent_result, usage_limit, after_key, ran=True,
@@ -772,7 +802,11 @@ def classify(plan_, agent_result, usage_limit, after_key, ran=True,
                 else "failure"
         if after_key is None:
             return "unverified"
-        return "no-progress" if after_key == plan_["key"] else "success"
+        if after_key != plan_["key"]:
+            return "success"
+        if rejection_evidence(plan_, report or {}):
+            return "rejected"
+        return "no-progress"
     if agent_result in ("failure", "cancelled"):
         if usage_limit:
             return "usage-limit"
@@ -799,8 +833,10 @@ def read_report(text):
 
 def ledger_lines(report):
     """The report's ledger lines, each one line and bounded."""
+    if not isinstance(report.get("ledger"), list):
+        return []
     lines = []
-    for line in report.get("ledger") or []:
+    for line in report["ledger"]:
         if not isinstance(line, str):
             continue
         line = " ".join(line.split())[:LEDGER_LINE_LENGTH]
@@ -838,6 +874,8 @@ def log_line(plan_, outcome, *, run, report, after):
         ideas = eval_idea.recorded(report.get("ideas"), capture=True)
         if ideas:
             line["ideas"] = ideas
+        if outcome == "rejected":
+            line["rejection"] = rejection_evidence(plan_, report)
         # The PR it opened, so a forecast can meet its measurement
         # (eval_agent.py). The agent's word: the evaluator checks the PR.
         opened = report.get("pr")
@@ -932,7 +970,7 @@ def failure_streak(log):
     streak = []
     for record in reversed(log):
         outcome = record.get("outcome")
-        if outcome == "success":
+        if outcome in COMPLETED:
             break
         if outcome in STREAK_OUTCOMES:
             streak.append({key: record.get(key) for key in
@@ -951,7 +989,7 @@ def alert(plan_, outcome):
     if plan_.get("provider") == "codex":
         # A fallback run does not prove that Claude recovered.
         return "", streak
-    if outcome == "success":
+    if outcome in COMPLETED:
         return "clear", []
     if outcome not in STREAK_OUTCOMES:
         return "", streak
@@ -1300,9 +1338,15 @@ def opened_key(rest, plan_, repository=REPOSITORY):
     try:
         pulls = rest.get(f"repos/{repository}/pulls?state=all&head={owner}:"
                          f"{plan_['branch']}&per_page=5")
-    except RestError:
+    except (RestError, ValueError):
         return None
-    return f"opened #{pulls[0]['number']}" if pulls else plan_["key"]
+    # Only a successful response with an empty list confirms no PR.
+    if not isinstance(pulls, list):
+        return None
+    if not pulls:
+        return plan_["key"]
+    number = pulls[0].get("number") if isinstance(pulls[0], dict) else None
+    return f"opened #{number}" if type(number) is int and number > 0 else None
 
 
 def pull_facts(rest, repository, number):
@@ -1553,13 +1597,11 @@ def command_record(arguments):
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
                        report=report,
                        dispatched=os.environ.get("DISPATCHED"))
-    if plan_.get("provider") == "codex" and not report.get("done"):
+    if (plan_.get("provider") == "codex" and not report.get("done")
+            and outcome != "rejected"):
         # A stale proposal may coincide with another push. Only count
         # completion when the trusted publisher confirms the operation.
-        if report.get("rejected") and outcome == "no-progress":
-            outcome = "rejected"
-        else:
-            outcome = "fallback-unavailable"
+        outcome = "fallback-unavailable"
     line = log_line(plan_, outcome, run=env["run"], report=report,
                     after=after_key)
     if plan_.get("provider") == "codex":
