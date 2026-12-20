@@ -9,7 +9,14 @@ Two GitHub Actions workflows share a coordinator and a run log.
   non-`auto/` branch.
 - Only the owner merges.
 
-See [Coordinator](#coordinator-github-actions) for the current workflows.
+| Directory | Responsibility |
+| --- | --- |
+| [auto-research/](auto-research/) | New work decisions, upstream checks, Redis gaps, profiling, idea scoring and planted slowdown tasks |
+| [review-fix/](review-fix/) | PR decisions, reviews, repairs, CI events and planted review tasks |
+
+`next_step.py` routes between the two directories. The coordinator,
+quota checks, code publisher, run history and benchmark judge evaluation
+stay shared. See [Coordinator](#coordinator-github-actions) for the workflows.
 The cloud routine and its prompt are the earlier deployment option.
 
 Contents: [At a glance](#at-a-glance) · [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
@@ -197,7 +204,7 @@ its title, tag included, unless it is removed in GitHub's merge box.
   benchmark verdict is `pass` or `judge-changed`, or no benchmark is needed
   (a change to docs and `.claude/` alone).
 - **Rounds by size:** N review rounds by changed lines, added plus deleted
-  (`next_step.ROUNDS_BY_SIZE`, `MAX_ROUNDS`):
+  (`review_step.ROUNDS_BY_SIZE`, `MAX_ROUNDS`):
 
   | Changed lines | N |
   | --- | --- |
@@ -255,7 +262,7 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
 - Before coding, the research agent checks up to three optimization
   ideas against the benchmark target. It reports the proposals and its
   choice even if it opens no PR. The run log keeps these for 90 days.
-- `eval_idea.py blind snapshot.json` hides the choice and results. Review
+- `auto-research/eval_idea.py blind snapshot.json` hides the choice and results. Review
   the proposals independently, then pass the labels to `eval_agent.py`
   with `--idea-audit FILE`. The report separates selected and rejected ideas
   in the recent runs from measured gains on published PRs.
@@ -347,7 +354,7 @@ is scored before it merges, on changes whose answer is known.
 | a change with a bug planted on purpose | no LGTM, and a must-fix within 3 lines of the bug that explains it | 4, 1 of which CI misses |
 | a correct change | an LGTM with no must-fix | 2 |
 
-- **The tasks:** `eval/review-tasks/<name>/` holds each change
+- **The tasks:** `review-fix/eval/review-tasks/<name>/` holds each change
   (`change.diff`, on `main` at 66ed041), its pull request's title and body,
   the answer, the words that explain the bug (`signs`), and the evidence
   for it (`task.json`).
@@ -382,7 +389,7 @@ server, whose cost is known.
 | `bulk-reply-copy` (medium) | each bulk reply is copied into a temporary string: large values +15-18% | undo it |
 | `three-plants` (hard) | both, and ZADD copying each member (+1% on x86_64) | undo one of the first two, not the ZADD copy, which is below the 2% target |
 
-- **The tasks:** `eval/implement-tasks/` holds each task (`task.json`, on
+- **The tasks:** `auto-research/eval/implement-tasks/` holds each task (`task.json`, on
   `main` at d594021), the plants (`plants/<name>.diff`), and their workloads
   and measured costs (`plants/plants.json`).
 - **A run:** `gh workflow run implementation-eval.yml -f
@@ -496,7 +503,7 @@ python3 .claude/automation/next_step.py --loop review --max-auto 2 --alternative
   `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) speaks for the
   owner. On a public repository anyone can comment, so a stranger's post,
   tagged or not, starts no step, answers no review, and counts as no round
-  or LGTM (`next_step.TRUSTED`, `by_review_agent`).
+  or LGTM (`review_step.TRUSTED`, `by_review_agent`).
 - **The agents' action** is pinned to a release's commit
   (`claude-code-action@<sha>  # v1.0.298`): a new release of the `v1` tag
   once turned a default off without notice. Dependabot proposes each
@@ -765,18 +772,20 @@ read. Their docstrings hold the details.
 | Script | Does |
 | --- | --- |
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
+| `auto-research/research_step.py` | checks main CI and capacity, then picks new work |
+| `review-fix/review_step.py` | reads a PR and chooses a review, fix or handoff |
 | `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
-| `eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
-| `finds.py` | hands real gains an evaluation found to the next performance run (the `finds` artifact, gathered by Decide) |
-| `redis_gaps.py [--limit N] [--json]` | lists the commands the latest Redis has and this server lacks, in the families it covers, newest first, for a `feature` run |
-| `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
-| `ci_failures.py` | finds the CI failures to fix, and the flakes |
-| `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |
-| `eval_implement.py check`, `matrix`, `prepare`, `measure`, `score` | plans, sets up, measures, and scores `implementation-eval.yml`'s runs ("Evaluating the research agent") |
-| `eval_review.py check`, `matrix`, `prepare`, `score` | plans, sets up, and scores `review-eval.yml`'s reviews ("Evaluating the review agent") |
-| `review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
-| `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
-| `hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |
+| `auto-research/eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
+| `auto-research/finds.py` | hands real gains an evaluation found to the next performance run (the `finds` artifact, gathered by Decide) |
+| `auto-research/redis_gaps.py [--limit N] [--json]` | lists the commands the latest Redis has and this server lacks, in the families it covers, newest first, for a `feature` run |
+| `auto-research/check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
+| `review-fix/ci_failures.py` | finds the CI failures to fix, and the flakes |
+| `review-fix/routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |
+| `auto-research/eval_implement.py check`, `matrix`, `prepare`, `measure`, `score` | plans, sets up, measures, and scores `implementation-eval.yml`'s runs ("Evaluating the research agent") |
+| `review-fix/eval_review.py check`, `matrix`, `prepare`, `score` | plans, sets up, and scores `review-eval.yml`'s reviews ("Evaluating the review agent") |
+| `review-fix/review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
+| `review-fix/review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
+| `auto-research/hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |
 | `coordinator.py decide`, `record`, `append` | plans, records, and logs either loop via `automation.yml` ("Coordinator") |
 | `eval_judge.py [--baseline-ref REF]` | scores the benchmark judge on the recorded runs ("Evaluating the automation") |
 | `gh_rest.py` | the `gh api` calls, retried when a failure may pass |

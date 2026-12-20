@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,6 +13,8 @@ import eval_agent
 import coordinator as c
 import coordinator_test as runs
 import next_step
+import research_step
+import review_step
 import next_step_test as github
 
 
@@ -34,8 +37,8 @@ class Decisions(unittest.TestCase):
         return result
 
     def test_same_queue_two_different_results(self):
-        with patch.object(next_step, "pr_state") as read, \
-                patch.object(next_step, "add_ci") as scan:
+        with patch.object(review_step, "pr_state") as read, \
+                patch.object(review_step, "add_ci") as scan:
             research = self.steps("research")
             read.assert_not_called()
             scan.assert_not_called()
@@ -60,6 +63,14 @@ class Decisions(unittest.TestCase):
             state = next_step.gather(self.case.rest(), github.REPOSITORY,
                                      upstream, max_auto=2, loop="research")
             self.assertEqual(next_step.decide(state, github.NOW)["action"], expected)
+
+    def test_planners_do_not_call_the_other_loop_to_select_work(self):
+        with patch.object(review_step, "decide", side_effect=AssertionError):
+            self.assertEqual(self.steps("research")[0]["action"], "implement")
+        with patch.object(research_step, "choose", side_effect=AssertionError), \
+                patch.object(research_step, "main_ci", side_effect=AssertionError):
+            self.case.responses[github.BASE + "/pulls?state=open"] = []
+            self.assertEqual(self.steps("review")[0]["action"], "none")
 
     def test_empty_review_never_fills_research_capacity(self):
         self.case.responses[github.BASE + "/pulls?state=open"] = []
@@ -226,6 +237,15 @@ class Coordinator(unittest.TestCase):
         self.assertIn("| auto-implement (legacy) | 1/1 |", report)
         self.assertEqual(activity[-1]["opened"], 201)
         self.assertIn("| unclassified | 1/1 |", report)
+
+    def test_agent_and_workflow_absolute_script_references_resolve(self):
+        root = Path(c.ROOT)
+        sources = [*root.glob(".claude/agents/auto-*.md"),
+                   *root.glob(".github/workflows/*.yml"),
+                   root / ".claude/automation/routine-prompt.md"]
+        for source in sources:
+            for name in re.findall(r"\.claude/automation/[a-z_/-]+\.py", source.read_text()):
+                self.assertTrue((root / name).is_file(), f"{source.name} uses missing {name}")
 
     def test_entry_points_and_protected_files(self):
         workflows = Path(c.ROOT) / ".github/workflows"

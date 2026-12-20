@@ -69,7 +69,7 @@ which the fix agent would have to answer. A pull request with no
 tagged review yet gets no comment. Only REST calls (`gh api`) are made, since
 GraphQL is blocked in the cloud sandbox.
 
-Usage: .claude/automation/review_loop.py <pr-number> [--dry-run]
+Usage: .claude/automation/review-fix/review_loop.py <pr-number> [--dry-run]
 """
 
 import argparse
@@ -81,8 +81,8 @@ import subprocess
 import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
-import next_step  # noqa: E402
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 from review_body import (CHECKS, HEADING, SEVERITIES,  # noqa: E402
                          TAGGED_ITEM, body_checks, body_points,
@@ -96,7 +96,7 @@ MARKER = "<!-- auto-research:review-loop -->"
 # so a review edited in place keeps the row its earlier tag had.
 VERSIONS = "<!-- auto-research:review-loop-versions "
 TITLE = "🔍 **Review loop**"
-STAMP = ("<sub>Edited in place by `.claude/automation/review_loop.py` from "
+STAMP = ("<sub>Edited in place by `.claude/automation/review-fix/review_loop.py` from "
          "this pull request's tagged reviews and replies, {time} UTC.</sub>")
 REVIEW_PREFIXES = ("🔍", "[review agent]", "Automated review")
 IMPLEMENTATION_PREFIXES = ("🛠", "[implementation agent]")
@@ -302,11 +302,11 @@ def poster(body, login, association=None):
     if not text or MARKER in text:
         return None
     if (not login.endswith("[bot]") and association is not None and
-            association not in next_step.TRUSTED):
+            association not in review_step.TRUSTED):
         return None
     if login.endswith("[bot]"):
         # In GitHub Actions the agents post as the Claude GitHub App
-        # (next_step.AGENT_BOT): its tagged posts are theirs.
+        # (review_step.AGENT_BOT): its tagged posts are theirs.
         if login == "claude[bot]" and text.startswith(REVIEW_PREFIXES):
             return "review"
         if login == "claude[bot]" and text.startswith(
@@ -397,7 +397,7 @@ class Loop:
         never after the next tagged review, which the edit came before, and
         never before the version it follows."""
         reviews = sorted((r for r in reviews if r.get("submitted_at") and
-                          next_step.by_review_agent(r)),
+                          review_step.by_review_agent(r)),
                          key=lambda r: (r["submitted_at"], r["id"]))
         tagged = [r for r in reviews if parse_tag(r.get("body")) or
                   str(r["id"]) in stored]
@@ -738,7 +738,7 @@ class Loop:
                         "owner marks it ready (draft)")
             return f"{LGTM_VERDICT} at {short}, ready to merge"
         if last["kind"] == "final":
-            if next_step.grown_past(self.pr, self.rounds):
+            if review_step.grown_past(self.pr, self.rounds):
                 # N grew since the final check ended the rounds: the next
                 # round comes, answered or not (as next_step.py decides).
                 used = max(e["round"] for e in self.pr["reviews"]
@@ -755,7 +755,7 @@ class Loop:
                 return "left to the owner" + draft
             return ("waiting for the fix agent to fix the final "
                     "check's must-fix" + draft)
-        asks = next_step.last_asks_fix(self.pr)
+        asks = review_step.last_asks_fix(self.pr)
         if not answered and asks:
             return ("waiting for the fix agent to answer round "
                     f"{last['round']}" + draft)
@@ -789,12 +789,12 @@ def facts(data):
     reads it), its open threads, its posts, its commits and its changed
     lines."""
     pull = data["pull"]
-    return {"reviews": next_step.review_events(data["reviews"],
+    return {"reviews": review_step.review_events(data["reviews"],
                                                data["review_comments"]),
-            "open_threads": next_step.open_threads(data["review_comments"]),
-            "posts": next_step.posts(data["reviews"], data["issue_comments"],
+            "open_threads": review_step.open_threads(data["review_comments"]),
+            "posts": review_step.posts(data["reviews"], data["issue_comments"],
                                      data["review_comments"]),
-            "commits": next_step.branch_commits(data["commits"]),
+            "commits": review_step.branch_commits(data["commits"]),
             "changed": (pull.get("additions") or 0) + (
                 pull.get("deletions") or 0)}
 
@@ -805,8 +805,8 @@ def counts(data):
     pr = facts(data)
     if not pr["reviews"]:
         return None
-    rounds = next_step.rounds_for(pr)
-    reviews, fixes = next_step.counted(pr, rounds)
+    rounds = review_step.rounds_for(pr)
+    reviews, fixes = review_step.counted(pr, rounds)
     used = max(e.get("round", 0) for e in pr["reviews"])
     return used, rounds, reviews, fixes
 
@@ -853,8 +853,9 @@ def comparable(body):
     """A body without its time stamp, as GitHub returns it."""
     lines = (body or "").replace("\r\n", "\n").strip().split("\n")
     stamp = STAMP.split("{time}")[0]
+    stamps = (stamp, stamp.replace("review-fix/", ""))
     return "\n".join(line.rstrip() for line in lines
-                     if not line.startswith(stamp))
+                     if not line.startswith(stamps))
 
 
 class Writer:

@@ -12,7 +12,7 @@ import zipfile
 
 import agent_evidence as evidence
 import eval_agent
-import next_step
+import review_step
 import next_step_test as fixtures
 
 BASE = evidence.BASE
@@ -159,11 +159,11 @@ class EvidenceTest(unittest.TestCase):
                 "head": {"ref": "auto/fix-flake-fe61283", "sha": HEAD,
                          "repo": {"full_name": evidence.REPOSITORY}}}
         direct = {"id": 1, "event": "pull_request", "head_sha": HEAD,
-                  "path": next_step.BENCHMARK_WORKFLOW,
+                  "path": review_step.BENCHMARK_WORKFLOW,
                   "head_branch": pull["head"]["ref"],
                   "head_repository": pull["head"]["repo"]}
         rerun = {"id": 2, "event": "workflow_dispatch", "head_branch": "main",
-                 "path": next_step.BENCHMARK_WORKFLOW, "status": "completed",
+                 "path": review_step.BENCHMARK_WORKFLOW, "status": "completed",
                  "display_title": "Benchmark pull request #179"}
         job = {"started_at": "2026-12-14T10:00:00Z",
                "completed_at": "2026-12-14T10:01:00Z", "labels": ["ubuntu"]}
@@ -232,7 +232,7 @@ class EvidenceTest(unittest.TestCase):
         # #192: a codex/ branch the owner labeled auto-loop, which the loop
         # reviewed and fixed. An unlabeled branch and a fork's stay out.
         repo = {"full_name": evidence.REPOSITORY}
-        loop = {"name": next_step.ci_failures.OPT_IN_LABEL}
+        loop = {"name": review_step.ci_failures.OPT_IN_LABEL}
         labeled = {"number": 192, "state": "closed", "merged_at": "2026-12-17",
                    "body": "Benchmark-Targets: " + TARGET, "labels": [loop],
                    "head": {"ref": "codex/idea-evaluation", "sha": HEAD,
@@ -262,7 +262,7 @@ class EvidenceTest(unittest.TestCase):
 
     def test_the_auto_prs_bound_the_window_and_unreviewed_labels_drop(self):
         repo = {"full_name": evidence.REPOSITORY}
-        loop = [{"name": next_step.ci_failures.OPT_IN_LABEL}]
+        loop = [{"name": review_step.ci_failures.OPT_IN_LABEL}]
 
         def pull(number, ref, labels=()):
             return {"number": number, "labels": list(labels),
@@ -296,7 +296,7 @@ class EvidenceTest(unittest.TestCase):
                    "targets": [{"target": TARGET, "met": True}]}
 
         def status(**changes):
-            with mock.patch.object(next_step, "benchmark_state",
+            with mock.patch.object(review_step, "benchmark_state",
                                    return_value={**verdict, **changes}):
                 return evidence.measurement(None, data, [], [TARGET], [])[0]
 
@@ -308,7 +308,7 @@ class EvidenceTest(unittest.TestCase):
                         {"regressions": ["memory"]}):
             self.assertEqual(status(**changes), "unverified")
         self.assertEqual(status(status="pass-partial"), "pass-partial")
-        with mock.patch.object(next_step, "linux_only", return_value=True):
+        with mock.patch.object(review_step, "linux_only", return_value=True):
             self.assertEqual(status(status="no-gain"), "partial")
 
     def test_old_head_or_changed_target_does_not_inherit_a_pass(self):

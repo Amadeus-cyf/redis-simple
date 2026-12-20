@@ -14,7 +14,7 @@ import subprocess
 
 import ci_failures
 import coordinator
-import next_step
+import review_step
 import review_body
 import review_loop
 from gh_rest import Rest
@@ -130,7 +130,7 @@ def render(step, pull, result):
         tag = (f"final check · head {head[:7]} · not ready after {total} rounds"
                if final else f"round {number} of {total} · head {head[:7]}")
         return f"{PREFIX}{tag}\n{contents}", None
-    if (result["verdict"] != "clean" or next_step.open_points(text) or
+    if (result["verdict"] != "clean" or review_step.open_points(text) or
             not step["approvable"] or step.get("judge_changed") or
             step["ci"]["state"] != "success" or step.get("open_threads") != 0 or
             step["benchmark"]["status"] not in ("pass", "not-needed") or
@@ -138,7 +138,7 @@ def render(step, pull, result):
         raise ValueError("cannot verify a clean review")
     end = "**Conclusion: ✅ LGTM, ready to merge**"
     return (f"{PREFIX}LGTM · head {head[:7]}\n{contents}\n\n{end}",
-            f"{next_step.LGTM_COMMENT} — ready to merge\n{marker}\n\n"
+            f"{review_step.LGTM_COMMENT} — ready to merge\n{marker}\n\n"
             f"Head {head}, round {number} of {total}\n\n{text}\n\n{end}")
 
 
@@ -153,7 +153,7 @@ def publish(rest, writer, plan, step, result):
     authenticate(rest)
     review = writer.send("POST", f"repos/{REPO}/pulls/{number}/reviews",
                          dict(event="COMMENT", commit_id=head, body=body))
-    if not next_step.by_review_agent(review):
+    if not review_step.by_review_agent(review):
         raise ValueError("the publishing account is not a trusted collaborator")
     current = rest.get(f"repos/{REPO}/pulls/{number}")
     if (current["head"]["sha"] != head or current["state"] != "open" or

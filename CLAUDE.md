@@ -723,7 +723,7 @@ Before committing, run the relevant build and tests.
   once the owner sets the `ROUTINE_FIRE_ENABLED` variable.
   Keep each job's `if:` dropping only what `routine_fire.py` drops too: it
   needs no runner. Both run main's
-  `.claude/automation/routine_fire.py`, never the run's or the pull
+  `.claude/automation/review-fix/routine_fire.py`, never the run's or the pull
   request's code, with `persist-credentials: false`, read permissions
   (`rerun.yml` may also rerun jobs), a guard against forks' runs and other
   people's comments, and the routine's token only in the step that starts
@@ -791,7 +791,7 @@ Before committing, run the relevant build and tests.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   The Claude agents run on Opus at `xhigh` effort and refer to this file
   and the skills. Research implementation turns alternate between a command the
-  latest Redis has and this server lacks (`.claude/automation/redis_gaps.py`,
+  latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
   in the command families the server covers, newest first) and a
   performance idea. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
@@ -828,18 +828,18 @@ Before committing, run the relevant build and tests.
   rules' details belong in the scripts' docstrings, the agents' definitions,
   and the prompt; add a line to the README only for what a reader needs
   before opening them.
-  `.claude/automation/review_loop.py`, which the review agent runs after
+  `.claude/automation/review-fix/review_loop.py`, which the review agent runs after
   each round and the fix agent after each answer, keeps a pull
   request's review loop table from the same tags; its tests check that it
   reads them as `next_step.py` does. How a review body lists and checks
-  points is `.claude/automation/review_body.py`'s, which `next_step.py`
+  points is `.claude/automation/review-fix/review_body.py`'s, which `next_step.py`
   imports rather than copies. The tags are first lines: the review
   agent's LGTM review and comment, and a not-ready final check, also end with
   a `**Conclusion: …**` line, since its posts from the owner's account can
   comment but never approve.
 - Score a change to the review agent's instructions before merging it:
   `review-eval.yml` runs it on changes with known answers
-  (`.claude/automation/eval/review-tasks/`), always with `main`'s tasks and
+  (`.claude/automation/review-fix/eval/review-tasks/`), always with `main`'s tasks and
   scorer, and the agent there only reads. Add a task only through a pull
   request the owner merges, with the evidence for its answer (a planted bug
   shown against a running server or failing tests), whether CI catches it
@@ -847,7 +847,7 @@ Before committing, run the relevant build and tests.
   explain it (`signs`). Never edit one so a review passes.
 - Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
-  (`.claude/automation/eval/implement-tasks/`), in a snapshot without
+  (`.claude/automation/auto-research/eval/implement-tasks/`), in a snapshot without
   history or the evaluation's files, and counts with callgrind how much of
   each plant its change recovers. Add a plant only through a pull request
   the owner merges, with its benchmark run as the evidence of its cost.

@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import time
 
+import loop_paths
+
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
 import codex_implement
 import codex_review
 import coordinator
@@ -41,7 +44,8 @@ def main():
     if (os.environ["GITHUB_REPOSITORY"] != coordinator.REPOSITORY
             or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
             or plan["provider"] != "codex" or plan["action"] != step["action"]
-            or plan["agent"] != coordinator.AGENTS[step["action"]]):
+            or plan["agent"] != coordinator.AGENTS.get(step["action"])
+            or not coordinator.in_loop(step, plan.get("loop"))):
         raise ValueError("invalid Codex job")
     implementation = plan["agent"] in coordinator.CODE_AGENTS
     edit = implementation and step["action"] in codex_implement.EDIT

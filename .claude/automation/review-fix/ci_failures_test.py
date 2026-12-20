@@ -22,14 +22,14 @@ import urllib.parse
 from unittest import mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import ci_failures  # noqa: E402
 import next_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
 REPOSITORY = "Amadeus-cyf/redis-simple"
 BASE = f"repos/{REPOSITORY}"
-ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 NOW = datetime.datetime(2026, 12, 3, 13, 30, tzinfo=datetime.timezone.utc)
 CI = ci_failures.CI_WORKFLOW
 BENCHMARK = ci_failures.BENCHMARK_WORKFLOW

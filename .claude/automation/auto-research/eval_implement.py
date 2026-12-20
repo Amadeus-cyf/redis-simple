@@ -65,6 +65,7 @@ import subprocess
 import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(DIRECTORY))
 TASKS = os.path.join(DIRECTORY, "eval", "implement-tasks")
 PLANTS = os.path.join(TASKS, "plants")
 # profile_server.sh's workloads.
@@ -75,7 +76,12 @@ BRANCH = "evaluation"
 SNAPSHOT = "Snapshot of redis-simple"
 # What the agent's snapshot leaves out: the tasks, plants and their records,
 # and the scripts and workflow that hold their names.
-HIDDEN = (os.path.join(".claude", "automation", "eval"),
+# Task bases can predate the directory split. Hide both layouts.
+HIDDEN = (os.path.join(".claude", "automation", "auto-research", "eval"),
+          os.path.join(".claude", "automation", "review-fix", "eval"),
+          os.path.join(".claude", "automation", "auto-research", "eval_implement.py"),
+          os.path.join(".claude", "automation", "auto-research", "eval_implement_test.py"),
+          os.path.join(".claude", "automation", "eval"),
           os.path.join(".claude", "automation", "eval_implement.py"),
           os.path.join(".claude", "automation", "eval_implement_test.py"),
           os.path.join(".github", "workflows", "implementation-eval.yml"))
@@ -109,7 +115,7 @@ access. What follows replaces the parts of your rules that need them.
 The checkout you are in is a snapshot of `main`, committed as one commit
 with no history and no remote. Do the `implement` step's performance work
 (step 2) and nothing else: profile the workloads, screen up to three
-proposals with `python3 .claude/automation/eval_idea.py check` (there are
+proposals with `python3 .claude/automation/auto-research/eval_idea.py check` (there are
 no previous attempts, so `history` is `new`), choose at most one, and
 implement it as `CLAUDE.md` says, with its tests. Measure it against the
 snapshot commit (`git rev-parse HEAD` before you change anything) with
@@ -191,10 +197,21 @@ def without_front_matter(text):
     return text
 
 
-def brief(definition):
+def brief(definition, into=None):
     """What the agent is told: its definition, then how this run differs
     from a live one. Nothing here names a task, a plant, or a workload."""
-    return without_front_matter(definition).rstrip("\n") + "\n" + EVALUATION
+    text = without_front_matter(definition).rstrip("\n") + "\n" + EVALUATION
+    # The task base determines where the tools are, independently of the
+    # candidate definition and the version of the scorer.
+    if into is not None:
+        root = ".claude/automation/"
+        for script in ("eval_idea.py", "hot_functions.py", "redis_gaps.py"):
+            old, new = root + script, root + "auto-research/" + script
+            if os.path.isfile(os.path.join(into, new)):
+                text = text.replace(old, new)
+            elif os.path.isfile(os.path.join(into, old)):
+                text = text.replace(new, old)
+    return text
 
 
 def git(folder, *arguments, check=True):
@@ -725,7 +742,7 @@ def main(argv=None):
         prepare(by_name[arguments.task], arguments.into, names=names)
         if arguments.brief:
             with open(arguments.definition, encoding="utf-8") as file:
-                text = brief(file.read())
+                text = brief(file.read(), arguments.into)
             with open(arguments.brief, "w", encoding="utf-8") as file:
                 file.write(text)
     elif arguments.command == "export":

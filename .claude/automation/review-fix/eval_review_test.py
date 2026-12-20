@@ -12,10 +12,10 @@ import unittest
 import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_review  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 BUG = {"name": "bug", "truth": "bug", "ci_catches": False,
        "about": "the AOF misses the key", "signs": ["AOF", "restart"],
        "locations": [{"path": "a.cpp", "lines": [10, 12]}]}

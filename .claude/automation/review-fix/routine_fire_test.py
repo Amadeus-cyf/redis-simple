@@ -24,10 +24,10 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import routine_fire  # noqa: E402
 import ci_failures  # noqa: E402
-import next_step  # noqa: E402
+import review_step  # noqa: E402
 from ci_failures_test import (  # noqa: E402
     BASE, BENCHMARK, DISPATCHED_RUN, FLAKE_HEAD, LABELED_CI, LABELED_HEAD,
     MAIN_HEAD, MAIN_RUN, MAIN_RUNS, NETBSD_RUN, NOW, OPEN_PULLS, OPENBSD_RUN,
@@ -270,7 +270,7 @@ class DecideTest(ScanCase):
         """benchmark.yml's comment on the pull request, naming the run."""
         self.responses[f"{BASE}/issues/{pull['number']}/comments"] = [{
             "user": {"login": "github-actions[bot]"},
-            "body": f"{next_step.BENCHMARK_MARKER}\n**Verdict: {verdict}** "
+            "body": f"{review_step.BENCHMARK_MARKER}\n**Verdict: {verdict}** "
             f"for head `{pull['head']['sha'][:7]}` ([run {run['id']}](url))",
             "created_at": at(1)}]
 
@@ -458,7 +458,7 @@ class DecideTest(ScanCase):
             self.assertEqual(self.decide(benchmark["id"]), fired)
         self.comment_benchmark(pull, benchmark)
         self.responses[f"{BASE}/issues/139/comments"][0]["body"] = (
-            f"{next_step.BENCHMARK_MARKER}\n**Benchmarks**: base `fb6bf27` "
+            f"{review_step.BENCHMARK_MARKER}\n**Benchmarks**: base `fb6bf27` "
             f"against head `{pull['head']['sha'][:7]}`, from [run "
             f"{benchmark['id']}](url) (attempt 1).\n\nNo verdict: this run "
             "measures only a part, or no change.")
@@ -649,7 +649,7 @@ class PostTest(CiCase):
         for posted in (
                 self.post("review-comment",
                           "🛠️ **Implementation agent** · Fixed in abc1234."),
-                self.post("issue-comment", f"{next_step.BENCHMARK_MARKER}\n"
+                self.post("issue-comment", f"{review_step.BENCHMARK_MARKER}\n"
                           "**Verdict: pass**", login="github-actions[bot]"),
                 self.post("issue-comment", "🔍 **Review agent** · review loop"
                           f"\n\n{routine_fire.TABLE_MARKER}"),
@@ -660,7 +660,7 @@ class PostTest(CiCase):
                 self.post("review", "🔍 **Review agent** · final check · "
                           "head 1234567 · not ready after 3 rounds"),
                 self.post("issue-comment",
-                          f"{next_step.LGTM_COMMENT} — ready to merge"),
+                          f"{review_step.LGTM_COMMENT} — ready to merge"),
                 self.post("review-comment", "🔍 **Review agent** · Agreed."),
                 self.post("review", ""),
                 self.post("issue-comment", "Please merge this.",
@@ -876,7 +876,7 @@ class MainMovedTest(CiCase):
         self.then = {2: {path: unknown}, 3: {path: dirty}}
         self.assertEqual(self.decide()["text"], self.text(
             139, "auto/2026-12-03-lookup"))
-        wait = next_step.MERGEABLE_WAIT_SECONDS
+        wait = review_step.MERGEABLE_WAIT_SECONDS
         self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS, wait,
                                       wait])
         # It gives up after MERGEABLE_TRIES reads, and says so.
@@ -886,7 +886,7 @@ class MainMovedTest(CiCase):
             "do": "nothing", "why": "no pull request the automation drives "
             "needs a merge; still unknown, for a later run: #139"})
         self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS] + [
-            wait] * (next_step.MERGEABLE_TRIES - 1))
+            wait] * (review_step.MERGEABLE_TRIES - 1))
 
     def test_a_pull_request_whose_base_branch_merged(self):
         # GitHub moved #139 to main when its base branch's pull request
@@ -894,7 +894,7 @@ class MainMovedTest(CiCase):
         # its diff shows that pull request's commits.
         head = self.pulls[139]["head"]["sha"]
         self.responses[f"{BASE}/issues/139/events"] = [
-            {"event": next_step.RETARGETED, "created_at": at(30)}]
+            {"event": review_step.RETARGETED, "created_at": at(30)}]
         self.responses[f"{BASE}/commits?sha=main&until={at(30)}"
                        "&per_page=1"] = [{"sha": "d" * 40}]
         compare = f"{BASE}/compare/{'d' * 40}...{head}?per_page=1"
@@ -920,16 +920,16 @@ class MainMovedTest(CiCase):
         # state for the pull request says whose the merge is now.
         self.conflict(139)
         self.responses[f"{BASE}/issues/139/comments"] = [
-            {"body": next_step.MERGE_LEFT + " origin/main: both rewrote it",
+            {"body": review_step.MERGE_LEFT + " origin/main: both rewrote it",
              "created_at": at(5), "user": {"login": "Amadeus-cyf"}}]
         for whose, do in (("owner", "nothing"), ("agent", "fire")):
-            with mock.patch.object(next_step, "pr_state",
+            with mock.patch.object(review_step, "pr_state",
                                    return_value={"number": 139}) as state, \
-                    mock.patch.object(next_step, "needs_merge",
+                    mock.patch.object(review_step, "needs_merge",
                                       return_value=whose):
                 self.assertEqual(self.decide()["do"], do)
             state.assert_called_once_with(mock.ANY, REPOSITORY, 139,
-                                          next_step.ROOT, self.sleep)
+                                          review_step.ROOT, self.sleep)
 
     def test_pull_requests_it_does_not_drive(self):
         self.conflict(141)
@@ -1235,7 +1235,7 @@ class MainTest(ScanCase):
         self.assertIn("::notice::", printed.getvalue())
 
 
-WORKFLOW = os.path.join(next_step.ROOT, ".github", "workflows",
+WORKFLOW = os.path.join(review_step.ROOT, ".github", "workflows",
                         "routine-fire.yml")
 
 

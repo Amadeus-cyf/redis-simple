@@ -39,8 +39,8 @@ If the Projects tool is not available, a fire of the schedule does a scheduled r
 ## 2. Decide
 For scheduled research, run these commands on main in the clone.
 ```sh
-python3 .claude/automation/check_upstream.py --json > /tmp/upstream.json
-python3 .claude/automation/check_upstream.py
+python3 .claude/automation/auto-research/check_upstream.py --json > /tmp/upstream.json
+python3 .claude/automation/auto-research/check_upstream.py
 python3 .claude/automation/next_step.py --loop research --max-auto 2 --upstream /tmp/upstream.json > /tmp/step.json; echo "next_step.py exit: $?"; cat /tmp/step.json
 ```
 Use the commands above only on a scheduled research turn. For event, hourly and review resume turns skip both upstream commands and run `python3 .claude/automation/next_step.py --loop review --max-auto 2` instead, with the same output and exit check. Keep that choice for every recheck in this run. A research turn ends after its first implementation attempt, even if a review or repair is now due.

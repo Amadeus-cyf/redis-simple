@@ -64,6 +64,9 @@ import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.RESEARCH)
 import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
@@ -258,7 +261,7 @@ FOCUS_BRIEFS = {
 
 Research runs take turns between a feature from the latest Redis and
 a performance idea, and this one is a feature run. Run
-`python3 .claude/automation/redis_gaps.py --limit 20`: it lists the commands
+`python3 .claude/automation/auto-research/redis_gaps.py --limit 20`: it lists the commands
 the latest Redis has and this server lacks, in the families it covers,
 newest first. Take the first one that no open or closed `auto/` pull
 request, the ledger, or "Tried and rejected" already covers, and follow
@@ -270,7 +273,7 @@ take, do a performance idea instead and say so in your summary.""",
 Research runs take turns between a feature from the latest Redis and
 a performance idea, and this one is a performance run: step 2's
 performance work. When no idea passes the screen, add a Redis feature
-instead (`python3 .claude/automation/redis_gaps.py`, the first gap no pull
+instead (`python3 .claude/automation/auto-research/redis_gaps.py`, the first gap no pull
 request or note covers) and say so in your summary.""",
 }
 
@@ -1150,7 +1153,7 @@ def upstream_check(out):
     next_step.py reports a file it cannot read."""
     path = os.path.join(out, "upstream.json")
     with open(path, "w", encoding="utf-8") as file:
-        run_script("check_upstream.py", "--json", stdout=file)
+        run_script("auto-research/check_upstream.py", "--json", stdout=file)
     return path
 
 

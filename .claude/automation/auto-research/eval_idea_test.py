@@ -4,11 +4,14 @@ import base64
 import contextlib
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+DIRECTORY = Path(__file__).resolve().parent
+sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
 import agent_evidence
 import coordinator
 import eval_agent

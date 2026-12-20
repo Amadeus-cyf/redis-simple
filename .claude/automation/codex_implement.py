@@ -12,6 +12,9 @@ import shutil
 import subprocess
 import tempfile
 
+import loop_paths
+
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
 import ci_failures
 import codex_review as review
 import coordinator

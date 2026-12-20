@@ -19,7 +19,9 @@ and their forecasts. Leave missing loop values unclassified.
 A successful step measures progress. Check the PR head, CI and benchmark
 to count an optimization gain.
 
-For a routing change, run the recorded PR and synthetic queue tests.
+Use `.claude/automation/auto-research/` for profiling, idea scoring and
+planted slowdowns. Use `.claude/automation/review-fix/` for review tasks
+and CI repairs. For routing changes, test both loops and Codex publication.
 
 ```sh
 python3 -m unittest discover -s .claude/automation -p 'automation_loops_test.py'
@@ -51,7 +53,7 @@ cat > /tmp/idea.json <<'EOF'
   "test": "Compare tied ZRANGE replies with Redis and remeasure collections"
 }
 EOF
-python3 .claude/automation/eval_idea.py check /tmp/idea.json --profiles .claude/automation/testdata
+python3 .claude/automation/auto-research/eval_idea.py check /tmp/idea.json --profiles .claude/automation/auto-research/testdata
 ```
 
 - For instructions, use the actual profile directory from
@@ -89,7 +91,7 @@ includes attempts without PRs and is independent of the PR sample.
 Give the reviewer only the following sheet, which omits choices and results.
 
 ```sh
-python3 .claude/automation/eval_idea.py blind snapshot.json > /tmp/proposals.json
+python3 .claude/automation/auto-research/eval_idea.py blind snapshot.json > /tmp/proposals.json
 ```
 
 Against the recorded base, check that the problem exists, the mechanism

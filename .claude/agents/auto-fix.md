@@ -246,7 +246,7 @@ Do what `reason` says, on the same pull request, then mark it ready when
   handled, and anything left for the owner. After two contested answers on
   one point, leave it to the owner.
 - After answering a round (pushed, and replied in each thread), run
-  `python3 .claude/automation/review_loop.py <n>`: it edits the pull
+  `python3 .claude/automation/review-fix/review_loop.py <n>`: it edits the pull
   request's review loop table in place. A failure (exit 1) blocks nothing:
   say so in the report. The table is the comment starting
   `🔍 **Review loop**`: the script's, not the owner's, so never answer it.

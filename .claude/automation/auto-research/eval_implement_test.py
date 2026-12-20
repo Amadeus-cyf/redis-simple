@@ -13,10 +13,10 @@ import unittest
 import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_implement  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 PLANTS = {"slow": {"workload": "pipelined-get", "about": "a"},
           "small": {"workload": "collections", "about": "b"}}
 ONE = {"name": "one", "plants": ["slow"], "best": ["slow"]}
@@ -96,6 +96,20 @@ class TasksTest(unittest.TestCase):
                      "bad: best names some of its plants", "bad: no about"):
             self.assertIn(text, problems)
 
+    def test_brief_uses_tools_at_the_task_base(self):
+        old = ".claude/automation/eval_idea.py"
+        new = ".claude/automation/auto-research/eval_idea.py"
+        for tool, other in ((old, new), (new, old)):
+            with tempfile.TemporaryDirectory() as checkout:
+                path = os.path.join(checkout, tool)
+                os.makedirs(os.path.dirname(path))
+                with open(path, "w", encoding="utf-8"):
+                    pass
+                text = eval_implement.brief("Run " + other, checkout)
+                self.assertIn("Run " + tool, text)
+                self.assertIn(tool + " check", text)
+                self.assertNotIn(other, text)
+
     def test_the_brief_names_no_task_plant_or_workload(self):
         with open(os.path.join(ROOT, ".claude", "agents",
                                "auto-research.md"), encoding="utf-8") as f:
@@ -120,6 +134,9 @@ class SnapshotTest(unittest.TestCase):
                  os.path.join(".claude", "automation", "eval_implement.py"):
                  "tasks\n",
                  os.path.join("third_party", "lib", "lib.h"): "lib\n"}
+        files.update({".claude/automation/auto-research/eval/answer": "answer",
+                      ".claude/automation/review-fix/eval/answer": "answer",
+                      ".claude/automation/auto-research/eval_implement.py": "tasks"})
         for path, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(repo, path)) or repo,
                         exist_ok=True)
@@ -154,7 +171,10 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual(git(repo, "remote").strip(), "")
             tracked = git(repo, "ls-files").split()
             self.assertIn("third_party/lib/lib.h", tracked)
-            for hidden in (".claude/automation/eval/answer",
+            for hidden in (".claude/automation/auto-research/eval/answer",
+                           ".claude/automation/review-fix/eval/answer",
+                           ".claude/automation/auto-research/eval_implement.py",
+                           ".claude/automation/eval/answer",
                            ".claude/automation/eval_implement.py"):
                 self.assertNotIn(hidden, tracked)
                 self.assertFalse(os.path.exists(os.path.join(repo, hidden)))

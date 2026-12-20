@@ -141,8 +141,8 @@ jobs:
       # missing.
       - name: Fetch the evaluation tasks' base commits
         run: |
-          { python3 .claude/automation/eval_review.py bases &&
-            python3 .claude/automation/eval_implement.py bases; } |
+          { python3 .claude/automation/review-fix/eval_review.py bases &&
+            python3 .claude/automation/auto-research/eval_implement.py bases; } |
             sort -u | xargs -r -n1 git fetch --quiet --depth=1 origin
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
