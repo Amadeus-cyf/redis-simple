@@ -148,8 +148,11 @@ The code follows Google C++ style without exceptions.
 skills.
 
 [Research](.claude/automation/README.md#coordinator-github-actions)
-opens new optimization, Redis feature and upgrade PRs. A separate
-workflow reviews and fixes them.
+uses [auto-research](.claude/agents/auto-research.md) to open optimization,
+Redis feature and upgrade PRs. A separate workflow assigns independent
+reviews to [auto-review](.claude/agents/auto-review.md) and repairs to
+[auto-fix](.claude/agents/auto-fix.md).
+
 [Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use.
 The [optional Codex fallback](.claude/automation/README.md#codex-fallback)

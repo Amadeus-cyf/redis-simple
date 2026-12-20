@@ -251,7 +251,7 @@ class PlanTest(unittest.TestCase):
             self.assertIsNone(held["agent"], kind)
             self.assertIn("scheduled run", held["why"])
         due = make_plan(IMPLEMENT, kind="scheduled")
-        self.assertEqual(due["agent"], "auto-implement")
+        self.assertEqual(due["agent"], "auto-research")
         self.assertEqual(due["branch"], "auto/2026-12-14-implement-42")
 
     def test_an_auto_pull_request_that_changes_oversight_goes_to_the_owner(
@@ -569,12 +569,13 @@ class BriefTest(unittest.TestCase):
                                  notes="secret notes", run_url="https://run")
         self.assertTrue(text.startswith("You are the review agent."))
         self.assertIn("https://run", text)
-        self.assertIn("`feature`", text)
+        self.assertIn("Push nothing", text)
+        self.assertNotIn("Push only to", text)
         self.assertIn('"action": "review"', text)
         self.assertIn(coordinator.REVIEW_MARKER, text)
         for line in coordinator.ATTRIBUTION:
-            self.assertIn(line, text)
-        self.assertIn(coordinator.PR_FOOTER, text)
+            self.assertNotIn(line, text)
+        self.assertNotIn(coordinator.PR_FOOTER, text)
         self.assertNotIn("secret notes", text)
         self.assertIn("2026-12-14 15:00", text)
 
@@ -584,6 +585,9 @@ class BriefTest(unittest.TestCase):
                                           "- idea X: slower by 3%\n")
         text = coordinator.brief(plan_, IMPLEMENT, "You implement.",
                                  notes=notes)
+        for line in coordinator.ATTRIBUTION:
+            self.assertIn(line, text)
+        self.assertIn(coordinator.PR_FOOTER, text)
         self.assertIn("idea X", text)
         self.assertIn("- line 2", text)
         self.assertNotIn(coordinator.REVIEW_MARKER, text)
@@ -1171,7 +1175,7 @@ class ParallelTest(unittest.TestCase):
                 [REVIEW, self.FIX], REVIEW, first, kind="event", env=env,
                 log=[], now=MONDAY_1500)
             self.assertEqual((second["agent"], second["pr"], step),
-                             ("auto-implement", 179, self.FIX))
+                             ("auto-fix", 179, self.FIX))
             # With 11 agents started today, the first plan is the 12th:
             # the second waits.
             today = [record(MONDAY_1500, agent="auto-review",

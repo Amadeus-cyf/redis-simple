@@ -204,7 +204,7 @@ jobs:
 
   # The other agent's step, beside the first on another pull request
   # (coordinator.plan_second): the review agent reviews one while the
-  # implementation agent fixes another. Research takes only one slot.
+  # fix agent fixes another. Research takes only one slot.
   agent_2:
     name: Agent 2
     needs: decide
@@ -336,7 +336,7 @@ jobs:
           name: plan
           path: ${{ runner.temp }}/plan
       - name: Install implementation tools from main
-        if: needs.decide.outputs.agent == 'auto-implement'
+        if: needs.decide.outputs.agent == 'auto-research' || needs.decide.outputs.agent == 'auto-fix'
         run: |
           scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
@@ -588,7 +588,7 @@ jobs:
             gh issue close "${open}" --repo "${GITHUB_REPOSITORY}" --comment "Run ${RUN_URL} made progress again."
           fi
       # Every auto/ pull request carries one label for its kind; the
-      # implementation agent gives it, and this labels one still without.
+      # agent gives it, and this labels one still without.
       - name: Label auto/ pull requests by kind
         if: inputs.loop == 'review' && github.ref == 'refs/heads/main' && inputs.mode == 'live'
         continue-on-error: true

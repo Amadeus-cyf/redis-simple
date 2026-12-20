@@ -39,7 +39,7 @@ for rerun.yml and routine-fire.yml.
                  GITHUB_EVENT_PATH): fires "pr-event" for the owner's side's
                  untagged post, for a review agent's round or final check
                  that leaves fixes, for the OPT_IN_LABEL label, and for the
-                 change to ready ("ready": the implementation agent's turn
+                 change to ready ("ready": the fix agent's turn
                  is done, or the owner's draft is ready, so the review is
                  due). A post waits POST_WAIT_SECONDS first, and fires only
                  if no newer post on the pull request fires, so a review and
@@ -413,7 +413,7 @@ def post_fires(post, review=False):
     """Whether a post starts the routine: an untagged one, which is the
     owner's side's, or a review agent's round or final check that leaves
     fixes, unless a routine run posted it (ROUTINE_MARKER). Never a bot's,
-    the implementation agent's, the review loop's table, or a review agent's
+    the fix agent's, the review loop's table, or a review agent's
     LGTM or "not ready", which leave the pull request to the owner. An
     empty review (a reply, or inline comments) fires through its
     comments."""
@@ -547,7 +547,7 @@ def decide_post(rest, repository, event_name, event, sleep=time.sleep):
 
 def merge_scan(rest, repository, sleep):
     """The open pull requests next_step.py handles that need a merge its
-    implementation agent makes, in next_step.py's order, as next_step.py
+    fix agent makes, in next_step.py's order, as next_step.py
     checks them: one that conflicts with its base, drafts included, or
     whose base branch's pull request merged (next_step.merge_needed), and
     not one whose merge the agent left to the owner (next_step.MERGE_LEFT:

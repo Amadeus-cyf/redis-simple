@@ -292,8 +292,10 @@ def activity(rest, limit):
         raise ValueError("cannot read the coordinator log")
     log = coordinator.read_log(base64.b64decode(source["content"]).decode())
     records = {}
+    # Keep the original identity of historical runs.
+    agents = frozenset(coordinator.AGENTS.values()) | {"auto-implement"}
     for record in coordinator.own_log(log, "live", "main"):
-        if (record.get("agent") in ("auto-implement", "auto-review") and
+        if (record.get("agent") in agents and
                 record.get("outcome") not in ("skipped", "none", "dry-run")
                 and record.get("run")):
             # A run's two agents (slot 2, coordinator.plan_second) count
@@ -306,7 +308,8 @@ def activity(rest, limit):
         run = record["run"]
         row = {"run": run, "agent": record["agent"], "outcome": record["outcome"],
                "started": started(rest, run), "usage": agent_usage(rest, run)}
-        if record["agent"] == "auto-implement" and record.get("action") == "implement":
+        if (record["agent"] in ("auto-research", "auto-implement")
+                and record.get("action") == "implement"):
             row.update(main=record.get("main"), attempt=record.get("attempt", 1),
                        ideas=eval_idea.recorded(record.get("ideas")))
             if type(record.get("opened")) is int:

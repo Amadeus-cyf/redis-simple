@@ -10,10 +10,12 @@ needs an authenticated `gh`. Keep temporary files outside the checkout.
 
 ## Separate research from review
 
-Read `loop` in the run log or evaluation snapshot. Research steps create
-new ideas, features or upgrades. Review steps include repairs made by
-`auto-implement`, even when a CI repair opens a PR. Keep historical
-records without a loop unclassified. Check `provider` for Codex attempts.
+Read `agent`, `loop` and `provider` in the run log or evaluation snapshot.
+`auto-research` investigates ideas, implements features and upgrades, and
+hands off new PRs. Score proposals only for its `implement` step.
+`auto-review` reviews independently. Count `auto-fix` in the review loop
+even when it opens a CI repair PR. Keep legacy `auto-implement` records
+and their forecasts. Leave missing loop values unclassified.
 A successful step measures progress. Check the PR head, CI and benchmark
 to count an optimization gain.
 
@@ -21,6 +23,7 @@ For a routing change, run the recorded PR and synthetic queue tests.
 
 ```sh
 python3 -m unittest discover -s .claude/automation -p 'automation_loops_test.py'
+python3 -m unittest discover -s .claude/automation -p 'codex_*_test.py'
 ```
 
 ## Screen optimization ideas before coding

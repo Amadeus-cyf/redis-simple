@@ -20,6 +20,7 @@ NEW = fixtures.IMPLEMENT
 FIX = dict(STEP, action="fix", mark_ready=True, draft=True)
 RESULT = dict(result="done", title="Server: test a change", body="Addressed 1.1",
               checks="Unit tests passed", ledger=[], ideas=[], attempted_finds=[])
+FIX_RESULT = {key: RESULT[key] for key in impl.FIELDS}
 
 
 class RoutingTest(unittest.TestCase):
@@ -62,7 +63,7 @@ class RoutingTest(unittest.TestCase):
         self.assertTrue(coordinator.scheduled_due(reset, [limit, row]))
         resumed = plan(NEW, now=reset, **args)
         self.assertNotIn("provider", resumed)
-        self.assertEqual(resumed["agent"], "auto-implement")
+        self.assertEqual(resumed["agent"], "auto-research")
 
     def test_blocked_review_can_leave_new_work_next(self):
         cmd = fixtures.CommandsTest()
@@ -109,7 +110,18 @@ class PublicationTest(unittest.TestCase):
         os.environ["SNAPSHOT"] = impl.review.digest(impl.live(
             self.rest, self.plan, self.step, self.folder))
 
-    def submit(self, result=RESULT, data=b"patch"):
+    def test_repair_rejects_research_role_and_proposals(self):
+        with patch.dict(self.plan, agent="auto-research"), self.assertRaises(ValueError):
+            self.submit()
+        for result in (RESULT, dict(FIX_RESULT, result="rejected")):
+            with self.assertRaises(ValueError):
+                self.submit(result)
+        self.writer.send.assert_not_called()
+        impl.review.authenticate.assert_not_called()
+
+    def submit(self, result=None, data=b"patch"):
+        if result is None:
+            result = RESULT if self.plan["action"] == "implement" else FIX_RESULT
         return impl.publish(self.rest, self.writer, self.plan, self.step,
                             result, self.folder, data)
 
@@ -117,7 +129,7 @@ class PublicationTest(unittest.TestCase):
         for change in (dict(title="line\nline"), dict(body="<!-- tag -->"),
                        dict(branch="main"), dict(checks=""), dict(result="unknown")):
             with self.assertRaises(ValueError):
-                self.submit(dict(RESULT, **change))
+                self.submit(dict(FIX_RESULT, **change))
         for change in (dict(state="closed"), dict(body="new"),
                        dict(head=dict(self.pull["head"], sha="f"*40)),
                        dict(head=dict(self.pull["head"], repo={"full_name": "fork"}))):
@@ -128,7 +140,7 @@ class PublicationTest(unittest.TestCase):
         self.current = []
         with self.assertRaises(ValueError):
             self.submit()
-        self.assertFalse(self.submit(dict(RESULT, result="blocked"))["done"])
+        self.assertFalse(self.submit(dict(FIX_RESULT, result="blocked"))["done"])
         self.writer.send.assert_not_called()
         impl.review.authenticate.assert_not_called()
 
@@ -219,7 +231,9 @@ class GitTest(unittest.TestCase):
         work = plan(NEW, head=None, kind="scheduled", main_sha=self.base)
         (folder / "plan.json").write_text(json.dumps(work))
         (folder / "decision.json").write_text(json.dumps(NEW))
-        (folder / "brief.md").write_text("Task criteria")
+        definition = coordinator.agent_definition(work["agent"])
+        (folder / "brief.md").write_text(coordinator.brief(work, NEW, definition,
+                                                           notes="saved results"))
         rest, writer = Mock(), Mock()
         rest.get_all.return_value = []
         writer.send.return_value = {"number": 193}
@@ -251,6 +265,11 @@ class GitTest(unittest.TestCase):
             codex_fallback.main()
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(values["edit"], "true")
+            prompt = Path("codex-prompt.md").read_text()
+            self.assertIn("Act as auto-research", prompt)
+            self.assertIn("saved results", prompt)
+            self.assertIn(work["branch"], prompt)
+            self.assertNotIn("Return the structured report", prompt)
             os.environ["SNAPSHOT"] = values["snapshot"]
             Path("candidate/README.md").write_text("proposed\n")
             impl.git("-C", "candidate", "add", "-A", "--", ".", ":!third_party")

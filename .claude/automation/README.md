@@ -70,7 +70,8 @@ flowchart TD
   | --- | --- |
   | Benchmark judge | `eval_judge.py` on saved runs with known answers, in CI when the judge changes |
   | Review agent | `review-eval.yml` on changes with planted bugs |
-  | Implementation agent | `implementation-eval.yml` on slowdowns planted in the server |
+  | Research agent | `implementation-eval.yml` on slowdowns planted in the server |
+  | Fix agent | Routing and publisher tests, plus live outcomes. No dedicated model evaluation yet. |
   | Live outcomes and costs | `eval_agent.py` on recent pull requests and runs |
 
 ## How a run works
@@ -91,15 +92,16 @@ see [Coordinator](#coordinator-github-actions).
 
    | Step | Agent | Does |
    | --- | --- | --- |
-   | `implement`, `upgrade` | `auto-implement` | opens one `auto/` pull request |
-   | `fix`, `fix-ci`, `fix-flake` | `auto-implement` | answers a review, merges the base, or fixes CI |
-   | `ready` | `auto-implement` | marks a draft ready for its review |
-   | `close` | `auto-implement` | closes a pull request on its `no-gain` verdict |
+   | `implement`, `upgrade` | `auto-research` | opens at most one `auto/` pull request |
+   | `fix`, `fix-ci`, `fix-flake` | `auto-fix` | answers a review, merges the base, or fixes CI |
+   | `ready` | `auto-fix` | marks a draft ready for its review |
+   | `close` | `auto-fix` | closes a pull request on its `no-gain` verdict |
    | `review`, `final-check` | `auto-review` | posts a review round, or the final check |
    | `none` | none | waits: CI, the benchmark, or the owner |
 
-   A review that asks for fixes is followed by `auto-implement` in the same
-   run. A run starts at most two agents.
+   The cloud routine can start `auto-fix` after a review. In Actions the
+   coordinator rechecks GitHub on the next run. The review and fix loop
+   can run two agents on different PRs. Research ends after one step.
 5. **Record.** The run completes its log entry, adds what it learned to
    `claude/auto-research-ledger.md`, and sends a push notification only for
    an LGTM, a pull request left to the owner, a CI failure it could not fix,
@@ -158,7 +160,7 @@ Event, review resume and hourly runs take the review queue, including
   (`auto/fix-ci-…`, `auto/fix-flake-…`).
 - **A label for its kind,** one on every `auto/` pull request: `autoresearch:
   ci fix`, `performance`, `feature`, `upgrade`, or `other`. The
-  implementation agent gives it when it opens one, after any fallback, and
+  agent opening the PR gives it when it opens one, after any fallback, and
   Record labels one still without (`coordinator.pr_kind`: a CI fix or an
   upgrade by its branch, performance by its `Benchmark-Targets:` line, a
   feature by a command it adds to the command table).
@@ -186,7 +188,7 @@ its title, tag included, unless it is removed in GitHub's merge box.
 
 ## The review loop
 
-- **Turns.** A draft is the implementation agent's turn, a pull request
+- **Turns.** A draft is the fix agent's turn, a pull request
   ready for review the review agent's. The implementer marks its work ready
   as soon as the first version is pushed and its local checks pass, never
   waiting for CI. The reviewer turns it back to a draft when a round asks for
@@ -210,8 +212,9 @@ its title, tag included, unless it is removed in GitHub's merge box.
   - Merges, CI and benchmark fixes, answers to the owner's comments, and a
     final check that only re-checks a merge are not counted.
 - **A round** is one comment-only review, tagged `🔍 **Review agent** · round
-  k of N`, with its points inline. The implementation agent answers each
-  thread (`🛠️ **Implementation agent**`), pushes once, and marks the pull
+  k of N`, with its points inline. The fix agent answers each
+  thread (keeping the original `🛠️ **Implementation agent**` tag), pushes
+  once, and marks the pull
   request ready again. A round k that raised no points waits for no answer:
   once CI and the benchmark are done, the next review (round k + 1, or the
   final check after round N) follows on the same head.
@@ -225,9 +228,10 @@ its title, tag included, unless it is removed in GitHub's merge box.
 
 ## Agent evaluation
 
-The outcome report groups recent steps by loop. A fix performed by
-`auto-implement` belongs to review. Older records without a loop remain
-unclassified. Count a performance gain only after verifying the PR's
+The outcome report groups steps by agent and by loop. The review loop
+includes both `auto-review` and `auto-fix`, even for new CI repair PRs.
+Historical `auto-implement` entries keep their original name and any
+idea forecasts. Steps without a recorded loop remain unclassified. Count a performance gain only after verifying the PR's
 benchmark and CI on the same head.
 
 Run from the repository root with Python 3 and an authenticated `gh`.
@@ -248,7 +252,7 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
 - The [evaluation skill](../skills/evaluate-autoresearch/SKILL.md) covers
   independent judgments of ideas, correctness and missed defects. Omit
   `--audit` for observations alone. Replaying a snapshot works offline.
-- Before coding, the implementation agent checks up to three optimization
+- Before coding, the research agent checks up to three optimization
   ideas against the benchmark target. It reports the proposals and its
   choice even if it opens no PR. The run log keeps these for 90 days.
 - `eval_idea.py blind snapshot.json` hides the choice and results. Review
@@ -272,7 +276,7 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
 
 - **Merges.** `next_step.py` finds a conflict from GitHub's `mergeable`
   field, and a merge comes before any other step but main's `fix-ci`. The
-  implementation agent merges the base (never a rebase or a force-push) and
+  fix agent merges the base (never a rebase or a force-push) and
   answers what else the pull request owes in the same push. The review agent
   then checks only the merge's resolution (`git show --remerge-diff`).
 - **A merge left to the owner.** When it cannot keep both sides' intent, the
@@ -315,7 +319,7 @@ run still takes its step from `next_step.py`, never from the payload.
 | `routine-fire.yml` | the owner's comment or review, a review round that asks for fixes, the `auto-loop` label, a change to ready | `pr-event` |
 | `routine-fire.yml`, `main-moved` | a push to main leaves a pull request it drives needing a merge | `conflict`, for the first one; the others follow as each merge's CI ends |
 
-- **Never fired:** a bot's post, the implementation agent's (🛠), the loop's
+- **Never fired:** a bot's post, the fix agent's (🛠), the loop's
   table, an LGTM, or a review a routine run posted, marked
   `<!-- auto-research:routine -->`, since that run takes the next step itself.
 - **Waits:** a post fires after two minutes, so a review and its inline
@@ -366,10 +370,10 @@ is scored before it merges, on changes whose answer is known.
   $0.50): 6 tasks, times 2 with the baseline, times the attempts. CI only
   points a pull request that changes the agent to it.
 
-## Evaluating the implementation agent
+## Evaluating the research agent
 
-A change to the implementation agent's instructions
-(`.claude/agents/auto-implement.md`) is scored on slowdowns planted in the
+A change to the research agent's instructions
+(`.claude/agents/auto-research.md`) is scored on slowdowns planted in the
 server, whose cost is known.
 
 | Task | Plants | Right answer |
@@ -441,7 +445,7 @@ Plans share the Claude cooldown, daily caps, Codex allowance and alerts.
 
 | Workflow | Trigger | Work |
 | --- | --- | --- |
-| `auto-research.yml` | Hourly at minute 7 or manual | One new idea, Redis feature or upgrade. Only `auto-implement` may run. |
+| `auto-research.yml` | Hourly at minute 7 or manual | One new idea, Redis feature or upgrade. Only `auto-research` may run. |
 | `auto-review-fix.yml` | Hourly at minute 37, PR events, main pushes, completed CI or benchmark, manual | Reviews, fixes, CI repairs, draft transitions, benchmark dispatch and verified no-gain closure. |
 
 - Research takes the first eligible turn on Sunday, Tuesday and Thursday
@@ -523,7 +527,7 @@ What it keeps:
 | Where | What |
 | --- | --- |
 | `runs.jsonl` on the `auto-research-state` branch | each run's plan and outcome, 90 days; only Record writes the branch |
-| `ledger.md`, `tried-and-rejected.md` there | what the agents learned, and ideas not to retry; both go into every implementation brief |
+| `ledger.md`, `tried-and-rejected.md` there | what the agents learned, and ideas not to retry; only the research agent receives these notes |
 | Each run's artifacts | the plan and brief, and the agent's transcript, 90 days |
 
 ### Safeguards
@@ -768,7 +772,7 @@ read. Their docstrings hold the details.
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
 | `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |
-| `eval_implement.py check`, `matrix`, `prepare`, `measure`, `score` | plans, sets up, measures, and scores `implementation-eval.yml`'s runs ("Evaluating the implementation agent") |
+| `eval_implement.py check`, `matrix`, `prepare`, `measure`, `score` | plans, sets up, measures, and scores `implementation-eval.yml`'s runs ("Evaluating the research agent") |
 | `eval_review.py check`, `matrix`, `prepare`, `score` | plans, sets up, and scores `review-eval.yml`'s reviews ("Evaluating the review agent") |
 | `review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |

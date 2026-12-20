@@ -130,10 +130,11 @@ jobs:
             echo "::notice title=The agents' action changed::After merging, check it before the next scheduled run: ${command}"
             echo "This pull request moves the agents' action. After merging, check it before the next scheduled run: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-implement.md; then
+          if git cat-file -e FETCH_HEAD:.claude/agents/auto-research.md 2>/dev/null &&
+              ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-research.md; then
             command="gh workflow run implementation-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true"
-            echo "::notice title=The implementation agent changed::Score it before merging: ${command}"
-            echo "This pull request changes the implementation agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=The research agent changed::Score it before merging: ${command}"
+            echo "This pull request changes the research agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
           fi
       # eval_review_test.py and eval_implement_test.py apply each task's
       # change or plants to its base commit, and fail in CI when a base is

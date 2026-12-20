@@ -77,7 +77,7 @@ class Coordinator(unittest.TestCase):
                         RETRY="175"):
             result, folder = self.cmd.decide(
                 [runs.REVIEW, runs.IMPLEMENT, dict(runs.REVIEW, pr=8)], runs.SUNDAY_0107)
-        self.assertEqual(result["agent"], "auto-implement")
+        self.assertEqual(result["agent"], "auto-research")
         self.assertEqual(result["focus"], "feature")
         self.assertIsNone(result["retry"])
         self.assertIsNone(result["notice_pending"])
@@ -130,7 +130,7 @@ class Coordinator(unittest.TestCase):
                 self.assertFalse(result.get("dispatch"))
             result, _ = self.cmd.decide(dict(runs.IMPLEMENT, action="upgrade"))
             self.assertEqual(result["action"], "upgrade")
-            self.assertEqual(result["agent"], "auto-implement")
+            self.assertEqual(result["agent"], "auto-research")
 
     def test_review_on_a_research_day_cannot_take_the_turn(self):
         with patch.dict(os.environ, AUTOMATION_LOOP="review", EVENT="schedule"):
@@ -150,6 +150,36 @@ class Coordinator(unittest.TestCase):
         second = json.loads((Path(folder) / "plan-2.json").read_text())
         self.assertEqual((first["loop"], second["loop"]), ("review", "review"))
         self.assertEqual((second["action"], second["pr"]), ("fix", 42))
+        self.assertEqual((first["agent"], second["agent"]), ("auto-review", "auto-fix"))
+        self.assertTrue((Path(folder) / "brief.md").read_text().startswith(
+            "You are the review agent"))
+        repair = (Path(folder) / "brief-2.md").read_text()
+        self.assertTrue(repair.startswith("You are the fix agent"))
+        self.assertNotIn("## Notes", repair)
+        self.assertNotIn("## implement", repair)
+
+    def test_each_step_has_one_definition_and_only_implement_scores_ideas(self):
+        roles = {"auto-research": ("implement", "upgrade"),
+                 "auto-review": ("review", "final-check"),
+                 "auto-fix": ("fix", "fix-ci", "fix-flake", "ready", "close")}
+        self.assertEqual(c.AGENTS, {step: role for role, steps in roles.items()
+                                   for step in steps})
+        for role, steps in roles.items():
+            definition = c.agent_definition(role)
+            self.assertEqual("## implement" in definition, role == "auto-research")
+            self.assertEqual("## fix-ci and fix-flake" in definition, role == "auto-fix")
+            for step in steps:
+                with self.subTest(step=step):
+                    plan = dict(agent=role, action=step)
+                    self.assertEqual("ideas" in c.report_schema(plan)["properties"],
+                                     step == "implement")
+
+    def test_brief_rejects_mismatched_roles_and_loops(self):
+        plan = dict(runs.make_plan(runs.IMPLEMENT, kind="scheduled"), loop="research")
+        for change in (dict(agent="auto-fix"), dict(agent="auto-review"),
+                       dict(loop="review")):
+            with self.assertRaises(ValueError):
+                c.brief(dict(plan, **change), runs.IMPLEMENT, "")
 
     def test_quota_is_shared_but_slot_selection_stays_separate(self):
         from codex_review_test import LIMIT, STEP
@@ -175,11 +205,13 @@ class Coordinator(unittest.TestCase):
 
     def test_evaluation_keeps_repairs_out_of_research(self):
         rest = Mock()
-        rows = [runs.record(runs.MONDAY_1500, agent="auto-implement", run=1,
+        rows = [runs.record(runs.MONDAY_1500, agent="auto-research", run=1,
                             loop="research", action="implement"),
-                runs.record(runs.MONDAY_1500, agent="auto-implement", run=2,
+                runs.record(runs.MONDAY_1500, agent="auto-fix", run=2,
                             loop="review", action="fix", outcome="failure"),
-                runs.record(runs.MONDAY_1500, agent="auto-review", run=3)]
+                runs.record(runs.MONDAY_1500, agent="auto-review", run=3, loop="review"),
+                runs.record(runs.MONDAY_1500, agent="auto-implement", run=4,
+                            action="implement", opened=201)]
         log = "\n".join(map(json.dumps, rows))
         rest.get.return_value = dict(encoding="base64",
                                      content=base64.b64encode(log.encode()).decode())
@@ -187,7 +219,12 @@ class Coordinator(unittest.TestCase):
         activity = agent_evidence.activity(rest, 10)
         report = eval_agent.costs([], activity, {})
         self.assertIn("| research | 1/1 |", report)
-        self.assertIn("| review | 0/1 |", report)
+        self.assertIn("| review | 1/2 |", report)
+        self.assertIn("| auto-research | 1/1 |", report)
+        self.assertIn("| auto-review | 1/1 |", report)
+        self.assertIn("| auto-fix | 0/1 |", report)
+        self.assertIn("| auto-implement (legacy) | 1/1 |", report)
+        self.assertEqual(activity[-1]["opened"], 201)
         self.assertIn("| unclassified | 1/1 |", report)
 
     def test_entry_points_and_protected_files(self):

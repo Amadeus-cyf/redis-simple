@@ -738,14 +738,14 @@ Before committing, run the relevant build and tests.
   (`next_step.py`'s `close`; a Linux-only run's gets a full run), with no
   investigation; only a gain an earlier head had is won back, by dropping
   (or, on a labeled one, reverting) the commit that lost it, unless that
-  commit fixes a bug; keep `auto-implement.md`'s `close` and `fix` in step
+  commit fixes a bug; keep `auto-fix.md`'s `close` and `fix` in step
   with it. Merges are found by `next_step.py` from GitHub (a conflict from
   `mergeable`, drafts too, or a base branch whose pull request merged) and
   come before every other pull request's step, made by the implementation
-  agent, and only the resolution is reviewed; keep `auto-implement.md`'s
+  agent, and only the resolution is reviewed; keep `auto-fix.md`'s
   and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
-  with the prompt's steps 0, 2 and 3 and `auto-implement.md`.
+  with the prompt's steps 0, 2 and 3 and `auto-fix.md`.
 - `.github/workflows/auto-research.yml` only starts new research PRs.
   `auto-review-fix.yml` handles reviews, repairs and retries. Its
   `AUTO_REVIEW_MODE` defaults to `AUTO_RESEARCH_MODE`. Both workflows
@@ -784,10 +784,13 @@ Before committing, run the relevant build and tests.
   judge pass.
 - Research opens `auto/` PRs titled `[autoresearch] Area: what changes`,
   with at most two open. The review loop can review one PR while it
-  fixes a different one. Both workflows use definitions from
-  `.claude/agents/`. The Claude agents run on Opus
-  at `xhigh` effort and point to this file and the skills instead of
-  copying them. Its implementation runs take turns between a command the
+  fixes a different one. The three definitions in `.claude/agents/`
+  separate responsibilities. `auto-research.md` owns `implement` and
+  `upgrade` through initial handoff. `auto-review.md` owns `review` and
+  `final-check`. `auto-fix.md` owns repairs, CI fixes, `ready` and `close`.
+  Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
+  The Claude agents run on Opus at `xhigh` effort and refer to this file
+  and the skills. Research implementation turns alternate between a command the
   latest Redis has and this server lacks (`.claude/automation/redis_gaps.py`,
   in the command families the server covers, newest first) and a
   performance idea. `.claude/automation/next_step.py` decides each run's step
@@ -797,13 +800,12 @@ Before committing, run the relevant build and tests.
   and the name of the Report job's last step, which fails on a verdict
   against the change (`ci_failures.VERDICT_STEPS`, old name included), in
   step.
-  The draft state is the turn. Whoever implements a pull request here (the
-  implementation agent, or an agent another session starts) opens it as a
+  The draft state is the turn. Whoever implements a pull request opens it as a
   draft and marks it ready for review as soon as the initial
   implementation is done: pushed, the `pre-pr-check` checks passed, and
   the body complete, never waiting for CI, and never leaving finished work
   a draft for the owner to mark unless the owner asked for one. The
-  implementation agent marks it ready again after each fix (`ready`,
+  fix agent marks it ready again after each fix (`ready`,
   `mark_ready`, which every draft before its first review gets, an
   opted-in one's too). The review agent reviews only ready pull requests
   and changes one back to draft after a review with points, and an LGTM
@@ -812,7 +814,7 @@ Before committing, run the relevant build and tests.
   request it drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7),
   never fewer than the largest N a round was tagged with, with at most N+1
   counted reviews and N counted fixes; keep `auto-review.md`,
-  `auto-implement.md`, and the README's counting rules in step with
+  `auto-fix.md`, and the README's counting rules in step with
   `next_step.py`'s.
   `.claude/automation/routine-prompt.md` is the routine's prompt: the
   routine's own text is only a bootstrap (the automation README's "Owner
@@ -827,7 +829,7 @@ Before committing, run the relevant build and tests.
   and the prompt; add a line to the README only for what a reader needs
   before opening them.
   `.claude/automation/review_loop.py`, which the review agent runs after
-  each round and the implementation agent after each answer, keeps a pull
+  each round and the fix agent after each answer, keeps a pull
   request's review loop table from the same tags; its tests check that it
   reads them as `next_step.py` does. How a review body lists and checks
   points is `.claude/automation/review_body.py`'s, which `next_step.py`
@@ -843,7 +845,7 @@ Before committing, run the relevant build and tests.
   shown against a running server or failing tests), whether CI catches it
   (unit, integration, and the Redis comparison scripts), and the words that
   explain it (`signs`). Never edit one so a review passes.
-- Score a change to the implementation agent's instructions before merging
+- Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
   (`.claude/automation/eval/implement-tasks/`), in a snapshot without
   history or the evaluation's files, and counts with callgrind how much of

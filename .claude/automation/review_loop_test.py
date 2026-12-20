@@ -220,7 +220,7 @@ class RecordedTest(unittest.TestCase):
         self.assertEqual([row[2:4] for row in rows],
                          [["must-fix", "2 must-fix, 1 should-fix, 3 nit"],
                           ["pushed 1 commit", "1.1–1.6 fixed"]])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "mark it ready for review round 2")
 
     def test_pull_request_141_final_check_edited_to_lgtm(self):
@@ -285,7 +285,7 @@ class RecordedTest(unittest.TestCase):
                                    "1.2–1.4 fixed; 1.1 answered", ""])
         self.assertEqual(rows[0][2:4],
                          ["must-fix", "1 must-fix, 1 should-fix, 2 nit"])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "mark it ready for review round 2")
 
 
@@ -303,7 +303,7 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(rows, [["1", link(A), "must-fix", "1 must-fix, 1 nit",
                                  "[review](https://example.invalid/review/"
                                  "1001)"]])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "answer round 1 (draft)")
 
     def test_a_due_review_on_a_draft_waits_for_ready(self):
@@ -315,7 +315,7 @@ class SyntheticTest(unittest.TestCase):
         pull.push(B)
         pull.reply(point, "🛠️ **Implementation agent** · fixed in bbbbbbb")
         body = pull.render()
-        self.assertEqual(table(body)[1], "waiting for the implementation "
+        self.assertEqual(table(body)[1], "waiting for the fix "
                          "agent to mark it ready for review round 2")
         # The caps next_step.py counts: N = 3 up to 300 changed lines.
         self.assertIn("\nCaps: 1 of 3 rounds used; 1 of 4 reviews, 1 of 3 "
@@ -372,7 +372,7 @@ class SyntheticTest(unittest.TestCase):
         # A thread the review agent reopened holds it.
         pull.data["pull"]["draft"] = False
         pull.reply(point, "🔍 **Review agent** · still wrong: x")
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to answer round 2")
         # Once the thread is verified again and the branch moves on (a
         # merge), round 3 is due on the new head, and a draft is still the
@@ -432,7 +432,7 @@ class SyntheticTest(unittest.TestCase):
         # The tag's one round is the old rule for no built code: every pull
         # request gets 3 or more now, so round 2 comes once the
         # implementation agent marks it ready.
-        self.assertEqual(now, "waiting for the implementation agent to mark "
+        self.assertEqual(now, "waiting for the fix agent to mark "
                               "it ready for review round 2")
         # With N's rounds used, it is the owner's.
         for review in pull.data["reviews"]:
@@ -441,13 +441,13 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(pull.table()[1], "left to the owner (draft)")
         # 600 lines: N is 5, so round 4 comes.
         pull.data["pull"].update(additions=500, deletions=100)
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to mark it ready for review round 4")
         # Answered or not: an answer to the final check does not make it
         # the owner's, or another final check (next_step.py's grown_past
         # comes first).
         pull.comment("🛠️ **Implementation agent** · fixed in bbbbbbb")
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to mark it ready for review round 4")
         pull.data["pull"]["draft"] = False
         self.assertEqual(pull.table()[1], "waiting for review round 4")
@@ -498,7 +498,7 @@ class SyntheticTest(unittest.TestCase):
         pull = Synthetic(A)
         pull.review("🔍 **Review agent** · round 1 of 3 · head aaaaaaa")
         pull.comment("Please also cover FLUSHALL.")
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to answer the owner's comment")
 
     def test_body_only_points_checked_in_the_next_body(self):
@@ -544,7 +544,7 @@ class SyntheticTest(unittest.TestCase):
         rows, now = pull.table()
         self.assertEqual(rows[2][2:4], ["points to fix", "1.1, 1.3, 1.4 "
                                         "verified; 1.2 still open"])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "answer round 2")
 
     def test_lgtm_at_once(self):

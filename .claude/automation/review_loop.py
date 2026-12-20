@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Keeps one "Review loop" comment on a pull request: a table of the review
-agent's rounds and the implementation agent's fixes, rendered again from
+agent's rounds and the fix agent's fixes, rendered again from
 GitHub on every run and edited in place.
 
 The review agent runs it after posting a round, a final check, or the LGTM,
-or editing one in place, and the implementation agent after answering a
+or editing one in place, and the fix agent after answering a
 round. It reads only the posts the agents in .claude/agents/ tag:
 
   pulls/<n>/reviews    a review whose first line is the review agent's
@@ -20,7 +20,7 @@ round. It reads only the posts the agents in .claude/agents/ tag:
                        answered (`🛠️ **Implementation agent**`) and checked
                        (`🔍 **Review agent** · verified in` / `accepted:` /
                        `left for the owner`)
-  issues/<n>/comments  the implementation agent's answer to a round, the LGTM
+  issues/<n>/comments  the fix agent's answer to a round, the LGTM
                        comment, and this table's own comment
   pulls/<n>/commits    what each fix pushed, in the branch's order
 
@@ -30,7 +30,7 @@ heading over a list, or `- **nit** ...` items), either one maybe saying more
 after it (`**Nits, left for the owner**`, `- **Nit, in the body:** ...`).
 review_body.py reads those lists and the checks above, and is what
 next_step.py imports to read them too. A fix row says which points
-the implementation agent fixed or declined: in their threads, or in its
+the fix agent fixed or declined: in their threads, or in its
 comment on the pull request by name (`nit 2: fixed`) or as numbered items
 under a severity heading.
 
@@ -41,9 +41,9 @@ from the owner's account, so GitHub shows no approval: an LGTM row's verdict
 is `✅ **LGTM**`, and once the LGTM comment names the head `Now:` reads
 `✅ **LGTM** at <sha7>, ready to merge`, with `once the owner marks it ready
 (draft)` after it while the pull request is a draft. A draft is the
-implementation agent's turn and a pull request ready for review the review
+fix agent's turn and a pull request ready for review the review
 agent's (next_step.py): where a review is due on a draft, `Now:` reads
-`waiting for the implementation agent to mark it ready for review round
+`waiting for the fix agent to mark it ready for review round
 <k>` (or `for the final check`); after an LGTM, a draft is the owner's, so
 there it waits for the owner to mark it ready.
 
@@ -65,7 +65,7 @@ The table is only a summary. next_step.py decides each step from the same
 tags, never from this comment, so a failure here blocks nothing: it exits 1
 with one line starting `error:`. The comment starts with 🔍, so next_step.py
 counts it as the review agent's post, never as one of the owner's comments,
-which the implementation agent would have to answer. A pull request with no
+which the fix agent would have to answer. A pull request with no
 tagged review yet gets no comment. Only REST calls (`gh api`) are made, since
 GraphQL is blocked in the cloud sandbox.
 
@@ -121,12 +121,12 @@ _POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit
                     r"\*\*", re.IGNORECASE)
 _CHECKED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
                       r"|left for the owner)")
-# How the implementation agent's answer to a point begins.
+# How the fix agent's answer to a point begins.
 _FIXED = re.compile(r"\b(?:fixed|done|dropped|removed)\b", re.IGNORECASE)
 _DECLINED = re.compile(r"\b(?:declin\w*|not fix\w*|won't fix|will not fix"
                        r"|(?:left|leave) (?:it )?(?:for|to) the owner"
                        r"|no change)\b", re.IGNORECASE)
-# "Nit 2", "should-fix #1": a point named in the implementation agent's
+# "Nit 2", "should-fix #1": a point named in the fix agent's
 # comment on the pull request, or a numbered item under a severity heading.
 _MENTION = re.compile(r"\b(must-fix|should-fix|nits?)\s*#?\s*(\d+)\b",
                       re.IGNORECASE)
@@ -200,7 +200,7 @@ def answer_status(text):
 
 
 def answer_opening(body):
-    """The implementation agent's tag line, without the tag, and the first
+    """The fix agent's tag line, without the tag, and the first
     paragraph after it: where an answer says fixed or declined."""
     text = (body or "").replace("\r", "").strip()
     line, _, rest = text.partition("\n")
@@ -630,7 +630,7 @@ class Loop:
             if kind == "inline" and point:
                 statuses[point["label"]] = answer_status(
                     answer_opening(item["body"]))
-        # Points without a thread reply: the implementation agent's comment
+        # Points without a thread reply: the fix agent's comment
         # on the pull request names them by severity and number, inline
         # points first (as the review numbers them), then the body's own.
         comments = [item for _, _, kind, item in answers if kind == "issue"]
@@ -706,16 +706,16 @@ class Loop:
         draft = " (draft)" if pull.get("draft") else ""
 
         def due(review):
-            """A review is due: on a draft, the implementation agent marks
+            """A review is due: on a draft, the fix agent marks
             it ready first."""
             if pull.get("draft"):
-                return ("waiting for the implementation agent to mark it "
+                return ("waiting for the fix agent to mark it "
                         f"ready for {review}")
             return f"waiting for {review}"
 
         if owner > max(latest.get("implementation", ""),
                        self.events[0]["time"]):
-            return ("waiting for the implementation agent to answer the "
+            return ("waiting for the fix agent to answer the "
                     "owner's comment" + draft)
         current = same_commit(last["head"], self.head)
         answered = not current or latest.get("implementation", "") > (
@@ -753,11 +753,11 @@ class Loop:
                         "benchmark judge" + draft)
             if last["not_ready"]:
                 return "left to the owner" + draft
-            return ("waiting for the implementation agent to fix the final "
+            return ("waiting for the fix agent to fix the final "
                     "check's must-fix" + draft)
         asks = next_step.last_asks_fix(self.pr)
         if not answered and asks:
-            return ("waiting for the implementation agent to answer round "
+            return ("waiting for the fix agent to answer round "
                     f"{last['round']}" + draft)
         ahead = (f"review round {last['round'] + 1}"
                  if last["round"] < max(last["of"], self.rounds)
@@ -830,7 +830,7 @@ def render(data, repository, now):
         TITLE, "",
         "The review agent reviews this pull request in rounds, then a final "
         "check. Each round is one comment-only review with its points "
-        "inline, which the implementation agent answers in their threads. "
+        "inline, which the fix agent answers in their threads. "
         "`k.i` is point i of round k: its inline points in order, then those "
         "only the review's body lists. A review edited in place to another "
         "verdict keeps its earlier row, marked since edited. `Now:` follows "

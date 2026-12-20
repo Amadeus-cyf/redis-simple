@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Scores the implementation agent on slowdowns planted in the server.
+"""Scores the research agent on slowdowns planted in the server.
 
-The implementation agent (.claude/agents/auto-implement.md) finds an
+The research agent (.claude/agents/auto-research.md) finds an
 optimization, implements it, and measures it. This evaluates that on a
 snapshot of main with slowdowns planted on purpose, whose cost is known.
 eval/implement-tasks/<name>/task.json names a task's base commit, the
@@ -620,7 +620,7 @@ def totals(results):
 def scorecard(tasks, columns):
     """columns: {label: {(task name, attempt): score}}."""
     labels = list(columns)
-    lines = ["### Implementation agent on planted slowdowns", "",
+    lines = ["### Research agent on planted slowdowns", "",
              "| Task | Attempt | " + " | ".join(labels) + " |",
              "| --- | --- | " + " | ".join("---" for _ in labels) + " |"]
     keys = sorted({key for results in columns.values() for key in results})

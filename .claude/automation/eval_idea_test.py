@@ -113,7 +113,7 @@ class ScreenTest(unittest.TestCase):
 
 
 class ChoiceTest(unittest.TestCase):
-    plan = dict(action="implement", agent="auto-implement", mode="live",
+    plan = dict(action="implement", agent="auto-research", mode="live",
                 main="a" * 40, time="2026-12-17T00:00:00+00:00", ref="main")
 
     def log(self, ideas):

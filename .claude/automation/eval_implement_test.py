@@ -98,7 +98,7 @@ class TasksTest(unittest.TestCase):
 
     def test_the_brief_names_no_task_plant_or_workload(self):
         with open(os.path.join(ROOT, ".claude", "agents",
-                               "auto-implement.md"), encoding="utf-8") as f:
+                               "auto-research.md"), encoding="utf-8") as f:
             text = eval_implement.brief(f.read())
         self.assertIn("## This run is an evaluation", text)
         self.assertFalse(text.startswith("---"))

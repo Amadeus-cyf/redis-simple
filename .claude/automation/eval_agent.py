@@ -133,6 +133,14 @@ def costs(pulls, activity, rates):
                 opened = sum(bool(r.get("opened")) for r in rows)
                 lines.append(f"| {provider} | {successes}/{len(rows)} | "
                              f"{selected} | {opened} |")
+    if any(r.get("agent") for r in activity):
+        lines += ["", "| Agent | Successful steps |", "| --- | ---: |"]
+        for agent in ("auto-research", "auto-review", "auto-fix", "auto-implement"):
+            rows = [r for r in activity if r.get("agent") == agent]
+            if rows:
+                successes = sum(r["outcome"] == "success" for r in rows)
+                label = "auto-implement (legacy)" if agent == "auto-implement" else agent
+                lines.append(f"| {label} | {successes}/{len(rows)} |")
     if any(r.get("loop") for r in activity):
         lines += ["", "| Loop | Successful steps |", "| --- | ---: |"]
         for loop in ("research", "review", "unclassified"):

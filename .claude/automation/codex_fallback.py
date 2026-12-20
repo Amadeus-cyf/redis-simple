@@ -43,7 +43,7 @@ def main():
             or plan["provider"] != "codex" or plan["action"] != step["action"]
             or plan["agent"] != coordinator.AGENTS[step["action"]]):
         raise ValueError("invalid Codex job")
-    implementation = plan["agent"] == "auto-implement"
+    implementation = plan["agent"] in coordinator.CODE_AGENTS
     edit = implementation and step["action"] in codex_implement.EDIT
     if args.command == "prepare":
         if time.time() >= plan["claude_reset"]:

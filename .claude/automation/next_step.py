@@ -8,17 +8,17 @@ Without --loop, show the combined queue for older callers and diagnostics.
   action        what the run does
   fix-ci        before any other step: CI fails on main's head or an open
                 pull request's from this repository (never a fork's), and
-                no rerun or earlier answer is due: the implementation agent
+                no rerun or earlier answer is due: the fix agent
                 fixes it ("failure" says where, and a hint at the cause)
   fix-flake     instead of none or implement: a ci job failed and then
                 passed on a rerun, on main or on two branches, in the last
-                week: the implementation agent looks for its cause
+                week: the fix agent looks for its cause
   upgrade       no auto/ pull request is open, and a tracked dependency
                 (check_upstream.py's --json, given with --upstream) is
-                behind: the implementation agent moves to it
-  implement     no auto/ pull request is open: the implementation agent
-                opens one (fixes main first when its CI is red)
-  fix           the open pull request needs its implementation agent: CI
+                behind: the research agent moves to it
+  implement     with capacity and green main CI, the research agent
+                can open one new PR for a feature or optimization
+  fix           the open pull request needs its fix agent: CI
                 fails, the benchmark verdict is not "pass" (a "no-gain"
                 only when it measured Linux alone, or an earlier head
                 passed: "passed_before"), it needs a merge (it conflicts
@@ -29,12 +29,12 @@ Without --loop, show the combined queue for older callers and diagnostics.
   close         a full benchmark run's verdict on the open pull request's
                 head is "no-gain" on the targets its body names, and no
                 earlier head passed on them (or one did, and a commit was
-                dropped or reverted for it since): the implementation agent
+                dropped or reverted for it since): the fix agent
                 closes it, an auto/ one or a labeled one
   ready         a review is due, but the pull request is a draft whose turn
-                is the implementation agent's (mark_ready: before its first
+                is the fix agent's (mark_ready: before its first
                 review, an opted-in one's too, or after a review that asks
-                for fixes): the implementation agent marks it ready for
+                for fixes): the fix agent marks it ready for
                 review
   review        the open pull request, ready for review (not a draft), is
                 ready for its first review
@@ -51,7 +51,7 @@ Without --loop, show the combined queue for older callers and diagnostics.
                 round that raised no points, a final check that left it to
                 them, or the review and fix caps)
 
-A round raised no points when it left the implementation agent nothing to
+A round raised no points when it left the fix agent nothing to
 answer: its tag ends " · no points" (a round posted before that suffix
 existed: its body says "no new point"), its body lists no must-fix or
 should-fix point and none still open, and none of the review agent's
@@ -79,16 +79,16 @@ then the auto/ pull request, each when the ones before it have nothing to
 do; with no auto/ pull request open and nothing to do on them, the step
 is upgrade or implement.
 
-A draft is the implementation agent's turn, and a pull request ready for
+A draft is the fix agent's turn, and a pull request ready for
 review the review agent's: review and final-check are only for one that
 is not a draft, and a draft gets fix and ready steps only. Whoever
-implements a pull request (the implementation agent, or another session
+implements a pull request (the research agent, the fix agent or a session
 that opened it, labeled or not) opens it as a draft and marks it ready
 once the initial implementation is done, never waiting for CI, and the
-implementation agent marks it ready after each fix; the review agent
+fix agent marks it ready after each fix; the review agent
 changes it back to draft when a review leaves points to fix, and leaves it
 ready with an LGTM. So a draft before its first review is always the
-implementation agent's turn: an auto/ one's, an opted-in one's
+fix agent's turn: an auto/ one's, an opted-in one's
 (mark_ready: the label is the owner's go-ahead), or any other draft --pr
 names, such as a session's. A draft after an LGTM or a round that
 raised no points, which the owner made a draft, or one a not-ready final
@@ -98,7 +98,7 @@ asks for fixes: the next fix or ready step marks it ready again, so the
 owner pauses it by closing it, or by removing the label from an opted-in
 one. A fix-ci decision (ci_failures.py) carries no mark_ready: its fix
 leaves the draft state, and since its comment answers the review before
-it, the next run's ready step marks the draft ready (the implementation
+it, the next run's ready step marks the draft ready (the fix
 agent answers that review's points first).
 
 A pull request gets review rounds N by its size (ROUNDS_BY_SIZE: its added
@@ -128,7 +128,7 @@ merge leaves the base's commits in its diff. The reason also lists the
 answers the pull request owes its posts ("also"), so one run merges and
 answers. GitHub works out mergeability only when asked, so while it has
 not ("mergeable" null, or "unknown") it is asked again a few times
-(MERGEABLE_TRIES). When the implementation agent cannot make a merge, it
+(MERGEABLE_TRIES). When the fix agent cannot make a merge, it
 says so in a comment (MERGE_LEFT) and pushes nothing; until the head
 moves or the owner posts after it, that merge is left to the owner
 (merge_left): the pull request gets "none", it is listed in
@@ -141,7 +141,7 @@ again when CI ends on a pull request it drives, so the merges a push to
 main calls for follow each other.
 
 At most one auto/ pull request is open at a time (--max-auto N allows N,
-as the coordinator's two agents do: one being built, one in review); with
+as the coordinator does for research PRs); with
 more, the oldest are handled and the others are listed. --alternatives N
 prints a list: the step, then the steps that would come next with each
 earlier step's pull request left out, from the state already gathered,
@@ -179,7 +179,7 @@ a gain a later commit lost: when an earlier head still on the branch had a
 "pass" on the same targets (passed_before, the newest such head; looked up
 only on a "no-gain" that closes), the step is fix, which drops that commit
 (reverts it on a labeled pull request), once per passing head: a post of
-the implementation agent's that it dropped or reverted a commit
+the fix agent's that it dropped or reverted a commit
 (LOST_GAIN), after that head's run, spends it, and the next "no-gain"
 closes. When the commit cannot be dropped (the owner's, a merge of main, or
 a correctness fix: one that answers a review's must-fix, fixes a bug its
@@ -193,7 +193,7 @@ its head, or one dispatched from main for it. A dispatch from another ref
 measures and judges with that ref's scripts.
 
 An upgrade is named once per release: a pull request closed without merging
-that names the dependency and its latest release (the implementation agent
+that names the dependency and its latest release (the research agent
 closes one whose regression it cannot fix, or on a "no-gain" when it claims
 a gain) marks that release rejected, and
 the dependency is named again when upstream releases a newer one.
@@ -262,10 +262,10 @@ MAIN = "main"
 # The issue event GitHub records when it moves a pull request to another
 # base itself, after deleting its base branch.
 RETARGETED = "automatic_base_change_succeeded"
-# How the implementation agent's comment starts when it cannot make a merge
+# How the fix agent's comment starts when it cannot make a merge
 # keeping both sides' intent: the merge is then the owner's.
 MERGE_LEFT = "🛠️ **Implementation agent** · cannot merge"
-# How the implementation agent's comment starts when it drops (or, on a
+# How the fix agent's comment starts when it drops (or, on a
 # labeled pull request, reverts) the commit that lost an earlier head's
 # gain: it spends that head's pass (passed_before).
 LOST_GAIN = ("🛠️ **Implementation agent** · dropped ",
@@ -518,7 +518,7 @@ def review_events(reviews, review_comments=()):
 
 def posts(reviews, issue_comments, review_comments):
     """(time, who) for every post on the pull request, oldest first, but
-    the implementation agent's word that it cannot make a merge
+    the fix agent's word that it cannot make a merge
     (MERGE_LEFT): that answers nothing it owes, so a review round or the
     owner's comment still waits for the run that makes the merge once the
     owner hands it back (merge_left reads it on its own)."""
@@ -1136,7 +1136,7 @@ def branch_commits(commits):
 
 
 def asks_fix(event, open_threads=0):
-    """Whether a review asks the implementation agent for fixes: a round
+    """Whether a review asks the fix agent for fixes: a round
     that raised points (not its no_points), or a final check that did not
     leave the pull request to the owner. A round that raised none asks for
     one too while one of the review agent's must-fix or should-fix threads
@@ -1192,7 +1192,7 @@ def tally(pr, max_rounds):
     A review counts unless it re-checks only merges after an LGTM
     (rechecks_merge), or it is a final check a later round follows (the
     end of the rounds of a smaller N: grown_past). A fix counts for a
-    review that asked for one (asks_fix) and that the implementation agent
+    review that asked for one (asks_fix) and that the fix agent
     posted after before the next review, up to N: past them, the
     automation answers no review (fix_capped), so a later post (a merge's,
     or a CI fix's) answers none. Nor does one after a round that raised no
@@ -1256,7 +1256,7 @@ def review_capped(pr, max_rounds):
 
 
 def automation_draft(pr, max_rounds):
-    """Whether the pull request, as a draft, is the implementation agent's
+    """Whether the pull request, as a draft, is the fix agent's
     turn, so it marks it ready: any one before its first review (an auto/
     one opened as a draft, an opted-in one, or any other draft --pr names,
     such as a session's: whoever implemented it, the automation or another
@@ -1280,7 +1280,7 @@ def automation_draft(pr, max_rounds):
 
 def review_answer(pr, posts_by):
     """The fix the review agent's last post on the head asks for, while the
-    implementation agent has not answered it, else None. A final check that
+    fix agent has not answered it, else None. A final check that
     left the pull request to the owner asks for none, nor does a round that
     raised no points (idle_round), or a review past the fix cap
     (fix_capped)."""
@@ -1356,7 +1356,7 @@ def last_posts(pr):
 
 
 def merge_left(pr, posts_by):
-    """Whether the implementation agent said it cannot make the merge
+    """Whether the fix agent said it cannot make the merge
     (MERGE_LEFT) after the head's commit and the owner's last post: the
     merge is then the owner's, and a push or a comment of theirs hands it
     back."""
@@ -1433,7 +1433,7 @@ def decide_pr(pr, now):
         reason, also, merge = fix
         if merge_left(pr, posts_by):
             return "none", (f"{reason.split('; also: ')[0]}: the "
-                            "implementation agent could not, so it is left "
+                            "fix agent could not, so it is left "
                             "to the owner"), extra
         return "fix", reason, {**extra, "merge": merge,
                                **({"also": also} if also else {})}
