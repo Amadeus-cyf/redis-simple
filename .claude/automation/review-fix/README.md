@@ -1,0 +1,166 @@
+# PR review and fixes
+
+[Automation overview](../README.md) · [Research](../auto-research/README.md) · [Operator guide](../operations.md)
+
+[auto-review-fix.yml](../../../.github/workflows/auto-review-fix.yml)
+handles existing PRs and CI failures. It can assign a review and a repair
+on different PRs in one run. The queue never fills an idle slot with new
+research. Only the owner merges.
+
+| Agent | Steps | Responsibilities |
+| --- | --- | --- |
+| [auto-review](../../agents/auto-review.md) | `review`, `final-check` | Inspect the change independently, check evidence, post findings and update the review table. Leave code changes to the fixer. |
+| [auto-fix](../../agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
+
+## Pull requests it drives
+
+- The loop follows `auto/` branches in this repository. Each gets one kind
+  label such as `autoresearch: feature` or `autoresearch: ci fix`.
+- [auto-loop.yml](../../../.github/workflows/auto-loop.yml) adds `auto-loop`
+  to other same-repository PRs once ready for review. Removing it opts out
+  of automatic review. Reopening or marking ready does not restore it.
+- On a labeled PR, the fixer keeps the author's title, body and branch.
+  It can merge the base into the branch, but never force-push, rebase or
+  replace it. Closure requires a confirmed `no-gain` verdict.
+- **CI-only exception.** An unlabeled same-repository PR may receive a
+  CI repair after 30 quiet minutes if ready and below the two-fix daily
+  limit. The fixer leaves review and draft state alone. Forks are excluded.
+
+[review_step.py](review_step.py) prioritizes a main CI failure, required
+merges, then PR CI failures. It considers repair PRs, labeled PRs and
+other `auto/` PRs in that order. A flaky-test repair may follow when no
+PR needs work.
+
+Preview the queue or inspect one PR's review table without posting.
+Run from the repository root with authenticated `gh` and set `PR` to its number.
+
+```sh
+python3 .claude/automation/next_step.py --loop review --max-auto 2 --alternatives 4
+python3 .claude/automation/review-fix/review_loop.py "$PR" --dry-run
+```
+
+## The review loop
+
+```mermaid
+flowchart TD
+  Ready["Ready for review"] --> Gate{"CI and benchmark"}
+  Gate -->|eligible| Review["Independent review"]
+  Gate -->|inconclusive| Measure["Remeasure or investigate"]
+  Measure --> Gate
+  Gate -->|failure| Repair["Fix and recheck"]
+  Repair --> Gate
+  Gate -->|confirmed target miss| Verdict["Apply no-gain rules"]
+  Review -->|findings| Draft["Draft for fixes"]
+  Draft --> Repair
+  Review -->|LGTM or handoff| Owner["Owner decides"]
+```
+
+The author marks the initial work ready once pushed, locally checked
+and documented. Reviews wait for green CI and a matching benchmark
+verdict of `pass`, `not-needed` or `judge-changed`. A changed judge
+requires the owner's judgment. The reviewer cannot give it an LGTM.
+
+| Changed lines, additions plus deletions | Rounds | Maximum counted reviews | Maximum counted fixes |
+| --- | ---: | ---: | ---: |
+| Up to 300 | 3 | 4 | 3 |
+| 301–1,000 | 5 | 6 | 5 |
+| Above 1,000 | 7 | 8 | 7 |
+
+- Once posted, the round allowance can grow but never shrink. The extra
+  review is a final check. At a cap, the owner takes over.
+- Merges, CI repairs, benchmark fixes, answers to owner comments and a
+  final check limited to a merge resolution do not consume those rounds.
+- A review with actionable findings returns the PR to draft. The fixer
+  answers each thread, pushes once and marks it ready when instructed.
+  A round with no points can advance on the same head after the gate.
+- An LGTM leaves the PR ready. A final check that cannot clear it leaves
+  the decision to the owner. A draft made by the owner after an LGTM
+  or a round with no points remains theirs.
+- [review_loop.py](review_loop.py) maintains one **Review loop** comment
+  with each round, what happens next and the remaining allowance.
+  [review_body.py](review_body.py) parses the tagged findings.
+
+The Claude workflow uses `claude[bot]`. Reviews are comments. Retain the
+original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
+existing threads. Only `OWNER`, `MEMBER` and `COLLABORATOR` posts can
+speak for the owner. A stranger's tag conveys no authority.
+
+## Merges, CI fixes, and the benchmark
+
+### Conflicts and CI
+
+- The fixer merges the base into the PR branch. The reviewer checks
+  the resolution with `git show --remerge-diff`. If the fixer cannot
+  preserve both sides' intent, it posts `cannot merge` and leaves the
+  next push or comment to the owner.
+- When a stacked PR's base merges, retarget the PR to the merged base's
+  destination and merge that branch to remove the old commits from its diff.
+- [ci_failures.py](ci_failures.py) checks failing jobs and reruns. A
+  main failure can open `auto/fix-ci-<sha7>`. A flake seen on main or
+  at least two branches in a week can open `auto/fix-flake-<sha7>`.
+  These are the only new PRs this loop can open.
+- Existing PR fixes stay on their branch. A `CI fix:` comment records the
+  run and conclusion. A check stuck for 12 hours needs investigation.
+
+### Benchmark follow-up
+
+The [benchmark guide](../../../scripts/measure/README.md#the-verdict)
+defines verdicts and targets. Record can start a full run without an agent,
+up to twice for the same head. An unresolved dispatch goes to the owner.
+
+| Evidence | Next step |
+| --- | --- |
+| Missing, narrowed (`none`), `incomplete`, `pass-partial` or mismatched targets | Dispatch a full run. |
+| `unclear` | Remeasure. If a dispatched run is still unclear, investigate the rows and tolerances. |
+| `regression` | Investigate and attempt a repair, at most twice. |
+| Linux-only `no-gain` | Request a full run before acting. |
+| Full `no-gain` on the declared targets | Close with the numbers unless the earlier-head exception below applies. |
+
+If an earlier head passed, recover the lost gain once by dropping the
+responsible commit, or reverting it on a labeled branch. Preserve the
+owner's changes, bug fixes and merges of main. Close instead when a
+protected commit would need removal or the recovery already failed.
+
+See [retries and alerts](../operations.md#recovery-and-alerts) for the
+`auto-research-retry` label and the manual retry input.
+
+## Evaluating the review agent
+
+[review-eval.yml](../../../.github/workflows/review-eval.yml) uses
+[six known changes](eval/review-tasks/) based on `66ed041`. Each task
+contains a patch, PR description, answer, evidence and identifying signs.
+
+| Input | Expected finding |
+| --- | --- |
+| Four defects, including one missed by CI | No LGTM. A must-fix within three lines of the defect explains it. |
+| Two clean changes | LGTM and no must-fix. |
+
+Run these checks offline. The matrix command only lists the trials.
+
+```sh
+python3 -m unittest discover -s .claude/automation/review-fix -p '*_test.py'
+python3 .claude/automation/review-fix/eval_review.py check
+python3 .claude/automation/review-fix/eval_review.py matrix --baseline --attempts 3
+```
+
+**Manual scoring uses model allowance.** Set `CANDIDATE` to the branch or
+commit. Three attempts with a baseline plan 36 reviews before retries.
+
+```sh
+gh workflow run review-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=3
+```
+
+The reviewer sees a read-only checkout and the PR in `.review/CHANGE.md`.
+Its tools are Read, Grep and Glob. A missing report gets one retry.
+[The scorer](eval_review.py) reports each attempt and totals. A line hit
+without the expected signs is unconfirmed. Read the actual finding even
+when keywords match. An LGTM with a must-fix is inconsistent.
+
+## Evaluating fixes
+
+Check the original failure or finding against the actual new head. Verify
+the regression test, green CI, benchmark evidence and thread resolution.
+Use the [independent audit](../../skills/evaluate-autoresearch/SKILL.md#independent-pr-checks)
+to record correctness or missed defects. Routing and publication tests
+check the automation. A dedicated model evaluation for `auto-fix` is still
+missing.

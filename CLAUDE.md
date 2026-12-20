@@ -689,7 +689,7 @@ Before committing, run the relevant build and tests.
   `fuzz/README.md`, `benchmarks/README.md`, `scripts/README.md` (test
   runners and checks), `scripts/measure/README.md` (measurement scripts,
   which CTest and `ci.yml` do not use), `.claude/automation/README.md`
-  (the auto-research automation's schedule, prompt, and scripts), and
+  (shared automation and links to each loop's guide), and
   `docs/development.md` (tooling, style, CI). `AGENTS.md` only
   points here, so keep the guidance in this file.
 - Keep READMEs scannable: overviews in headings, tables, and short bullets,
@@ -707,7 +707,10 @@ Before committing, run the relevant build and tests.
   `track-redis-release` covers a new Redis release that fails CI.
 - Use `evaluate-autoresearch` to screen optimization ideas before coding
   and to evaluate the agent across PRs. Keep forecasts, independent
-  judgments of proposals and measured gains separate.
+  judgments of proposals and measured gains separate. A local experiment
+  that misses the target can complete as `rejected` with its selected idea,
+  measured values and ledger entry once GitHub confirms no PR was opened.
+  A rejection counts as completed work and never as a published gain.
   `.claude/automation/eval_agent.py` is read-only. Keep independent
   assessments tied to the measured head and report missing coverage.
   Evaluation scores have no effect on the coordinator or the merge gate.
@@ -741,8 +744,8 @@ Before committing, run the relevant build and tests.
   commit fixes a bug; keep `auto-fix.md`'s `close` and `fix` in step
   with it. Merges are found by `next_step.py` from GitHub (a conflict from
   `mergeable`, drafts too, or a base branch whose pull request merged) and
-  come before every other pull request's step, made by the implementation
-  agent, and only the resolution is reviewed; keep `auto-fix.md`'s
+  come before every other pull request's step. The fix agent merges the
+  base and the reviewer checks only the resolution. Keep `auto-fix.md`'s
   and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
   with the prompt's steps 0, 2 and 3 and `auto-fix.md`.
@@ -814,25 +817,24 @@ Before committing, run the relevant build and tests.
   request it drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7),
   never fewer than the largest N a round was tagged with, with at most N+1
   counted reviews and N counted fixes; keep `auto-review.md`,
-  `auto-fix.md`, and the README's counting rules in step with
-  `next_step.py`'s.
+  `auto-fix.md` and the counting rules in
+  `.claude/automation/review-fix/README.md` in step with `review_step.py`.
   `.claude/automation/routine-prompt.md` is the routine's prompt: the
-  routine's own text is only a bootstrap (the automation README's "Owner
-  setup") that makes each run follow the file from `main`, so change the
-  file by pull request, and the routine's text only when the bootstrap
-  changes. Keep the file in step with
+  routine's own text is only a bootstrap ("Owner setup" in
+  `.claude/automation/operations.md`) that makes each run follow the file
+  from `main`. Change the file by pull request and update the routine's text
+  only when the bootstrap changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
-  model, and effort, and the schedule and run-log lines
-  `.claude/automation/README.md` describes. Keep that README an overview
-  for the owner: headings, tables, and short bullets, about 300 lines. The
-  rules' details belong in the scripts' docstrings, the agents' definitions,
-  and the prompt; add a line to the README only for what a reader needs
-  before opening them.
+  model, effort and schedule. Keep `.claude/automation/README.md` a short
+  overview with links to `auto-research/README.md` for new experiments,
+  `review-fix/README.md` for PR follow-up and `operations.md` for setup,
+  shared limits, recovery and the optional cloud routine. Keep detailed
+  rules with the scripts, agents and prompt.
   `.claude/automation/review-fix/review_loop.py`, which the review agent runs after
   each round and the fix agent after each answer, keeps a pull
   request's review loop table from the same tags; its tests check that it
   reads them as `next_step.py` does. How a review body lists and checks
-  points is `.claude/automation/review-fix/review_body.py`'s, which `next_step.py`
+  points is `.claude/automation/review-fix/review_body.py`'s, which `review_step.py`
   imports rather than copies. The tags are first lines: the review
   agent's LGTM review and comment, and a not-ready final check, also end with
   a `**Conclusion: …**` line, since its posts from the owner's account can

@@ -147,11 +147,10 @@ The code follows Google C++ style without exceptions.
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
 
-[Research](.claude/automation/README.md#coordinator-github-actions)
-uses [auto-research](.claude/agents/auto-research.md) to open optimization,
-Redis feature and upgrade PRs. A separate workflow assigns independent
-reviews to [auto-review](.claude/agents/auto-review.md) and repairs to
-[auto-fix](.claude/agents/auto-fix.md).
+[Auto-research](.claude/automation/auto-research/README.md) opens PRs for
+optimizations, Redis features and upgrades. A separate [review and fix
+loop](.claude/automation/review-fix/README.md) handles reviews, CI repairs
+and benchmark follow-up. Only the owner merges.
 
 [Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use.
