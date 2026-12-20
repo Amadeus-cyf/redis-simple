@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One run of the auto-research automation, as code, in GitHub Actions.
 
-.github/workflows/auto-research.yml runs this from main, in three jobs:
+The research and review workflows call .github/workflows/automation.yml
+with a fixed loop. The shared worker runs these commands from main.
 
   decide  reads the run log, asks next_step.py which step is due, and plans
           the run: whether an agent may take that step now, and which one
@@ -20,8 +21,8 @@ cancelled, or meets a usage limit leaves nothing to repair. The next run
 plans again from GitHub and the log, and takes up the step where it stands.
 
 A run's rules (README.md, "Coordinator"):
-- Mode, from the AUTO_RESEARCH_MODE variable: off, dry-run (it plans and
-  logs, but starts no agent), or live.
+- Mode comes from the caller. AUTO_REVIEW_MODE defaults to AUTO_RESEARCH_MODE.
+  Each can be off, dry-run (plans and logs only), or live.
 - Kind: a scheduled run (once a day on Sunday, Tuesday, and Thursday, from
   01:00 Asia/Tokyo) may open new pull requests. Every other run (hourly, or
   one an event starts) only moves open ones along or fixes CI.
@@ -38,7 +39,8 @@ Usage:
   coordinator.py append --into DIR --record DIR
   coordinator.py output --name NAME --file FILE  (a file as a step output)
 
-Environment: AUTO_RESEARCH_MODE, EVENT (github.event_name), KIND (the
+Environment: AUTOMATION_LOOP, AUTO_RESEARCH_MODE (resolved mode),
+EVENT (github.event_name), KIND (the
 dispatch's kind input), HINT, RETRY (the dispatch's retry input: a held
 pull request to release, refused with kind smoke or anything but a
 number), REF (the run's branch: main, or one a feature
@@ -107,22 +109,21 @@ AGENTS = {
     "review": "auto-review",
     "final-check": "auto-review",
 }
-# The two agents run side by side (the owner's choice), never on one pull
-# request: a run takes the first step due and, for the other agent, the
-# next one due on another pull request (next_step.py --alternatives). So
-# the implementation agent may start the next idea while the review agent
-# reviews the last: up to MAX_AUTO open auto/ pull requests.
+# Research creates one new PR at a time. The review loop can review one
+# existing PR while the implementation agent repairs a different one.
 MAX_AUTO = 2
 ALTERNATIVES = 4
-# The steps a run other than a scheduled one takes: they move an open pull
-# request along or fix CI. New pull requests wait for a scheduled run.
-EVENT_ACTIONS = frozenset({"fix-ci", "fix", "close", "ready", "review",
-                           "final-check"})
+RESEARCH_ACTIONS = frozenset({"implement", "upgrade"})
+EVENT_ACTIONS = frozenset({"fix-ci", "fix-flake", "fix", "close", "ready",
+                           "review", "final-check"})
 # What decides, runs, or judges the automation. An auto/ pull request that
 # changes one of these goes to the owner. A path that ends in "/" covers
 # its folder.
 PROTECTED = (".claude/agents/", ".claude/automation/",
              ".github/workflows/auto-research.yml",
+             ".github/workflows/auto-review-fix.yml",
+             ".github/workflows/auto-loop.yml",
+             ".github/workflows/automation.yml",
              ".github/workflows/benchmark.yml", "scripts/measure/")
 
 # How a run ended (its log line's "outcome"):
@@ -239,7 +240,9 @@ HARD_RULES = """\
   unless the pull request states a new reason.
 - An `auto/` pull request never changes what decides, runs, or judges this
   automation: `.claude/agents/`, `.claude/automation/`,
-  `.github/workflows/auto-research.yml`, `.github/workflows/benchmark.yml`,
+  `.github/workflows/auto-research.yml`, `.github/workflows/auto-review-fix.yml`,
+  `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
+  `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's
   `left_for_owner` instead. The coordinator hands any `auto/` pull request
   that touches them to the owner.
@@ -374,22 +377,45 @@ def scheduled_due(now, log):
             local.hour < SCHEDULED_FROM_HOUR):
         return False
     return not any(record.get("kind") == "scheduled" and
+                   record.get("loop") != "review" and
+                   not record.get("research_wait") and
                    same_day(record, now) and
                    not record.get("quota_wait") and
                    record.get("outcome") not in RETRIED
                    for record in log)
 
 
-def run_kind(now, event, requested, log):
+def run_kind(now, event, requested, log, loop=None):
     """scheduled, hourly, event, or smoke. The owner may dispatch a
     scheduled or a smoke run. A fire of the schedule is the day's
     scheduled run when one is due, and an hourly run otherwise. Anything
     else is an event run."""
+    if loop == "review":
+        if requested == "smoke" and event == "workflow_dispatch":
+            return "smoke"
+        return "hourly" if event == "schedule" else "event"
+    if loop == "research":
+        if event == "workflow_dispatch":
+            return "scheduled"
+        return ("scheduled" if event == "schedule" and scheduled_due(now, log)
+                else "hourly")
     if requested in ("scheduled", "smoke"):
         return requested
     if event == "schedule":
         return "scheduled" if scheduled_due(now, log) else "hourly"
     return "event"
+
+
+def in_loop(step, loop):
+    """Filter every candidate, including slot two and quota alternatives."""
+    action = step.get("action")
+    if loop is None or action == "none":
+        return True
+    if loop == "review":
+        return action in EVENT_ACTIONS
+    return (loop == "research" and action in RESEARCH_ACTIONS and
+            step.get("pr") is None and not any(step.get(field) for field in
+            ("dispatch", "fix_branch", "main_ci", "failure", "merge", "branch")))
 
 
 def step_key(action, pr, head, round_number=None):
@@ -678,6 +704,15 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         "",
         HARD_RULES.format(attribution=attribution, footer=PR_FOOTER),
     ]
+    if plan_.get("loop") == "research":
+        lines += ["", "Open at most one new PR for an optimization, Redis feature "
+                  "or version upgrade. Stop after opening it and marking it ready. "
+                  "Never review, repair, close or otherwise change an existing PR. "
+                  "Use next_step.py --loop research for any recheck."]
+    elif plan_.get("loop") == "review":
+        lines += ["", "Review or repair only the assigned target. Do not start "
+                  "a research idea or upgrade. Use next_step.py --loop review "
+                  "for any recheck."]
     if plan_["agent"] == "auto-review":
         lines += ["", f"Put the line `{REVIEW_MARKER}` in every review body "
                   "you post, after its first line and before any line your "
@@ -781,6 +816,10 @@ def log_line(plan_, outcome, *, run, report, after):
     line = {key: plan_.get(key) for key in (
         "time", "kind", "mode", "ref", "main", "action", "pr", "head", "key",
         "agent", "dispatch", "why", "needs_owner")}
+    if plan_.get("loop"):
+        line["loop"] = plan_["loop"]
+        if plan_["loop"] == "research" and plan_["action"] == "none":
+            line["research_wait"] = True
     if plan_.get("agent") in ("auto-review", "auto-implement"):
         line["provider"] = plan_.get("provider", "claude")
     if plan_.get("quota_wait") and (plan_.get("dispatch") or plan_.get("agent")):
@@ -821,6 +860,8 @@ def should_chain(plan_, outcome, after_decision):
     and the step now due is one a run other than a scheduled one takes.
     That run plans again with every limit, so this only saves the wait for
     the next fire. A step relayed (relay) always starts one."""
+    if plan_.get("loop") == "research":
+        return False
     if plan_.get("relayed"):
         return plan_["mode"] == "live"
     return (plan_["mode"] == "live" and plan_.get("agent") != "smoke" and
@@ -1022,7 +1063,8 @@ def summary_markdown(plan_, outcome=None, line=None):
         rows.append(("Next step", line["next"]))
     table = "\n".join(f"| {name} | {str(value).replace('|', '/')} |"
                       for name, value in rows)
-    return f"### Auto-research\n\n| | |\n| --- | --- |\n{table}\n"
+    title = "Auto-review and fix" if plan_.get("loop") == "review" else "Auto-research"
+    return f"### {title}\n\n| | |\n| --- | --- |\n{table}\n"
 
 
 def prune(lines, now, days=LOG_DAYS):
@@ -1078,7 +1120,7 @@ def run_script(name, *arguments, stdout=subprocess.PIPE):
                           check=False)
 
 
-def next_decision(upstream=None, path=None, skip=(), pr=None):
+def next_decision(upstream=None, path=None, skip=(), pr=None, loop=None):
     """next_step.py's decision and whether it failed, leaving out the pull
     requests `skip` names (held_prs), or for pull request `pr` alone. A
     decision read from `path` stands in for running it."""
@@ -1088,6 +1130,8 @@ def next_decision(upstream=None, path=None, skip=(), pr=None):
             decision = decision[0]
         return decision, str(decision.get("reason", "")).startswith("error:")
     arguments = ["--upstream", upstream] if upstream else []
+    if loop:
+        arguments += ["--loop", loop]
     for held in skip:
         arguments += ["--skip", held]
     arguments += ["--max-auto", str(MAX_AUTO)]
@@ -1169,7 +1213,7 @@ def command_labels(arguments):
     return 0
 
 
-def next_decisions(upstream=None, path=None, skip=()):
+def next_decisions(upstream=None, path=None, skip=(), loop=None):
     """next_step.py's step and its alternatives (the steps due with the
     earlier ones' pull requests left out), and whether it failed."""
     if path:
@@ -1177,6 +1221,8 @@ def next_decisions(upstream=None, path=None, skip=()):
         steps = data if isinstance(data, list) else [data]
         return steps, str(steps[0].get("reason", "")).startswith("error:")
     arguments = ["--upstream", upstream] if upstream else []
+    if loop:
+        arguments += ["--loop", loop]
     for held in skip:
         arguments += ["--skip", held]
     result = run_script("next_step.py", *arguments, "--max-auto",
@@ -1214,12 +1260,13 @@ def plan_second(steps, first_step, first, *, kind, env, log, now):
     """The other agent's plan and step, or None: beside the run's first
     plan `first`, on another pull request, counted with it against the
     day's caps, and only when it may start an agent."""
-    if (not first["agent"] or first.get("provider") == "codex" or
+    if (first.get("loop") == "research" or
+            not first["agent"] or first.get("provider") == "codex" or
             first["agent"] == "smoke" or
             first.get("dispatch") or env["mode"] == "off"):
         return None
     step = second_step(steps, first_step)
-    if step is None:
+    if step is None or not in_loop(step, first.get("loop")):
         return None
     head, branch, protected = None, None, []
     if step.get("pr"):
@@ -1237,6 +1284,8 @@ def plan_second(steps, first_step, first, *, kind, env, log, now):
                   run_number=env["run_number"], ref=env["ref"])
     if not second["agent"]:
         return None
+    if first.get("loop"):
+        second["loop"] = first["loop"]
     second.update(hint=first.get("hint", ""), retry_label=None, slot=2,
                   streak=first.get("streak", []),
                   notify=bool(first_notice(second, log)),
@@ -1322,7 +1371,13 @@ def command_decide(arguments, now=None):
             mode == "live"):
         mode = "dry-run"
     log = own_log(everything, mode, env["ref"])
-    kind = run_kind(now, env["event"], env["requested"], log)
+    loop = os.environ.get("AUTOMATION_LOOP")
+    if loop not in (None, "research", "review"):
+        raise ValueError("unknown automation loop")
+    research = loop == "research"
+    if research:
+        env.update(retry=None, retry_text="")
+    kind = run_kind(now, env["event"], env["requested"], log, loop)
     retry, refuse = env["retry"], None
     if env["retry_text"] and retry is None:
         refuse = (f"the retry input must be a pull request number, not "
@@ -1335,7 +1390,7 @@ def command_decide(arguments, now=None):
     # Without a retry input, main's runs honor the label. A branch's run
     # keeps a log of its own, so it leaves the label for main's.
     label = None
-    if (retry is None and refuse is None and env["mode"] != "off" and
+    if (not research and retry is None and refuse is None and env["mode"] != "off" and
             kind != "smoke" and env["ref"] == "main"):
         try:
             label = labeled_retry(Rest(), REPOSITORY)
@@ -1347,8 +1402,18 @@ def command_decide(arguments, now=None):
             not arguments.decision):
         upstream = upstream_check(arguments.out)
     retried = [{"retry": retry}] if retry else []
-    steps, failed = next_decisions(upstream, arguments.decision,
-                                   skip=held_prs(log + retried))
+    skip = [] if research else held_prs(log + retried)
+    if research and kind != "scheduled":
+        steps, failed = [{"action": "none", "reason": "no research turn due"}], False
+    else:
+        steps, failed = next_decisions(upstream, arguments.decision, skip=skip,
+                                       loop=loop)
+        steps = [step for step in steps if in_loop(step, loop)] or [
+            {"action": "none", "reason": "no eligible step in this loop"}]
+    current_main = main_sha()
+    if (research and env["ref"] == "main" and
+            steps[0].get("research_base", current_main) != current_main):
+        steps = [{"action": "none", "reason": "main moved since this run started"}]
     decision = steps[0]
     head, branch, protected = None, None, []
     pr = decision.get("pr")
@@ -1362,7 +1427,7 @@ def command_decide(arguments, now=None):
     if env["run"]["attempt"] != 1:
         limit = 0
     result = plan(decision, kind=kind, mode=env["mode"], log=log, now=now,
-                  main_sha=main_sha(), head=head, pr_branch=branch,
+                  main_sha=current_main, head=head, pr_branch=branch,
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse, codex_limit=limit)
@@ -1388,13 +1453,15 @@ def command_decide(arguments, now=None):
             if candidate.get("dispatch") or candidate.get("provider") == "codex":
                 decision, result = step, candidate
                 break
+    if loop:
+        result["loop"] = loop
     if result.get("provider") == "codex":
-        result["skip"] = held_prs(log + retried)
+        result["skip"] = skip
     result["hint"] = env["hint"][:300]
     result["retry_label"] = label
     result["notify"] = bool(first_notice(result, log))
     result["streak"] = failure_streak(log)[-10:]
-    result["notice_pending"] = (None if result["notify"] or
+    result["notice_pending"] = (None if research or result["notify"] or
                                 env["mode"] == "off" else unsent_notice(log))
     second = None if failed else plan_second(
         steps, decision, result, kind=kind, env=env, log=log, now=now)
@@ -1458,11 +1525,14 @@ def command_record(arguments):
     ran = runs_agent(plan_) and (plan_["mode"] == "live" or
                                         plan_["agent"] == "smoke")
     after_decision, after_key = None, None
-    if ran and plan_["agent"] != "smoke":
+    if ran and plan_.get("loop") == "research":
+        # Research ends at handoff. Do not plan a review or dispatch a fix.
+        after_key = opened_key(Rest(), plan_)
+    elif ran and plan_["agent"] != "smoke":
         # A pull request's step is judged by that pull request's next step
         # (the other agent's may come first overall).
         decision, failed = next_decision(path=arguments.decision,
-                                         pr=plan_.get("pr"))
+                                         pr=plan_.get("pr"), loop=plan_.get("loop"))
         if not failed:
             after_decision = decision
             head = None

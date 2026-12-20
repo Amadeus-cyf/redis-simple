@@ -746,10 +746,11 @@ Before committing, run the relevant build and tests.
   and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
   with the prompt's steps 0, 2 and 3 and `auto-implement.md`.
-- `.github/workflows/auto-research.yml` runs the automation's coordinator,
-  `.claude/automation/coordinator.py`, in GitHub Actions. It replaces the
-  cloud routine once the `AUTO_RESEARCH_MODE` variable is `live` (`dry-run`
-  plans and logs, with no agents). Keep a run's rules in code with tests,
+- `.github/workflows/auto-research.yml` only starts new research PRs.
+  `auto-review-fix.yml` handles reviews, repairs and retries. Its
+  `AUTO_REVIEW_MODE` defaults to `AUTO_RESEARCH_MODE`. Both workflows
+  call `automation.yml` and share one quota and writer. Restrict both
+  planners and the publisher to the caller's loop. Test the rules in code,
   as `next_step.py`'s are. Every trigger runs main's workflow file, and
   every job checks out `main`. Only the agent job holds Claude credentials,
   in the `auto-research` environment, which only `main` deploys to. Only the
@@ -781,11 +782,10 @@ Before committing, run the relevant build and tests.
   a planted record only once its expected rows are shown to be the
   slowdown's (until then it is exploratory). Never edit a record to make a
   judge pass.
-- The auto-research automation (in GitHub Actions; it opens and reviews
-  `auto/` pull requests, each titled `[autoresearch] Area: what changes`,
-  with up to two open while its two agents work side by side on different
-  ones) starts the agents defined in
-  `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
+- Research opens `auto/` PRs titled `[autoresearch] Area: what changes`,
+  with at most two open. The review loop can review one PR while it
+  fixes a different one. Both workflows use definitions from
+  `.claude/agents/`. The Claude agents run on Opus
   at `xhigh` effort and point to this file and the skills instead of
   copying them. Its implementation runs take turns between a command the
   latest Redis has and this server lacks (`.claude/automation/redis_gaps.py`,

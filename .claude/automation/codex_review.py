@@ -42,7 +42,9 @@ def live(rest, plan, step):
             type(number) is not int or number < 1 or
             not re.fullmatch("[0-9a-f]{40}", head)):
         raise ValueError("invalid fallback plan")
-    current, failed = coordinator.next_decision(pr=number)
+    if plan.get("loop", "review") != "review":
+        raise ValueError("reviews belong to the review loop")
+    current, failed = coordinator.next_decision(pr=number, loop=plan.get("loop"))
     if (failed or current.get("pr") != number or current.get("head") != head or
             current.get("open_threads") != 0 or
             current.get("ci", {}).get("state") != "success" or

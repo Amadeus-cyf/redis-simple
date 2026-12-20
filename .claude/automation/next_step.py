@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Decides the automation's next step from GitHub, and prints it as JSON.
 
-The cloud routine runs this first, then starts the one agent it names:
+The research workflow passes --loop research to open new work. The review
+workflow passes --loop review to maintain existing PRs and repair CI.
+Without --loop, show the combined queue for older callers and diagnostics.
 
   action        what the run does
   fix-ci        before any other step: CI fails on main's head or an open
@@ -1042,12 +1044,16 @@ def handled(pulls, repository, max_auto=1):
 
 
 def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
-           number=None, max_auto=1):
+           number=None, max_auto=1, loop=None):
     """What the decision reads: the driven pull requests' states, in the
     order they are handled (handled()), or with number, that pull
     request's alone (any branch's)."""
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
     order, auto = handled(pulls, repository, max_auto)
+    if loop == "research":
+        # Research needs capacity, main's health and duplicate checks.
+        # A large review queue or a broken PR API must not choose its task.
+        order = []
     # "auto" counts toward the one auto/ pull request; "prs" is the order
     # the pull requests are handled in. With number, that pull request is
     # both, alone, so no upgrade or implement step follows it.
@@ -1060,12 +1066,18 @@ def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
              "unchecked": unchecked(upstream),
              "prs": [pr_state(rest, repository, n, root, sleep)
                      for n in numbers]}
-    if len(counted) < max_auto and number is None:
+    if loop != "review" and len(counted) < max_auto and number is None:
         state["main_ci"] = main_ci(rest, repository)
+        if loop == "research":
+            state["main_head"] = rest.get(
+                f"repos/{repository}/git/ref/heads/main")["object"]["sha"]
         if any(not item["covered_by"] for item in state["upstream"]):
             mark_rejected(state["upstream"], rest.get_all(
                 f"repos/{repository}/pulls?state=closed"))
-    add_ci(state, rest, repository, pulls)
+    if loop:
+        state["loop"] = loop
+    if loop != "research":
+        add_ci(state, rest, repository, pulls)
     return state
 
 
@@ -1568,6 +1580,16 @@ def decide(state, now):
     has one, else the last one's none, or with no auto/ pull request open
     the upgrade or implement step; then ci_failures.py's fix-ci and
     fix-flake, where a merge comes before a pull request's fix-ci."""
+    if state.get("loop") == "research":
+        if len(state["auto"]) >= state.get("max_auto", 1):
+            return {"action": "none", "pr": None,
+                    "reason": "the open research pull request limit is reached"}
+        ci = state.get("main_ci") or {}
+        if (ci.get("conclusion") != "success" or
+                not ci.get("head") or ci["head"] != state.get("main_head")):
+            return {"action": "none", "pr": None,
+                    "reason": "waiting for green CI on main"}
+        return dict(decide_step(state, now), research_base=ci["head"])
     ci = state.get("ci")
     if ci and ci["main_read"]:
         state = {**state, "main_ci": None}
@@ -1583,7 +1605,11 @@ def decide(state, now):
         step["merges_waiting"] = [pr["number"] for pr in merging[1:]]
     if step is None or (step["action"] == "none" and
                         len(state["auto"]) < state.get("max_auto", 1)):
-        step = decide_step(state, now)
+        if state.get("loop") == "review":
+            step = {"action": "none", "pr": None,
+                    "reason": "no review or repair is due"}
+        else:
+            step = decide_step(state, now)
         if waiting:
             step["prs_waiting"] = waiting
     left = [number for number, whose in merges.items() if whose == "owner"]
@@ -1603,6 +1629,8 @@ def alternatives(state, now, count):
     once more without the CI scan's steps, so the pull requests' steps
     behind it show. No request is made again: the gathered state is
     decided anew."""
+    if state.get("loop") == "research":
+        return [decide(state, now)]
     decisions, skip, quiet = [], set(), False
     for _ in range(count):
         current = {**state, "prs": [pr for pr in state["prs"]
@@ -1657,7 +1685,9 @@ def decide_step(state, now):
                         "upstream": state["upstream"]}
         else:
             decision = {"action": "implement", "pr": None,
-                        "reason": "no auto/ pull request is open",
+                        "reason": ("room for a new research pull request"
+                                   if state.get("loop") == "research" else
+                                   "no auto/ pull request is open"),
                         "upstream": state["upstream"]}
         if rejected:
             decision["reason"] += "; not taken again: " + ", ".join(
@@ -1729,6 +1759,8 @@ def skipped(pr, skips):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--loop", choices=("research", "review"),
+                        help="restrict decisions to new work or review and repair")
     parser.add_argument("--upstream", help="check_upstream.py --json output")
     parser.add_argument("--repository", default=REPOSITORY)
     parser.add_argument("--skip", action="append", default=[],
@@ -1745,6 +1777,8 @@ def main():
                         help="print a list of up to N steps, each leaving "
                         "out the earlier ones' pull requests")
     arguments = parser.parse_args()
+    if arguments.loop == "research" and arguments.pr:
+        parser.error("--pr belongs to the review loop")
     upstream, upstream_error = None, None
     if arguments.upstream:
         upstream, upstream_error = read_upstream(arguments.upstream)
@@ -1752,7 +1786,8 @@ def main():
     # wrong still prints a decision: one that starts nothing.
     try:
         state = gather(Rest(), arguments.repository, upstream,
-                       number=arguments.pr, max_auto=arguments.max_auto)
+                       number=arguments.pr, max_auto=arguments.max_auto,
+                       loop=arguments.loop)
         state["prs"] = [pr for pr in state["prs"]
                         if not skipped(pr, arguments.skip)]
         now = datetime.datetime.now(datetime.timezone.utc)

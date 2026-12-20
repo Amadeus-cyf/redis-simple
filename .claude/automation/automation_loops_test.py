@@ -1,0 +1,195 @@
+"""Run the two entry points offline, including the recorded PR #123."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+import agent_evidence
+import eval_agent
+import coordinator as c
+import coordinator_test as runs
+import next_step
+import next_step_test as github
+
+
+class Decisions(unittest.TestCase):
+    def setUp(self):
+        self.case = github.NextStepTest()
+        self.case.setUp()
+        self.run = dict(status="completed", conclusion="success",
+                        created_at="2026-12-01T00:00:00Z", head_sha=runs.MAIN)
+        self.case.responses[github.BASE + "/actions/workflows/ci.yml/runs"
+                            "?branch=main&event=push&per_page=10"] = {
+                                "workflow_runs": [self.run]}
+        self.case.responses[github.BASE + "/git/ref/heads/main"] = {
+            "object": {"sha": runs.MAIN}}
+
+    def steps(self, loop, limit=2):
+        status, result, errors = self.case.run_main(
+            "--loop", loop, "--max-auto", str(limit), "--alternatives", "4")
+        self.assertEqual(status, 0, errors)
+        return result
+
+    def test_same_queue_two_different_results(self):
+        with patch.object(next_step, "pr_state") as read, \
+                patch.object(next_step, "add_ci") as scan:
+            research = self.steps("research")
+            read.assert_not_called()
+            scan.assert_not_called()
+        self.assertEqual([(s["action"], s["pr"]) for s in research],
+                         [("implement", None)])
+        review = self.steps("review")
+        self.assertEqual(review[0]["pr"], 123)
+        self.assertFalse(any(s["action"] in c.RESEARCH_ACTIONS for s in review))
+
+    def test_capacity_red_or_stale_main_never_become_research_fixes(self):
+        self.assertEqual(self.steps("research", limit=1)[0]["action"], "none")
+        for change in (dict(conclusion="failure"), dict(status="in_progress"),
+                       dict(head_sha="a" * 40)):
+            with patch.dict(self.run, change):
+                self.assertEqual(self.steps("research")[0]["action"], "none")
+
+    def test_upgrade_uses_duplicate_checks_even_with_review_pending(self):
+        upstream = {"behind": [{"name": "Redis", "current": "1", "latest": "2",
+                                "keywords": ["example-release"]}]}
+        for title, expected in (("other", "upgrade"), ("Example-release", "implement")):
+            self.case.pull()["title"] = title
+            state = next_step.gather(self.case.rest(), github.REPOSITORY,
+                                     upstream, max_auto=2, loop="research")
+            self.assertEqual(next_step.decide(state, github.NOW)["action"], expected)
+
+    def test_empty_review_never_fills_research_capacity(self):
+        self.case.responses[github.BASE + "/pulls?state=open"] = []
+        self.assertEqual([s["action"] for s in self.steps("review")], ["none"])
+
+
+class Coordinator(unittest.TestCase):
+    def setUp(self):
+        self.cmd = runs.CommandsTest()
+        self.addCleanup(self.cmd.doCleanups)
+        self.cmd.setUp()
+
+    def test_research_handoff_does_not_scan_or_continue_reviews(self):
+        with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="schedule",
+                        RETRY="175"):
+            result, folder = self.cmd.decide(
+                [runs.REVIEW, runs.IMPLEMENT, dict(runs.REVIEW, pr=8)], runs.SUNDAY_0107)
+        self.assertEqual(result["agent"], "auto-implement")
+        self.assertEqual(result["focus"], "feature")
+        self.assertIsNone(result["retry"])
+        self.assertIsNone(result["notice_pending"])
+        self.assertFalse((Path(folder) / "plan-2.json").exists())
+        self.assertIn("Never review", (Path(folder) / "brief.md").read_text())
+        self.cmd.labeled.assert_not_called()
+        with patch.object(c, "next_decision") as queue, \
+                patch.object(c, "opened_key", return_value="opened #321") as opened:
+            line, _ = self.cmd.record(result, runs.REVIEW, AGENT_RESULT="success")
+            queue.assert_not_called()
+            opened.assert_called_once()
+        self.assertEqual(line["loop"], "research")
+        self.assertEqual(line["outcome"], "success")
+        self.assertFalse(c.should_chain(result, "success", runs.REVIEW))
+
+    def test_off_day_and_event_do_not_run_research(self):
+        for event in ("schedule", "workflow_run", "push", "issue_comment"):
+            with patch.dict(os.environ, EVENT=event, AUTOMATION_LOOP="research"), \
+                    patch.object(c, "next_decisions") as scan:
+                result, _ = self.cmd.decide(runs.IMPLEMENT)
+            self.assertIsNone(result["agent"])
+            scan.assert_not_called()
+        self.cmd.labeled.assert_not_called()
+
+    def test_manual_research_denies_repairs_and_dispatches(self):
+        with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="workflow_dispatch"):
+            for step in (runs.REVIEW, dict(runs.REVIEW, action="fix", dispatch="benchmark"),
+                         dict(runs.IMPLEMENT, main_ci={"conclusion": "failure"}),
+                         dict(runs.IMPLEMENT, fix_branch="other"),
+                         dict(runs.IMPLEMENT, research_base="0" * 40),
+                         dict(runs.IMPLEMENT, action="fix-ci")):
+                result, _ = self.cmd.decide(step)
+                self.assertIsNone(result["agent"])
+                self.assertFalse(result.get("dispatch"))
+            result, _ = self.cmd.decide(dict(runs.IMPLEMENT, action="upgrade"))
+            self.assertEqual(result["action"], "upgrade")
+            self.assertEqual(result["agent"], "auto-implement")
+
+    def test_review_on_a_research_day_cannot_take_the_turn(self):
+        with patch.dict(os.environ, AUTOMATION_LOOP="review", EVENT="schedule"):
+            result, folder = self.cmd.decide(
+                [runs.IMPLEMENT, runs.REVIEW, runs.IMPLEMENT], runs.SUNDAY_0107)
+        self.assertEqual(result["kind"], "hourly")
+        self.assertEqual(result["agent"], "auto-review")
+        self.assertFalse((Path(folder) / "plan-2.json").exists())
+        self.cmd.labeled.assert_called_once()
+        self.assertTrue(c.scheduled_due(runs.SUNDAY_0107, [result]))
+        self.assertIn("Auto-review", c.summary_markdown(result))
+
+    def test_review_and_fix_can_share_two_slots(self):
+        fix = dict(runs.REVIEW, action="fix", pr=42)
+        with patch.dict(os.environ, AUTOMATION_LOOP="review"):
+            first, folder = self.cmd.decide([runs.REVIEW, runs.IMPLEMENT, fix])
+        second = json.loads((Path(folder) / "plan-2.json").read_text())
+        self.assertEqual((first["loop"], second["loop"]), ("review", "review"))
+        self.assertEqual((second["action"], second["pr"]), ("fix", 42))
+
+    def test_quota_is_shared_but_slot_selection_stays_separate(self):
+        from codex_review_test import LIMIT, STEP
+        state = Path(self.cmd.root) / "state"
+        state.mkdir()
+        self.cmd.write("state/runs.jsonl", dict(LIMIT, loop="review"))
+        with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="workflow_dispatch"):
+            held, _ = self.cmd.decide(runs.IMPLEMENT)
+            self.assertTrue(held["quota_wait"])
+            with patch.dict(os.environ, CODEX_FALLBACK_LIMIT="2"):
+                result, _ = self.cmd.decide([STEP, runs.IMPLEMENT])
+        self.assertEqual((result["action"], result["provider"]), ("implement", "codex"))
+        self.cmd.write("state/runs.jsonl", dict(LIMIT, loop="research"))
+        with patch.dict(os.environ, AUTOMATION_LOOP="review", CODEX_FALLBACK_LIMIT="2"):
+            review, _ = self.cmd.decide([runs.IMPLEMENT, dict(STEP, branch="feature")])
+        self.assertEqual((review["action"], review["provider"]), ("review", "codex"))
+
+    def test_waiting_for_main_does_not_use_todays_turn(self):
+        with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="schedule"):
+            held, _ = self.cmd.decide({"action": "none"}, runs.SUNDAY_0107)
+        row = c.log_line(held, "none", run={}, report={}, after=None)
+        self.assertTrue(c.scheduled_due(runs.SUNDAY_0107, [row]))
+
+    def test_evaluation_keeps_repairs_out_of_research(self):
+        rest = Mock()
+        rows = [runs.record(runs.MONDAY_1500, agent="auto-implement", run=1,
+                            loop="research", action="implement"),
+                runs.record(runs.MONDAY_1500, agent="auto-implement", run=2,
+                            loop="review", action="fix", outcome="failure"),
+                runs.record(runs.MONDAY_1500, agent="auto-review", run=3)]
+        log = "\n".join(map(json.dumps, rows))
+        rest.get.return_value = dict(encoding="base64",
+                                     content=base64.b64encode(log.encode()).decode())
+        rest.get_all.return_value = []
+        activity = agent_evidence.activity(rest, 10)
+        report = eval_agent.costs([], activity, {})
+        self.assertIn("| research | 1/1 |", report)
+        self.assertIn("| review | 0/1 |", report)
+        self.assertIn("| unclassified | 1/1 |", report)
+
+    def test_entry_points_and_protected_files(self):
+        workflows = Path(c.ROOT) / ".github/workflows"
+        def read(name):
+            path = f".github/workflows/{name}.yml"
+            self.assertIn(path, c.PROTECTED)
+            return (workflows / (name + ".yml")).read_text()
+        research, review = read("auto-research"), read("auto-review-fix")
+        worker, relay = read("automation"), read("auto-loop")
+        self.assertIn("loop: research", research)
+        self.assertIn("loop: review", review)
+        for event in ("workflow_run:", "issue_comment:", "push:", "retry:"):
+            self.assertNotIn(event, research)
+            self.assertIn(event, review)
+        for job in (worker, relay):
+            self.assertNotIn("gh workflow run auto-research.yml", job)
+            self.assertIn("gh workflow run auto-review-fix.yml", job)
+        self.assertIn("AUTOMATION_LOOP:", worker)
+        self.assertIn("queue: max", worker)
+        self.assertNotIn("secrets: inherit", review + research)

@@ -52,6 +52,7 @@ def live(rest, plan, step, folder):
             or plan["mode"] != "live" or plan["ref"] != "main"
             or main != os.environ["GITHUB_SHA"] or step["action"] != action
             or step["pr"] != number or not re.fullmatch("[0-9a-f]{40}", head or main)
+            or not coordinator.in_loop(step, plan.get("loop"))
             or not model_quota.eligible(step, head, branch, main)
             or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)
             or rest.get(BASE + "/git/ref/heads/main")["object"]["sha"] != main):
@@ -59,7 +60,8 @@ def live(rest, plan, step, folder):
     git("check-ref-format", "refs/heads/" + branch)
     upstream = folder / "upstream.json"
     steps, failed = coordinator.next_decisions(
-        str(upstream) if upstream.exists() else None, skip=plan.get("skip", ()))
+        str(upstream) if upstream.exists() else None, skip=plan.get("skip", ()),
+        loop=plan.get("loop"))
     if failed or step not in steps:
         raise ValueError("the planned step is no longer due")
     if number:

@@ -1,17 +1,16 @@
 # Auto-research automation
 
-A cloud routine that works on this repository by itself:
+Two GitHub Actions workflows share a coordinator and a run log.
 
-- It opens small pull requests of its own: performance ideas, upgrades, and CI
-  fixes.
-- It reviews and fixes every open pull request from this repository's
-  branches.
-- It keeps CI green.
+- **Research** opens at most one new PR per turn for a performance
+  improvement, a Redis feature or a version upgrade.
+- **Review and fix** handles reviews, fixes, CI repairs and benchmark
+  follow-up. The PR author can opt out by removing `auto-loop` on a
+  non-`auto/` branch.
 - Only the owner merges.
 
-This folder holds the routine's prompt (`routine-prompt.md`), the scripts a run
-uses to choose its step, and their tests. The two agents a run starts are
-defined in `.claude/agents/`.
+See [Coordinator](#coordinator-github-actions) for the current workflows.
+The cloud routine and its prompt are the earlier deployment option.
 
 Contents: [At a glance](#at-a-glance) · [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
 [Pull requests it drives](#pull-requests-it-drives) ·
@@ -24,23 +23,22 @@ Contents: [At a glance](#at-a-glance) · [How a run works](#how-a-run-works) · 
 
 ## At a glance
 
-How the parts fit, as the GitHub Actions coordinator runs them
-(`AUTO_RESEARCH_MODE=live`; "Coordinator (GitHub Actions)" has the details):
+The caller selects the loop. The worker keeps both loops within the
+same model budget.
 
 ```mermaid
 flowchart LR
-  T["Triggers: hourly, CI or benchmark ends,<br/>main moves, the owner comments"] --> D
-  subgraph C["auto-research.yml (coordinator.py)"]
-    D["Decide: next_step.py<br/>picks one step"] --> A["Agent: auto-implement<br/>or auto-review"]
-    A --> R["Record: outcome,<br/>run log, next run"]
-  end
-  G[("GitHub: pull requests, reviews,<br/>labels, CI, verdicts")] --> D
-  L[("Run log and ledger:<br/>auto-research-state branch")] --> D
-  A -->|"commits, reviews, comments"| G
-  R --> L
-  G --> V["ci.yml and benchmark.yml<br/>(the judge, from main)"]
-  V --> T
-  O(("Owner")) -->|"merges, labels, comments"| G
+  S["Clock or manual research run"] --> R["auto-research.yml"]
+  R --> N["New idea, feature or upgrade"]
+  N --> P["New PR"]
+  P --> G["CI and benchmark"]
+  G --> V["auto-review-fix.yml"]
+  E["PR events, main push, review timer"] --> V
+  V --> Q["Review, repair or remeasure"]
+  Q --> G
+  Q --> O["Owner decides whether to merge"]
+  R --> L[("Shared run log and quota")]
+  V --> L
 ```
 
 The life of an `auto/` pull request (a labeled one joins at "Ready"):
@@ -77,14 +75,17 @@ flowchart TD
 
 ## How a run works
 
+This section describes the optional cloud routine. For GitHub Actions,
+see [Coordinator](#coordinator-github-actions).
+
 1. **Bootstrap.** The routine's own text only clones the repository, checks
    out `main`, and hands over to `routine-prompt.md` ("Owner setup", step
    1). A merged change to the prompt takes effect on the next run.
 2. **Which run is this.** The prompt's step 0 reads the Project's
    `claude/daily-automation-log.md` and decides whether to go on, and as
    which run ("When it runs").
-3. **Decide.** `check_upstream.py` lists what is behind upstream (an
-   `hourly` run skips it), and `next_step.py` prints one step as JSON, from
+3. **Decide.** `check_upstream.py` checks for upgrades on a research
+   turn, and `next_step.py` prints one step as JSON, from
    GitHub's state, never from the notes.
 4. **Act.** The step chooses the agent, which runs on Opus at `xhigh` effort:
 
@@ -113,7 +114,7 @@ the three runs below that applies, unless the log ends it at once (below):
 | Start | When | Does |
 | --- | --- | --- |
 | Resume | any fire, on any day, after a run a usage limit or an error stopped or cut off | carries that run on: a scheduled one as a scheduled run, any other as a `resume` run |
-| Schedule | Sunday, Tuesday, and Thursday: the first fire from 01:07 that finds the day's scheduled run not finished | the day's run: any step, new pull requests included |
+| Schedule | Sunday, Tuesday, and Thursday: the first fire from 01:07 that finds the day's scheduled run not finished | research only, one `implement` or `upgrade` step |
 | Hourly | any other fire | one step on a pull request the automation drives, or a CI fix (an `hourly` run); otherwise ends at once, writing nothing |
 | Event | when GitHub fires it ("Runs GitHub starts") | one step on an open pull request, or a CI fix |
 | By hand | **Run now**, the RemoteTrigger API's `run`, or a post to the Fire URL | a fire of the schedule; a Fire URL post with a payload line is an event run |
@@ -145,12 +146,9 @@ The log keeps runs from overlapping:
   day (`capped`); after that, the day's fires end at once but for its
   scheduled run. Scheduled runs are not capped.
 
-An event, `resume`, or `hourly` run takes only `fix-ci`, or `fix`, `close`,
-`ready`, `review`, and `final-check` on an open pull request. New pull
-requests (`implement`, `upgrade`, `fix-flake`) wait for a scheduled run. The
-`hourly` runs also take what GitHub's fires leave: a merge `main-moved`
-missed (a push to main while the fires were off), or a `no-gain` close,
-since a failed benchmark run fires nothing.
+Event, review resume and hourly runs take the review queue, including
+`fix-ci` and `fix-flake`. A scheduled research turn can only take
+`implement` or `upgrade`. Retrying a turn keeps its original loop.
 
 ## Pull requests it drives
 
@@ -173,15 +171,14 @@ since a failed benchmark run fires nothing.
   force-push, no rebase, no new branch), keep its title and body, and close
   it only on its `no-gain` verdict.
 
-`next_step.py` takes the first step that applies, in this order:
+`next_step.py --loop review` gives priority to a CI failure on main,
+then a merge a PR needs, then a PR's CI failure. It handles repair PRs,
+labeled PRs and other `auto/` PRs in that order. It may take a flaky
+test repair when no PR needs work.
 
-1. main's CI failure (`fix-ci`);
-2. the first merge a pull request needs (`fix`);
-3. a pull request's CI failure (`fix-ci`);
-4. the `auto/fix-ci-` and `auto/fix-flake-` pull requests;
-5. the labeled pull requests, oldest first;
-6. the `auto/` pull request;
-7. otherwise an `upgrade`, a `fix-flake`, or a new idea (`implement`).
+`next_step.py --loop research` checks capacity and main's CI. It takes
+an uncovered upgrade first, then an implementation idea. It never
+selects a step on an existing PR.
 
 The squash-merge title is `COMMIT_OR_PR_TITLE`: a pull request of one commit
 lands as that commit's subject, which has no tag; one of more commits lands as
@@ -227,6 +224,11 @@ its title, tag included, unless it is removed in GitHub's merge box.
   loop waits for, and a `Caps:` line with the rounds, reviews, and fixes used.
 
 ## Agent evaluation
+
+The outcome report groups recent steps by loop. A fix performed by
+`auto-implement` belongs to review. Older records without a loop remain
+unclassified. Count a performance gain only after verifying the PR's
+benchmark and CI on the same head.
 
 Run from the repository root with Python 3 and an authenticated `gh`.
 The report is read-only and has no effect on the gate or agent schedule.
@@ -432,30 +434,38 @@ server, whose cost is known.
 
 ## Coordinator (GitHub Actions)
 
-The routine's replacement, phased in by a variable.
-`.github/workflows/auto-research.yml` runs `coordinator.py`, so the rules of a
-run are code with tests, and only the agent itself uses Claude.
+The two callers pass a fixed loop to `automation.yml`. Its Decide job
+runs `coordinator.py` and `next_step.py` on the trusted checkout. A single
+writer records the outcome, ledger and loop on `auto-research-state`.
+Plans share the Claude cooldown, daily caps, Codex allowance and alerts.
 
-| Job | Does | Uses Claude |
+| Workflow | Trigger | Work |
 | --- | --- | --- |
-| Decide | reads the run log and `next_step.py`'s step, plans the run (`plan.json`), and writes the agent's brief | no |
-| Agent | runs `auto-implement` or `auto-review` through claude-code-action; it may push only to its step's branch | yes |
-| Record | sorts out how the run ended, checks that the step moved on, appends to the run log, and starts the next run when one is due | no |
+| `auto-research.yml` | Hourly at minute 7 or manual | One new idea, Redis feature or upgrade. Only `auto-implement` may run. |
+| `auto-review-fix.yml` | Hourly at minute 37, PR events, main pushes, completed CI or benchmark, manual | Reviews, fixes, CI repairs, draft transitions, benchmark dispatch and verified no-gain closure. |
 
-- **When:** hourly at minute 7, and at once when CI or the benchmark ends,
-  `main` moves, or the owner comments on a pull request. When one is opened,
-  reopened, marked ready, or labeled `auto-loop`, `auto-loop.yml` starts a
-  run. Runs queue, one at a time.
-- **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
-  plans and logs every run but starts no agent; `live` starts them.
-- **Two agents at once:** Decide takes the first step due and, for the other
-  agent, the next one due on another pull request (`next_step.py
-  --alternatives`, `plan_second`). Agent and Agent 2 run side by side, so
-  the review agent reviews one pull request while the implementation agent
-  builds or fixes another, or starts the next idea on a scheduled run. Both
-  count toward one daily cap; Record logs each (the second as `slot: 2`) and
-  judges a pull request's step by that pull request's next step, and new
-  work by whether its branch opened a pull request.
+- Research takes the first eligible turn on Sunday, Tuesday and Thursday
+  from 01:00 Tokyo time. Manual dispatch requests a turn directly. With
+  two research PRs open or without green CI for the current main commit,
+  a scheduled turn waits for the next hourly check that day. A PR awaiting
+  review does not otherwise block new work.
+- Research ends when the planned branch opens a PR or the experiment
+  stops. It never starts the review agent or a second slot. The separate
+  review workflow can review one PR and repair a different PR together.
+  Only that workflow consumes retries or dispatches follow-up runs.
+- `AUTO_RESEARCH_MODE` controls research. `AUTO_REVIEW_MODE` controls
+  review and defaults to `AUTO_RESEARCH_MODE` when unset, preserving
+  existing deployments. Each accepts `live`, `dry-run` or `off`. Set
+  `AUTO_REVIEW_MODE=off` for research alone. Set both to `off` to stop
+  all agent runs. Dry runs log plans without model calls.
+- Preview either queue using read-only GitHub requests. Pass the output
+  of `check_upstream.py --json` via `--upstream` to include upgrades.
+
+```sh
+python3 .claude/automation/next_step.py --loop research --max-auto 2
+python3 .claude/automation/next_step.py --loop review --max-auto 2 --alternatives 4
+```
+
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
   repair. GitHub holds the state, and the next run plans from it. A job
   that fails after its step moved on (an agent that ends without its
@@ -491,14 +501,14 @@ run are code with tests, and only the agent itself uses Claude.
 - **Permission mode:** the agents run in auto mode (`--permission-mode
   auto`). `allowed_bots` turns the action's default off, and its fallback
   refuses every command that is not read-only.
-- **The agents' posts:** in GitHub Actions they post as `claude[bot]`.
+- **The agents' posts:** the Claude agents post as `claude[bot]`.
   `next_step.py` and `review_loop.py` read that account's tagged posts as
   the agents', and any other bot's as a bot's.
 
 | Rule | Limit |
 | --- | --- |
-| Scheduled run, the only one that opens pull requests | Sunday, Tuesday, and Thursday: the first fire from 01:00 Asia/Tokyo, again at the next fire if it failed |
-| Other runs | only `fix`, `fix-ci`, `ready`, `close`, `review`, and `final-check` |
+| Scheduled research turn | Sunday, Tuesday, and Thursday: the first fire from 01:00 Asia/Tokyo, again at the next fire if it failed |
+| Review runs | only `fix`, `fix-ci`, `fix-flake`, `ready`, `close`, `review`, and `final-check` |
 | Agents a day outside scheduled runs | 12 |
 | After a usage limit | wait for the reset in the rejected quota event, or 30 minutes if missing. A wait of an hour or more raises one `auto-research-alert` issue |
 | During a quota wait | a due benchmark can run even behind a blocked agent, subject to the usual checks. Neither the wait nor that dispatch spends the scheduled turn |
@@ -525,7 +535,7 @@ and where it is here:
 | --- | --- | --- |
 | Agents "identified, sandboxed, limited in their network access, and monitored with a path to human review" | [AI R&D Risk Update][risk], §3.2.8 | a fresh runner per agent, pushes only to its step's branch, a transcript of every run, and a person merges every change |
 | "Eyes on everything": centralized logs, analyzed | [AI R&D Risk Update][risk], §4 | every run in `runs.jsonl`; transcripts for 90 days |
-| Able to turn off what monitoring cannot cover | [AI R&D Risk Update][risk], §4 | `AUTO_RESEARCH_MODE=off` |
+| Able to turn off what monitoring cannot cover | [AI R&D Risk Update][risk], §4 | set both modes to `off` |
 | Staged rollout | [AI R&D Risk Update][risk], §3.2.3 | `dry-run` next to the routine first, then `live` |
 | Watch for reward hacking | [AI R&D Risk Update][risk], §3.2.7 | the judge and the coordinator always come from `main`; an `auto/` pull request that changes them goes to the owner; the held-out workload changes every run |
 | Session state outside the harness, so the harness can die | [Scaling Managed Agents][managed] | GitHub and the run log hold the state |
@@ -605,11 +615,11 @@ during a confirmed Claude quota pause, use the following settings.
 
    ```sh
    gh variable set AUTO_RESEARCH_MODE --body dry-run --repo Amadeus-cyf/redis-simple
-   gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple -f kind=smoke
+   gh workflow run auto-review-fix.yml --repo Amadeus-cyf/redis-simple -f kind=smoke
    ```
 
    **Feature tests on a branch.** Dispatch the workflow on a branch to run
-   that branch's coordinator. An `auto` or `scheduled` run only plans, so
+   that branch's coordinator. A normal branch dispatch only plans, so
    `main`'s runs stay the only ones that act. A smoke run's agent uses the
    `auto-research-test` environment: the same token, but each job waits for
    your approval on the run's page, so no branch (the agents' own included)
@@ -617,7 +627,7 @@ during a confirmed Claude quota pause, use the following settings.
    from `main`'s, are logged with their branch, and start no next run.
 
    The Claude GitHub App gives its token only to a workflow file identical
-   to `main`'s. So a branch that changes `auto-research.yml` tests Decide,
+   to `main`'s. A branch changing the review workflow tests Decide,
    Record, and the agent's setup, and its agent is logged `skipped` until
    the change merges. A branch that changes only the coordinator, the
    agents, or the scripts runs its agent in full.
@@ -626,7 +636,7 @@ during a confirmed Claude quota pause, use the following settings.
    gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/auto-research-test \
      -F 'reviewers[][type]=User' -F 'reviewers[][id]=43771138' -F prevent_self_review=false
    gh secret set CLAUDE_CODE_OAUTH_TOKEN --env auto-research-test --repo Amadeus-cyf/redis-simple
-   gh workflow run auto-research.yml --repo Amadeus-cyf/redis-simple --ref <branch> -f kind=smoke
+   gh workflow run auto-review-fix.yml --repo Amadeus-cyf/redis-simple --ref <branch> -f kind=smoke
    ```
 
 4. **The switch.** Once a day of dry-run plans matches the routine's steps:
@@ -763,7 +773,7 @@ read. Their docstrings hold the details.
 | `review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
 | `hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |
-| `coordinator.py decide`, `record`, `append` | plans, records, and logs a run of `auto-research.yml` ("Coordinator") |
+| `coordinator.py decide`, `record`, `append` | plans, records, and logs either loop via `automation.yml` ("Coordinator") |
 | `eval_judge.py [--baseline-ref REF]` | scores the benchmark judge on the recorded runs ("Evaluating the automation") |
 | `gh_rest.py` | the `gh api` calls, retried when a failure may pass |
 

@@ -311,6 +311,8 @@ def activity(rest, limit):
                        ideas=eval_idea.recorded(record.get("ideas")))
             if type(record.get("opened")) is int:
                 row["opened"] = record["opened"]
+        if record.get("loop") in ("research", "review"):
+            row["loop"] = record["loop"]
         if record.get("provider") == "codex":
             # No Claude transcript is expected for this run.
             row.update(provider="codex", started=record.get("model_started"),

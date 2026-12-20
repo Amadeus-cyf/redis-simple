@@ -133,6 +133,13 @@ def costs(pulls, activity, rates):
                 opened = sum(bool(r.get("opened")) for r in rows)
                 lines.append(f"| {provider} | {successes}/{len(rows)} | "
                              f"{selected} | {opened} |")
+    if any(r.get("loop") for r in activity):
+        lines += ["", "| Loop | Successful steps |", "| --- | ---: |"]
+        for loop in ("research", "review", "unclassified"):
+            rows = [r for r in activity if r.get("loop", "unclassified") == loop]
+            if rows:
+                successes = sum(r["outcome"] == "success" for r in rows)
+                lines.append(f"| {loop} | {successes}/{len(rows)} |")
     if activity:
         outcomes = collections.Counter(r["outcome"] for r in activity)
         # A run without a transcript stopped before the model started.

@@ -104,7 +104,7 @@ class FallbackTest(unittest.TestCase):
         self.assertIn("Codex fallback", "\n".join(eval_agent.costs([], activity, {})))
 
     def test_job_boundaries(self):
-        workflow = Path(coordinator.ROOT) / ".github/workflows/auto-research.yml"
+        workflow = Path(coordinator.ROOT) / ".github/workflows/automation.yml"
         jobs = workflow.read_text().split("\n  codex:\n")[1]
         model, publish = jobs.split("\n  publish:\n")
         publish = publish.split("\n  record:\n")[0]

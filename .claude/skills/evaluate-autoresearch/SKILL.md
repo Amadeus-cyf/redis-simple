@@ -8,6 +8,21 @@ description: Screen redis-simple optimization ideas before coding or evaluate th
 Run from the repository root with Python 3. Only collecting a new snapshot
 needs an authenticated `gh`. Keep temporary files outside the checkout.
 
+## Separate research from review
+
+Read `loop` in the run log or evaluation snapshot. Research steps create
+new ideas, features or upgrades. Review steps include repairs made by
+`auto-implement`, even when a CI repair opens a PR. Keep historical
+records without a loop unclassified. Check `provider` for Codex attempts.
+A successful step measures progress. Check the PR head, CI and benchmark
+to count an optimization gain.
+
+For a routing change, run the recorded PR and synthetic queue tests.
+
+```sh
+python3 -m unittest discover -s .claude/automation -p 'automation_loops_test.py'
+```
+
 ## Screen optimization ideas before coding
 
 For each proposal, check previous PRs, the ledger and rejected attempts.
