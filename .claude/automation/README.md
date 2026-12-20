@@ -539,6 +539,48 @@ and where it is here:
 [compiler]: https://www.anthropic.com/engineering/building-c-compiler
 [science]: https://www.anthropic.com/research/long-running-claude
 
+### Codex fallback
+
+Claude remains the default. To let Codex take one eligible step per run
+during a confirmed Claude quota pause, use the following settings.
+
+1. In the existing main-only `auto-research` environment, set
+   `OPENAI_API_KEY` and `CODEX_PUBLISH_TOKEN`. The latter must identify a
+   trusted collaborator. Scope it to this repository with read and write
+   access to contents, issues and pull requests. Leave workflow writes off.
+2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
+   to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
+   value disables the fallback. The cap counts recorded attempts per Tokyo
+   day. OpenAI API usage is billed separately. Set spending controls on
+   the API project too.
+3. Check Decide's provider and Record's outcome on the next live trigger.
+   Dry runs, smoke tests, branch runs and reruns never start the fallback.
+   A missing or invalid reset causes the usual 30-minute wait. At the
+   reset the next eligible trigger uses Claude again.
+
+| Step | What can run |
+| --- | --- |
+| Review or final check | Read-only inspection of a ready PR with green CI, a passing or unnecessary benchmark and no open threads. The publisher posts a comment review. Only the owner merges. |
+| Scheduled work or CI repair | A new draft on the planned `auto/` branch. The publisher marks finished work ready. |
+| Fix | One commit on the exact head of a same-repository `auto/` or opted-in PR targeting main. Merges and retargets wait for Claude. |
+| Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
+
+- The model job uses the [Codex action](https://github.com/openai/codex-action)
+  without publishing credentials. Code work uses a disposable worktree.
+  Its report and patch are untrusted. The publisher runs main's scripts,
+  checks the plan digest, repeats the decision and compares the PR context.
+- Only additions and edits to regular text files on the allowlist in
+  `codex_implement.py` can ship. The limits are 40 files and a 512,000-byte
+  patch. Workflows, dependency pointers, the automation and the judge
+  cannot change. Unsupported upgrades wait for Claude.
+- A step gets at most one Codex attempt per day. A failed fallback updates
+  the quota alert and stops further attempts for that day. A rejected
+  experiment records its evidence without opening a PR. A successful
+  fallback leaves Claude's alert open until Claude makes progress.
+- The evaluator splits step outcomes and selected ideas by provider and
+  tags Codex forecasts. Codex costs are unavailable from Claude transcripts.
+  Check API billing separately. CI and the benchmark still gate every PR.
+
 ### Coordinator setup
 
 1. **The environment and the token.** Only `main` may deploy to

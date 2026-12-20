@@ -89,6 +89,8 @@ jobs:
       statuses: read
     outputs:
       agent: ${{ steps.plan.outputs.agent }}
+      codex: ${{ steps.plan.outputs.codex }}
+      plan_hash: ${{ steps.plan.outputs.plan_hash }}
       run: ${{ steps.plan.outputs.run }}
       dispatch_pr: ${{ steps.plan.outputs.dispatch_pr }}
       branch: ${{ steps.plan.outputs.branch }}
@@ -118,6 +120,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ vars.AUTO_RESEARCH_MODE }}
+          CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_FALLBACK_LIMIT || '' }}
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
           HINT: ${{ inputs.hint }}
@@ -127,7 +130,11 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 .claude/automation/coordinator.py decide --state state --out plan
+        run: |
+          python3 .claude/automation/coordinator.py decide --state state --out plan
+          if [[ -n "$CODEX_FALLBACK_LIMIT" ]]; then
+            python3 .claude/automation/codex_fallback.py digest plan >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: plan
@@ -337,9 +344,122 @@ jobs:
         run: |
           git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
 
+  # Only the main checkout supplies tools. Reviews inspect PR objects
+  # read-only. Implementation runs work in a disposable checkout.
+  codex:
+    name: Codex fallback
+    needs: decide
+    if: needs.decide.outputs.codex == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    timeout-minutes: 120
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      answer: ${{ steps.review.outputs.final-message }}
+      snapshot: ${{ steps.prepare.outputs.snapshot }}
+      edit: ${{ steps.prepare.outputs.edit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - name: Install implementation tools from main
+        if: needs.decide.outputs.agent == 'auto-implement'
+        run: |
+          scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - name: Recheck eligibility and prepare the task
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
+          CONFIGURED: ${{ secrets.OPENAI_API_KEY != '' && secrets.CODEX_PUBLISH_TOKEN != '' }}
+        run: |
+          [[ "$CONFIGURED" == true ]] || { echo "::error::Missing Codex fallback credentials"; exit 1; }
+          python3 .claude/automation/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
+      - name: Run without publishing credentials
+        id: review
+        uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11  # v1.16
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          prompt-file: codex-prompt.md
+          output-schema-file: codex-schema.json
+          sandbox: ${{ steps.prepare.outputs.edit == 'true' && 'workspace-write' || 'read-only' }}
+          safety-strategy: drop-sudo
+          allow-bot-users: 'github-actions[bot],claude[bot]'
+
+      - name: Export the proposed change as data
+        if: steps.prepare.outputs.edit == 'true'
+        env:
+          BASE: ${{ steps.prepare.outputs.base }}
+        run: |
+          git -C candidate add -A -- . ':!third_party'
+          git -C candidate diff --cached --no-ext-diff --no-textconv --no-renames --binary "$BASE" > "$RUNNER_TEMP/change.patch"
+      - uses: actions/upload-artifact@v7
+        if: steps.prepare.outputs.edit == 'true'
+        with:
+          name: proposed-change
+          path: ${{ runner.temp }}/change.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  # No model or PR code runs here. The patch is applied to the index only.
+  publish:
+    name: Publish Codex result
+    needs: [decide, codex]
+    if: needs.codex.result == 'success' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    timeout-minutes: 10
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      report: ${{ steps.post.outputs.report }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@v8
+        if: needs.codex.outputs.edit == 'true'
+        with:
+          name: proposed-change
+          path: ${{ runner.temp }}/proposal
+      - name: Recheck the decision and publish on the exact head
+        id: post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEX_PUBLISH_TOKEN: ${{ secrets.CODEX_PUBLISH_TOKEN }}
+          PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
+          ANSWER: ${{ needs.codex.outputs.answer }}
+          SNAPSHOT: ${{ needs.codex.outputs.snapshot }}
+        run: python3 .claude/automation/codex_fallback.py publish "${RUNNER_TEMP}/plan"
+
   record:
     name: Record
-    needs: [decide, agent, agent_2]
+    needs: [decide, agent, agent_2, codex, publish]
     if: always() && needs.decide.result == 'success'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -375,12 +495,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ vars.AUTO_RESEARCH_MODE }}
-          AGENT_RESULT: ${{ needs.agent.result }}
+          AGENT_RESULT: ${{ needs.decide.outputs.codex == 'true' && needs.publish.result || needs.agent.result }}
           USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
           USAGE_RESET: ${{ needs.agent.outputs.usage_reset }}
-          AGENT_RAN: ${{ needs.agent.outputs.ran }}
+          AGENT_RAN: ${{ needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' && 'true' || needs.agent.outputs.ran }}
           DISPATCHED: ${{ steps.dispatch.outcome }}
-          REPORT: ${{ needs.agent.outputs.report }}
+          REPORT: ${{ needs.publish.outputs.report || needs.agent.outputs.report }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -480,7 +600,7 @@ jobs:
           title="auto-research needs attention: its runs keep failing"
           if [[ "${ALERT_1}" == quota || "${ALERT_2}" == quota ]]; then
             ALERT=raise
-            title="auto-research paused until the model quota resets"
+            title="Claude paused until the model quota resets"
             # The two jobs can see different reset times. Match Decide.
             if [[ "${RESET_2:-0}" -gt "${RESET_1:-0}" ]]; then
               body="${RUNNER_TEMP}/record-2/alert.md"

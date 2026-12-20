@@ -148,3 +148,5 @@ The code follows Google C++ style without exceptions.
 skills.
 [Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use.
+The [optional Codex fallback](.claude/automation/README.md#codex-fallback)
+can continue work during a Claude quota pause.

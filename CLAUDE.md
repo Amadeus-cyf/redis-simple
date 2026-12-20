@@ -757,10 +757,17 @@ Before committing, run the relevant build and tests.
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard
   rules in step with `routine-prompt.md` while both exist.
-- A rejected model quota pauses agent work until the reported reset
+- A rejected Claude quota pauses Claude until the reported reset
   (`.claude/automation/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
   progress before it clears the coordinator alert.
+- Only an explicit `CODEX_FALLBACK_LIMIT` and a confirmed, future Claude
+  reset can select Codex. Recheck the trusted plan and GitHub state before
+  spending or publishing. Keep the model job separate from the publisher.
+  Only the publisher gets its collaborator token. It never checks out the
+  proposal, runs code from it, approves, force-pushes or merges. Keep the
+  path and mode checks in `codex_implement.py` and the review gates in
+  `codex_review.py` covered by offline tests.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
   runs with known answers (`.claude/automation/eval_judge.py`, records in
   `.claude/automation/eval/`), with `main`'s records and script against
