@@ -93,6 +93,22 @@ class Coordinator(unittest.TestCase):
         self.assertEqual(line["outcome"], "success")
         self.assertFalse(c.should_chain(result, "success", runs.REVIEW))
 
+    def test_live_briefs_identify_the_caller_and_recheck_the_same_loop(self):
+        for loop, workflow, steps in (
+                ("research", "auto-research.yml", [runs.IMPLEMENT]),
+                ("review", "auto-review-fix.yml",
+                 [runs.REVIEW, dict(runs.REVIEW, action="fix", pr=42)])):
+            with patch.dict(os.environ, AUTOMATION_LOOP=loop, EVENT="workflow_dispatch"):
+                _, folder = self.cmd.decide(steps)
+            for suffix, step in zip(("", "-2"), steps):
+                brief = (Path(folder) / f"brief{suffix}.md").read_text()
+                agent = c.AGENTS[step["action"]]
+                self.assertTrue(brief.startswith(c.agent_definition(agent)))
+                assignment = brief.split("# This run\n", 1)[1]
+                self.assertIn(f"Assigned by `{workflow}`", assignment)
+                self.assertIn(f"next_step.py --loop {loop}", assignment)
+                self.assertIn(f'"action": "{step["action"]}"', assignment)
+
     def test_off_day_and_event_do_not_run_research(self):
         for event in ("schedule", "workflow_run", "push", "issue_comment"):
             with patch.dict(os.environ, EVENT=event, AUTOMATION_LOOP="research"), \

@@ -228,13 +228,10 @@ HARD_RULES = """\
   close a labeled one only on its `no-gain` verdict. The owner merges.
   Never touch a fork's pull request. Leave every other pull request and
   branch alone.
-- At most two open `auto/` pull requests (MAX_AUTO: one being built while
-  the other is reviewed), not counting CI fixes (`auto/fix-ci-…`,
-  `auto/fix-flake-…`) or labeled pull requests. The other agent may work
-  on another pull request at the same time: touch only the one your step
-  names. One pull
-  request per idea for its whole life: fixes, merges of main, and dropped
-  commits all happen on it.
+- At most two open research PRs (`MAX_AUTO`). CI repairs
+  (`auto/fix-ci-…`, `auto/fix-flake-…`) and labeled PRs are outside this
+  limit. Keep one PR per idea. All later fixes, merges of main and
+  dropped commits belong on that PR in the review loop.
 - Nothing from the notes' "Tried and rejected", the ledger, an `auto/` pull
   request closed without merging, or a labeled one closed on `no-gain`,
   unless the pull request states a new reason.
@@ -670,6 +667,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     if plan_["agent"] == "smoke":
         return SMOKE_BRIEF.format(repository=repository,
                                   branch=plan_["branch"]) + "\n"
+    caller = {"research": "`auto-research.yml`", "review": "`auto-review-fix.yml`"}.get(
+        plan_.get("loop"), "the coordinator")
     attribution = "\n".join(f"  {line}" for line in ATTRIBUTION)
     lines = [
         definition,
@@ -678,11 +677,10 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         "",
         "# This run",
         "",
-        "The auto-research coordinator started you in GitHub Actions"
-        + (f" ({run_url})" if run_url else "") + ". Take the one step "
-        "below, then stop: never wait for CI or the benchmark, and never "
-        "take a second step. The coordinator records what you did and "
-        "starts the next run.",
+        f"Assigned by {caller} in GitHub Actions"
+        + (f" ({run_url})" if run_url else "") + ". Take only the assigned "
+        "step, report and stop. The coordinator verifies the result. "
+        "Never wait for CI or the benchmark.",
         "",
         f"- Repository: the current directory is a clone of `{repository}`"
         f", with `main` at {plan_['main']} and submodules checked out.",
@@ -692,9 +690,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         "- Push nothing: this step needs no commit.",
         f"- Today in Asia/Tokyo: {tokyo(now):%Y-%m-%d %H:%M}. Read the time "
         "with `TZ=JST-9 date '+%F %H:%M'`.",
-        "- The step, from `.claude/automation/next_step.py` (run it again "
-        "when you are done to check your work, and never take the step it "
-        "gives next):",
+        "- The following decision from `.claude/automation/next_step.py` "
+        "defines your task.",
         "",
         "```json",
         json.dumps(decision, indent=1, ensure_ascii=False),
