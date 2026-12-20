@@ -1,4 +1,4 @@
-# Auto-research automation
+# Automation for research, PR review and fixes
 
 Two GitHub Actions workflows share a coordinator and a run log.
 
