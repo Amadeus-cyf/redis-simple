@@ -19,7 +19,7 @@ import eval_idea
 import model_quota
 
 BASE = "repos/" + coordinator.REPOSITORY
-EDIT = {"implement", "upgrade", "fix", "fix-ci", "fix-flake"}
+EDIT = {"implement", "fix", "fix-ci", "fix-flake"}
 FIELDS = {
     "result": {"type": "string", "enum": ["done", "blocked", "rejected"]},
     "title": {"type": "string"}, "body": {"type": "string"},

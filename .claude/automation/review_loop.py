@@ -272,12 +272,27 @@ def _valid_version(version):
                 isinstance(c[2], int) and c[3] in CHECKS for c in checks))
 
 
+def generated_table(comment, publisher=None):
+    """Only a trusted table may supply history. Edit only our own table."""
+    login = (comment.get("user") or {}).get("login")
+    if not login or (publisher is not None and login != publisher):
+        return False
+    if (login not in (next_step.AGENT_BOT, REPOSITORY.split("/")[0]) and
+            (login.endswith("[bot]") or comment.get("author_association") not in next_step.TRUSTED)):
+        return False
+    lines = (comment.get("body") or "").rstrip().splitlines()
+    return (len(lines) >= 7 and lines[0] == TITLE and lines[-1] == MARKER
+            and lines[-2].startswith(VERSIONS) and lines[-2].endswith(" -->")
+            and lines[-3].startswith("<sub>Edited in place by `.claude/automation/")
+            and "| Round | Head | Verdict | Points | Review |" in lines)
+
+
 def stored_versions(comments):
     """{review id: [version, ...]} from the hidden line of the table's
     comment (the oldest with the marker, the one update() edits); {} when
     there is none or it cannot be read. A review's versions that are not
     all readable are dropped."""
-    tables = sorted((c for c in comments if MARKER in (c.get("body") or "")),
+    tables = sorted((c for c in comments if generated_table(c)),
                     key=lambda c: (c["created_at"], c["id"]))
     lines = (tables[0]["body"] or "").replace("\r", "").split("\n") if (
         tables) else []
@@ -890,13 +905,16 @@ def gather(rest, repository, number):
     }
 
 
-def update(rest, writer, repository, number, now, dry_run=False):
+def update(rest, writer, repository, number, now, dry_run=False, *, publisher=None):
     """Renders the table and creates, edits, or leaves its comment. Returns
     a line saying which."""
     data = gather(rest, repository, number)
+    if publisher:
+        data["issue_comments"] = [c for c in data["issue_comments"]
+                                  if not generated_table(c) or generated_table(c, publisher)]
     body = render(data, repository, now)
     existing = sorted((c for c in data["issue_comments"]
-                       if MARKER in (c.get("body") or "")),
+                       if generated_table(c, publisher)),
                       key=lambda c: (c["created_at"], c["id"]))
     old = existing[0] if existing else None
     if body is None:
