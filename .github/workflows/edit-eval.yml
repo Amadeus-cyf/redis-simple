@@ -1,0 +1,187 @@
+name: edit-eval
+
+# The owner dispatches from main. Only the definition text can come from a PR.
+on:
+  workflow_dispatch:
+    inputs:
+      definition_ref:
+        description: 'Candidate branch or commit'
+        default: main
+        required: true
+      baseline:
+        description: 'Also evaluate the definitions on main'
+        type: boolean
+        default: true
+      tasks:
+        description: 'Space-separated selection of mget-null, strlen and llvm-pins (empty runs all)'
+        default: ''
+      attempts:
+        description: 'Attempts per task and definition, 1 to 5'
+        default: '1'
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: edit-eval
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      base: ${{ steps.plan.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin the candidate, prepare only planted inputs and record both revisions
+        id: plan
+        env:
+          REF: ${{ inputs.definition_ref }}
+          TASKS: ${{ inputs.tasks }}
+          ATTEMPTS: ${{ inputs.attempts }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          [[ "$REF" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$ ]]
+          git fetch --quiet --no-tags origin "$REF"
+          candidate=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+          echo "Candidate $candidate and main $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          python3 .claude/automation/eval_edits.py plan --candidate "$candidate" --into inputs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: task-inputs
+          path: inputs/
+          retention-days: 7
+
+  edit:
+    name: Propose ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
+    needs: plan
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: task-inputs
+          path: ${{ runner.temp }}/inputs
+      - name: Isolate one task without history, answers or scoring code
+        id: brief
+        env:
+          KEY: ${{ matrix.key }}
+        run: |
+          python3 - <<'PY'
+          import os, secrets, shutil
+          from pathlib import Path
+          inputs = Path(os.environ['RUNNER_TEMP']) / 'inputs'
+          task = inputs / os.environ['KEY']
+          shutil.copytree(task / 'source', 'source')
+          marker = secrets.token_hex(20)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('text<<' + marker, (task / 'brief.md').read_text(), marker, sep='\n', file=out)
+              print('schema=' + (task / 'schema.json').read_text(), file=out)
+          shutil.rmtree(inputs)
+          PY
+          git init -q -b evaluation
+          git add source
+          git -c user.name=Evaluator -c user.email=noreply@example.com commit -qm Snapshot
+      - name: Propose literal edits
+        id: claude
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.brief.outputs.text }}
+          claude_args: |
+            --model claude-opus-5-5
+            --effort xhigh
+            --max-turns 80
+            --tools "Read,Grep,Glob"
+            --allowedTools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
+      - name: Save the proposal as data
+        if: success() && steps.claude.outputs.structured_output != ''
+        env:
+          ANSWER: ${{ steps.claude.outputs.structured_output }}
+        run: printf '%s' "$ANSWER" > answer.json
+      - uses: actions/upload-artifact@v7
+        if: success() && steps.claude.outputs.structured_output != ''
+        with:
+          name: proposal-${{ matrix.key }}
+          path: answer.json
+          retention-days: 30
+
+  grade:
+    name: Check ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
+    needs: [plan, edit]
+    if: always() && !cancelled() && needs.plan.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.task != 'llvm-pins'
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+          path: base
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: proposal-${{ matrix.key }}
+          path: proposal
+      - name: Grade on a disposable runner without model or publishing credentials
+        env:
+          TASK: ${{ matrix.task }}
+          KEY: ${{ matrix.key }}
+        run: |
+          mkdir scores
+          python3 .claude/automation/eval_edits.py grade --task "$TASK" \
+            --file proposal/answer.json --source base --into "scores/$KEY.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: score-${{ matrix.key }}
+          path: scores/
+          retention-days: 30
+
+  report:
+    needs: [plan, grade]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: score-*
+          path: scores
+          merge-multiple: true
+      - name: Compare every planned attempt
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        shell: bash
+        run: python3 .claude/automation/eval_edits.py score --into scores | tee -a "$GITHUB_STEP_SUMMARY"

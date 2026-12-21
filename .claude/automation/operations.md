@@ -169,7 +169,7 @@ cover both callers and the agent assignments.
 | [Independent review](https://claude.com/resources/articles/introducing-claude-ship) | The reviewer gets the PR and gate evidence. Research notes stay with the research agent. A separate fixer answers findings. |
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
 | [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | In Actions the Claude reviewer and Codex proposals use read-only GitHub access. Separate publishers revalidate the plan and PR context. Claude code jobs still have write access. |
-| [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises scripts and fixtures. Research and review model comparisons are manual. The fixer has no dedicated model task suite. |
+| [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
 | [Outcome verification](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Local rejection evidence is agent-reported. A published gain requires independent checks on the same commit. |
 
 [Protected paths](coordinator.py) include agents, automation scripts,

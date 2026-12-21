@@ -154,6 +154,7 @@ and benchmark follow-up. In Actions the reviewer reads the change and
 a separate job publishes its findings. Only the owner merges.
 
 [Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
-for experiment outcomes, review quality and resource use.
+for experiment outcomes, review quality and resource use. Compare agent
+definitions with [known fixes, Redis features and upgrades](.claude/automation/README.md#evaluating-edits).
 The [optional Codex fallback](.claude/automation/README.md#codex-fallback)
 can continue work during a Claude quota pause.

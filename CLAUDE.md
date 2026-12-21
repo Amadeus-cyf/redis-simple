@@ -845,6 +845,12 @@ Before committing, run the relevant build and tests.
   agent's LGTM review and comment, and a not-ready final check, also end with
   a `**Conclusion: …**` line, since its posts from the owner's account can
   comment but never approve.
+- Compare changes to `auto-fix.md` or `auto-research.md` against main
+  with `edit-eval.yml`. It uses the assigned role, a fixed task and
+  literal edits. Keep the fixture inputs and grader on main. Run
+  `python3 .claude/automation/eval_edits.py check` offline. Report missing
+  attempts separately. These tasks cover editing a bounded snapshot.
+  Review real PRs for workflow behavior and full test coverage.
 - Score a change to the review agent's instructions before merging it:
   `review-eval.yml` runs it on changes with known answers
   (`.claude/automation/review-fix/eval/review-tasks/`), always with `main`'s tasks and

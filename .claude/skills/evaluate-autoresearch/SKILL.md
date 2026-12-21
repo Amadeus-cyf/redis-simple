@@ -78,6 +78,20 @@ python3 .claude/automation/auto-research/eval_idea.py check /tmp/idea.json --pro
   summary and ledger. Use null for an untested proposal or an opened PR.
   Count a measured rejection as a completed step. Never count it as a gain.
 
+## Compare a proposed fix, feature or upgrade
+
+Check [the editing tasks](../../automation/README.md#evaluating-edits)
+with `python3 .claude/automation/eval_edits.py check`. Select `mget-null`
+for `auto-fix`, or `strlen llvm-pins` for `auto-research`. Only run a
+model comparison when model usage is authorized. Use the same task set
+and attempt count on the candidate and main. Record both revisions.
+
+Read the per-task counts, inspect the proposed edits and report missing
+or invalid responses separately. Distinguish a broken build or wrong
+Redis reply from a job that never produced an artifact. A passing pin
+update covers the supplied release facts only. Check upstream discovery,
+test additions and publication separately on real PRs.
+
 ## Collect observations
 
 ```sh

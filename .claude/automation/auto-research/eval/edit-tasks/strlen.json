@@ -1,0 +1,20 @@
+{
+  "brief": "Add Redis STRLEN to this snapshot. Register the read-only single-key command, implement it and expose the handler. Match Redis on arity, empty and missing keys, binary strings, integer encodings and other types. Preserve other commands.",
+  "plant": [
+    {
+      "path": "server/commands/string.cpp",
+      "before": "void HandleStrLen(Client* const client) {\n  const auto [object, wrong_type] =\n      LookupTyped(client->Db(), client->Args()[0], kString);\n  if (wrong_type) {\n    client->AddReply(reply::kWrongTypeError);\n    return;\n  }\n  const size_t length = object == nullptr ? 0 : object->String().size();\n  client->AddIntegerReply(ToReplyInteger(length));\n}\n\nvoid HandleMGet(Client* const client) {",
+      "after": "void HandleMGet(Client* const client) {"
+    },
+    {
+      "path": "server/commands/handlers.h",
+      "before": "void HandleStrLen(Client* client);\n}  // namespace redis_simple::commands::string\n",
+      "after": "}  // namespace redis_simple::commands::string\n"
+    },
+    {
+      "path": "server/commands/command.cpp",
+      "before": "    ReadCommand(\"STRLEN\", string::HandleStrLen, FixedArity(1), OneKey()),\n    ReadCommand(\"SUNION\", set::HandleSUnion, VariableArity(1), AllKeys()),",
+      "after": "    ReadCommand(\"SUNION\", set::HandleSUnion, VariableArity(1), AllKeys()),"
+    }
+  ]
+}
