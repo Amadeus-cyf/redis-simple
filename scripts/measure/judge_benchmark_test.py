@@ -590,6 +590,41 @@ class JudgeTest(unittest.TestCase):
         self.assertIsNone(found["interval"])
         self.assertNotIn("both", found)
 
+    def test_only_absent_distributions_allow_a_legacy_interval(self):
+        platform = "Linux arm64"
+        for tool in judge_benchmark.PERCENTILES:
+            legacy = row(tool, REQUESTS[0])
+            def evaluate(data):
+                return judge_benchmark.judge_row(
+                    self.bands, judge_benchmark.load_tolerances(), platform, data)
+            self.assertTrue(evaluate(legacy)["within"])
+            for value in (None, {}, [], "", [1], {"base": True},
+                          {"base": [None] * 5}):
+                with self.subTest(tool=tool, distributions=value):
+                    found = evaluate(dict(legacy, distributions=value))
+                    self.assertIsNone(found["interval"])
+                    self.assertFalse(found["within"])
+                    self.assertTrue(found["unclear"])
+
+    def test_confirm_cannot_hide_missing_or_partial_distributions(self):
+        platform = "Linux arm64"
+        normal = [[[2.0, 1000]]] * 5
+        valid = latency_row("latency-p99", normal, normal, normal)
+        legacy = row("latency-p99", REQUESTS[0])
+        for value in (None, {}, [], {"base": normal},
+                      dict(valid["distributions"], head=normal[:-1])):
+            bad = dict(legacy, distributions=value)
+            for first, second in ((bad, bad), (bad, valid), (bad, legacy),
+                                  (valid, bad), (legacy, bad)):
+                with self.subTest(distributions=value):
+                    pending = dict(platform=platform, tool=first["tool"], label=first["label"],
+                                   tolerance=10, unclear=True)
+                    judge_benchmark.settle(
+                        [pending], [("cpu", first)], {(platform, "cpu"): {"rows": [second]}},
+                        self.bands, judge_benchmark.load_tolerances())
+                    self.assertTrue(pending["unclear"])
+                    self.assertNotIn("both", pending)
+
     def test_bootstrap_weights_and_repeatability(self):
         weights = judge_benchmark.resamples(5)
         self.assertEqual(sum(weights.values()), 5 ** 5)

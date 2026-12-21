@@ -285,7 +285,9 @@ level does not apply to all rows simultaneously.
    the percentile of all their requests for each build. It compares the head
    with each of the two bases and takes the outer limits of the two intervals
    ("Pooled latency"). A stall can move the pooled p99 even when most rounds
-   were fast.
+   were fast. Only older records that omit the distributions field can use
+   the median fallback. Empty or incomplete distributions cannot clear the
+   row, even on confirmation.
 2. For **other rows**, including older results without distributions, each
    round gives `log(head / sqrt(base × base again))` to cancel drift within
    the round. The judge estimates the median with an order statistic interval

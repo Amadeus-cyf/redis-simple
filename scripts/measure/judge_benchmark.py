@@ -232,18 +232,27 @@ def pooled_interval(pools, percentile, values):
     return low, high
 
 
-def latency_pools(row):
-    """One pool per build when every round has all three distributions."""
-    distributions = row.get("distributions") or {}
+def paired_distributions(row):
+    """Require a distribution for each build in each round of this measurement."""
+    distributions = row.get("distributions")
+    if not isinstance(distributions, dict):
+        return None
     count = len(row["runs"]["base"])
-    names = ("base", "head", "again")
-    for name in names:
+    for name in ("base", "head", "again"):
         rounds = distributions.get(name)
-        if (not rounds or len(rounds) != count or not all(rounds) or
-                len(row["runs"][name]) != count):
+        if (not isinstance(rounds, (list, tuple)) or not rounds or
+                len(rounds) != count or len(row["runs"][name]) != count or
+                any(not isinstance(r, (list, tuple)) or not r for r in rounds)):
             return None
+    return distributions
+
+
+def latency_pools(row):
+    distributions = paired_distributions(row)
+    if distributions is None:
+        return None
     return {name: latency_distribution.Pool(distributions[name])
-            for name in names}
+            for name in ("base", "head", "again")}
 
 
 def judge_row(bands, tolerances, platform, row):
@@ -260,7 +269,7 @@ def judge_row(bands, tolerances, platform, row):
         change, noise = percent(base, head), percent(base, again)
         # Legacy rows have only runs. Partial distributions cannot support
         # a paired interval and must not clear a latency row.
-        interval = (None if percentile and row.get("distributions") else
+        interval = (None if percentile and "distributions" in row else
                     median_interval(round_changes(runs)))
     band = band_for(bands, platform, row["tool"], row["label"])
     # Without a band, such as a macOS instruction count, nothing is known of
@@ -332,10 +341,14 @@ def together(first, second):
     joined = {"tool": first["tool"], "label": first["label"],
               "runs": {name: first["runs"][name] + second["runs"][name]
                        for name in ("base", "head", "again")}}
-    if first.get("distributions") and second.get("distributions"):
+    if first["tool"] in PERCENTILES and (
+            "distributions" in first or "distributions" in second):
+        # Validate separately so extra rounds cannot mask missing ones.
+        left, right = paired_distributions(first), paired_distributions(second)
+        if left is None or right is None:
+            return None
         joined["distributions"] = {
-            name: (first["distributions"].get(name) or []) +
-            (second["distributions"].get(name) or [])
+            name: list(left[name]) + list(right[name])
             for name in ("base", "head", "again")}
     return joined
 
@@ -354,13 +367,10 @@ def settle(rows, sources, confirms, bands, tolerances):
                       (row["tool"], row["label"])), None)
         if again is None:
             continue
-        # A missing measurement's distributions would silently switch the
-        # combined verdict back to medians.
-        if (bool(source.get("distributions")) !=
-                bool(again.get("distributions"))):
+        joined = together(source, again)
+        if joined is None:
             continue
-        both = judge_row(bands, tolerances, row["platform"],
-                         together(source, again))
+        both = judge_row(bands, tolerances, row["platform"], joined)
         row["both"] = {key: both[key] for key in (
             "change", "interval", "worse_bound", "within")}
         row["repeated"] = is_regression(both) or (
