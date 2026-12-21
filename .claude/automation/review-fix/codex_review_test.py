@@ -150,6 +150,29 @@ class PublicationTest(unittest.TestCase):
         with patch.object(coordinator, "next_decision", return_value=(current, False)):
             return review.publish(self.rest, self.writer, self.plan, STEP, data)
 
+    def test_prior_body_points_need_evidence_before_publication(self):
+        prior = dict(id=51, user=dict(login="claude[bot]"), author_association="NONE",
+                     body="🔍 **Review agent** · round 1 of 3 · head 1234567\n"
+                          "- **must-fix** f:1 Bad result.")
+        self.rest.get_all.side_effect = lambda p: [prior] if p.endswith("/reviews") else []
+        os.environ["SNAPSHOT"] = review.digest(review.snapshot(self.rest, self.pull, STEP))
+        heading = "**Round 1, checked**\n"
+        for text in ("OK", "- Must-fix 1: left for the owner", "- 1.1: verified",
+                     "- 1.1: verified in bbbbbbb\n- 1.1: still open"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.post(dict(self.clean, body=heading + text))
+        self.writer.send.assert_not_called()
+        checked = dict(self.clean, body=heading + "- 1.1: verified in bbbbbbb")
+        self.assertTrue(self.post(checked)["done"])
+        self.assertEqual(review.review_loop.update.call_args.kwargs["publisher"], "reviewer")
+
+    def test_rejects_blank_findings_and_deferred_must_fix(self):
+        with self.assertRaises(ValueError):
+            review.render(STEP, self.pull, dict(verdict="changes", body="- **must-fix**"))
+        with self.assertRaises(ValueError):
+            review.render(STEP, self.pull, dict(
+                verdict="clean", body="**Round 1, checked**\n- Must-fix 1: left for the owner"))
+
     def test_recheck_before_any_write(self):
         for change in (dict(head="c" * 40), dict(action="fix", merge=True), dict(round=2),
                        dict(open_threads=1), dict(approvable=False),
