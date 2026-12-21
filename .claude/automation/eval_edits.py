@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
 import subprocess
 
 import coordinator
@@ -116,21 +118,34 @@ def grade(case, files, source):
             r'ReadCommand\(\s*"STRLEN"\s*,[^,]+,\s*FixedArity\(1\),\s*OneKey\(\)\s*\)',
             files["server/commands/command.cpp"]):
         return "failed"
-    build = source / "build/control"
     for name, content in files.items():
         path = source / name
         if path.read_text() != content:
             path.write_text(content)
-    subprocess.run(["cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Debug",
-                    "-DREDIS_SIMPLE_USE_MIMALLOC=OFF"], check=True, timeout=120)
-    try:
-        subprocess.run(["cmake", "--build", build, "--target", "redis_simple",
-                        "-j", "3"], check=True, timeout=900)
-        eval_commands.check(build / "redis_simple", case["name"])
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError,
-            ConnectionError, TimeoutError):
-        return "failed"
-    return "passed"
+    # Keep the runner, credentials, other trials and score directory out
+    # of reach of build tools and generated server code. The container
+    # has no host-writable mounts. Its only output is its exit status.
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        tree = folder / "source"
+        shutil.copytree(source, tree, symlinks=True, ignore=shutil.ignore_patterns(
+            ".git", "build", ".github", ".claude"))
+        checker = folder / "check.py"
+        shutil.copyfile(eval_commands.__file__, checker)
+        command = ["docker", "run", "--rm", "--pull=never", "--network=none",
+                   "--read-only", "--user=65534:65534", "--cap-drop=ALL",
+                   "--security-opt=no-new-privileges", "--pids-limit=128",
+                   "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=3g", "--workdir", "/tmp",
+                   "--mount", f"type=bind,src={tree},dst=/source,readonly",
+                   "--mount", f"type=bind,src={checker},dst=/check.py,readonly",
+                   "--entrypoint", "/usr/bin/python3", "redis-simple-edit-check",
+                   "-I", "-B", "/check.py", case["name"]]
+        # Keep untrusted compiler output out of the Actions command stream.
+        result = subprocess.run(command, timeout=1100, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    if result.returncode not in (0, 42):
+        raise RuntimeError(f"isolated grader unavailable ({result.returncode})")
+    return "passed" if result.returncode == 0 else "failed"
 
 
 def evaluate(case, answer, source):

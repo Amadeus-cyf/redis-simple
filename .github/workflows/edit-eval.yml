@@ -151,6 +151,13 @@ jobs:
         with:
           name: proposal-${{ matrix.key }}
           path: proposal
+      - name: Build the grading environment before running any proposed code
+        if: matrix.task != 'llvm-pins'
+        run: |
+          docker build --tag redis-simple-edit-check - <<'DOCKERFILE'
+          FROM ubuntu:26.04
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake python3
+          DOCKERFILE
       - name: Grade on a disposable runner without model or publishing credentials
         env:
           TASK: ${{ matrix.task }}
@@ -162,7 +169,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: score-${{ matrix.key }}
-          path: scores/
+          path: scores/${{ matrix.key }}.txt
+          if-no-files-found: error
           retention-days: 30
 
   report:

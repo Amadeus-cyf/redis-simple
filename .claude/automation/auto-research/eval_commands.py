@@ -2,6 +2,8 @@
 
 from contextlib import contextmanager
 import os
+from pathlib import Path
+import sys
 import socket
 import subprocess
 import tempfile
@@ -80,3 +82,24 @@ def check(binary, task):
                         raise ValueError("STRLEN arity")
                 if not request(connection, b"STRLEN", b"list").startswith(b"-WRONGTYPE "):
                     raise ValueError("STRLEN wrong type")
+
+
+def main(task):
+    """Container entry point. Only the exit status reaches the scoring job."""
+    build = Path("/tmp/build")
+    subprocess.run(["cmake", "-S", "/source", "-B", build, "-DCMAKE_BUILD_TYPE=Debug",
+                    "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0", "-DREDIS_SIMPLE_USE_MIMALLOC=OFF"],
+                   check=True, timeout=120)
+    try:
+        subprocess.run(["cmake", "--build", build, "--target", "redis_simple",
+                        "-j", "3"], check=True, timeout=900)
+        check(build / "redis_simple", task)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError,
+            ConnectionError, TimeoutError) as error:
+        print(error, file=sys.stderr)
+        return 42
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1]))

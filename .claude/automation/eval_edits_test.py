@@ -125,6 +125,33 @@ class EditEvaluation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 edits.matrix(names, False, count)
 
+    def test_grade_mounts_only_the_input_tree_and_checker_read_only(self):
+        case = edits.task("mget-null")
+        files = edits.original(case)
+        tree = self.folder / "base"
+        for name, content in files.items():
+            path = tree / name
+            path.parent.mkdir(parents=True)
+            path.write_text(content)
+        (tree / ".git").write_text("private metadata")
+        with patch.object(edits, "original", return_value=files), \
+                patch.object(subprocess, "run") as run:
+            run.return_value.returncode = 42
+            self.assertEqual(edits.grade(case, files, tree), "failed")
+            command = run.call_args.args[0]
+            self.assertEqual(command[:2], ["docker", "run"])
+            for flag in ("--network=none", "--read-only", "--user=65534:65534",
+                         "--cap-drop=ALL", "--security-opt=no-new-privileges"):
+                self.assertIn(flag, command)
+            mounts = [value for value in command if value.startswith("type=bind,")]
+            self.assertEqual(len(mounts), 2)
+            self.assertTrue(all(value.endswith(",readonly") for value in mounts))
+            run.return_value.returncode = 125
+            with self.assertRaises(RuntimeError):
+                edits.grade(case, files, tree)
+            run.return_value.returncode = 0
+            self.assertEqual(edits.grade(case, files, tree), "passed")
+
     def test_only_the_manual_model_job_uses_credentials(self):
         workflow = (edits.HERE.parents[1] / ".github/workflows/edit-eval.yml").read_text()
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
@@ -138,4 +165,6 @@ class EditEvaluation(unittest.TestCase):
         self.assertIn("--permission-mode dontAsk", agent)
         self.assertNotIn("actions/checkout", agent)
         self.assertIn("needs.plan.outputs.base", grade)
+        self.assertIn("path: scores/${{ matrix.key }}.txt", grade)
+        self.assertNotIn("path: scores/\n", grade)
         self.assertEqual(grade.count("actions/checkout"), grade.count("persist-credentials: false"))

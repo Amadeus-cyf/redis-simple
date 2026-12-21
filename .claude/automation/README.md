@@ -148,8 +148,10 @@ gh workflow run edit-eval.yml --ref main -f definition_ref="$CANDIDATE" -f basel
 ```
 
 Each model sees one definition and a few source files. It returns literal
-edits. A fresh runner applies them and checks the result. All tasks with
-one baseline and one candidate cost six model calls per attempt. Inspect
+edits. A fresh runner applies them. Server builds and protocol tests run
+in an unprivileged container with read-only inputs, isolated networking
+and no access to the score files. Only the runner records the exit status.
+One baseline and one candidate cost six calls across all tasks. Inspect
 failures and invalid responses. Missing jobs or artifacts are unavailable.
 These small tests cover code changes. They cannot verify end-to-end autonomy.
 
