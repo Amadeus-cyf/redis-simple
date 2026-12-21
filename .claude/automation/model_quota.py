@@ -87,7 +87,9 @@ def eligible(step, head, branch, main):
             source = step.get("flake", {}).get("head", "")
             return (bool(re.fullmatch("[0-9a-f]{40}", source)) and
                     step.get("fix_branch") == "auto/fix-flake-" + source[:7])
-        return action in ("implement", "upgrade") and not step.get("main_ci")
+        # Each upgrade needs a file outside the fallback publisher's allowlist.
+        # Wait for Claude before spending an attempt on an unpublishable patch.
+        return action == "implement" and not step.get("main_ci")
     target = step.get("failure", {}) if action == "fix-ci" else step
     if (not head or target.get("head") != head or not branch or
             target.get("branch") != branch or branch in ("main", "auto-research-state")

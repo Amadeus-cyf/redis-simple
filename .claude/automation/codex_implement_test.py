@@ -26,7 +26,7 @@ FIX_RESULT = {key: RESULT[key] for key in impl.FIELDS}
 
 class RoutingTest(unittest.TestCase):
     def test_steps_and_destinations(self):
-        for step in (NEW, dict(NEW, action="upgrade"),
+        for step in (NEW,
                      dict(NEW, action="fix-ci",
                           failure=dict(target="main", head=fixtures.MAIN,
                                        fix_branch="auto/fix-ci-cb27a00")),
@@ -50,6 +50,17 @@ class RoutingTest(unittest.TestCase):
             self.assertIsNone(plan(dict(FIX, **change))["agent"])
         self.assertIsNone(plan(NEW, head=None)["agent"])
         self.assertIsNone(plan(FIX, pr_branch="wrong")["agent"])
+
+    def test_upgrades_wait_for_claude_before_starting_codex(self):
+        for name in ("Redis", "LLVM", "third_party/mimalloc", "actions/checkout"):
+            step = dict(NEW, action="upgrade", upgrade={"name": name})
+            paused = plan(step, kind="scheduled", head=None)
+            self.assertTrue(paused.get("quota_wait"))
+            self.assertIsNone(paused["agent"])
+            self.assertNotIn("provider", paused)
+            active = plan(step, kind="scheduled", head=None, log=[])
+            self.assertEqual(active["agent"], coordinator.AGENTS["upgrade"])
+        self.assertNotIn("upgrade", impl.EDIT)
 
     def test_exact_reset_and_scheduled_budget(self):
         now = fixtures.SUNDAY_0107
