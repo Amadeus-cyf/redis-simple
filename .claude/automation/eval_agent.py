@@ -106,7 +106,8 @@ def costs(pulls, activity, rates):
     lines += ["", "### Recent live agent runs on main", "",
               "Each parallel agent counts separately. This window includes "
               "work that opened no PR. Token totals cover only readable "
-              "transcripts.", "",
+              "transcripts. Retried slots have unknown usage and start status "
+              "because artifact names omit the attempt number.", "",
               f"{len(usage)}/{len(activity)} runs have usage data.", "",
               "| Tokens | Count |", "| --- | ---: |"]
     if usage:

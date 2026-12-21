@@ -297,25 +297,31 @@ def activity(rest, limit):
         raise ValueError("cannot read the coordinator log")
     log = coordinator.read_log(base64.b64decode(source["content"]).decode())
     records = {}
+    ambiguous = set()
     for record in coordinator.own_log(log, "live", "main"):
+        run, slot = record.get("run"), record.get("slot", 1)
+        if not run or type(slot) is not int or slot not in (1, 2):
+            continue
+        key = (run, slot)
+        # Artifact names identify slots but omit the attempt. A single surviving
+        # transcript can belong to the earlier agent even when a retry failed.
+        attempt = record.get("attempt", 1)
+        if type(attempt) is not int or attempt != 1:
+            ambiguous.add(key)
         if (record.get("agent") in ("auto-implement", "auto-review") and
-                record.get("outcome") not in ("skipped", "none", "dry-run")
-                and record.get("run")):
-            # A run's two agents (slot 2, coordinator.plan_second) count
-            # apart; a run's attempts, once.
-            slot = record.get("slot", 1)
-            if type(slot) is not int or slot not in (1, 2):
-                continue
-            key = (record["run"], slot)
+                record.get("outcome") not in ("skipped", "none", "dry-run")):
             records.pop(key, None)
             records[key] = record
     result = []
     for (run, slot), record in list(records.items())[-limit:]:
-        row = {"run": run, "slot": slot, "agent": record["agent"],
-               "outcome": record["outcome"], "started": started(rest, run, slot),
-               "usage": agent_usage(rest, run, slot)}
+        row = {"run": run, "slot": slot, "attempt": record.get("attempt", 1),
+               "agent": record["agent"], "outcome": record["outcome"],
+               "started": None, "usage": None}
+        if (run, slot) not in ambiguous:
+            row["started"] = started(rest, run, slot)
+            row["usage"] = agent_usage(rest, run, slot)
         if record["agent"] == "auto-implement" and record.get("action") == "implement":
-            row.update(main=record.get("main"), attempt=record.get("attempt", 1),
+            row.update(main=record.get("main"),
                        ideas=eval_idea.recorded(record.get("ideas")))
             if type(record.get("opened")) is int:
                 row["opened"] = record["opened"]

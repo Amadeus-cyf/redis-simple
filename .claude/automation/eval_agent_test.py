@@ -354,7 +354,7 @@ class UsageTest(unittest.TestCase):
                  "outcome": "success", "time": fixtures.NOW.isoformat()}
         second = dict(first, slot=2, agent="auto-implement")
         raw = "\n".join(json.dumps(row) for row in
-                        (first, second, dict(second, attempt=2),
+                        (first, second, dict(second, attempt=1),
                          dict(second, slot="2"))).encode()
         rest = mock.Mock()
         rest.get.return_value = {"encoding": "base64", "content": base64.b64encode(raw)}
@@ -377,6 +377,38 @@ class UsageTest(unittest.TestCase):
                               for r in rows], expected)
             self.assertEqual([(r["usage"] or {}).get("input_tokens")
                               for r in rows], expected)
+
+    def test_retry_does_not_inherit_the_previous_agents_transcript(self):
+        first = dict(mode="live", run=42, agent="auto-review", outcome="success",
+                     time=fixtures.NOW.isoformat())
+        later = dict(first, attempt=2, agent="auto-implement", outcome="failure")
+        rest = mock.Mock()
+        rest.get_all.return_value = [{"name": "transcript", "id": 71}]
+        rest.download.return_value = self.archive([
+            dict(type="result", total_cost_usd=1.50,
+                 usage=dict.fromkeys(evidence.TOKENS, 123))])
+
+        def collect(*records):
+            raw = "\n".join(json.dumps(r) for r in records).encode()
+            rest.get.return_value = dict(encoding="base64", content=base64.b64encode(raw))
+            return evidence.activity(rest, 20)
+
+        for records in ((first, later), (later,), (dict(first, attempt=True),),
+                        (dict(first, attempt="1"),), (dict(first, attempt=0),),
+                        (first, dict(later, outcome="skipped"))):
+            with self.subTest(records=records):
+                rows = collect(*records)
+                self.assertEqual(len(rows), 1)
+                self.assertIsNone(rows[0]["started"])
+                self.assertIsNone(rows[0]["usage"])
+                self.assertNotIn("$", "\n".join(eval_agent.costs([], rows, {})))
+        rest.download.assert_not_called()
+        first_slot, retry = collect(first, dict(first, slot=2), dict(later, slot=2))
+        self.assertEqual(first_slot["usage"]["total_cost_usd"], 1.50)
+        self.assertEqual((retry["attempt"], retry["outcome"]), (2, "failure"))
+        self.assertIsNone(retry["started"])
+        self.assertIsNone(retry["usage"])
+        rest.download.assert_called_once()
 
     def test_multiple_transcripts_or_expired_data_are_not_attributed(self):
         rest = mock.Mock()

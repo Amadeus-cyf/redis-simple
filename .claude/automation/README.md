@@ -267,7 +267,9 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
   who caused a failure.
 - A parallel run contributes two slots. Slot 1 reads `transcript`, slot 2
   reads `transcript-2`. Missing, expired and duplicate transcripts leave that
-  slot's usage unknown. Collect a fresh snapshot to correct older totals.
+  slot's usage unknown. Because those names omit the attempt number, a
+  retried slot keeps its latest outcome but reports unknown start and usage.
+  Collect a fresh snapshot to correct older totals.
 
 ## Merges, CI fixes, and the benchmark
 
