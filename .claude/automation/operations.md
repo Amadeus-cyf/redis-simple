@@ -112,8 +112,8 @@ gh secret set REVIEW_PUBLISH_TOKEN --env auto-research --repo Amadeus-cyf/redis-
 
 If a review stops, inspect Check review assignment, the transcript and
 Publish checked Claude review. A missing token prevents the model from
-starting. If older inline threads are open, have their reviewer verify
-and close them. Replan on changed context. Never grant a reviewer write
+starting. Check the recorded evidence before retrying an unresolved
+thread. Replan on changed context. Never grant a reviewer write
 access to bypass a blocked publication. The cloud routine is separate.
 
 ## Codex fallback

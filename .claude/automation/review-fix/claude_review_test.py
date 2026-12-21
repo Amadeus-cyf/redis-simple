@@ -111,6 +111,21 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertIn("not ready", text)
         self.assertNotIn("LGTM", text)
 
+    def test_preflight_errors_trigger_the_normal_retry_hold(self):
+        attempts = []
+        for _ in range(3):
+            outcome = coordinator.classify(self.plan, "failure", False, self.plan["key"], ran=False)
+            self.assertEqual(outcome, "failure")
+            attempts.append(dict(self.plan, outcome=outcome))
+        self.assertTrue(fixtures.plan(log=attempts)["needs_owner"])
+
+    def test_cannot_ship_an_empty_finding_or_defer_a_blocker(self):
+        for result in (dict(verdict="changes", body="- **must-fix**"),
+                       dict(verdict="clean", body="**Round 1, checked**\n"
+                            "- Must-fix 1: left for the owner")):
+            with self.assertRaises(ValueError):
+                review.render(fixtures.STEP, self.case.pull, result, provider="claude")
+
     def test_publisher_rejects_replays_and_untrusted_artifacts(self):
         env = dict(REVIEW_HASH=claude.assignment(self.folder)[1],
                    GITHUB_REPOSITORY=review.REPO, GITHUB_REF="refs/heads/main",
@@ -144,5 +159,7 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertIn('["auto-research", "auto-fix", "smoke"]', workflow)
         self.assertIn("agent_2 == 'auto-fix'", workflow)
         record = workflow.split("\n  record:\n")[1]
+        self.assertIn("agent_2, review_input, reviewer, review_post", record)
+        self.assertEqual(record.count("needs.review_input.result != 'success'"), 2)
         for slot in ("1", "2"):
             self.assertEqual(record.count(f"review_slot == '{slot}'"), 5)
