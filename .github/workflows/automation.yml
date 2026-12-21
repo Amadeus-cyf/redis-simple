@@ -563,7 +563,7 @@ jobs:
 
   record:
     name: Record
-    needs: [decide, agent, agent_2, reviewer, review_post, codex, publish]
+    needs: [decide, agent, agent_2, review_input, reviewer, review_post, codex, publish]
     if: always() && needs.decide.result == 'success'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -600,7 +600,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
           AGENT_RESULT: >-
-            ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.result != 'success' && needs.reviewer.result || needs.review_post.result) ||
+            ${{ needs.decide.outputs.review_slot == '1' &&
+               (needs.review_input.result != 'success' && needs.review_input.result ||
+                needs.reviewer.result != 'success' && needs.reviewer.result || needs.review_post.result) ||
                needs.decide.outputs.codex == 'true' && needs.publish.result || needs.agent.result }}
           USAGE_LIMIT: >-
             ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.usage_limit) ||
@@ -642,7 +644,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
           AGENT_RESULT: >-
-            ${{ needs.decide.outputs.review_slot == '2' && (needs.reviewer.result != 'success' && needs.reviewer.result || needs.review_post.result) ||
+            ${{ needs.decide.outputs.review_slot == '2' &&
+               (needs.review_input.result != 'success' && needs.review_input.result ||
+                needs.reviewer.result != 'success' && needs.reviewer.result || needs.review_post.result) ||
                needs.agent_2.result }}
           USAGE_LIMIT: >-
             ${{ needs.decide.outputs.review_slot == '2' && (needs.reviewer.outputs.usage_limit) ||
