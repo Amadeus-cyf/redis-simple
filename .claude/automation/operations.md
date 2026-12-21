@@ -138,7 +138,7 @@ during a confirmed Claude quota pause, use the following settings.
 | Step | What can run |
 | --- | --- |
 | Review or final check | Read-only inspection of a ready PR with green CI, a passing or unnecessary benchmark and no open threads. The publisher posts a comment review. Only the owner merges. |
-| New research or main CI and flake repairs | A draft on the planned `auto/` branch. The publisher marks finished work ready. |
+| Performance idea, Redis feature or main CI and flake repairs | A draft on the planned `auto/` branch. The publisher marks finished work ready. |
 | Fix or eligible PR CI repair | One commit on the exact head of a same-repository `auto/` or opted-in PR targeting main. Merges and retargets wait for Claude. |
 | Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
 
@@ -146,10 +146,13 @@ during a confirmed Claude quota pause, use the following settings.
   without publishing credentials. Code work uses a disposable worktree.
   Its report and patch are untrusted. The publisher runs main's scripts,
   checks the plan digest, repeats the decision and compares the PR context.
+  A clean review must address prior blocking findings with evidence.
+  The publisher edits only its own generated review table.
 - Only additions and edits to regular text files on the allowlist in
   [codex_implement.py](codex_implement.py) can ship. The limits are 40 files and a 512,000-byte
   patch. Workflows, dependency pointers, the automation and the judge
-  cannot change. Unsupported upgrades wait for Claude.
+  cannot change. All current upgrades need files outside this list, so they
+  wait for Claude without starting Codex.
 - A step gets at most one Codex attempt per day. A failed fallback updates
   the quota alert and stops further attempts for that day. A measured
   rejection records its evidence without opening a PR. A successful
