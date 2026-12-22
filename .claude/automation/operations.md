@@ -206,6 +206,16 @@ this handoff to `auto/` PRs. The Claude action is pinned to a commit
 and uses auto mode for code work. Read-only review uses `dontAsk`. After an action update, smoke-test
 the tools before the next live turn.
 
+- **Weekly improvement:** an `improve/` PR may change the automation, but
+  not the workflows, `scripts/measure/`, the step's own files, a scorer or
+  an existing evaluation input, or the coordinator's caps, guardrails and
+  its check and brief for the step ([improve_step.py](improve_step.py)).
+  One that does goes to the owner. The check covers the direct routes; the
+  owner's merge decides.
+- `gh variable set AUTO_IMPROVE --body off --repo Amadeus-cyf/redis-simple`
+  leaves every turn to research. `gh workflow run auto-research.yml --repo
+  Amadeus-cyf/redis-simple -f improve=true` asks for an improvement any day.
+
 ## Reading the outcome report
 
 [eval_agent.py](eval_agent.py) reads recent PRs and the live main log.

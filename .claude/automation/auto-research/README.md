@@ -97,6 +97,30 @@ A valid rejection consumes that turn and ends that experiment's retry
 history. Three stalls on the same step still trigger a hold. See
 [recovery and alerts](../operations.md#recovery-and-alerts).
 
+## Weekly improvement
+
+Sunday's turn goes to [auto-improve](../../agents/auto-improve.md) when
+[improve_step.py](../improve_step.py) finds an improvement due, and is
+research's otherwise. A dispatch with `improve` asks for one any day.
+
+- **Due:** no `improve/` PR is open or was opened in the last six days,
+  main's CI passed on its head, and something went wrong in 14 days.
+- **What went wrong:** failed or held runs, repeated usage limits, the
+  owner's posts on driven PRs, and driven PRs closed unmerged. The agents'
+  notes for the owner and the PRs merged by hand come with it.
+- **The PR:** one cause, its failing case first (a unit test or a new
+  evaluation task), on an `improve/` branch. Review, the model judge and
+  the owner take it like any labeled PR.
+- **Nothing left to change:** the turn completes as `rejected`, with a
+  ledger line per cause. The next turn's brief carries those lines.
+- **Limits and the off switch:** [Safeguards](../operations.md#safeguards).
+
+```sh
+log=$(mktemp)
+git fetch origin auto-research-state && git show FETCH_HEAD:runs.jsonl > "$log"
+python3 .claude/automation/improve_step.py pending --log "$log" --asked
+```
+
 ## Evaluating the research agent
 
 [implementation-eval.yml](../../../.github/workflows/implementation-eval.yml)

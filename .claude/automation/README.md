@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [Research guide](auto-research/README.md) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Find and test an optimization, Redis feature or upgrade. Open at most one new PR. |
 | [Review and fix guide](review-fix/README.md) | [auto-review-fix.yml](../../.github/workflows/auto-review-fix.yml) | Review existing PRs, address findings, repair CI and follow up on benchmarks. |
+| [Weekly improvement](auto-research/README.md#weekly-improvement) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Once a week, propose one fix to the automation for a recent failure. |
 | [Operator guide](operations.md) | [automation.yml](../../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
 
 **Only the owner merges.** Research ends when a new PR is ready or the
@@ -36,7 +37,8 @@ flowchart LR
    can run beside a fixer on a different PR. A separate job posts findings.
 3. **Record** checks the resulting GitHub state. A single writer appends
    the outcome to `runs.jsonl` on `auto-research-state`. Only research
-   receives the ledger and rejected ideas. Both loops share limits.
+   receives the ledger and rejected ideas, and the improve agent its own
+   ledger lines. Both loops share limits.
 
 ### When it runs
 
@@ -45,6 +47,7 @@ flowchart LR
   day's first eligible fire takes the turn, which needs green CI on the
   current main commit and fewer than two open research PRs. A manual
   dispatch requests a turn directly.
+- **Weekly improvement** takes Sunday's turn when [one is due](auto-research/README.md#weekly-improvement).
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
   completion, main pushes, relevant PR events and manual dispatch.
 
@@ -103,7 +106,7 @@ cannot trigger it.
 
 GitHub holds PR state. [The coordinator](coordinator.py) keeps retries
 bounded and sends `auto/` PRs touching protected automation or benchmark
-paths to the owner. See [permissions and limitations](operations.md#safeguards)
+paths, and `improve/` PRs touching what they may not, to the owner. See [permissions and limitations](operations.md#safeguards)
 before enabling writes.
 
 ## Agent evaluation

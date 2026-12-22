@@ -809,10 +809,11 @@ Before committing, run the relevant build and tests.
   judge pass.
 - Research opens `auto/` PRs titled `[autoresearch] Area: what changes`,
   with at most two open. The review loop can review one PR while it
-  fixes a different one. The three definitions in `.claude/agents/`
+  fixes a different one. The four definitions in `.claude/agents/`
   separate responsibilities. `auto-research.md` owns `implement` and
   `upgrade` through initial handoff. `auto-review.md` owns `review` and
   `final-check`. `auto-fix.md` owns repairs, CI fixes, `ready` and `close`.
+  `auto-improve.md` owns `improve`, the week's improvement (below).
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   The Claude agents run on Opus at `xhigh` effort and refer to this file
   and the skills. Research implementation turns alternate between a command the
@@ -892,6 +893,29 @@ Before committing, run the relevant build and tests.
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
   step.
+- Once a week the research loop proposes a change to the automation
+  itself. Sunday's scheduled research turn, or a research dispatch with
+  `improve`, goes to the improve agent when
+  `.claude/automation/improve_step.py` finds an improvement due: no
+  `improve/` pull request open or opened in the last six days, green CI
+  on main, and something that went wrong in the last two weeks (failed
+  or held runs, repeated usage limits, the owner's posts on driven pull
+  requests, and driven ones closed unmerged), which the agents' notes for
+  the owner and the pull requests merged by hand that changed the
+  automation come with. It opens one
+  pull request on an `improve/` branch, whose failing case (a unit test
+  or a new evaluation task) shows the failure it would have prevented;
+  the review loop, the model judge, and the owner take it from there.
+  When nothing is left to change, the turn completes as `rejected` with
+  a ledger line per cause, which the next turn's brief carries. Such a
+  pull request never changes the workflows, `scripts/measure/`, the
+  step's own files, an evaluation's scorer or existing inputs, or the
+  coordinator's caps, guardrails, check of it and brief for it
+  (`improve_step.forbidden`, which `coordinator.pull_facts` applies at
+  every step: one that does goes to the owner). The variable
+  `AUTO_IMPROVE` set to `off` leaves every turn to research. Keep
+  `improve_step.FORBIDDEN` and `GUARDS`, `coordinator.improve_brief`,
+  and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:
   `review-eval.yml` runs it on changes with known answers
   (`.claude/automation/review-fix/eval/review-tasks/`), always with `main`'s tasks and

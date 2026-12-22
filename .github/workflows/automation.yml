@@ -96,6 +96,9 @@ jobs:
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
           # `off` keeps the review loop from starting the model judge.
           CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}
+          # `off` keeps the research loop from proposing the week's
+          # improvement to the automation (improve_step.py).
+          AUTO_IMPROVE: ${{ vars.AUTO_IMPROVE }}
           AUTOMATION_LOOP: ${{ inputs.loop }}
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
@@ -151,7 +154,7 @@ jobs:
     needs: decide
     if: >-
       needs.decide.outputs.run == 'true' &&
-      (contains(fromJSON('["auto-research", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
+      (contains(fromJSON('["auto-research", "auto-improve", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
       needs.decide.outputs.agent == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04

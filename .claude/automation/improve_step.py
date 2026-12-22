@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""The weekly improve step: whether it is due, what it works from, and
+what its pull request may not change.
+
+Once a week the research loop can spend its turn on the automation
+itself. On Sunday's scheduled research turn, or a research dispatch with
+`improve`, the improve agent (.claude/agents/auto-improve.md) proposes
+one change to the agents or the automation that would have prevented a
+failure of the last WINDOW, with that case as a failing test or a new
+evaluation task, as one pull request on an improve/ branch. The review
+loop reviews and fixes it like any pull request labeled auto-loop, the
+model judge grades it (change_judge.py), and the owner merges it or not.
+When the step is not due, the turn is research's.
+
+pending() says whether it is due. All of these must hold:
+- it is Sunday in Asia/Tokyo, or a dispatch asks for the step;
+- no pull request on an improve/ branch is open, and none was opened in
+  the last SPACING;
+- main's CI passed on main's head;
+- something went wrong in the last WINDOW.
+
+What went wrong, from the run log and GitHub over the last WINDOW:
+- runs that failed or made no progress, steps handed to the owner, and
+  agents that ended without their report;
+- a step that met a usage limit again and again;
+- the owner's posts on pull requests the loop drives;
+- driven pull requests closed without merging.
+The notes the agents left for the owner follow it, to explain it. The
+pull requests merged by hand that changed what decides, briefs, runs, or
+judges the automation come with it, and so do earlier improve pull
+requests, so that nothing they fixed is proposed again.
+
+An improve pull request may not change the workflows, the benchmark
+judge, the model judge's choice, this file, the improve agent's own
+definition, an evaluation's scorer or its existing inputs (new inputs
+are welcome), the coordinator's caps and guardrails, or the
+coordinator's check of such a pull request and its brief for the agent
+(forbidden()). The coordinator hands one that does to the owner before
+any agent takes another step on it (coordinator.pull_facts). The check
+covers the direct routes, not every one: the owner's merge decides.
+
+Usage:
+  improve_step.py pending --log FILE [--asked]   (reads GitHub)
+"""
+
+import argparse
+import ast
+import collections
+import datetime
+import json
+import os
+import re
+import sys
+
+DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, DIRECTORY)
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH)
+import ci_failures  # noqa: E402
+import eval_change  # noqa: E402
+import next_step  # noqa: E402
+import review_step  # noqa: E402
+from gh_rest import Rest, RestError  # noqa: E402
+
+REPOSITORY = review_step.REPOSITORY
+BRANCH_PREFIX = "improve/"
+TOKYO = datetime.timezone(datetime.timedelta(hours=9), "Asia/Tokyo")
+WEEKDAY = 6                                # Sunday
+WINDOW = datetime.timedelta(days=14)
+SPACING = datetime.timedelta(days=6)
+# Run log outcomes that count as evidence (coordinator.FAILED, and a run
+# that could not plan or whose fallback could not finish).
+FAILED = frozenset({"failure", "cancelled", "no-progress", "unverified",
+                    "decide-error", "fallback-unavailable"})
+REPEATED = 2          # usage limits on one step before it counts
+# The agents' notes for the owner: they explain what went wrong, but most
+# are routine (a merge to make), so alone they make nothing due.
+NOTES = "left-for-owner"
+ITEMS = 50            # items of evidence the agent gets
+EARLIER = 10          # earlier improve pull requests it gets
+BY_HAND = 20          # pull requests merged by hand it gets
+TEXT = 300            # characters of each item's text
+POSTED_ON = 15        # driven pull requests whose posts are read
+
+# What an improve pull request may not change. A path that ends in "/"
+# covers its folder.
+FORBIDDEN = (".github/", "scripts/measure/",
+             ".claude/agents/auto-improve.md",
+             ".claude/automation/improve_step.py",
+             ".claude/automation/change_judge.py")
+# The evaluations' fixed inputs: tasks, records, the change rubric. A new
+# file is welcome; an existing one may not change, move, or go.
+EVAL_INPUTS = (".claude/automation/eval/",
+               ".claude/automation/review-fix/eval/",
+               ".claude/automation/auto-research/eval/")
+# The evaluations' scorers (their tests may change with what they test).
+SCORER = re.compile(r"\.claude/automation/(?:[\w-]+/)?eval_\w+\.py")
+GUARDED = ".claude/automation/coordinator.py"
+# The coordinator's caps and guardrails, and its check of an improve pull
+# request and brief for the improve agent, compared by every statement
+# that defines or binds them (bindings()).
+GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
+          "STEP_ATTEMPTS", "DISPATCH_LIMIT", "MAX_AUTO", "ALERT_STREAK",
+          "pull_facts", "improve_brief")
+
+
+def clip(text, limit=TEXT):
+    text = " ".join(str(text or "").split())
+    return text[:limit] + "…" if len(text) > limit else text
+
+
+def moment(text):
+    """A GitHub or run log time, or None."""
+    try:
+        value = datetime.datetime.fromisoformat(
+            str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if value.tzinfo else None
+
+
+def bindings(source):
+    """Each guard's bindings in a Python source, read with ast so that
+    nothing in it runs: every function or class of its name, every simple
+    statement anywhere in the file that assigns or deletes the name (a
+    tuple's element, `+=`, or an annotated assignment too), and every
+    `global` declaration of it, as text. A source that does not parse
+    gives none."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return {}
+    found = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            names = set(node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                               ast.ClassDef)):
+            names = {node.name}
+        elif isinstance(node, ast.stmt) and not hasattr(node, "body"):
+            names = {name.id for name in ast.walk(node)
+                     if isinstance(name, ast.Name) and
+                     isinstance(name.ctx, (ast.Store, ast.Del))}
+        else:
+            continue
+        for name in names & set(GUARDS):
+            found.setdefault(name, []).append(ast.dump(node))
+    return {name: sorted(dumps) for name, dumps in found.items()}
+
+
+def forbidden(files, head_source=None, main_source=None):
+    """What an improve pull request changes that it may not, from its
+    files (the pull request files API's entries) and, when it changes
+    the coordinator, that file's source at its head and on main."""
+    found = set()
+    for entry in files:
+        status = entry.get("status")
+        for name in filter(None, (entry.get("filename"),
+                                  entry.get("previous_filename"))):
+            for path in FORBIDDEN:
+                if (name.startswith(path) if path.endswith("/")
+                        else name == path):
+                    found.add(path)
+            if SCORER.fullmatch(name) and not name.endswith("_test.py"):
+                found.add(name)
+            if status != "added" and name.startswith(EVAL_INPUTS):
+                found.add(f"{name} ({status})")
+    if head_source is not None and main_source is not None:
+        head, main = bindings(head_source), bindings(main_source)
+        found.update(f"coordinator.{name}" for name in GUARDS
+                     if head.get(name) != main.get(name))
+    return sorted(found)
+
+
+def from_log(log, now, repository=REPOSITORY):
+    """The run log's evidence: failed runs, holds, missing reports, the
+    agents' notes for the owner, and repeated usage limits. One item for
+    each distinct thing, with how often it happened."""
+    start = now - WINDOW
+    found = collections.OrderedDict()
+    limits = collections.Counter()
+    for record in log:
+        when = moment(record.get("time"))
+        if not when or when < start or record.get("mode") != "live":
+            continue
+        target = f"#{record['pr']}" if record.get("pr") else "main"
+        step = f"{record.get('action') or 'none'} {target}"
+        notes = []
+        if record.get("outcome") in FAILED:
+            notes.append(("run", record["outcome"] + (
+                f": {record['summary']}" if record.get("summary") else "")))
+        if record.get("needs_owner"):
+            notes.append(("held", record.get("why") or "handed to the owner"))
+        # A usage limit stops the agent before its report: the limits
+        # item counts those.
+        if (record.get("no_report") and
+                record.get("outcome") != "usage-limit"):
+            notes.append(("no-report", "the agent ended without its report"))
+        if str(record.get("left_for_owner") or "").strip():
+            notes.append(("left-for-owner", record["left_for_owner"]))
+        if record.get("outcome") == "usage-limit":
+            limits[step] += 1
+        for kind, text in notes:
+            key = (kind, step, clip(text))
+            item = found.setdefault(key, {"kind": kind, "step": step,
+                                          "text": clip(text), "times": 0})
+            item["times"] += 1
+            item["time"] = record["time"]
+            if record.get("run"):
+                item["run"] = (f"https://github.com/{repository}/actions/"
+                               f"runs/{record['run']}")
+    items = list(found.values())
+    items += [{"kind": "limits", "step": step, "times": count,
+               "text": f"stopped on a usage limit {count} times",
+               "time": now.isoformat(timespec="seconds")}
+              for step, count in limits.items() if count >= REPEATED]
+    return items
+
+
+def from_github(rest, now, opened, closed, repository=REPOSITORY):
+    """GitHub's evidence (driven pull requests closed without merging,
+    the owner's posts on driven ones), the earlier improve pull requests,
+    and the pull requests merged by hand that changed the automation,
+    newest first."""
+    start = now - WINDOW
+    items, earlier, by_hand = [], [], []
+    for pull in opened + closed:
+        if pull["head"]["ref"].startswith(BRANCH_PREFIX):
+            state = ("merged" if pull.get("merged_at") else
+                     pull.get("state") or "open")
+            earlier.append({"pr": pull["number"], "title": clip(pull["title"]),
+                            "state": state, "opened": pull.get("created_at")})
+    for pull in closed:
+        when = moment(pull.get("closed_at"))
+        branch = pull["head"]["ref"]
+        if not when or when < start or branch.startswith(BRANCH_PREFIX):
+            continue
+        if pull.get("merged_at") and not branch.startswith("auto/"):
+            files = rest.get_all(f"repos/{repository}/pulls/"
+                                 f"{pull['number']}/files")
+            if any(eval_change.in_subject(entry["filename"])
+                   for entry in files):
+                by_hand.append({"pr": pull["number"],
+                                "title": clip(pull["title"]),
+                                "merged": pull["merged_at"]})
+        elif (not pull.get("merged_at") and
+              ci_failures.driven(pull, repository)):
+            items.append({"kind": "closed", "pr": pull["number"],
+                          "time": pull["closed_at"],
+                          "text": clip(f"closed without merging: "
+                                       f"{pull['title']}")})
+    driven = [pull for pull in opened + closed
+              if ci_failures.driven(pull, repository) and
+              (moment(pull.get("updated_at")) or start) > start]
+    for pull in driven[:POSTED_ON]:
+        for resource in ("issues/{}/comments", "pulls/{}/comments",
+                         "pulls/{}/reviews"):
+            rows = rest.get_all(f"repos/{repository}/" +
+                                resource.format(pull["number"]))
+            for row in rows:
+                when = row.get("created_at") or row.get("submitted_at")
+                if (moment(when) or start) <= start:
+                    continue
+                if review_step.poster(row.get("body"),
+                                      (row.get("user") or {}).get("login")
+                                      or "", row.get("author_association")
+                                      ) != "owner":
+                    continue
+                items.append({"kind": "owner-post", "pr": pull["number"],
+                              "time": when, "text": clip(row.get("body")),
+                              "link": row.get("html_url")})
+    by_hand.sort(key=lambda pull: moment(pull["merged"]) or now,
+                 reverse=True)
+    return items, earlier, by_hand
+
+
+def pending(rest, log, now, repository=REPOSITORY, asked=False):
+    """(The improve step, why) when it is due, else (None, why). `log` is
+    the live run log on main; `asked` is a dispatch that asks for the
+    step on any day."""
+    if not asked and now.astimezone(TOKYO).weekday() != WEEKDAY:
+        return None, "not Sunday in Asia/Tokyo"
+    try:
+        opened = rest.get_all(f"repos/{repository}/pulls?state=open")
+        mine = [pull["number"] for pull in opened
+                if pull["head"]["ref"].startswith(BRANCH_PREFIX)]
+        if mine:
+            return None, f"#{mine[0]} is still open"
+        closed = rest.get(f"repos/{repository}/pulls?state=closed"
+                          "&sort=updated&direction=desc&per_page=100")
+        recent = [pull["number"] for pull in closed
+                  if pull["head"]["ref"].startswith(BRANCH_PREFIX) and
+                  (moment(pull.get("created_at")) or now) > now - SPACING]
+        if recent:
+            return None, f"#{recent[0]} was opened this week"
+        ci = next_step.main_ci(rest, repository)
+        head = rest.get(f"repos/{repository}/git/ref/heads/main"
+                        )["object"]["sha"]
+        if not ci or ci["conclusion"] != "success" or ci["head"] != head:
+            return None, "waiting for green CI on main"
+        found, earlier, by_hand = from_github(rest, now, opened, closed,
+                                              repository)
+    except (RestError, KeyError, TypeError, ValueError) as error:
+        return None, f"GitHub could not say: {clip(error, 200)}"
+    found = from_log(log, now, repository) + found
+
+    def newest(items):
+        return sorted(items, key=lambda item: moment(item.get("time")) or now,
+                      reverse=True)
+
+    wrong = newest(item for item in found if item["kind"] != NOTES)
+    if not wrong:
+        return None, f"nothing went wrong in the last {WINDOW.days} days"
+    notes = newest(item for item in found if item["kind"] == NOTES)
+    since = (now - WINDOW).astimezone(TOKYO).date().isoformat()
+    count = f"{len(wrong)} sign{'s' if len(wrong) != 1 else ''}"
+    step = {"action": "improve", "pr": None,
+            "reason": (f"{count} since {since} that the automation could "
+                       "do better"),
+            "research_base": head, "evidence": (wrong + notes)[:ITEMS],
+            "changed_by_hand": by_hand[:BY_HAND],
+            "earlier": earlier[:EARLIER]}
+    return step, step["reason"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    preview = commands.add_parser("pending", help="the step, if it is due")
+    preview.add_argument("--log", required=True,
+                         help="a run log (runs.jsonl)")
+    preview.add_argument("--asked", action="store_true",
+                         help="as a dispatch that asks for it would")
+    arguments = parser.parse_args()
+    with open(arguments.log, encoding="utf-8") as file:
+        log = [json.loads(line) for line in file if line.strip()]
+    log = [record for record in log
+           if (record.get("ref") or "main") == "main"]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    step, why = pending(Rest(), log, now, asked=arguments.asked)
+    print(json.dumps({"step": step, "why": why}, indent=1,
+                     ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

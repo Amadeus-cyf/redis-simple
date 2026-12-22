@@ -252,6 +252,7 @@ class Coordinator(unittest.TestCase):
 
     def test_each_step_has_one_definition_and_only_implement_scores_ideas(self):
         roles = {"auto-research": ("implement", "upgrade"),
+                 "auto-improve": ("improve",),
                  "auto-review": ("review", "final-check"),
                  "auto-fix": ("fix", "fix-ci", "fix-flake", "ready", "close")}
         self.assertEqual(c.AGENTS, {step: role for role, steps in roles.items()
@@ -303,20 +304,26 @@ class Coordinator(unittest.TestCase):
                             loop="review", action="fix", outcome="failure"),
                 runs.record(runs.MONDAY_1500, agent="auto-review", run=3, loop="review"),
                 runs.record(runs.MONDAY_1500, agent="auto-implement", run=4,
-                            action="implement", opened=201)]
+                            action="implement", opened=201),
+                runs.record(runs.MONDAY_1500, agent="auto-improve", run=5,
+                            loop="research", action="improve",
+                            outcome="rejected")]
         log = "\n".join(map(json.dumps, rows))
         rest.get.return_value = dict(encoding="base64",
                                      content=base64.b64encode(log.encode()).decode())
         rest.get_all.return_value = []
         activity = agent_evidence.activity(rest, 10)
         report = eval_agent.costs([], activity, {})
-        self.assertIn("| research | 1/1 |", report)
+        self.assertIn("| research | 2/2 |", report)
+        self.assertIn("| auto-improve | 1/1 |", report)
+        self.assertTrue(any("weekly improvements that found nothing" in line
+                            for line in report))
         self.assertIn("| review | 1/2 |", report)
         self.assertIn("| auto-research | 1/1 |", report)
         self.assertIn("| auto-review | 1/1 |", report)
         self.assertIn("| auto-fix | 0/1 |", report)
         self.assertIn("| auto-implement (legacy) | 1/1 |", report)
-        self.assertEqual(activity[-1]["opened"], 201)
+        self.assertEqual(activity[-2]["opened"], 201)
         self.assertIn("| unclassified | 1/1 |", report)
 
     def test_agent_and_workflow_absolute_script_references_resolve(self):

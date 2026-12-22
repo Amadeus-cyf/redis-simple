@@ -33,6 +33,10 @@ A run's rules (README.md, "Coordinator"):
   owner until the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
   judges the automation (PROTECTED). One that does goes to the owner.
+- Improvement: Sunday's scheduled research turn, or a research dispatch
+  with `improve`, goes to the improve agent when a week's improvement is
+  due (improve_step.py): one pull request on an improve/ branch that would
+  have prevented a recent failure. Otherwise the turn is research's.
 - Model judge: a live review run on main also picks at most one change to
   the agents for change-eval.yml to grade (change_judge.py), which the
   worker's judge job starts. It waits while Claude waits, and its grade
@@ -50,7 +54,8 @@ dispatch's kind input), HINT, RETRY (the dispatch's retry input: a held
 pull request to release, refused with kind smoke or anything but a
 number), REF (the run's branch: main, or one a feature
 test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, RUN_URL, and
-CHANGE_JUDGE (the repository variable: "off" starts no model judge).
+CHANGE_JUDGE (the repository variable: "off" starts no model judge), and
+AUTO_IMPROVE (the repository variable: "off" proposes no improvement).
 record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
 when claude-code-action started Claude, which it skips for a workflow file
 that differs from main's), USAGE_LIMIT ("true" when the transcript shows
@@ -60,6 +65,7 @@ GITHUB_OUTPUT and GITHUB_STEP_SUMMARY are used when GitHub Actions sets them.
 """
 
 import argparse
+import base64
 import datetime
 import functools
 import io
@@ -77,6 +83,7 @@ import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.RESEARCH)
 import change_judge  # noqa: E402
+import improve_step  # noqa: E402
 import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
@@ -114,6 +121,7 @@ STATE_BRANCH = "auto-research-state"
 AGENTS = {
     "upgrade": "auto-research",
     "implement": "auto-research",
+    "improve": "auto-improve",
     "fix": "auto-fix",
     "close": "auto-fix",
     "ready": "auto-fix",
@@ -122,9 +130,11 @@ AGENTS = {
     "review": "auto-review",
     "final-check": "auto-review",
 }
-CODE_AGENTS = frozenset({"auto-research", "auto-fix"})
+CODE_AGENTS = frozenset({"auto-research", "auto-improve", "auto-fix"})
+# The research loop's steps open new pull requests: research, or the week's
+# improvement to the automation (improve_step.py).
 RESEARCH_ACTIONS = frozenset(action for action, agent in AGENTS.items()
-                             if agent == "auto-research")
+                             if agent in ("auto-research", "auto-improve"))
 EVENT_ACTIONS = frozenset(AGENTS) - RESEARCH_ACTIONS
 # Review can pair a reviewer and a fixer on different PRs.
 MAX_AUTO = 2
@@ -483,6 +493,9 @@ def branch_for(action, decision, pr_branch, main_sha, now, run_number):
         return pr_branch
     if action in ("implement", "upgrade"):
         return f"auto/{tokyo(now):%Y-%m-%d}-{action}-{run_number}"
+    if action == "improve":
+        return (f"{improve_step.BRANCH_PREFIX}{tokyo(now):%Y-%m-%d}-"
+                f"{run_number}")
     if action in ("fix-ci", "fix-flake"):
         return f"auto/{action}-{(main_sha or '')[:7]}"
     return ""
@@ -603,18 +616,22 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     "scheduled run (Sunday, Tuesday, and Thursday from "
                     "01:00 Asia/Tokyo)")
     if protected:
-        return hold(f"#{pr} changes what decides, runs, or judges the "
-                    f"automation ({', '.join(protected)}), so the owner "
-                    "reviews it before any agent takes another step",
+        what = ("what an improve pull request may not change"
+                if (pr_branch or "").startswith(improve_step.BRANCH_PREFIX)
+                else "what decides, runs, or judges the automation")
+        return hold(f"#{pr} changes {what} ({', '.join(protected)}), so the "
+                    "owner reviews it before any agent takes another step",
                     needs_owner=True)
     history = [] if pr and retry == pr else since_retry(log, pr)
     tries = 0
     for record in reversed(history):
         if record.get("key") != result["key"]:
             continue
-        # The next idea may start from the same main commit. A completed
-        # research turn ends the previous experiment's retry history.
-        if action == "implement" and record.get("outcome") in COMPLETED:
+        # The next idea, or next week's improvement, may start from the
+        # same main commit. A completed turn ends the previous one's retry
+        # history.
+        if (action in ("implement", "improve") and
+                record.get("outcome") in COMPLETED):
             break
         if record.get("outcome") in FAILED:
             tries += 1
@@ -759,6 +776,45 @@ def notes_section(ledger, rejected, lines=60, limit=NOTES_LIMIT):
     return "\n\n".join(parts) or "(none yet)"
 
 
+def improve_notes(ledger, lines=30):
+    """The ledger lines earlier improvement turns left, so that the improve
+    agent does not check a cause again."""
+    found = [line for line in ledger.splitlines()
+             if line.startswith("- ") and " · improve · " in line][-lines:]
+    if not found:
+        return "(none yet)"
+    return (f"### Earlier improvement turns' ledger lines (all of the "
+            f"ledger is `ledger.md` on the `{STATE_BRANCH}` branch)\n\n" +
+            "\n".join(found))
+
+
+def improve_brief():
+    """The improve agent's rules for its own pull request, which exists to
+    change the automation (improve_step.py)."""
+    kept = ", ".join(f"`{path}`" for path in improve_step.FORBIDDEN)
+    guards = ", ".join(f"`{name}`" for name in improve_step.GUARDS)
+    inputs = ", ".join(f"`{path}`" for path in improve_step.EVAL_INPUTS)
+    return f"""\
+## This run: the week's improvement
+
+Your pull request goes on the branch above, an `improve/` one. It exists
+to change the automation, so the hard rule that an `auto/` pull request
+never changes what decides, runs, or judges it does not apply. These do:
+- Open at most one pull request, for one cause from the decision's
+  `evidence`. Stop after opening it and marking it ready. Never review,
+  repair, close, or otherwise change an existing pull request.
+- It never changes {kept}, an evaluation's scorer (`eval_*.py`), an
+  existing file under {inputs} (a new one is welcome), or the
+  coordinator's {guards}. The coordinator hands a pull request that does
+  to the owner before any agent takes another step on it. Put such a
+  change in your report's `left_for_owner` instead.
+- Never make a failure go away by weakening what limits or checks the
+  automation: a cap, a wait, a rule, a test, or a gate.
+- When nothing in the evidence still needs a change, open nothing:
+  report `done` true and `pr` null, say what you checked in `summary`,
+  and give one ledger line for each cause you looked at."""
+
+
 def brief(plan_, decision, definition, *, notes="", run_url="",
           repository=REPOSITORY):
     """The prompt claude-code-action runs: the agent's definition, then
@@ -801,8 +857,9 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         push,
         f"- Today in Asia/Tokyo: {tokyo(now):%Y-%m-%d %H:%M}. Read the time "
         "with `TZ=JST-9 date '+%F %H:%M'`.",
-        "- The following decision from `.claude/automation/next_step.py` "
-        "defines your task.",
+        "- The following decision from `.claude/automation/"
+        + ("improve_step.py" if action == "improve" else "next_step.py")
+        + "` defines your task.",
         "",
         "```json",
         json.dumps(decision, indent=1, ensure_ascii=False),
@@ -819,6 +876,9 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
                   "or version upgrade. Stop after opening it and marking it ready. "
                   "Never review, repair, close or otherwise change an existing PR. "
                   "Use next_step.py --loop research for any recheck."]
+    elif plan_["agent"] == "auto-improve":
+        lines += ["", improve_brief(), "", "## Notes", "",
+                  notes or "(none yet)"]
     elif plan_["agent"] == "auto-fix":
         lines += ["", "Handle only the assigned repair or PR transition. "
                   "Never give a review or start a research idea or upgrade. "
@@ -861,7 +921,16 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
 
 
 def rejection_evidence(plan_, report):
-    """Only a completed research experiment can finish without an open PR."""
+    """Only a completed research turn can finish without an open PR: a
+    measured experiment, or an improvement that found nothing in its
+    evidence still to change, with what it checked as ledger lines."""
+    if (plan_.get("loop") == "research" and
+            plan_.get("agent") == "auto-improve" and
+            plan_.get("action") == "improve" and plan_.get("pr") is None and
+            report.get("pr") is None and report.get("done") is True and
+            isinstance(report.get("summary"), str) and
+            report["summary"].strip() and ledger_lines(report)):
+        return True
     if (plan_.get("loop") != "research" or plan_.get("agent") != "auto-research"
             or plan_.get("action") != "implement" or plan_.get("pr") is not None
             or report.get("pr") is not None or not report.get("rejection")
@@ -1291,6 +1360,8 @@ def summary_markdown(plan_, outcome=None, line=None):
     if plan_.get("retry"):
         rows.append(("Released", f"#{plan_['retry']}'s hold (retry): its "
                      "step's tries count from this run"))
+    if plan_.get("improve_why"):
+        rows.append(("Improvement", plan_["improve_why"]))
     if plan_.get("judge"):
         judge = plan_["judge"]
         rows.append(("Model judge", f"grades #{judge['pr']} (change "
@@ -1539,8 +1610,8 @@ def plan_second(steps, first_step, first, *, kind, env, log, now):
 
 
 def opened_key(rest, plan_, repository=REPOSITORY):
-    """For new work (implement, upgrade): "opened #N" once a pull request
-    from the run's branch exists, else the plan's key, so Record sees
+    """For new work (implement, upgrade, improve): "opened #N" once a pull
+    request from the run's branch exists, else the plan's key, so Record sees
     progress though, with room for another auto/ pull request, the same
     step may still be due. None when GitHub cannot say."""
     owner = repository.split("/")[0]
@@ -1567,6 +1638,23 @@ def pull_facts(rest, repository, number):
     if branch.startswith("auto/"):
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
         protected = protected_paths(file["filename"] for file in files)
+    elif branch.startswith(improve_step.BRANCH_PREFIX):
+        # An improve pull request changes the automation by design, but
+        # never its caps, guardrails, or judges (improve_step.forbidden).
+        files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
+        guarded = [entry for entry in files if improve_step.GUARDED in
+                   (entry.get("filename"), entry.get("previous_filename"))]
+        head_source = main_source = None
+        if guarded:
+            main_source = read_text(os.path.join(ROOT, improve_step.GUARDED))
+            head_source = ""
+            if guarded[0].get("filename") == improve_step.GUARDED and \
+                    guarded[0].get("status") != "removed":
+                data = rest.get(f"repos/{repository}/contents/"
+                                f"{improve_step.GUARDED}?ref={head}")
+                head_source = base64.b64decode(data["content"]).decode(
+                    "utf-8", "replace")
+        protected = improve_step.forbidden(files, head_source, main_source)
     return head, branch, protected
 
 
@@ -1654,7 +1742,19 @@ def command_decide(arguments, now=None):
         upstream = upstream_check(arguments.out)
     retried = [{"retry": retry}] if retry else []
     skip = [] if research else held_prs(log + retried)
-    if research and kind != "scheduled":
+    # A scheduled research turn goes to the week's improvement when one is
+    # due (improve_step.py), from the live agents' log on main.
+    improve, improve_why = None, ""
+    if research and kind == "scheduled" and env["mode"] != "off":
+        if os.environ.get("AUTO_IMPROVE", "") == "off":
+            improve_why = "off (the AUTO_IMPROVE variable)"
+        else:
+            improve, improve_why = improve_step.pending(
+                Rest(), own_log(everything, "live", "main"), now,
+                asked=env["hint"] == "improve")
+    if improve:
+        steps, failed = [improve], False
+    elif research and kind != "scheduled":
         steps, failed = [{"action": "none", "reason": "no research turn due"}], False
     else:
         steps, failed = next_decisions(upstream, arguments.decision, skip=skip,
@@ -1717,6 +1817,8 @@ def command_decide(arguments, now=None):
     if result.get("provider") == "codex":
         result["skip"] = skip
     result["hint"] = env["hint"][:300]
+    if improve_why:
+        result["improve_why"] = improve_why
     result["retry_label"] = label
     result["notify"] = bool(first_notice(result, log))
     result["streak"] = failure_streak(log)[-10:]
@@ -1770,7 +1872,10 @@ def command_decide(arguments, now=None):
             definition = ("" if plan_["agent"] == "smoke"
                           else agent_definition(plan_["agent"]))
             write_text(os.path.join(arguments.out, f"brief{suffix}.md"),
-                       brief(plan_, step, definition, notes=notes,
+                       brief(plan_, step, definition,
+                             notes=(improve_notes(ledger)
+                                    if plan_["agent"] == "auto-improve"
+                                    else notes),
                              run_url=env["run_url"]))
     write_output("agent", result["agent"] or "")
     codex = result.get("provider") == "codex" and runs_agent(result)
