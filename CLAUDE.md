@@ -767,7 +767,12 @@ Before committing, run the relevant build and tests.
   checkout keeps no token (`persist-credentials: false`), so git pushes
   with the Claude GitHub App's, whose pushes start CI; with the workflow's
   own token a push's runs wait for approval (`coordinator_test.py`'s
-  `WorkflowTest`, and the smoke run, check it). Only the
+  `WorkflowTest`, and the smoke run, check it). A called workflow reads
+  only the secrets its caller passes, so both callers pass every secret
+  `automation.yml` reads, by name, and it declares them: one left out
+  is empty there, with no error, even in a job that names the
+  environment (the same `WorkflowTest`). Never pass them with
+  `secrets: inherit`. Only the
   Record job writes the `auto-research-state` branch (the run log). An
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard

@@ -124,6 +124,10 @@ The preflight checks for configuration before starting a paid review.
 gh secret set REVIEW_PUBLISH_TOKEN --env auto-research --repo Amadeus-cyf/redis-simple
 ```
 
+A secret the worker reads is named in three files: `automation.yml`
+declares it, and `auto-research.yml` and `auto-review-fix.yml` pass it.
+One a caller leaves out reaches the worker empty, with no error.
+
 If a review stops, inspect Check review assignment, the transcript and
 Publish checked Claude review. A missing token prevents the model from
 starting. Check the recorded evidence before retrying an unresolved

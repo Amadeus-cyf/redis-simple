@@ -3,8 +3,23 @@ name: Automation worker
 # Only the two callers choose a loop. Each job narrows the caller's token.
 # Environment secrets stay on the main-only jobs that use them. A branch
 # can plan or request an owner-approved smoke test in auto-research-test.
+#
+# A called workflow reads only the secrets its caller passes. Each caller
+# passes the ones below by name; a job here that names the environment
+# then gets that environment's value. One a caller leaves out is empty
+# here, with no error (run 51129037010: the agent started without its
+# token). coordinator_test.py's WorkflowTest keeps the three files in step.
 on:
   workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      CODEX_PUBLISH_TOKEN:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      REVIEW_PUBLISH_TOKEN:
+        required: false
     inputs:
       loop:
         required: true
