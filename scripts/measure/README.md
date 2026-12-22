@@ -282,7 +282,8 @@ macOS x86_64 HSET throughput down 33.0%, inside that row's 44.9% band.
   shared runners' tails move too much to bound. Such a row is shown, and only
   a change that counts fails it.
 - **The verdict's "Guarantee" lines** state the slowdowns each platform
-  rules out, for each platform all of whose rows are within their tolerances.
+  rules out, for each platform all of whose rows are within their tolerances
+  apart from corroborated ones (step 6), whose metrics they leave out.
 
 How a row shows it:
 
@@ -307,6 +308,31 @@ How a row shows it:
    change that counts, or the whole interval beyond the tolerance, is a
    `regression`; otherwise it stays `unclear`, and `next_step.py` dispatches a
    full run.
+6. A throughput or latency row still unclear on both measurements is
+   **corroborated** instead ("Not shown within its tolerance, but its
+   workload's server CPU is") when both hold:
+   - its workload's server CPU row on that platform is within its
+     tolerance;
+   - its metric's median slowdown across all that platform's rows is at
+     most half its tolerance (`SHIFT_SHARE`).
+
+   Those rows are timed at the client, where a shared runner's other work
+   moves one row's tail far more than the server's CPU time. A slowdown the
+   CPU does not show, such as a stall, moves the metric's rows together and
+   stays `unclear`. A change that counts still fails the row.
+
+   The evidence, from replays of saved runs:
+
+   | Runs | Without step 6 | With it |
+   | --- | --- | --- |
+   | 12 of an unchanged commit (2026-12-17) | 10 unclear | none unclear |
+   | Planted stall (`stall-round-3-dense`) | unclear | unclear |
+   | `eval_judge.py` corpus, gains | 2 false alarms | none |
+   | `eval_judge.py` corpus, slowdowns | 4 of 5 caught | the same 4 |
+
+   Across 22 runs without a slowdown, each metric's median slowdown on each
+   platform stayed within 4.4%. The stall's p99 moved +206% (x86_64) and
+   +305% (arm64).
 
 These rows have their own tolerance, since the runner's disk syncs, threads,
 or a key's TTL move them more than the rest of their metric:

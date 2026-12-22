@@ -381,6 +381,82 @@ class JudgeTest(unittest.TestCase):
         self.confirm("macOS arm64", "cpu", row("cpu", "no pipeline"))
         self.assertEqual(self.status(), "unclear")
 
+    def add_cpu_row(self, platform, new_row):
+        """A server CPU row for a workload the fixture's timing rows use
+        ("pipeline 16"), which it otherwise lacks."""
+        self.files[(platform, "cpu")]["rows"].append(new_row)
+
+    def still_unclear_macos_drop(self):
+        label, tolerance = self.unclear_macos_drop()
+        self.confirm("macOS arm64", "cpu",
+                     row("throughput", label, -(tolerance - 5),
+                         jitter=25.0))
+        return label
+
+    def test_unclear_after_both_with_its_workloads_cpu_within(self):
+        # The server's CPU is bounded and nothing counts: corroborated.
+        label = self.still_unclear_macos_drop()
+        self.add_cpu_row("macOS arm64", row("cpu", "pipeline 16"))
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(verdict["status"], "pass")
+        [found] = verdict["corroborated"]
+        self.assertEqual((found["tool"], found["label"]),
+                         ("throughput", label))
+        self.assertEqual(verdict["unclear"], [])
+        self.assertEqual(verdict["cleared"], [])
+        summary = judge_benchmark.summary(verdict)
+        self.assertIn("- Not shown within its tolerance, but its workload's "
+                      "server CPU is: macOS arm64, throughput", summary)
+        # Its bound is the CPU's, so the guarantee leaves throughput out.
+        self.assertNotIn("throughput", verdict["guarantee"]["macOS arm64"])
+        self.assertIn("cpu", verdict["guarantee"]["macOS arm64"])
+
+    def test_its_workloads_cpu_not_within_does_not_corroborate(self):
+        self.still_unclear_macos_drop()
+        tolerance = self.tolerance("macOS arm64", "cpu", "pipeline 16")
+        self.add_cpu_row("macOS arm64", row("cpu", "pipeline 16",
+                                            tolerance - 5, jitter=25.0))
+        self.assertEqual(self.status(), "unclear")
+
+    def test_a_row_not_measured_again_is_not_corroborated(self):
+        self.unclear_macos_drop()
+        self.add_cpu_row("macOS arm64", row("cpu", "pipeline 16"))
+        self.assertEqual(self.status(), "unclear")
+
+    def test_corroboration_never_clears_a_regression(self):
+        label = "pipeline 16 / SET"
+        tolerance = self.tolerance("macOS arm64", "throughput", label)
+        self.set_row("macOS arm64", "cpu",
+                     row("throughput", label, -(tolerance + 10),
+                         jitter=10.0))
+        self.confirm("macOS arm64", "cpu",
+                     row("throughput", label, -(tolerance + 15),
+                         jitter=2.0))
+        self.add_cpu_row("macOS arm64", row("cpu", "pipeline 16"))
+        self.assertEqual(self.status(), "regression")
+        band = self.band("macOS arm64", "throughput", label)
+        self.set_row("macOS arm64", "cpu",
+                     row("throughput", label, -(band + 10)))
+        self.assertEqual(self.status(), "regression")
+
+    def test_a_shift_common_to_the_metrics_rows_is_not_corroborated(self):
+        # A stall the CPU does not show moves every row of the metric: each
+        # throughput row drops by more than half its tolerance.
+        confirms = []
+        for label, workload in zip(REQUESTS, ("pipeline 16",
+                                              "AOF always, pipeline 16")):
+            tolerance = self.tolerance("macOS arm64", "throughput", label)
+            self.set_row("macOS arm64", "cpu",
+                         row("throughput", label, -(tolerance - 10),
+                             jitter=15.0))
+            confirms.append(row("throughput", label, -(tolerance - 5),
+                                jitter=25.0))
+            self.add_cpu_row("macOS arm64", row("cpu", workload))
+        self.confirm("macOS arm64", "cpu", *confirms)
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(verdict["status"], "unclear")
+        self.assertEqual(verdict["corroborated"], [])
+
     def test_second_measurement_of_another_platform_does_not_count(self):
         label, _ = self.unclear_macos_drop()
         self.confirm("macOS x86_64", "cpu", row("throughput", label))
