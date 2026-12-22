@@ -56,6 +56,7 @@ jobs:
       codex: ${{ steps.plan.outputs.codex }}
       review_slot: ${{ steps.plan.outputs.review_slot }}
       review_hash: ${{ steps.plan.outputs.review_hash }}
+      review_mode: ${{ steps.plan.outputs.review_mode }}
       plan_hash: ${{ steps.plan.outputs.plan_hash }}
       run: ${{ steps.plan.outputs.run }}
       dispatch_pr: ${{ steps.plan.outputs.dispatch_pr }}
@@ -87,6 +88,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
           CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_FALLBACK_LIMIT || '' }}
+          # The owner turns read-only reviews on once REVIEW_PUBLISH_TOKEN
+          # exists; until then the review agent runs as an agent job.
+          READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
           AUTOMATION_LOOP: ${{ inputs.loop }}
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
@@ -116,7 +120,8 @@ jobs:
     needs: decide
     if: >-
       needs.decide.outputs.run == 'true' &&
-      contains(fromJSON('["auto-research", "auto-fix", "smoke"]'), needs.decide.outputs.agent)
+      (contains(fromJSON('["auto-research", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
+      needs.decide.outputs.agent == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
@@ -220,7 +225,8 @@ jobs:
     needs: decide
     if: >-
       inputs.loop == 'review' && needs.decide.outputs.run_2 == 'true' &&
-      needs.decide.outputs.agent_2 == 'auto-fix'
+      (needs.decide.outputs.agent_2 == 'auto-fix' ||
+      needs.decide.outputs.agent_2 == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240

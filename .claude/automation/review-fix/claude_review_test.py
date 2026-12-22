@@ -144,11 +144,34 @@ class ReadOnlyTest(unittest.TestCase):
         # A push between next_step.py and the pull request read: Decide goes
         # on, and the next run plans again.
         self.write(dict(self.plan, head="0" * 40))
+        outputs = self.route(READ_ONLY_REVIEWS="true")
+        self.assertIn("review_mode=none\n", outputs)
+        self.assertNotIn("review_slot", outputs)
+
+    def route(self, **environment):
         out = self.folder / "out"
-        with patch.dict(os.environ, GITHUB_OUTPUT=str(out)), \
+        out.unlink(missing_ok=True)
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(out), **environment), \
                 patch("sys.argv", ["claude_review.py", "route", str(self.folder)]):
             claude.main()
-        self.assertFalse(out.exists() and "review_slot" in out.read_text())
+        return out.read_text() if out.exists() else ""
+
+    def test_read_only_reviews_wait_for_the_owners_switch(self):
+        # Until the owner sets READ_ONLY_REVIEWS (with REVIEW_PUBLISH_TOKEN),
+        # the review agent runs as an agent job, so merging this breaks no
+        # review.
+        with patch.dict(os.environ):
+            os.environ.pop("READ_ONLY_REVIEWS", None)
+            outputs = self.route()
+        self.assertEqual(outputs, "review_mode=agent\n")
+        outputs = self.route(READ_ONLY_REVIEWS="true")
+        self.assertIn("review_mode=read-only\n", outputs)
+        self.assertIn("review_slot=1\n", outputs)
+        workflow = (Path(coordinator.ROOT) /
+                    ".github/workflows/automation.yml").read_text()
+        self.assertIn("READ_ONLY_REVIEWS: $" + "{{ vars.READ_ONLY_REVIEWS }}", workflow)
+        self.assertEqual(workflow.count(
+            "== 'auto-review' && needs.decide.outputs.review_mode == 'agent'"), 2)
 
     def test_the_publisher_mentions_no_one(self):
         text = "Thanks @someone, see `@kept`, mail a@b.example, @@x"

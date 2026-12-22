@@ -101,6 +101,13 @@ def main():
         coordinator.write_output("schema", json.dumps(schema, separators=(",", ":")))
         return
     if args.action == "route":
+        # review_mode: "agent" runs the review agent as an agent job, as
+        # before read-only reviews, until the owner sets READ_ONLY_REVIEWS
+        # (it needs REVIEW_PUBLISH_TOKEN); "read-only" assigns a reviewer
+        # slot; "none" runs no review this run.
+        if os.environ.get("READ_ONLY_REVIEWS") != "true":
+            coordinator.write_output("review_mode", "agent")
+            return
         # Inside Decide: an exception would fail the whole run, record
         # nothing, and lose the other slot's fixer. A plan that moved (a push
         # between next_step.py and the pull request read) gets no reviewer;
@@ -109,7 +116,9 @@ def main():
             task = assignment(args.folder)
         except ValueError as error:
             print(f"::warning::no Claude review this run: {error}")
+            coordinator.write_output("review_mode", "none")
             return
+        coordinator.write_output("review_mode", "read-only" if task else "none")
         if task:
             coordinator.write_output("review_slot", task[0])
             coordinator.write_output("review_hash", task[1])
