@@ -139,6 +139,7 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
 #   unverified   GitHub could not confirm the next step
 #   quota-wait   a known limit deferred this step without starting an agent
 #   fallback-unavailable  Codex or its publisher could not complete the step
+#   fallback-stale  the step moved on before Codex started (no model run)
 #   rejected     a measured experiment ended without a publishable change
 #   failure, cancelled  the agent's job failed or was cancelled (a timeout
 #                is a cancel)
@@ -155,7 +156,8 @@ AGENTLESS_EVENTS = frozenset({"push"})
 # A scheduled run that ended so has not done its day's run, so the next
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
-                     "skipped", "quota-wait", "unverified", "fallback-unavailable"})
+                     "skipped", "quota-wait", "unverified", "fallback-unavailable",
+                     "fallback-stale"})
 # After this many runs in a row that failed (or made no progress) since the
 # last that did, Record raises an issue with this label, so a stop that
 # holds every agent (an expired token, a broken setup) reaches the owner
@@ -969,6 +971,9 @@ def failure_streak(log):
     a skip, and a run with nothing to do neither break nor extend it."""
     streak = []
     for record in reversed(log):
+        # Codex's runs say nothing of whether Claude recovered (alert()).
+        if record.get("provider") == "codex":
+            continue
         outcome = record.get("outcome")
         if outcome in COMPLETED:
             break
@@ -1597,7 +1602,10 @@ def command_record(arguments):
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
                        report=report,
                        dispatched=os.environ.get("DISPATCHED"))
-    if (plan_.get("provider") == "codex" and not report.get("done")
+    if (plan_.get("provider") == "codex" and
+            os.environ.get("CODEX_STALE") == "true"):
+        outcome = "fallback-stale"
+    elif (plan_.get("provider") == "codex" and not report.get("done")
             and outcome != "rejected"):
         # A stale proposal may coincide with another push. Only count
         # completion when the trusted publisher confirms the operation.

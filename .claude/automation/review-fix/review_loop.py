@@ -910,6 +910,12 @@ def update(rest, writer, repository, number, now, dry_run=False, *, publisher=No
     """Renders the table and creates, edits, or leaves its comment. Returns
     a line saying which."""
     data = gather(rest, repository, number)
+    if publisher and any(generated_table(c) and
+                         (c.get("user") or {}).get("login") != publisher
+                         for c in data["issue_comments"]):
+        # Another trusted account's table holds the history; a second one
+        # would go stale. Its owner's next run updates it.
+        return f"#{number}: the table is another account's; left for it"
     if publisher:
         data["issue_comments"] = [c for c in data["issue_comments"]
                                   if not generated_table(c) or generated_table(c, publisher)]

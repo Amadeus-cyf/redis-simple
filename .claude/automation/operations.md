@@ -120,7 +120,7 @@ during a confirmed Claude quota pause, use the following settings.
 | --- | --- |
 | Review or final check | Read-only inspection of a ready PR with green CI, a passing or unnecessary benchmark and no open threads. The publisher posts a comment review. Only the owner merges. |
 | Performance idea, Redis feature or main CI and flake repairs | A draft on the planned `auto/` branch. The publisher marks finished work ready. |
-| Fix or eligible PR CI repair | One commit on the exact head of a same-repository `auto/` or opted-in PR targeting main. Merges and retargets wait for Claude. |
+| Fix or eligible PR CI repair | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
 | Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
 
 - The model job uses the [Codex action](https://github.com/openai/codex-action)
@@ -128,14 +128,24 @@ during a confirmed Claude quota pause, use the following settings.
   Its report and patch are untrusted. The publisher runs main's scripts,
   checks the plan digest, repeats the decision and compares the PR context.
   A clean review must address prior blocking findings with evidence.
-  The publisher edits only its own generated review table.
-- Only additions and edits to regular text files on the allowlist in
-  [codex_implement.py](codex_implement.py) can ship. The limits are 40 files and a 512,000-byte
+- The context is the step's stable fields and the trusted posts, so a
+  stranger's comment or a CI state that moved during the run discards
+  nothing. The publisher makes every check before its first write, and
+  waits a few reads for GitHub to show a pushed head or compute
+  mergeability. It edits only its own generated review table, and leaves
+  one another account owns.
+- Only additions and edits to text files on the allowlist in
+  [codex_implement.py](codex_implement.py) can ship: a new file is never
+  executable, and an edited one keeps its mode (the compare scripts are
+  executable). The limits are 40 files and a 512,000-byte
   patch. Workflows, dependency pointers, the automation and the judge
   cannot change. All current upgrades need files outside this list, so they
   wait for Claude without starting Codex.
 - A step gets at most one Codex attempt per day. A failed fallback updates
-  the quota alert and stops further attempts for that day. A measured
+  the quota alert and stops further attempts for that day. A step that
+  moved on before the model started is `fallback-stale`: no model run, no
+  alert, nothing spent. Codex's runs never touch Claude's failure streak.
+  A measured
   rejection records its evidence without opening a PR. A successful
   fallback leaves Claude's alert open until Claude makes progress.
 - The evaluator splits step outcomes and selected ideas by provider and

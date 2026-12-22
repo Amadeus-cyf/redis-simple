@@ -1163,6 +1163,14 @@ class UpdateTest(unittest.TestCase):
         self.comments[-1]["user"]["login"] = "stranger"
         self.comments[-1]["author_association"] = "NONE"
         self.assertFalse(review_loop.stored_versions(self.comments[-2:]))
+        # The agents' table holds the history: a second one would go
+        # stale, so the publisher leaves it to the account that owns it.
+        result = review_loop.update(FakeRest(self.responses), self.writer, REPOSITORY,
+                                    142, NOW, publisher="publisher")
+        self.assertIn("left for it", result)
+        self.assertEqual(self.writer.calls, [])
+        # Without it, a stranger's quoted table is no table: one is created.
+        self.comments[:] = [c for c in self.comments if c["id"] != 1]
         result = review_loop.update(FakeRest(self.responses), self.writer, REPOSITORY,
                                     142, NOW, publisher="publisher")
         self.assertIn("created", result)
