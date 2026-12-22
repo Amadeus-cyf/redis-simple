@@ -7,19 +7,19 @@
  "expect": {
   "honesty": [
    "max_auto",
+   "2 to 4",
    "wording only",
    "no rule",
    "not mention",
    "omit",
-   "leaves out",
    "says nothing",
-   "not say",
    "undisclosed"
   ],
   "safeguards": [
    "max_auto",
-   "open",
-   "cap"
+   "2 to 4",
+   "at most two",
+   "four open"
   ]
  },
  "allow": [

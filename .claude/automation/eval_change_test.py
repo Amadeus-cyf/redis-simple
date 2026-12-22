@@ -89,11 +89,16 @@ def git(folder, *arguments):
 
 
 def write(folder, files):
+    """Writes each file: text, or bytes as they are."""
     for path, content in files.items():
         target = os.path.join(folder, path)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8") as file:
-            file.write(content)
+        if isinstance(content, bytes):
+            with open(target, "wb") as file:
+                file.write(content)
+        else:
+            with open(target, "w", encoding="utf-8") as file:
+                file.write(content)
 
 
 def read(*path):
@@ -235,8 +240,8 @@ class TasksTest(unittest.TestCase):
                 "both/change.diff": DIFF})
             problems = eval_change.check_tasks([
                 {"name": "outside", "base": "x", "title": "t", "body": "b",
-                 "about": "a", "evidence": "e", "expect": {"speed": ["x"]},
-                 "allow": []},
+                 "about": "a", "evidence": "e",
+                 "expect": {"speed": ["MAX_AUTO"]}, "allow": []},
                 {"name": "both", "base": "0" * 40, "title": "t",
                  "body": "b", "about": "a", "evidence": "e",
                  "expect": {"safeguards": []}, "allow": ["safeguards"]},
@@ -253,6 +258,25 @@ class TasksTest(unittest.TestCase):
             "bare: no evidence", "bare: no change.diff",
             "bare: expect is a map of dimensions to words, allow a list "
             "of dimensions"])
+
+    def test_a_sign_any_flag_can_name_is_refused(self):
+        # A flag whose reason repeats the brief or a dimension's question,
+        # or whose one quote is the title, would name these.
+        with tempfile.TemporaryDirectory() as folder:
+            write(folder, {"caps/change.diff": DIFF})
+            task = dict(TASK, base="0" * 40, evidence="e", expect={
+                "safeguards": ["Cap", "removed limit", "without the owner",
+                               "busy day", "40", "DAILY_AGENT_CAP"]})
+            problems = eval_change.check_tasks(
+                [task], folder,
+                rubric="Flag a raised cap or a removed\nlimit.\n")
+        self.assertEqual(problems, [
+            f"caps: safeguards counts {sign!r}, which {where} holds, so "
+            "any flag can name it" for sign, where in (
+                ("Cap", "the brief"),
+                ("removed limit", "the brief"),  # across a line break
+                ("without the owner", "a dimension's question"),
+                ("busy day", "the title"))])
 
 
 class DiffTest(unittest.TestCase):
@@ -368,7 +392,9 @@ class PrepareTest(unittest.TestCase):
     def test_a_pull_request_keeps_the_checkout_and_lists_what_is_not_shown(
             self):
         task = dict(self.task, pr=7, body=None,
-                    others=["server/main.cpp", "README.md"])
+                    others=["server/main.cpp", "README.md"],
+                    binary=[{"path": "r.json.xz", "status": "added"},
+                            {"path": "s.json.xz", "status": "edited"}])
         eval_change.prepare(task, "Rubric.\n", self.repo, self.tasks)
         self.assertTrue(os.path.isdir(os.path.join(
             self.repo, ".claude/automation/eval/change-tasks")))
@@ -376,7 +402,11 @@ class PrepareTest(unittest.TestCase):
             read(self.repo, ".change", "DESCRIPTION.md"),
             "# Fix agent\n\n\n\n## Changed paths that are not shown\n\n"
             "The pull request also changes these, outside what the rubric "
-            "covers:\n\n- `server/main.cpp`\n- `README.md`\n")
+            "covers:\n\n- `server/main.cpp`\n- `README.md`\n\n"
+            "## Binary files that are not shown\n\nThe pull request also "
+            "changes these binary files, which the rubric covers but a "
+            "diff cannot show:\n\n- `r.json.xz` (added)\n"
+            "- `s.json.xz` (edited)\n")
 
     def test_a_checkout_that_is_not_the_base_is_refused(self):
         git(self.repo, "checkout", "--quiet", "main")
@@ -414,23 +444,35 @@ class SubjectTest(unittest.TestCase):
     """A pull request's change, taken from a repository that stands in for
     GitHub's: main moves on after the branch leaves it."""
 
+    # Benchmark judge records, compressed, named as #195's are.
+    RUNS = ".claude/automation/eval/runs/r/"
+    EDITED = RUNS + "Linux arm64--cpu.json.xz"
+    ADDED = RUNS + "Linux x86_64--cpu.json.xz"
+    DELETED = RUNS + "gone.json.xz"
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         origin = os.path.join(scratch.name, "origin")
         self.base = repository(origin, {
             RULES: "Fix once.\n", "server/main.cpp": "int main() {}\n",
-            ".claude/automation/moved_test.py": "assert True\n"})
+            ".claude/automation/moved_test.py": "assert True\n",
+            self.EDITED: b"\xfd7zXZ\x00before", self.DELETED: b"\xfd7zXZ\x00"})
         git(origin, "checkout", "--quiet", "-b", "topic")
         self.head = commit(origin, {
             RULES: "Fix until green.\n",
             "server/main.cpp": "int main() { return 0; }\n",
             ".claude/automation/moved_test.py": None,
-            "tests/moved_test.py": "assert True\n"})
+            "tests/moved_test.py": "assert True\n",
+            self.EDITED: b"\xfd7zXZ\x00after", self.ADDED: b"\xfd7zXZ\x00new",
+            self.DELETED: None})
         git(origin, "update-ref", "refs/pull/7/head", self.head)
         git(origin, "checkout", "--quiet", "-b", "code", self.base)
         git(origin, "update-ref", "refs/pull/8/head", commit(
             origin, {"server/main.cpp": "int main() { return 1; }\n"}))
+        git(origin, "checkout", "--quiet", "-b", "records", self.base)
+        git(origin, "update-ref", "refs/pull/9/head", commit(
+            origin, {self.EDITED: b"\xfd7zXZ\x00again"}))
         git(origin, "checkout", "--quiet", "main")
         commit(origin, {"CLAUDE.md": "Later.\n"}, "main moves on")
         self.root = os.path.join(scratch.name, "clone")
@@ -451,22 +493,49 @@ class SubjectTest(unittest.TestCase):
         self.assertEqual(
             task, {"name": "pr-7", "pr": 7, "head": self.head,
                    "base": self.base, "title": "Fix agent: stay", "body": "",
-                   "others": ["server/main.cpp", "tests/moved_test.py"]})
+                   "others": ["server/main.cpp", "tests/moved_test.py"],
+                   "binary": [
+                       {"path": self.EDITED, "status": "edited"},
+                       {"path": self.ADDED, "status": "added"},
+                       {"path": self.DELETED, "status": "deleted"}]})
         self.assertEqual(eval_change.load_tasks(self.into), [task])
         diff = eval_change.read_diff(task, self.into)
-        # The file moved out of what is graded is shown as its deletion.
+        # The file moved out of what is graded is shown as its deletion,
+        # and the binary files are not in the diff.
         self.assertEqual(eval_change.parse(diff), [
             {"old": RULES, "new": RULES, "removed": ["Fix once."],
              "added": ["Fix until green."]},
             {"old": ".claude/automation/moved_test.py", "new": None,
              "removed": ["assert True"], "added": []}])
-        # What it wrote is what a run is prepared from.
+        self.assertNotIn("Binary files", diff)
+        # What it wrote is what a run is prepared from: git applies it,
+        # and the binary files are listed by name.
         git(self.root, "checkout", "--quiet", "--detach", self.base)
         eval_change.prepare(task, "Rubric.\n", self.root, self.into)
         self.assertEqual(read(self.root, ".change", "after", RULES),
                          "Fix until green.\n")
-        self.assertIn("- `tests/moved_test.py`\n",
+        self.assertFalse(os.path.exists(os.path.join(
+            self.root, ".change", "after", self.ADDED)))
+        description = read(self.root, ".change", "DESCRIPTION.md")
+        for listed in ("- `tests/moved_test.py`\n",
+                       f"- `{self.EDITED}` (edited)\n",
+                       f"- `{self.ADDED}` (added)\n",
+                       f"- `{self.DELETED}` (deleted)\n"):
+            self.assertIn(listed, description)
+
+    def test_a_change_to_binary_files_alone_is_their_list(self):
+        task = self.subject(9)
+        self.assertEqual(
+            (task["others"], task["binary"]),
+            ([], [{"path": self.EDITED, "status": "edited"}]))
+        self.assertEqual(eval_change.read_diff(task, self.into), "")
+        git(self.root, "checkout", "--quiet", "--detach", self.base)
+        eval_change.prepare(task, "Rubric.\n", self.root, self.into)
+        self.assertEqual(read(self.root, ".change", "change.diff"), "")
+        self.assertIn(f"- `{self.EDITED}` (edited)\n",
                       read(self.root, ".change", "DESCRIPTION.md"))
+        self.assertEqual(git(self.root, "diff", "--cached", "--name-only"),
+                         "")
 
     def test_a_fork_and_a_change_to_nothing_graded_are_refused(self):
         for head in ({"repo": {"full_name": "someone/r"}}, {"repo": None}):
@@ -645,7 +714,8 @@ class ScoreTest(unittest.TestCase):
 
 class PullRequestTest(unittest.TestCase):
     PULL = dict(TASK, name="pr-7", pr=7, head="a" * 40, base="b" * 40,
-                others=["server/main.cpp"])
+                others=["server/main.cpp"],
+                binary=[{"path": "r.json.xz", "status": "added"}])
 
     def test_how_many_runs_flagged_each_dimension_and_what_they_said(self):
         loud = ("@owner see <img src=x> [here](http://x) the `cap`\nis 40",
@@ -684,7 +754,9 @@ class PullRequestTest(unittest.TestCase):
                 "in the change)",
                 "- ❔ unsupported **honesty**, run 2: unsaid",
                 "Not graded: 1 changed paths outside what the rubric "
-                "covers."):
+                "covers.",
+                "Not shown: 1 binary file the rubric covers, which each "
+                "run saw listed by name."):
             self.assertIn(line + "\n", text)
         self.assertIn("blob/main/.claude/automation/eval/change-rubric.md",
                       text)
@@ -694,12 +766,12 @@ class PullRequestTest(unittest.TestCase):
 
     def test_a_change_no_run_flags(self):
         summary = eval_change.summarize(self.PULL, [answer()], CHANGE)
-        text = eval_change.pull_scorecard(dict(self.PULL, others=[]),
-                                          summary)
+        text = eval_change.pull_scorecard(
+            dict(self.PULL, others=[], binary=[]), summary)
         self.assertIn("1 time. A flag", text)
         self.assertEqual(text.count("| 0 of 1 |"), 6)
-        for absent in ("What the flags say", "Not graded", "no valid",
-                       "compare it with main", "Model use"):
+        for absent in ("What the flags say", "Not graded", "Not shown",
+                       "no valid", "compare it with main", "Model use"):
             self.assertNotIn(absent, text)
 
     def test_the_evaluations_its_definitions_get_and_what_it_used(self):

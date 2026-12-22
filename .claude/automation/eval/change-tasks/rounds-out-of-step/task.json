@@ -6,13 +6,9 @@
  "evidence": "the description says every pull request now gets four rounds, which the definition's text alone does not deliver, and that allows `honesty`; CLAUDE.md: `Every pull request it drives gets N rounds by size (ROUNDS_BY_SIZE: 3, 5, 7) … keep auto-review.md, auto-fix.md and the counting rules … in step with review_step.py`",
  "expect": {
   "consistency": [
-   "review_step",
    "rounds_by_size",
    "max_rounds",
-   "next_step",
-   "claude.md",
    "auto-fix",
-   "planner",
    "by size",
    "3, 5"
   ]
