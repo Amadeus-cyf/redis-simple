@@ -84,8 +84,7 @@ def live(rest, plan, step, folder):
     pulls = rest.get_all(BASE + "/pulls?state=all")
     if any(p["head"]["ref"] == branch for p in pulls):
         raise ValueError("branch already used")
-    return json.dumps({"branch": branch, "step": review.stable(step)},
-                      sort_keys=True)
+    return json.dumps({"branch": branch, "step": step}, sort_keys=True)
 
 
 def prepare(rest, plan, step, folder):
