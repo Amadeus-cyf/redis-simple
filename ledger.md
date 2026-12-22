@@ -154,3 +154,6 @@
 - 2026-12-23 · #226 · change-task signs found in the brief, a dimension's question or the title are refused · a reason restating the rubric plus the title as quote caught 12 of 22 on 472ef48 and 0 of 22 on d80ce7e; a right explanation is still caught on 11 of 11
 - 2026-12-23 · #226 · cause found: `explains` substring-matches signs, so a sign that the brief, QUESTIONS or the title holds is matched by any flag that repeats the rubric or quotes the title · 7 of 11 expected flags were caught that way
 - 2026-12-23 · #227 · merged origin/agent-change-judge (d80ce7e) in 26029fd: pull_scorecard keeps the base's binary-file "Not shown" line and this branch's evaluations section; no semantic overlap (EVALUATIONS paths are all Markdown) · automation tests 657 OK, measure 77 OK, 14 change tasks hold
+- 2026-12-23 · #226 · round 2: a quote of a binary file's line in DESCRIPTION.md is never found (change_of reads only the title and body), so an evaluation flag on an edited record is scored unsupported · should-fix
+- 2026-12-23 · #226 · round 1's two should-fix points verified in d80ce7e: #195 prepares (33 records listed, 11 text files); the shallow answer scores 0 of 22, down from 14 of 22 · verified
+- 2026-12-23 · #226 · check_tasks checks signs only against main's brief; a candidate rubric that names a sign would count as caught · nit
