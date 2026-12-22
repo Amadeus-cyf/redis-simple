@@ -511,6 +511,7 @@ run are code with tests, and only the agent itself uses Claude.
 | Other runs | only `fix`, `fix-ci`, `ready`, `close`, `review`, and `final-check` |
 | Agents a day outside scheduled runs | 12 |
 | After a usage limit | wait for the reset in the rejected quota event, or 30 minutes if missing. A wait of an hour or more raises one `auto-research-alert` issue |
+| The week's quota | every agent waits while what is used runs ahead of an even pace: 20% as the week's window opens, rising evenly to all of it at the reset (`model_quota.pace`). Decide reads the service's count from the newest agent transcript, only when an agent would start, and the run's summary and log line show it (`weekly`). No reading, no wait. A pull request the owner released (`retry`) does not wait |
 | During a quota wait | a due benchmark can run even behind a blocked agent, subject to the usual checks. Neither the wait nor that dispatch spends the scheduled turn |
 | Missing verification | a successful job with no verifiable next step counts as `unverified` toward retry limits and leaves alerts open |
 | Failed agents a day | 3, then none until the next day |

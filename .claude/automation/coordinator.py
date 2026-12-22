@@ -26,7 +26,8 @@ A run's rules (README.md, "Coordinator"):
   01:00 Asia/Tokyo) may open new pull requests. Every other run (hourly, or
   one an event starts) only moves open ones along or fixes CI.
 - Limits: at most 12 agents a day outside scheduled runs. Wait for the
-  reported quota reset (30 minutes if unknown). Stop after 3 failed agents
+  reported quota reset (30 minutes if unknown), and while the week's quota
+  runs ahead of an even pace (model_quota.pace). Stop after 3 failed agents
   until the next day. A step that 3 agents left where it was goes to the
   owner until the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
@@ -53,12 +54,15 @@ GITHUB_OUTPUT and GITHUB_STEP_SUMMARY are used when GitHub Actions sets them.
 
 import argparse
 import datetime
+import functools
+import io
 import json
 import os
 import re
 import secrets
 import subprocess
 import sys
+import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
@@ -153,6 +157,10 @@ AGENTLESS_EVENTS = frozenset({"push"})
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "skipped", "quota-wait", "unverified", "fallback-unavailable",
                      "fallback-stale"})
+# A run that ended so started no Claude agent, so it left no transcript.
+NO_TRANSCRIPT = frozenset({"none", "decide-error", "dry-run", "quota-wait",
+                           "skipped", "dispatched", "fallback-unavailable",
+                           "fallback-stale"})
 # After this many runs in a row that failed (or made no progress) since the
 # last that did, Record raises an issue with this label, so a stop that
 # holds every agent (an expired token, a broken setup) reaches the owner
@@ -462,14 +470,16 @@ def attempted_finds(log):
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
-         ref="main", retry=None, refuse=None, codex_limit=0):
+         ref="main", retry=None, refuse=None, codex_limit=0, weekly=None):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
     its branch, and why. A run on a branch other than main is a feature
     test: it only plans, apart from a smoke run, so the automation on main
     stays the only one that acts. `retry` is a held pull request the owner
     released: its step's earlier tries no longer count. `refuse` is why the
-    run's own inputs were refused, which holds it."""
+    run's own inputs were refused, which holds it. `weekly` is a function
+    that gives the week's quota reading (weekly_reading), called only when
+    an agent would otherwise start."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
     if ref != "main" and kind != "smoke" and mode == "live":
@@ -579,6 +589,21 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
             return hold(f"{started} agents ran today outside the scheduled "
                         f"run (the cap is {DAILY_AGENT_CAP}): the rest waits "
                         "for tomorrow or the next scheduled run")
+    # The week's quota has to last the week. While what is used runs ahead
+    # of an even pace, every agent waits, as after a usage limit, until the
+    # pace reaches it. Codex spends none of it, and a pull request the
+    # owner released is the owner's call.
+    if weekly and not codex and not (pr and retry == pr):
+        reading = weekly()
+        resume = model_quota.pace(reading, now)
+        if reading:
+            result["weekly"] = {"used": reading[0], "reset": reading[1]}
+        if resume:
+            result["quota_wait"] = True
+            return hold(f"weekly quota pace: {reading[0]:.0%} of the week's "
+                        "quota is used, ahead of an even pace: agents "
+                        f"resume from {tokyo(resume):%Y-%m-%d %H:%M} "
+                        "(Asia/Tokyo)")
     result.update(agent=agent, why="due",
                   branch=branch_for(action, decision, pr_branch, main_sha,
                                     now, run_number))
@@ -803,6 +828,10 @@ def log_line(plan_, outcome, *, run, report, after):
         # Recording a benchmark during a pause must not spend the day's
         # scheduled opportunity to open a pull request.
         line["quota_wait"] = True
+    if plan_.get("weekly"):
+        # The week's quota when this run was planned: its history shows
+        # what the agents spend, and why a step waited.
+        line["weekly"] = plan_["weekly"]
     if plan_.get("focus"):
         line["focus"] = plan_["focus"]
     if plan_.get("slot"):
@@ -1013,6 +1042,65 @@ def finds_section(listed):
     return "\n".join(lines)
 
 
+# The most transcripts one run reads for the week's quota, and the largest.
+READING_TRIES = 3
+TRANSCRIPT_BYTES = 32 * 1024 * 1024
+
+
+def transcript_reading(rest, run, slot, repository=REPOSITORY):
+    """model_quota.weekly's reading from the transcript that agent `slot`
+    of workflow run `run` uploaded (auto-research.yml names them
+    `transcript` and `transcript-2`), or None."""
+    name = "transcript" if slot == 1 else f"transcript-{slot}"
+    try:
+        artifacts = rest.get_all(
+            f"repos/{repository}/actions/runs/{run}/artifacts",
+            key="artifacts")
+        files = [a for a in artifacts
+                 if a.get("name") == name and not a.get("expired")]
+        # A run that was run again keeps one per attempt: which is whose?
+        if len(files) != 1 or files[0].get(
+                "size_in_bytes", 0) > TRANSCRIPT_BYTES:
+            return None
+        archive = rest.download(
+            f"repos/{repository}/actions/artifacts/{files[0]['id']}/zip")
+        with zipfile.ZipFile(io.BytesIO(archive)) as file:
+            entry = file.getinfo("claude-execution-output.json")
+            if entry.file_size > TRANSCRIPT_BYTES:
+                return None
+            return model_quota.weekly(json.loads(file.read(entry)))
+    except Exception:  # noqa: BLE001: a reading never fails a run.
+        return None
+
+
+def weekly_reading(rest, log, now, repository=REPOSITORY):
+    """How much of the week's quota is used and when it resets
+    (model_quota.weekly), from the newest transcript of the agents in
+    `log`, the live runs on main. The agents' action writes the service's
+    own count there with every turn, so it includes what anything else
+    spent on the same subscription up to then. None when the last
+    READING_TRIES agents of the past week left none to read: a reading
+    never fails a run."""
+    tried = 0
+    for record in reversed(log):
+        run = record.get("run")
+        try:
+            if now - parse_time(record["time"]) > model_quota.WEEK:
+                break
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (not record.get("agent") or type(run) is not int or
+                record.get("provider") == "codex" or
+                record.get("outcome") in NO_TRANSCRIPT):
+            continue
+        reading = transcript_reading(rest, run, record.get("slot", 1),
+                                     repository)
+        tried += 1
+        if reading or tried >= READING_TRIES:
+            return reading
+    return None
+
+
 def due_notice(plan_):
     """The held step this run tells the owner about: its own, or one an
     earlier run could not deliver."""
@@ -1030,6 +1118,11 @@ def summary_markdown(plan_, outcome=None, line=None):
             ("Why", plan_.get("why") or "—")]
     if plan_.get("provider"):
         rows.append(("Provider", plan_["provider"]))
+    if plan_.get("weekly"):
+        reset = datetime.datetime.fromtimestamp(plan_["weekly"]["reset"],
+                                                datetime.timezone.utc)
+        rows.append(("Week's quota", f"{plan_['weekly']['used']:.0%} used, "
+                     f"resets {tokyo(reset):%Y-%m-%d %H:%M} (Asia/Tokyo)"))
     if plan_.get("branch"):
         rows.append(("Branch", f"`{plan_['branch']}`"))
     if plan_.get("dispatch"):
@@ -1387,11 +1480,16 @@ def command_decide(arguments, now=None):
     limit = model_quota.daily_limit(os.environ.get("CODEX_FALLBACK_LIMIT", ""))
     if env["run"]["attempt"] != 1:
         limit = 0
+    # The live agents' transcripts on main hold the reading, so a dry run
+    # and a branch's run plan as main's live run would.
+    weekly = functools.cache(lambda: weekly_reading(
+        Rest(), own_log(everything, "live", "main"), now))
     result = plan(decision, kind=kind, mode=env["mode"], log=log, now=now,
                   main_sha=main_sha(), head=head, pr_branch=branch,
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
-                  retry=retry, refuse=refuse, codex_limit=limit)
+                  retry=retry, refuse=refuse, codex_limit=limit,
+                  weekly=weekly)
     # A paused agent cannot use slot one, the only slot that dispatches
     # benchmarks. Consider the other due steps with all normal checks.
     if (result.get("quota_wait") and not result["agent"] and
@@ -1412,6 +1510,9 @@ def command_decide(arguments, now=None):
                              run_number=env["run_number"], ref=env["ref"],
                              codex_limit=limit)
             if candidate.get("dispatch") or candidate.get("provider") == "codex":
+                if candidate.get("dispatch"):
+                    # As plan() marks it during a usage limit's wait.
+                    candidate["quota_wait"] = True
                 decision, result = step, candidate
                 break
     if result.get("provider") == "codex":
@@ -1424,6 +1525,10 @@ def command_decide(arguments, now=None):
                                 env["mode"] == "off" else unsent_notice(log))
     second = None if failed else plan_second(
         steps, decision, result, kind=kind, env=env, log=log, now=now)
+    # The owner's release starts its own pull request's agent ahead of the
+    # week's pace, not the one beside it.
+    if second and model_quota.pace(weekly(), now):
+        second = None
     relay(result, env["event"])
     relay(second[0] if second else None, env["event"])
     ledger = read_text(os.path.join(arguments.state, "ledger.md"))

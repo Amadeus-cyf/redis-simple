@@ -764,6 +764,10 @@ Before committing, run the relevant build and tests.
   (`.claude/automation/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
   progress before it clears the coordinator alert.
+- The week's quota is paced (`model_quota.pace`). While its last reading
+  runs ahead of an even pace, every agent step waits, as after a limit.
+  Decide reads it from the newest agent transcript, only when an agent
+  would start. A missing reading holds nothing.
 - Only an explicit `CODEX_FALLBACK_LIMIT` and a confirmed, future Claude
   reset can select Codex. Recheck the trusted plan and GitHub state before
   spending or publishing. Keep the model job separate from the publisher.
