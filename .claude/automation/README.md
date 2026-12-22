@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [Research guide](auto-research/README.md) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Find and test an optimization, Redis feature or upgrade. Open at most one new PR. |
 | [Review and fix guide](review-fix/README.md) | [auto-review-fix.yml](../../.github/workflows/auto-review-fix.yml) | Review existing PRs, address findings, repair CI and follow up on benchmarks. |
-| [Weekly improvement](auto-research/README.md#weekly-improvement) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Once a week, fix what went wrong in both loops' recent runs by improving their agents. |
+| [Weekly improvement](auto-research/README.md#weekly-improvement) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
 | [Operator guide](operations.md) | [automation.yml](../../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
 
 **Only the owner merges.** Research ends when a new PR is ready or the

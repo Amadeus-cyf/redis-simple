@@ -4,12 +4,14 @@ what its pull request may not change.
 
 Once a week the research loop can spend its turn on the automation
 itself. On Sunday's scheduled research turn, or a research dispatch with
-`improve`, the improve agent (.claude/agents/auto-improve.md) fixes what
-went wrong in either loop's runs of the last WINDOW, through the agents
-(the research agent, the review and fix agents, and those beside them)
-and what drives them: every cause it finds, each with its case as a
-failing test or a new evaluation task, in one pull request on an
-improve/ branch. The review
+`improve`, the improve agent (.claude/agents/auto-improve.md) improves
+the agents (the research agent, the review and fix agents, and those
+beside them) and what drives them, in one pull request on an improve/
+branch: it fixes every cause of what went wrong in either loop's runs of
+the last WINDOW, each with its case as a failing test or a new
+evaluation task; it adopts what Anthropic's and OpenAI's latest agent
+guidance shows they lack (GUIDANCE); and it adapts them to newer models,
+leaving the workflows' model lines to the owner. The review
 loop reviews and fixes it like any pull request labeled auto-loop, the
 model judge grades it (change_judge.py), and the owner merges it or not.
 When the step is not due, the turn is research's.
@@ -18,8 +20,9 @@ pending() says whether it is due. All of these must hold:
 - it is Sunday in Asia/Tokyo, or a dispatch asks for the step;
 - no pull request on an improve/ branch is open, and none was opened in
   the last SPACING;
-- main's CI passed on main's head;
-- something went wrong in the last WINDOW.
+- main's CI passed on main's head.
+A week with nothing gone wrong is still due: the guidance and the
+models change on their own.
 
 What went wrong, from the run log and GitHub over the last WINDOW:
 - runs that failed or made no progress, steps handed to the owner, and
@@ -70,6 +73,20 @@ BRANCH_PREFIX = "improve/"
 TOKYO = datetime.timezone(datetime.timedelta(hours=9), "Asia/Tokyo")
 WEEKDAY = 6                                # Sunday
 WINDOW = datetime.timedelta(days=14)
+# Where the agent starts reading the latest agent guidance and model
+# releases: Anthropic's and OpenAI's own pages, which it searches when one
+# has moved, and the release notes of the tools the automation pins.
+GUIDANCE = (
+    "https://www.anthropic.com/engineering",
+    "https://www.anthropic.com/news",
+    "https://platform.claude.com/docs/en/about-claude/models/overview",
+    "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md",
+    "https://github.com/anthropics/claude-code-action/releases",
+    "https://openai.com/news/",
+    "https://developers.openai.com/api/docs/guides/agents",
+    "https://developers.openai.com/api/docs/models",
+    "https://github.com/openai/codex/releases",
+)
 SPACING = datetime.timedelta(days=6)
 # Run log outcomes that count as evidence (coordinator.FAILED, and a run
 # that could not plan or whose fallback could not finish).
@@ -312,14 +329,15 @@ def pending(rest, log, now, repository=REPOSITORY, asked=False):
                       reverse=True)
 
     wrong = newest(item for item in found if item["kind"] != NOTES)
-    if not wrong:
-        return None, f"nothing went wrong in the last {WINDOW.days} days"
     notes = newest(item for item in found if item["kind"] == NOTES)
     since = (now - WINDOW).astimezone(TOKYO).date().isoformat()
-    count = f"{len(wrong)} sign{'s' if len(wrong) != 1 else ''}"
+    if wrong:
+        count = f"{len(wrong)} sign{'s' if len(wrong) != 1 else ''}"
+        signs = f"{count} since {since} that the automation could do better"
+    else:
+        signs = f"nothing went wrong since {since}"
     step = {"action": "improve", "pr": None,
-            "reason": (f"{count} since {since} that the automation could "
-                       "do better"),
+            "reason": f"{signs}, and the week's agent guidance and models",
             "research_base": head, "evidence": (wrong + notes)[:ITEMS],
             "changed_by_hand": by_hand[:BY_HAND],
             "earlier": earlier[:EARLIER]}

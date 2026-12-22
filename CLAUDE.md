@@ -893,30 +893,36 @@ Before committing, run the relevant build and tests.
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
   step.
-- Once a week the research loop improves the automation's agents from
-  their recent runs. Sunday's scheduled research turn, or a research
-  dispatch with `improve`, goes to the improve agent when
+- Once a week the research loop improves the automation's agents.
+  Sunday's scheduled research turn, or a research dispatch with
+  `improve`, goes to the improve agent when
   `.claude/automation/improve_step.py` finds an improvement due: no
-  `improve/` pull request open or opened in the last six days, green CI
-  on main, and something that went wrong in the last two weeks (failed
-  or held runs, repeated usage limits, the owner's posts on driven pull
-  requests, and driven ones closed unmerged), which the agents' notes for
-  the owner and the pull requests merged by hand that changed the
-  automation come with. It opens one pull request on an `improve/`
-  branch that fixes every cause it finds, in either loop's agents or
-  what drives them (definitions, briefs, skills, and the scripts that
-  plan and check their steps), each in a commit of its own with a
-  failing case (a unit test or a new evaluation task) that shows the
-  failure it would have prevented; the review loop, the model judge,
-  and the owner take it from there.
+  `improve/` pull request open or opened in the last six days, and green
+  CI on main. Its evidence is what went wrong in the last two weeks
+  (failed or held runs, repeated usage limits, the owner's posts on
+  driven pull requests, and driven ones closed unmerged), with the
+  agents' notes for the owner and the pull requests merged by hand that
+  changed the automation. It opens one pull request on an `improve/`
+  branch, in either loop's agents or what drives them (definitions,
+  briefs, skills, and the scripts that plan and check their steps), with
+  a commit of its own for each change: a fix for every cause it finds,
+  with a failing case (a unit test or a new evaluation task) that shows
+  the failure it would have prevented; each practice that Anthropic's
+  and OpenAI's latest agent guidance, read on their own pages
+  (`improve_step.GUIDANCE`), shows the agents lack, citing its post; and
+  what a newer Claude or OpenAI model needs. Switching the workflows'
+  model stays the owner's: the agent names the lines to change and the
+  evaluations to run first. The review loop, the model judge, and the
+  owner take it from there.
   When nothing is left to change, the turn completes as `rejected` with
-  a ledger line per cause, which the next turn's brief carries. Such a
-  pull request never changes the workflows, `scripts/measure/`, the
-  step's own files, an evaluation's scorer or existing inputs, or the
-  coordinator's caps, guardrails, check of it and brief for it
-  (`improve_step.forbidden`, which `coordinator.pull_facts` applies at
-  every step: one that does goes to the owner). The variable
-  `AUTO_IMPROVE` set to `off` leaves every turn to research. Keep
+  a ledger line per cause, one for the guidance and one for the models,
+  which the next turn's brief carries. Such a pull request never
+  changes the workflows, `scripts/measure/`, the step's own files, an
+  evaluation's scorer or existing inputs, or the coordinator's caps,
+  guardrails, check of it and brief for it (`improve_step.forbidden`,
+  which `coordinator.pull_facts` applies at every step: one that does
+  goes to the owner). The variable `AUTO_IMPROVE` set to `off` leaves
+  every turn to research. Keep
   `improve_step.FORBIDDEN` and `GUARDS`, `coordinator.improve_brief`,
   and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:

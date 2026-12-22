@@ -104,17 +104,23 @@ Sunday's turn goes to [auto-improve](../../agents/auto-improve.md) when
 research's otherwise. A dispatch with `improve` asks for one any day.
 
 - **Due:** no `improve/` PR is open or was opened in the last six days,
-  main's CI passed on its head, and something went wrong in 14 days.
+  and main's CI passed on its head.
 - **What went wrong:** failed or held runs, repeated usage limits, the
-  owner's posts on driven PRs, and driven PRs closed unmerged. The agents'
-  notes for the owner and the PRs merged by hand come with it.
+  owner's posts on driven PRs, and driven PRs closed unmerged, over 14
+  days. The agents' notes for the owner and the PRs merged by hand come
+  with it.
 - **Aim:** better agents in both loops (research, review, fix, and the
   reviewers beside them), through their definitions, briefs and scripts.
 - **The PR:** every cause it finds, a commit each with its failing case (a
   unit test or a new evaluation task), on an `improve/` branch. Review,
   the model judge and the owner take it like any labeled PR.
+- **Guidance:** what Anthropic's and OpenAI's latest agent posts show the
+  agents lack, a commit each citing its post (`improve_step.GUIDANCE`).
+- **Models:** what a newer Claude or OpenAI model needs in the agents. The
+  owner switches the workflows' `--model` after the evaluations.
 - **Nothing left to change:** the turn completes as `rejected`, with a
-  ledger line per cause. The next turn's brief carries those lines.
+  ledger line per cause, one for the guidance and one for the models. The
+  next turn's brief carries those lines.
 - **Limits and the off switch:** [Safeguards](../operations.md#safeguards).
 
 ```sh

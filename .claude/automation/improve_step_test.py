@@ -10,6 +10,7 @@ import datetime
 import os
 import sys
 import unittest
+import urllib.parse
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
@@ -340,7 +341,8 @@ class PendingTest(unittest.TestCase):
                          ["run"])
         self.assertEqual(why, step["reason"])
         self.assertEqual(why, "1 sign since 2026-12-06 that the automation "
-                         "could do better")
+                         "could do better, and the week's agent guidance "
+                         "and models")
         self.assertEqual(step["changed_by_hand"], [])
         # The research loop takes it: no field marks it a repair.
         self.assertTrue(coordinator.in_loop(step, "research"))
@@ -383,14 +385,33 @@ class PendingTest(unittest.TestCase):
             self.assertEqual(improve_step.pending(rest, self.LOG, SUNDAY),
                              (None, "waiting for green CI on main"))
 
-    def test_nothing_to_improve_on_leaves_the_turn_to_research(self):
+    def test_a_week_with_nothing_wrong_is_due_for_guidance_and_models(self):
         rest = FakeRest(green())
-        self.assertEqual(improve_step.pending(rest, [], SUNDAY),
-                         (None, "nothing went wrong in the last 14 days"))
-        # The agents' notes for the owner alone make nothing due.
+        step, why = improve_step.pending(rest, [], SUNDAY)
+        self.assertEqual(step["evidence"], [])
+        self.assertTrue(why.startswith("nothing went wrong since "), why)
+        self.assertTrue(why.endswith(
+            ", and the week's agent guidance and models"), why)
+        # The agents' notes for the owner are no sign of their own.
         notes = [record(left_for_owner="Merge #206: it has an LGTM.")]
-        self.assertEqual(improve_step.pending(rest, notes, SUNDAY),
-                         (None, "nothing went wrong in the last 14 days"))
+        step, why = improve_step.pending(rest, notes, SUNDAY)
+        self.assertEqual([item["kind"] for item in step["evidence"]],
+                         ["left-for-owner"])
+        self.assertTrue(why.startswith("nothing went wrong since "), why)
+
+    def test_the_guidance_is_the_labs_own_pages(self):
+        # A source is where the agent reads text from the web, so only
+        # Anthropic's and OpenAI's sites and their tools' release notes.
+        hosts = {"www.anthropic.com", "platform.claude.com", "openai.com",
+                 "developers.openai.com"}
+        for url in improve_step.GUIDANCE:
+            parts = urllib.parse.urlsplit(url)
+            self.assertEqual(parts.scheme, "https", url)
+            self.assertTrue(
+                parts.netloc in hosts or (
+                    parts.netloc == "github.com" and
+                    parts.path.startswith(("/anthropics/", "/openai/"))),
+                url)
 
     def test_what_went_wrong_comes_before_the_notes_that_explain_it(self):
         log = [record(days=1, left_for_owner="Merge #206."),

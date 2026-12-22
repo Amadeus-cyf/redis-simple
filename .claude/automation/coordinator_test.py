@@ -990,6 +990,10 @@ class ImproveTest(unittest.TestCase):
             self.assertIn(f"`{name}`", text)
         self.assertIn('"evidence"', text)
         self.assertIn("a fix for every cause", text)
+        # Where it reads the latest agent guidance, one page a line.
+        for url in coordinator.improve_step.GUIDANCE:
+            self.assertIn(f"\n  - {url}\n", text)
+        self.assertIn("newer Claude or OpenAI model", text)
         self.assertIn("- 2026-12-06 · improve · retries · added a test", text)
         self.assertNotIn("a finding", text)
         self.assertNotIn("an optimization, Redis feature", text)
