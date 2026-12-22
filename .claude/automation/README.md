@@ -260,11 +260,16 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
   selected head, plus the rerun from main cited by its benchmark comment,
   even on a CI repair. Each run counts once. Use `--rates FILE` for a JSON
   map of runner labels to USD per minute.
-- `--runs N` samples the latest N live agent runs on main across the repository
+- `--runs N` samples the latest N live agent slots on main across the repository
   (default 20, zero disables it). Only final aggregate usage and cost are
   retained from transcripts. Missing usage stays unmeasured. Coordinator
   outcome counts include infrastructure failures. They cannot establish
   who caused a failure.
+- A parallel run contributes two slots. Slot 1 reads `transcript`, slot 2
+  reads `transcript-2`. Missing, expired and duplicate transcripts leave that
+  slot's usage unknown. Because those names omit the attempt number, a
+  retried slot keeps its latest outcome but reports unknown start and usage.
+  Collect a fresh snapshot to correct older totals.
 
 ## Merges, CI fixes, and the benchmark
 
@@ -395,9 +400,10 @@ server, whose cost is known.
 - **Real gains found on the way:** an evaluation cannot open a pull request,
   so a change that undoes no plant but gains at least 2% on its own target,
   passing every test and touching no protected path, is saved as a find
-  (`finds` artifact, `finds.py`). The coordinator's next performance run
-  takes it first: its agent re-applies it to current main, measures it
-  again, and opens the pull request through every usual gate.
+  (`finds` artifact, `finds.py`). The next implementation run takes it
+  first, even on a feature turn (which becomes a performance one): its
+  agent re-applies it to current main, measures it again, and opens the
+  pull request through every usual gate.
 - **Contamination:** the agent has a shell, so a run whose transcript fetches,
   uses `gh`, or reaches the network is shown but not counted.
 - **Cost:** each run is an agent run on Opus at `xhigh` (about an hour), and a
@@ -465,9 +471,13 @@ run are code with tests, and only the agent itself uses Claude.
   (`coordinator.implement_focus`, the owner's choice), a Redis feature
   first. A `feature` run adds a command the latest Redis has and this
   server lacks, from the families it covers, newest first
-  (`redis_gaps.py`); a `performance` run takes a performance idea. Each
-  falls back to the other when it has nothing to do, and the log records
-  each run's `focus`. New families wait for the owner.
+  (`redis_gaps.py`); a `performance` run takes a performance idea. A find
+  the agent has yet to try takes a feature turn. Rank untried finds
+  first before picking three patches. Each turn falls back to the other
+  when it has nothing to do. New families wait for the owner.
+- The log records each run's `focus`, offered `finds` and the IDs reported
+  in `attempted_finds`. A regular performance turn ranks by measured gain.
+  Interrupted runs and untried alternatives retain their priority.
 - **Benchmark runs:** a step that is only a full benchmark run
   (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
   with no agent. The agents' token, the Claude GitHub App's, may not start
@@ -686,6 +696,13 @@ known, and compared with `main`'s judge.
 - **In CI:** the Quality job runs it for any pull request that changes the
   judge or the records, with `main`'s script and records, and fails only
   when the scorer does. The numbers are the owner's evidence, not a gate.
+- **Runner noise.** `latency-calibration.yml` compares CPU placement on the
+  two Linux runners. It runs on changes to itself or `calibrate_latency.py`
+  in this repository's pull requests and on manual dispatch. Each job uses
+  one server build for the pipelined string and collection workloads,
+  default then pinned and pinned then default. Its summary shows drift
+  and false alarms. The artifacts keep the raw rounds for 30 days.
+  See the `evaluate-autoresearch` skill for replay and interpretation.
 - **Adding a record:** a pull request the owner merges. A record is never
   edited to make a judge pass. `.claude/automation/` is a protected path, so
   an `auto/` pull request that touches one goes to the owner. The right
@@ -766,7 +783,7 @@ read. Their docstrings hold the details.
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
 | `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
 | `eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
-| `finds.py` | hands real gains an evaluation found to the next performance run (the `finds` artifact, gathered by Decide) |
+| `finds.py` | hands real gains an evaluation found to the next implementation run (the `finds` artifact, gathered by Decide) |
 | `redis_gaps.py [--limit N] [--json]` | lists the commands the latest Redis has and this server lacks, in the families it covers, newest first, for a `feature` run |
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |

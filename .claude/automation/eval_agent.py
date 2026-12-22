@@ -104,8 +104,10 @@ def costs(pulls, activity, rates):
     usage = [r["usage"] for r in activity if r["usage"] is not None]
     spend = [u["total_cost_usd"] for u in usage if "total_cost_usd" in u]
     lines += ["", "### Recent live agent runs on main", "",
-              "This is a separate window across all PRs, including work that "
-              "opened none. Token totals cover only readable transcripts.", "",
+              "Each parallel agent counts separately. This window includes "
+              "work that opened no PR. Token totals cover only readable "
+              "transcripts. Retried slots have unknown usage and start status "
+              "because artifact names omit the attempt number.", "",
               f"{len(usage)}/{len(activity)} runs have usage data.", "",
               "| Tokens | Count |", "| --- | ---: |"]
     if usage:
@@ -140,7 +142,7 @@ def costs(pulls, activity, rates):
         stopped = collections.Counter(r["outcome"] for r in activity
                                       if r.get("started") is False)
         lines += ["", "### Coordinator outcomes", "",
-                  "These counts describe workflow runs. A permissions error "
+                  "These counts describe agent slots. A permissions error "
                   "can stop a run before the model starts. The log does "
                   "not assign fault; a run with no transcript shows where "
                   "the model never started.", "",
@@ -345,7 +347,7 @@ def main(argv=None):
     group.add_argument("--limit", type=int, help="latest auto/ PRs (default 10), with the "
                        "auto-loop PRs the loop reviewed since")
     parser.add_argument("--runs", type=int, default=20,
-                        help="live agent runs, 0 skips")
+                        help="live agent slots, 0 skips")
     parser.add_argument("--save", type=Path, help="save the observations as JSON")
     parser.add_argument("--audit", type=Path, help="independent audit JSON")
     parser.add_argument("--idea-audit", type=Path, help="blind proposal labels by ID")
