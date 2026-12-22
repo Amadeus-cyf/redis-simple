@@ -32,7 +32,7 @@ A target waits, with the reason in the decision's "ci_waiting", while:
     rerun it: attempt 1 with no deterministic failure, or only jobs no
     runner took before attempt MAX_ATTEMPTS, finished less than
     RERUN_GRACE_MINUTES ago;
-  - the implementation agent posted CI_FIX_POST after the run: on the pull
+  - the fix agent posted CI_FIX_POST after the run: on the pull
     request, or for main on its head commit;
   - it is main, and an auto/fix-ci- pull request is open, or the one for
     its head was closed without merging (left to the owner);
@@ -83,7 +83,10 @@ CI_FIX_POST = "🛠️ **Implementation agent** · CI fix:"
 VERDICT_STEP = "Fail on a verdict against the change"
 VERDICT_STEPS = frozenset({VERDICT_STEP, 'Fail unless the verdict is "pass"'})
 # The check the Report job posts on the head with the verdict. It is not a
-# job: GitHub may still list it in another run's check suite on that commit.
+# job, but GitHub lists it among the jobs of the run whose check suite it
+# lands in: its own benchmark run's, or another run's on that commit. It has
+# no steps, as a job no runner took has none, so classify() and
+# scripts/rerun_unacquired_jobs.sh both leave it out by this name.
 VERDICT_CHECK = "Benchmark verdict"
 # Steps whose outcome a rerun of the same commit does not change. A test
 # step is left out: a test can fail now and then. So is "Build Redis",
@@ -166,6 +169,9 @@ def classify(job, benchmark=False, timed_out=()):
     another job cancelled at a step was cancelled with its run."""
     if job.get("conclusion") not in ("failure", "timed_out", "cancelled"):
         return None
+    # The verdict is the Report job's, which its own step classifies.
+    if job.get("name") == VERDICT_CHECK:
+        return None
     failure = {"job": job["name"], "id": job["id"], "url": job.get("html_url"),
                "completed_at": job.get("completed_at")}
     steps = job.get("steps") or []
@@ -244,7 +250,7 @@ def run_facts(run):
 
 
 def fix_posts(comments):
-    """When the implementation agent posted CI_FIX_POST."""
+    """When the fix agent posted CI_FIX_POST."""
     return sorted(c["created_at"] for c in comments
                   if (c.get("body") or "").lstrip().startswith(CI_FIX_POST))
 
@@ -528,7 +534,7 @@ def wait_reason(target, ci, now):
     if coming:
         return coming
     if any(time > (target["finished"] or "") for time in target["ci_fixes"]):
-        return "the implementation agent answered this run (CI fix)"
+        return "the fix agent answered this run (CI fix)"
     if target["target"] == "main":
         if ci["fix_ci_open"]:
             return f"#{ci['fix_ci_open'][0]} fixes it"

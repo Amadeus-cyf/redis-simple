@@ -39,7 +39,7 @@ for rerun.yml and routine-fire.yml.
                  GITHUB_EVENT_PATH): fires "pr-event" for the owner's side's
                  untagged post, for a review agent's round or final check
                  that leaves fixes, for the OPT_IN_LABEL label, and for the
-                 change to ready ("ready": the implementation agent's turn
+                 change to ready ("ready": the fix agent's turn
                  is done, or the owner's draft is ready, so the review is
                  due). A post waits POST_WAIT_SECONDS first, and fires only
                  if no newer post on the pull request fires, so a review and
@@ -60,7 +60,7 @@ for rerun.yml and routine-fire.yml.
                  SHA (the newer push's job decides). Then it reads each open
                  pull request next_step.py handles (ci_failures.driven),
                  asking again while GitHub has not said whether it
-                 conflicts (next_step.MERGEABLE_TRIES), and fires "conflict"
+                 conflicts (review_step.MERGEABLE_TRIES), and fires "conflict"
                  once, for the first that needs a merge the agent makes: it
                  conflicts with its base, drafts included, or its base
                  branch's pull request merged. One fire, not one per pull
@@ -104,9 +104,9 @@ import urllib.parse
 import urllib.request
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import ci_failures  # noqa: E402
-import next_step  # noqa: E402
+import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 REPOSITORY = "Amadeus-cyf/redis-simple"
@@ -124,7 +124,7 @@ FIRE_HEADERS = {"anthropic-version": "2023-06-01",
                 "Content-Type": "application/json"}
 MAX_RETRY_WAIT = 120
 # Who may start the routine with a post: the owner, and collaborators.
-OWNER_SIDE = next_step.TRUSTED
+OWNER_SIDE = review_step.TRUSTED
 # In a review a routine run posts: that run takes the next step itself.
 ROUTINE_MARKER = "<!-- auto-research:routine -->"
 # The review loop's table comment, which says nothing new.
@@ -228,9 +228,9 @@ def passed(rest, repository, run, clock):
 def head_comment(rest, base, pull):
     """The benchmark comment on the pull request when it names a run for
     the pull request's head, else None."""
-    comment = next_step.benchmark_comment(
+    comment = review_step.benchmark_comment(
         rest.get_all(f"{base}/issues/{pull['number']}/comments"))
-    if comment and comment["run"] and next_step.same_commit(
+    if comment and comment["run"] and review_step.same_commit(
             comment["head"], pull["head"]["sha"]):
         return comment
     return None
@@ -242,7 +242,7 @@ def docs_only(rest, base, number):
     files = rest.get_all(f"{base}/pulls/{number}/files")
     names = [f["filename"] for f in files] + [
         f["previous_filename"] for f in files if f.get("previous_filename")]
-    return next_step.only_docs(names, next_step.ROOT)
+    return review_step.only_docs(names, review_step.ROOT)
 
 
 def gate_pull(rest, repository, run):
@@ -292,7 +292,7 @@ def gate_benchmark(rest, base, pull, run, runs, comment):
     changed (no benchmark is needed); a string says why the gate is not met
     yet.
 
-    It is not next_step.benchmark_state's choice: that one waits for the
+    It is not review_step.benchmark_state's choice: that one waits for the
     head's pull_request run and for a dispatch from main for this pull
     request (which is not on the head), and takes the comment's run only
     when it is one of those two. Here any benchmark run going on the head
@@ -303,7 +303,7 @@ def gate_benchmark(rest, base, pull, run, runs, comment):
     if docs_only(rest, base, pull["number"]):
         return None
     if any(r.get("path") == ci_failures.BENCHMARK_WORKFLOW and
-           r.get("status") in next_step.RUNNING for r in runs):
+           r.get("status") in review_step.RUNNING for r in runs):
         return "a benchmark run is still going on the head"
     comment = comment or head_comment(rest, base, pull)
     if not comment:
@@ -320,7 +320,7 @@ def gate(rest, repository, run):
     """A passing run fires once it completes the gate of an open pull
     request the automation drives, on its head: the latest ci run there
     passed, and so did the benchmark run gate_benchmark finds, with a
-    verdict in GATE_VERDICTS (next_step.comment_verdict reads it as
+    verdict in GATE_VERDICTS (review_step.comment_verdict reads it as
     next_step.py does), unless only docs changed. The one of the two that
     finished last fires."""
     base = f"repos/{repository}"
@@ -353,7 +353,7 @@ def gate(rest, repository, run):
             return outcome("nothing", f"{ci_failures.WORKFLOWS[each['path']]}"
                            " has not passed on the head")
     if benchmark:
-        _, status = next_step.comment_verdict(rest, repository, comment)
+        _, status = review_step.comment_verdict(rest, repository, comment)
         if status not in GATE_VERDICTS:
             return outcome("nothing",
                            f"the benchmark verdict on the head is {status}")
@@ -413,7 +413,7 @@ def post_fires(post, review=False):
     """Whether a post starts the routine: an untagged one, which is the
     owner's side's, or a review agent's round or final check that leaves
     fixes, unless a routine run posted it (ROUTINE_MARKER). Never a bot's,
-    the implementation agent's, the review loop's table, or a review agent's
+    the fix agent's, the review loop's table, or a review agent's
     LGTM or "not ready", which leave the pull request to the owner. An
     empty review (a reply, or inline comments) fires through its
     comments."""
@@ -424,12 +424,12 @@ def post_fires(post, review=False):
             post.get("author_association") not in OWNER_SIDE or
             ROUTINE_MARKER in body or TABLE_MARKER in body):
         return False
-    who = next_step.poster(body, login)
+    who = review_step.poster(body, login)
     if who == "owner":
         return True
     if who != "review" or not review:
         return False
-    events = next_step.review_events(
+    events = review_step.review_events(
         [{**post, "commit_id": post.get("commit_id") or ""}])
     return bool(events) and (events[0]["kind"] == "round" or (
         events[0]["kind"] == "final" and not events[0]["not_ready"]))
@@ -470,8 +470,8 @@ def ready_post(rest, base, number, changed):
     if not newest or not changed:
         return False
     waited = datetime.timedelta(seconds=POST_WAIT_SECONDS)
-    return (next_step.parse_time(newest[0]) + waited >
-            next_step.parse_time(changed))
+    return (review_step.parse_time(newest[0]) + waited >
+            review_step.parse_time(changed))
 
 
 def gate_running(rest, base, head):
@@ -479,7 +479,7 @@ def gate_running(rest, base, head):
     runs = rest.get_all(f"{base}/actions/runs?head_sha={head}",
                         key="workflow_runs")
     return any(run.get("path") in ci_failures.WORKFLOWS and
-               run.get("status") in next_step.RUNNING for run in runs)
+               run.get("status") in review_step.RUNNING for run in runs)
 
 
 def decide_post(rest, repository, event_name, event, sleep=time.sleep):
@@ -547,29 +547,29 @@ def decide_post(rest, repository, event_name, event, sleep=time.sleep):
 
 def merge_scan(rest, repository, sleep):
     """The open pull requests next_step.py handles that need a merge its
-    implementation agent makes, in next_step.py's order, as next_step.py
+    fix agent makes, in next_step.py's order, as next_step.py
     checks them: one that conflicts with its base, drafts included, or
-    whose base branch's pull request merged (next_step.merge_needed), and
-    not one whose merge the agent left to the owner (next_step.MERGE_LEFT:
+    whose base branch's pull request merged (review_step.merge_needed), and
+    not one whose merge the agent left to the owner (review_step.MERGE_LEFT:
     then next_step.py's whole state for it decides). Also the pull requests
     GitHub has not said yet whether they conflict."""
     base = f"repos/{repository}"
-    order, _ = next_step.handled(rest.get_all(f"{base}/pulls?state=open"),
+    order, _ = review_step.handled(rest.get_all(f"{base}/pulls?state=open"),
                                  repository)
     merges, unknown = [], []
     for listed in order:
         number = int(listed["number"])
-        pull = next_step.read_mergeable(rest, f"{base}/pulls/{number}", sleep)
-        if not next_step.merge_needed(
-                next_step.merge_state(rest, repository, pull)):
-            if next_step.mergeable_unknown(pull):
+        pull = review_step.read_mergeable(rest, f"{base}/pulls/{number}", sleep)
+        if not review_step.merge_needed(
+                review_step.merge_state(rest, repository, pull)):
+            if review_step.mergeable_unknown(pull):
                 unknown.append(f"#{number}")
             continue
         comments = rest.get_all(f"{base}/issues/{number}/comments")
-        if any((c.get("body") or "").startswith(next_step.MERGE_LEFT)
-               for c in comments) and next_step.needs_merge(
-                   next_step.pr_state(rest, repository, number,
-                                      next_step.ROOT, sleep)) != "agent":
+        if any((c.get("body") or "").startswith(review_step.MERGE_LEFT)
+               for c in comments) and review_step.needs_merge(
+                   review_step.pr_state(rest, repository, number,
+                                      review_step.ROOT, sleep)) != "agent":
             continue
         merges.append(pull)
     return merges, unknown
@@ -598,7 +598,7 @@ def decide_main(rest, repository, sha, sleep=time.sleep):
     has moved on."""
     base = f"repos/{repository}"
     sleep(POST_WAIT_SECONDS)
-    ref = rest.get(f"{base}/git/ref/heads/{next_step.MAIN}")
+    ref = rest.get(f"{base}/git/ref/heads/{review_step.MAIN}")
     if (ref.get("object") or {}).get("sha") != sha:
         return outcome("nothing", "main has moved on: the newer push's job "
                        "decides")

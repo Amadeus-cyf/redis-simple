@@ -15,7 +15,7 @@ import time
 
 import ci_failures
 import coordinator
-import next_step
+import review_step
 import review_body
 import review_loop
 import review_threads
@@ -45,8 +45,8 @@ def trusted(row):
     """A post from the owner's side or the agents' bot, not a stranger's,
     and not the review loop's table, which its script edits in place."""
     login = (row.get("user") or {}).get("login") or ""
-    return ((login == next_step.AGENT_BOT or
-             row.get("author_association") in next_step.TRUSTED) and
+    return ((login == review_step.AGENT_BOT or
+             row.get("author_association") in review_step.TRUSTED) and
             not review_loop.generated_table(row))
 
 
@@ -81,7 +81,9 @@ def live(rest, plan, step):
             type(number) is not int or number < 1 or
             not re.fullmatch("[0-9a-f]{40}", head)):
         raise ValueError("invalid fallback plan")
-    current, failed = coordinator.next_decision(pr=number)
+    if plan.get("loop", "review") != "review":
+        raise ValueError("reviews belong to the review loop")
+    current, failed = coordinator.next_decision(pr=number, loop=plan.get("loop"))
     if (failed or current.get("pr") != number or current.get("head") != head or
             current.get("open_threads") != 0 or
             current.get("ci", {}).get("state") != "success" or
@@ -190,7 +192,7 @@ def render(step, pull, result):
         return f"{PREFIX}{tag}\n{contents}", None
     if result["verdict"] == "clean":
         review_threads.require_checks(text, [])
-    if (result["verdict"] != "clean" or next_step.open_points(text) or
+    if (result["verdict"] != "clean" or review_step.open_points(text) or
             not step["approvable"] or step.get("judge_changed") or
             step["ci"]["state"] != "success" or step.get("open_threads") != 0 or
             step["benchmark"]["status"] not in ("pass", "not-needed") or
@@ -198,7 +200,7 @@ def render(step, pull, result):
         raise ValueError("cannot verify a clean review")
     end = "**Conclusion: ✅ LGTM, ready to merge**"
     return (f"{PREFIX}LGTM · head {head[:7]}\n{contents}\n\n{end}",
-            f"{next_step.LGTM_COMMENT} — ready to merge\n{marker}\n\n"
+            f"{review_step.LGTM_COMMENT} — ready to merge\n{marker}\n\n"
             f"Head {head}, round {number} of {total}\n\n{text}\n\n{end}")
 
 
@@ -227,7 +229,7 @@ def publish(rest, writer, plan, step, result, wait=time.sleep):
         raise ValueError("pull request changed during publication")
     review = writer.send("POST", f"repos/{REPO}/pulls/{number}/reviews",
                          dict(event="COMMENT", commit_id=head, body=body))
-    if not next_step.by_review_agent(review):
+    if not review_step.by_review_agent(review):
         raise ValueError("the publishing account is not a trusted collaborator")
     if comment:
         writer.send("POST", f"repos/{REPO}/issues/{number}/comments",

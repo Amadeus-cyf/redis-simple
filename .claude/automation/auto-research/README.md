@@ -1,0 +1,141 @@
+# Auto-research
+
+[Automation overview](../README.md) · [Review and fix](../review-fix/README.md) · [Operator guide](../operations.md)
+
+[auto-research.yml](../../../.github/workflows/auto-research.yml) assigns
+one step to [auto-research](../../agents/auto-research.md). The agent
+can open one new `auto/` PR. It stops after the handoff or records why
+the experiment ended without a PR. Only the owner merges.
+
+## Choosing work
+
+Check the [schedule and modes](../README.md#when-it-runs). The planner
+uses the current main commit, CI and open PRs. It skips the detailed
+review queue. Open CI and flaky-test repair PRs do not use research slots.
+
+| Step | Selection | Evidence |
+| --- | --- | --- |
+| `upgrade` | First uncovered release of Redis, a dependency, LLVM or an action | [check_upstream.py](check_upstream.py) and [research_step.py](research_step.py) check releases and prior PRs. Confirm the release before changing a pin. |
+| `implement` with feature focus | A missing Redis command or option from a supported family, newest first | [redis_gaps.py](redis_gaps.py) and the [Redis differential check](../../skills/redis-differential-check/SKILL.md) |
+| `implement` with performance focus | An optimization with a concrete mechanism, target and forecast | [hot_functions.py](hot_functions.py), [eval_idea.py](eval_idea.py) and a [local comparison](../../skills/benchmark-against-baseline/SKILL.md) |
+
+The coordinator alternates feature and performance work, starting with a
+feature. Each can fall back to the other when no candidate qualifies.
+New command families wait for the owner. Check open and closed PRs, the
+ledger and rejected attempts. Retrying an idea requires new evidence.
+
+- A [find](finds.py) the agent has yet to try takes a feature turn, which
+  becomes a performance one. Untried finds rank first, then by gain.
+- The log records each run's `focus`, offered `finds` and the IDs it
+  reported in `attempted_finds`. Interrupted runs keep their priority.
+
+An open PR covering a dependency takes precedence over another upgrade.
+An unmerged PR naming that dependency and release can mark it rejected
+when closed. The next release is a new candidate. Report upstream checks
+that failed so the owner can distinguish an outage from an empty queue.
+
+### Preview the decision
+
+Run from the repository root with authenticated `gh`. These commands
+query upstream services and GitHub without starting an agent.
+
+```sh
+upstream=$(mktemp)
+python3 .claude/automation/auto-research/check_upstream.py --json > "$upstream"
+python3 .claude/automation/next_step.py --loop research --max-auto 2 --upstream "$upstream"
+```
+
+## Idea quality
+
+1. Profile the workload. Estimate the share of work the change can save
+   and check whether it can reach the [judge's target](../../../scripts/measure/README.md#the-verdict).
+2. Screen up to three proposals with [the evaluation skill](../../skills/evaluate-autoresearch/SKILL.md#screen-optimization-ideas-before-coding).
+   Keep the original forecasts. Choose at most one `try` and resolve any
+   missing evidence before coding.
+3. Test against the assigned base. Compare equivalent workloads and units.
+   For Redis behavior, include reproducible differential cases. Run the
+   [pre-PR checks](../../skills/pre-pr-check/SKILL.md) for the change.
+
+To audit the choice independently, first [collect a snapshot](../README.md#agent-evaluation).
+The blind sheet hides selection and results. Have a reviewer assess each
+proposal at its recorded base following the [audit procedure](../../skills/evaluate-autoresearch/SKILL.md#audit-selected-and-unselected-proposals).
+Then supply the resulting labels as `idea-audit.json`.
+
+```sh
+python3 .claude/automation/auto-research/eval_idea.py blind /tmp/automation.json > /tmp/proposals.json
+python3 .claude/automation/eval_agent.py --snapshot /tmp/automation.json --idea-audit idea-audit.json
+```
+
+Read the sample size and audit coverage alongside any percentage. A
+promising idea can fail in measurement. A published gain requires a
+matching target, full benchmark evidence and green CI on that head.
+
+## Handoff and unsuccessful experiments
+
+| Result | What to do |
+| --- | --- |
+| A change qualifies | Push the assigned branch, open a draft against main, finish local checks and the PR body, then mark ready. The [review loop](../review-fix/README.md) takes over. |
+| An attempted optimization misses its target | Open nothing. Keep the selected proposal, give the measured values and record a ledger entry. The coordinator can count this as `rejected`. |
+| No usable measurement, incomplete work or no candidate | Report the blocker and available evidence. A forecast or a skipped proposal cannot establish a measured rejection. |
+
+For a measured rejection, give the same `target` as the selected idea and
+positive `baseline` and `candidate` values. For example, 1,000 instructions
+falling to 996 saves 0.4%, below a 2% target.
+
+```json
+{"target":"instructions/collections","baseline":1000,"candidate":996}
+```
+
+This object belongs in `rejection`. Otherwise use `null`. Claude reports
+`done=true` and `pr=null`. Codex returns `result="rejected"` with its checks.
+Include the command and result in the summary and ledger. The coordinator
+checks that the planned branch opened no PR, recomputes the gain in the
+correct direction and uses the gate from the judge. The measurements are
+agent-reported. They never certify a gain.
+
+A valid rejection consumes that turn and ends that experiment's retry
+history. Three stalls on the same step still trigger a hold. See
+[recovery and alerts](../operations.md#recovery-and-alerts).
+
+## Evaluating the research agent
+
+[implementation-eval.yml](../../../.github/workflows/implementation-eval.yml)
+tests performance work with [three tasks](eval/implement-tasks/) on
+`d594021`. These fixtures cover optimization choices. Feature parity
+and upgrade safety still need their own checks.
+
+| Task | Known cost | Expected choice |
+| --- | --- | --- |
+| `double-lookup` | A duplicate key lookup adds 20–22% to pipelined GET instructions | Remove the second lookup. |
+| `bulk-reply-copy` | A copied bulk reply adds 15–18% for large values | Remove the temporary copy. |
+| `three-plants` | Both slowdowns plus a ZADD copy worth about 1% on x86_64 | Recover one of the first two. The ZADD copy alone misses the 2% target. |
+
+Run the offline checks first. The matrix command lists tasks without
+starting a model.
+
+```sh
+python3 -m unittest discover -s .claude/automation/auto-research -p '*_test.py'
+python3 .claude/automation/auto-research/eval_implement.py check
+python3 .claude/automation/auto-research/eval_implement.py matrix --baseline --attempts 2
+```
+
+**Manual model evaluation costs model and runner time.** Once the workflow
+on main supports `auto-research.md`, compare a candidate with main using
+the same tasks and attempts. Set `CANDIDATE` to the branch or commit.
+
+```sh
+gh workflow run implementation-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=2
+```
+
+- The agent sees a snapshot without history, remote or answer files. It
+  profiles the server and commits a change locally. Network access or
+  use of `gh` in its transcript disqualifies the attempt.
+- [The scorer](eval_implement.py) compares the original, planted and
+  modified versions with Callgrind and runs unit and integration tests.
+  Read the share of added instructions recovered, forecast and cost.
+- To score saved results again without a model call, run
+  `gh workflow run implementation-eval.yml -f rescore="$RUN_ID"`.
+- A test-passing change that removes no plant but gains at least 2% on
+  its own target may become a [find](finds.py). It must avoid protected
+  paths. The next implementation run remeasures it on current main before
+  opening a PR, even on a feature turn. The evaluation job cannot publish it.
