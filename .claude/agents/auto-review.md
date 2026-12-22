@@ -23,8 +23,14 @@ research turn, run another agent or implement a fix yourself.
 When given `review-input/context.json` and `review-input/changes.diff`,
 use only the supplied evidence and trusted main files. Return the requested
 verdict and body. All GitHub operations below belong to the publisher.
-Skip worktree, command and network instructions. If a required check
-cannot be verified, report it as blocked. The optional cloud routine
+Skip worktree, command and network instructions. The evidence includes the
+head's checks (`checks.json`), and since the last reviewed head its
+commits (`since-review.diff`) and merge resolutions (`merges.diff`). Redis
+parity is verified there by the head's `Redis Compatibility / Ubuntu`
+check passing and the diff's new cases in both compare scripts and the
+command-family test, each with the wrong reply it would catch, in place of
+seeding a mistake. If a required check cannot be verified, report it as
+blocked. The optional cloud routine
 retains the direct posting instructions below.
 
 ## Rules
@@ -103,7 +109,8 @@ the code around it, and the earlier rounds and their threads.
   any platform, in any metric (the judge reads throughput and p50 and p99
   latency too, and every row must show it is within its platform's
   tolerance: read its "Guarantee" and "Within its tolerance when measured
-  again" lines). A verdict other than `pass` is
+  again" lines, and "but its workload's server CPU is" for a throughput or
+  latency row the CPU corroborated). A verdict other than `pass` is
   a must-fix
   ("no confirmed gain"), with the numbers: the fix agent
   investigates it on this pull request, never in a new one. A full run's

@@ -106,12 +106,11 @@ def live(rest, plan, step, *, provider="codex"):
 
 
 def snapshot(rest, pull, step):
-    """What the model saw and the publisher checks again: the pull request's
-    text, the step's stable fields, and the trusted posts. A stranger's
-    comment or a CI state that moved during the run changes none of it."""
+    """What the model reads and the publisher checks again (digest()): the
+    pull request's text, the step, and the trusted posts. A stranger's
+    comment changes none of it."""
     number = step["pr"]
-    context = {"title": pull["title"], "body": pull["body"],
-               "step": stable(step)}
+    context = {"title": pull["title"], "body": pull["body"], "step": step}
     for resource in ("pulls/{}/reviews", "pulls/{}/comments", "issues/{}/comments"):
         rows = rest.get_all(f"repos/{REPO}/" + resource.format(number))
         if resource == "pulls/{}/reviews":
@@ -131,7 +130,14 @@ def snapshot(rest, pull, step):
 
 
 def digest(context):
-    return hashlib.sha256(context.encode()).hexdigest()
+    """A context's hash over what the publisher depends on. The model reads
+    the whole step, CI and benchmark states included, but only its stable
+    fields count here, so a CI run ending during the run discards nothing:
+    the gates are checked live instead."""
+    data = json.loads(context)
+    if isinstance(data, dict) and isinstance(data.get("step"), dict):
+        data["step"] = stable(data["step"])
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 def prepare(rest, plan, step):

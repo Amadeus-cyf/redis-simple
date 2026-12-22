@@ -71,7 +71,9 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 ## Recovery and alerts
 
-- The coordinator serializes main runs around a shared state branch.
+- Each loop runs one run at a time, and the two loops run side by side:
+  only their Decide and Record jobs, which read and append to the shared
+  state branch, wait for each other.
   Branch tests and dry runs have separate accounting. An ordinary dry
   run records plans without calling a model. A smoke run is different.
 - A push to main may require a dispatched follow-up. That run reads
@@ -201,7 +203,7 @@ explains audits, missing evidence and cost estimates.
 | Input | Interpretation |
 | --- | --- |
 | `--limit N` or repeated `--pr N` | Recent `auto/` PRs include closed ones and CI repairs. Reviewed, labeled PRs since the oldest selected PR contribute only to review metrics. Repeat `--pr` for a fixed comparison. |
-| `--runs N` | A separate window of live agent attempts across the repository, default 20. Zero skips transcript access. |
+| `--runs N` | A separate window of live agent slots across the repository, default 20. Zero skips transcript access. |
 | `--snapshot FILE` | Replay saved observations offline. Use `--audit FILE` for independent PR labels or `--idea-audit FILE` for blinded proposals. |
 | `--rates FILE` | Estimate runner cost from a JSON map of runner labels to USD per minute. Missing usage stays unmeasured. Check Codex API billing separately. |
 
@@ -213,8 +215,10 @@ explains audits, missing evidence and cost estimates.
   gains from merged gains. A forecast is attached to the opened PR.
 - Runner minutes include CI and benchmark attempts at the selected head
   and the cited full run dispatched from main. Count each run once.
-  Inspect both `transcript` and `transcript-2` artifacts for parallel runs
-  before relying on per-agent usage.
+- A parallel run contributes two slots: slot 1 reads `transcript`, slot 2
+  `transcript-2`. A missing, expired or duplicate transcript leaves that
+  slot's usage unknown. The names omit the attempt, so a retried slot
+  keeps its latest outcome with unknown start and usage.
 - `runs.jsonl` on `auto-research-state` holds 90 days of outcomes.
   `ledger.md` and `tried-and-rejected.md` supply research notes.
   Plans and available Claude transcripts have 90-day artifact retention.
@@ -253,6 +257,12 @@ the diff, expected rows and controls where available.
   dispatch from a throwaway branch with its diff and controls. For a gain
   reverse the plant and declare targets. Keep these dispatches off main
   so a failing verdict stays on the throwaway branch.
+- **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
+  compares CPU placement on the two Linux runners, on changes to itself or
+  [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each
+  job runs one build's pipelined string and collection workloads, default
+  then pinned and pinned then default, and keeps the raw rounds 30 days.
+  See the [evaluation skill](../skills/evaluate-autoresearch/SKILL.md).
 
 ## Optional cloud routine
 

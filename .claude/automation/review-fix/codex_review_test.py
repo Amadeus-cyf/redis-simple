@@ -221,6 +221,10 @@ class PublicationTest(unittest.TestCase):
             [stranger] if "/issues/" in p else [])
         moved = dict(STEP, reason="CI finished", mergeable_state="unstable")
         self.assertTrue(self.post(self.clean, moved)["done"])
+        # The model still reads the whole step: its gates and the verdict.
+        context = json.loads(review.snapshot(self.rest, self.pull, STEP))
+        self.assertEqual(context["step"]["benchmark"], STEP["benchmark"])
+        self.assertEqual(context["step"]["ci"], STEP["ci"])
 
     def test_a_clean_review_waits_for_mergeability(self):
         reads = []

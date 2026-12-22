@@ -102,8 +102,11 @@ class Coordinator(unittest.TestCase):
         self.cmd.setUp()
 
     def test_research_handoff_does_not_scan_or_continue_reviews(self):
+        # A feature turn gathers finds too (#210); with none waiting it stays
+        # a feature turn, and no test reads the repository's real finds.
         with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="schedule",
-                        RETRY="175"):
+                        RETRY="175"), \
+                patch.object(c, "gather_finds", return_value=[]):
             result, folder = self.cmd.decide(
                 [runs.REVIEW, runs.IMPLEMENT, dict(runs.REVIEW, pr=8)], runs.SUNDAY_0107)
         self.assertEqual(result["agent"], "auto-research")
@@ -282,5 +285,16 @@ class Coordinator(unittest.TestCase):
             self.assertNotIn("gh workflow run auto-research.yml", job)
             self.assertIn("gh workflow run auto-review-fix.yml", job)
         self.assertIn("AUTOMATION_LOOP:", worker)
+        # Only the run log's read and write wait for the other loop: the
+        # agents of both loops work side by side (the owner's choice).
+        header, jobs = worker.split("\njobs:\n", 1)
+        self.assertNotIn("concurrency:", header)
+        blocks = re.split(r"\n  (?=[a-z_0-9]+:\n)", jobs)
+        shared = [b.split(":", 1)[0].strip() for b in blocks
+                  if "group: ${{ github.ref == 'refs/heads/main' && "
+                     "'auto-research-state'" in b]
+        self.assertEqual(shared, ["decide", "record"])
         self.assertIn("queue: max", worker)
+        for caller in (research, review):
+            self.assertIn("\nconcurrency:\n", caller)
         self.assertNotIn("secrets: inherit", review + research)

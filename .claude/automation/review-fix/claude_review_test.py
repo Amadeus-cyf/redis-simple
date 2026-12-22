@@ -84,6 +84,60 @@ class ReadOnlyTest(unittest.TestCase):
             self.assertEqual((into / "changes.diff").read_bytes(), mentions)
         self.case.writer.send.assert_not_called()
 
+    def test_evidence_for_what_a_read_only_reviewer_cannot_run(self):
+        # A reviewed head, a fix after it, then a merge of a newer main.
+        os.chdir(self.folder)
+        self.addCleanup(os.chdir, HERE)
+        env = patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
+                         GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
+                         GIT_AUTHOR_EMAIL="t@example.invalid",
+                         GIT_COMMITTER_NAME="t",
+                         GIT_COMMITTER_EMAIL="t@example.invalid")
+        env.start()
+        self.addCleanup(env.stop)
+
+        def git(*args):
+            return claude.subprocess.check_output(["git", *args]).decode().strip()
+
+        def commit(name, text):
+            Path(name).write_text(text)
+            git("add", name)
+            git("commit", "-qm", name)
+            return git("rev-parse", "HEAD")
+        git("init", "-q", "-b", "main")
+        main = commit("base.txt", "base\n")
+        git("checkout", "-qb", "auto/x")
+        reviewed = commit("feature.txt", "first\n")
+        commit("feature.txt", "fixed\n")
+        git("checkout", "-q", "main")
+        newer = commit("other.txt", "main moved\n")
+        git("checkout", "-q", "auto/x")
+        git("merge", "-q", "--no-edit", newer)
+        head = git("rev-parse", "HEAD")
+        tag = f"🔍 **Review agent** · round 1 of 3 · head {reviewed[:7]}"
+        context = json.dumps({"pulls/{}/reviews": [{"body": tag + "\nPoints."}]})
+        rest = Mock()
+        rest.get_all.return_value = [
+            {"name": claude.COMPATIBILITY_CHECK, "status": "completed",
+             "conclusion": "success", "html_url": "u"}]
+        into = self.folder / "evidence"
+        into.mkdir()
+        # The plan's main is main's tip, which the merge brought in.
+        claude.evidence(rest, dict(head=head, main=newer), context, into)
+        self.assertIn(f"commits/{head}/check-runs", rest.get_all.call_args.args[0])
+        checks = json.loads((into / "checks.json").read_text())
+        self.assertEqual(checks[0]["conclusion"], "success")
+        since = (into / "since-review.diff").read_text()
+        self.assertIn("+fixed", since)
+        self.assertNotIn("main moved", since)
+        self.assertNotIn("+first", since)
+        self.assertTrue((into / "merges.diff").exists())
+        # Nothing reviewed yet, or the same head: the checks alone.
+        again = self.folder / "again"
+        again.mkdir()
+        claude.evidence(rest, dict(head=head, main=newer), json.dumps({}), again)
+        self.assertEqual(sorted(p.name for p in again.iterdir()), ["checks.json"])
+
     def post(self, step=fixtures.STEP, result=None):
         with patch.object(coordinator, "next_decision", return_value=(step, False)):
             return review.publish(self.case.rest, self.case.writer, self.plan,
@@ -144,11 +198,34 @@ class ReadOnlyTest(unittest.TestCase):
         # A push between next_step.py and the pull request read: Decide goes
         # on, and the next run plans again.
         self.write(dict(self.plan, head="0" * 40))
+        outputs = self.route(READ_ONLY_REVIEWS="true")
+        self.assertIn("review_mode=none\n", outputs)
+        self.assertNotIn("review_slot", outputs)
+
+    def route(self, **environment):
         out = self.folder / "out"
-        with patch.dict(os.environ, GITHUB_OUTPUT=str(out)), \
+        out.unlink(missing_ok=True)
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(out), **environment), \
                 patch("sys.argv", ["claude_review.py", "route", str(self.folder)]):
             claude.main()
-        self.assertFalse(out.exists() and "review_slot" in out.read_text())
+        return out.read_text() if out.exists() else ""
+
+    def test_read_only_reviews_wait_for_the_owners_switch(self):
+        # Until the owner sets READ_ONLY_REVIEWS (with REVIEW_PUBLISH_TOKEN),
+        # the review agent runs as an agent job, so merging this breaks no
+        # review.
+        with patch.dict(os.environ):
+            os.environ.pop("READ_ONLY_REVIEWS", None)
+            outputs = self.route()
+        self.assertEqual(outputs, "review_mode=agent\n")
+        outputs = self.route(READ_ONLY_REVIEWS="true")
+        self.assertIn("review_mode=read-only\n", outputs)
+        self.assertIn("review_slot=1\n", outputs)
+        workflow = (Path(coordinator.ROOT) /
+                    ".github/workflows/automation.yml").read_text()
+        self.assertIn("READ_ONLY_REVIEWS: $" + "{{ vars.READ_ONLY_REVIEWS }}", workflow)
+        self.assertEqual(workflow.count(
+            "== 'auto-review' && needs.decide.outputs.review_mode == 'agent'"), 2)
 
     def test_the_publisher_mentions_no_one(self):
         text = "Thanks @someone, see `@kept`, mail a@b.example, @@x"

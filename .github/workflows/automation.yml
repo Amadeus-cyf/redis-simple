@@ -22,11 +22,13 @@ on:
         type: string
         default: ''
 
-# Both loops use the same Claude quota, Codex cap, and state branch. Keep
-# their read-plan-record transactions serial without evicting a queued turn.
-concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'auto-research' || format('auto-research-test-{0}', github.ref_name) }}
-  queue: max
+# Both loops use the same Claude quota, Codex cap, and state branch. Each
+# caller runs its loop one run at a time; across the two loops only Decide,
+# which reads the run log, and Record, which appends to it, wait for each
+# other (the state group below), so a research agent and the review and
+# fix agents work side by side, as the owner chose. A run's agents count
+# toward the shared caps from its Record, so the other loop can start one
+# agent more than a cap while both run. The queue keeps every waiting job.
 
 permissions: {}
 
@@ -37,6 +39,9 @@ jobs:
       contains(fromJSON('["dry-run", "live"]'), inputs.mode) &&
       ((inputs.loop == 'research' && (github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch')) || inputs.loop == 'review')
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -51,6 +56,7 @@ jobs:
       codex: ${{ steps.plan.outputs.codex }}
       review_slot: ${{ steps.plan.outputs.review_slot }}
       review_hash: ${{ steps.plan.outputs.review_hash }}
+      review_mode: ${{ steps.plan.outputs.review_mode }}
       plan_hash: ${{ steps.plan.outputs.plan_hash }}
       run: ${{ steps.plan.outputs.run }}
       dispatch_pr: ${{ steps.plan.outputs.dispatch_pr }}
@@ -82,6 +88,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
           CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_FALLBACK_LIMIT || '' }}
+          # The owner turns read-only reviews on once REVIEW_PUBLISH_TOKEN
+          # exists; until then the review agent runs as an agent job.
+          READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
           AUTOMATION_LOOP: ${{ inputs.loop }}
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
@@ -111,7 +120,8 @@ jobs:
     needs: decide
     if: >-
       needs.decide.outputs.run == 'true' &&
-      contains(fromJSON('["auto-research", "auto-fix", "smoke"]'), needs.decide.outputs.agent)
+      (contains(fromJSON('["auto-research", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
+      needs.decide.outputs.agent == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
@@ -215,7 +225,8 @@ jobs:
     needs: decide
     if: >-
       inputs.loop == 'review' && needs.decide.outputs.run_2 == 'true' &&
-      needs.decide.outputs.agent_2 == 'auto-fix'
+      (needs.decide.outputs.agent_2 == 'auto-fix' ||
+      needs.decide.outputs.agent_2 == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
@@ -567,6 +578,9 @@ jobs:
     name: Record
     needs: [decide, agent, agent_2, review_input, reviewer, review_post, codex, publish]
     if: always() && needs.decide.result == 'success'
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
