@@ -1325,6 +1325,40 @@ def step_for_pr(state, pr, now):
     return decision
 
 
+def main_run(rest, repository):
+    """main's latest finished ci run, read apart from the CI scan for
+    main_fix(). A newer push cancels an older run, so cancelled runs say
+    nothing about main."""
+    runs = rest.get(f"repos/{repository}/actions/workflows/ci.yml/runs"
+                    "?branch=main&event=push&per_page=10")["workflow_runs"]
+    done = [run for run in runs if run["status"] == "completed" and
+            run["conclusion"] != "cancelled"]
+    if not done:
+        return None
+    run = max(done, key=lambda r: r["created_at"])
+    return {"conclusion": run["conclusion"], "url": run.get("html_url"),
+            "head": run["head_sha"]}
+
+
+def main_fix(state):
+    """A fix-ci step for main from its latest finished run (main_ci) when
+    the CI scan could not read main, as scan_main() leaves it to: without
+    one, a red main would stall both loops, since research waits for green
+    CI. None when main is not known to fail."""
+    main = state.get("main_ci")
+    if not main or main["conclusion"] not in FAILED:
+        return None
+    return {"action": "fix-ci", "pr": None,
+            "reason": f"CI fails on main at {main['head'][:7]}, and the CI "
+            "scan could not read it: fix it",
+            "failure": {"target": "main", "pr": None, "branch": "main",
+                        "head": main["head"], "url": main.get("url"),
+                        "failed": [], "covers": [],
+                        "cause": "the CI scan could not read main's jobs",
+                        "fix_branch": ci_failures.FIX_CI_PREFIX +
+                        main["head"][:7]}}
+
+
 def decide(state, now, fallback=None):
     """Prefer conflicts, then the first actionable PR. Check CI priorities
     before returning. Only the legacy combined CLI supplies a fallback."""
@@ -1343,7 +1377,7 @@ def decide(state, now, fallback=None):
         step["merges_waiting"] = [pr["number"] for pr in merging[1:]]
     if step is None or (step["action"] == "none" and
                         len(state["auto"]) < state.get("max_auto", 1)):
-        step = (fallback(state) if fallback else
+        step = (fallback(state) if fallback else main_fix(state) or
                 {"action": "none", "pr": None, "reason": "no review or repair is due"})
         if waiting:
             step["prs_waiting"] = waiting

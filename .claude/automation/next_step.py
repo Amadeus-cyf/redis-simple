@@ -252,6 +252,10 @@ def gather(rest, repository, upstream=None, root=review_step.ROOT, sleep=time.sl
                 f"repos/{repository}/pulls?state=closed"))
     if loop:
         state["loop"] = loop
+    if loop == "review" and number is None:
+        # The CI scan reads main too; this read is what main_fix() falls
+        # back on when it cannot.
+        state["main_ci"] = review_step.main_run(rest, repository)
     if loop != "research":
         review_step.add_ci(state, rest, repository, pulls)
     return state
