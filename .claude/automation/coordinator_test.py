@@ -5,11 +5,13 @@ Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
 import datetime
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
@@ -358,6 +360,85 @@ class PlanTest(unittest.TestCase):
         step = dict(action="fix", pr=179, dispatch="benchmark", reason="retry")
         self.assertEqual(make_plan(step, log=log, now=now)["dispatch"], 179)
 
+    def test_the_weeks_quota_ahead_of_an_even_pace_holds_agents(self):
+        # The week's window opened 12 hours ago, so the pace allows
+        # 20% + 80% x 12/168 = 25.7% of the quota by now.
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        read = []
+
+        def weekly(used):
+            def reading():
+                read.append(used)
+                return used, reset
+            return reading
+
+        planned = make_plan(REVIEW, weekly=weekly(0.25))
+        self.assertEqual(planned["agent"], "auto-review")
+        self.assertEqual(planned["weekly"], {"used": 0.25, "reset": reset})
+        self.assertNotIn("quota_wait", planned)
+        held = make_plan(REVIEW, weekly=weekly(0.3))
+        self.assertIsNone(held["agent"])
+        self.assertTrue(held["quota_wait"])
+        self.assertEqual(held["weekly"], {"used": 0.3, "reset": reset})
+        # 30% is the pace 21 hours in: 15:00 UTC, midnight in Tokyo.
+        self.assertEqual(
+            held["why"], "weekly quota pace: 30% of the week's quota is "
+            "used, ahead of an even pace: agents resume from 2026-12-15 "
+            "00:00 (Asia/Tokyo)")
+        self.assertEqual(coordinator.classify(held, "skipped", False, None),
+                         "quota-wait")
+        later = opened + datetime.timedelta(hours=21)
+        self.assertEqual(make_plan(REVIEW, weekly=weekly(0.3),
+                                   now=later)["agent"], "auto-review")
+        # A used-up week waits for its reset, and no longer after it.
+        spent = make_plan(REVIEW, weekly=weekly(1))
+        self.assertIn("resume from 2026-12-21 03:00", spent["why"])
+        after = opened + datetime.timedelta(days=7)
+        self.assertEqual(make_plan(REVIEW, weekly=weekly(1),
+                                   now=after)["agent"], "auto-review")
+        # The owner's release of a pull request is the owner's call.
+        self.assertEqual(make_plan(REVIEW, weekly=weekly(0.9),
+                                   retry=175)["agent"], "auto-review")
+        self.assertIsNone(make_plan(REVIEW, weekly=weekly(0.9),
+                                    retry=176)["agent"])
+        # Without a reading nothing waits.
+        self.assertEqual(make_plan(REVIEW, weekly=lambda: None)["agent"],
+                         "auto-review")
+        self.assertNotIn("weekly", make_plan(REVIEW, weekly=lambda: None))
+
+    def test_the_weeks_quota_is_read_only_before_an_agent_starts(self):
+        def weekly():
+            raise AssertionError("no agent would start")
+
+        # Nothing due, a step that waits for a scheduled run, a full
+        # benchmark run (the coordinator starts it, with no agent), a smoke
+        # run, and a day at its cap.
+        self.assertIsNone(make_plan({"action": "none", "reason": "waiting"},
+                                    weekly=weekly)["agent"])
+        self.assertIsNone(make_plan(IMPLEMENT, weekly=weekly)["agent"])
+        step = dict(action="fix", pr=179, dispatch="benchmark", reason="r")
+        self.assertEqual(make_plan(step, weekly=weekly)["dispatch"], 179)
+        self.assertEqual(make_plan(REVIEW, kind="smoke",
+                                   weekly=weekly)["agent"], "smoke")
+        earlier = MONDAY_1500 - datetime.timedelta(hours=2)
+        log = [record(earlier, agent="auto-review", key=f"k{n}")
+               for n in range(12)]
+        self.assertIn("cap", make_plan(REVIEW, log=log, weekly=weekly)["why"])
+
+    def test_a_held_scheduled_run_keeps_its_turn(self):
+        opened = SUNDAY_0107 - datetime.timedelta(hours=1)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        held = make_plan(IMPLEMENT, kind="scheduled", now=SUNDAY_0107,
+                         weekly=lambda: (0.5, reset))
+        self.assertIsNone(held["agent"])
+        self.assertNotIn("focus", held)
+        outcome = coordinator.classify(held, "skipped", False, None)
+        self.assertEqual(outcome, "quota-wait")
+        log = [dict(held, outcome=outcome)]
+        later = SUNDAY_0107 + datetime.timedelta(hours=1)
+        self.assertTrue(coordinator.scheduled_due(later, log))
+
     def test_twelve_agents_outside_the_scheduled_run_cap_the_day(self):
         earlier = MONDAY_1500 - datetime.timedelta(hours=2)
         log = [record(earlier, agent="auto-review", key=f"k{n}")
@@ -684,6 +765,11 @@ class CommandsTest(unittest.TestCase):
                                            return_value=[])
         finds.start()
         self.addCleanup(finds.stop)
+        # So does the reading of the week's quota, before an agent starts.
+        weekly = unittest.mock.patch.object(coordinator, "weekly_reading",
+                                            return_value=None)
+        self.weekly = weekly.start()
+        self.addCleanup(weekly.stop)
 
     def write(self, name, data):
         path = os.path.join(self.root, name)
@@ -1013,6 +1099,78 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide([REVIEW, step], now=reset)
             self.assertEqual(plan_["agent"], "auto-review")
             self.assertNotIn("dispatch", plan_)
+
+    def test_decide_holds_an_agent_for_the_weeks_pace(self):
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        self.weekly.return_value = (0.3, reset)
+        # Nothing is due: no reading is fetched.
+        self.decide({"action": "none", "reason": "waiting"})
+        self.weekly.assert_not_called()
+        plan_, out = self.decide(REVIEW)
+        self.weekly.assert_called_once()
+        self.assertIsNone(plan_["agent"])
+        self.assertIn("weekly quota pace: 30%", plan_["why"])
+        self.assertIn("run=false\n", self.outputs())
+        self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
+        with open(self.summary, encoding="utf-8") as file:
+            self.assertIn("| Week's quota | 30% used, resets 2026-12-21 "
+                          "03:00 (Asia/Tokyo) |", file.read())
+        line, _ = self.record(plan_, {})
+        self.assertEqual(line["outcome"], "quota-wait")
+        self.assertEqual(line["weekly"], {"used": 0.3, "reset": reset})
+        self.assertEqual(coordinator.alert(plan_, "quota-wait")[0], "")
+        # Under the pace the agent starts, and its line keeps the reading.
+        self.weekly.return_value = (0.25, reset)
+        plan_, out = self.decide(REVIEW)
+        self.assertEqual(plan_["agent"], "auto-review")
+        self.assertTrue(os.path.exists(os.path.join(out, "brief.md")))
+        line, _ = self.record(
+            plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
+            AGENT_RESULT="success", REPORT=json.dumps({"done": True}))
+        self.assertEqual(line["outcome"], "success")
+        self.assertEqual(line["weekly"], {"used": 0.25, "reset": reset})
+
+    def test_a_released_pull_request_starts_alone_ahead_of_the_pace(self):
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        fix = {"action": "fix", "pr": 179, "reason": "round 1"}
+        second = os.path.join(self.root, "plan", "plan-2.json")
+        self.weekly.return_value = (0.3, reset)
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "175"}):
+            plan_, _ = self.decide([REVIEW, fix])
+        self.assertEqual(plan_["agent"], "auto-review")
+        self.assertNotIn("weekly", plan_)
+        self.assertFalse(os.path.exists(second))
+        self.assertIn("run_2=false\n", self.outputs())
+        self.weekly.assert_called_once()
+        # Under the pace the agent beside it starts too, on one reading.
+        os.remove(self.output)
+        self.weekly.reset_mock()
+        self.weekly.return_value = (0.25, reset)
+        self.decide([REVIEW, fix])
+        with open(second, encoding="utf-8") as file:
+            self.assertEqual(json.load(file)["pr"], 179)
+        self.assertIn("run_2=true\n", self.outputs())
+        self.weekly.assert_called_once()
+
+    def test_benchmark_behind_a_review_held_for_the_pace_goes_out(self):
+        opened = SUNDAY_0107 - datetime.timedelta(hours=1)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        self.weekly.return_value = (0.5, reset)
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark"}
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "schedule"}):
+            plan_, _ = self.decide([REVIEW, step], now=SUNDAY_0107)
+            self.assertEqual(plan_["kind"], "scheduled")
+            self.assertEqual(plan_["dispatch"], 179)
+            self.assertIsNone(plan_["agent"])
+            # It needs no agent, and it does not spend the day's
+            # scheduled run, which the held step still needs.
+            line, _ = self.record(plan_, {}, DISPATCHED="success")
+            self.assertEqual(line["outcome"], "dispatched")
+            self.assertTrue(line["quota_wait"])
+            later = SUNDAY_0107 + datetime.timedelta(hours=1)
+            self.assertTrue(coordinator.scheduled_due(later, [line]))
 
     def test_paused_review_cannot_dispatch_a_protected_alternative(self):
         limited = record(MONDAY_1500, outcome="usage-limit")
@@ -1351,6 +1509,89 @@ class ParallelTest(unittest.TestCase):
         self.assertEqual(coordinator.opened_key(rest, plan_), plan_["key"])
         rest.get.side_effect = coordinator.RestError("down")
         self.assertIsNone(coordinator.opened_key(rest, plan_))
+
+
+class WeeklyReadingTest(unittest.TestCase):
+    RESET = 1798516800  # 2026-12-29 04:00 UTC
+    NOW = datetime.datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+
+    def archive(self, used):
+        """A transcript's archive whose last turn read `used` of the week."""
+        events = [{"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed", "rateLimitType": "five_hour",
+            "unifiedWindows": {"seven_day": {
+                "utilization": share, "resetsAt": self.RESET}}}}
+                  for share in (0.01, used)]
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as file:
+            file.writestr("claude-execution-output.json", json.dumps(
+                events + [{"type": "result", "is_error": False}]))
+        return data.getvalue()
+
+    def rest(self, artifacts, archives):
+        rest = unittest.mock.Mock()
+        rest.get_all.side_effect = lambda path, key: artifacts[
+            int(path.split("/")[-2])]
+        rest.download.side_effect = lambda path: archives[
+            int(path.split("/")[-2])]
+        return rest
+
+    def agent(self, hours, run, **fields):
+        return record(self.NOW - datetime.timedelta(hours=hours),
+                      **dict({"agent": "auto-review", "run": run}, **fields))
+
+    def test_the_newest_agents_transcript_gives_the_reading(self):
+        log = [self.agent(3, 6), self.agent(2, 7),
+               self.agent(1, 7, agent="auto-implement", slot=2),
+               # None of these wrote a Claude transcript.
+               self.agent(0.5, 8, agent=None, outcome="quota-wait"),
+               self.agent(0.4, 9, outcome="dry-run"),
+               self.agent(0.3, 10, provider="codex"),
+               {"time": "long ago", "agent": "auto-review", "run": 11}]
+        rest = self.rest(
+            {7: [{"id": 70, "name": "transcript"},
+                 {"id": 71, "name": "transcript-2"}]},
+            {70: self.archive(0.12), 71: self.archive(0.13)})
+        self.assertEqual(coordinator.weekly_reading(rest, log, self.NOW),
+                         (0.13, self.RESET))
+        rest.get_all.assert_called_once_with(
+            f"repos/{coordinator.REPOSITORY}/actions/runs/7/artifacts",
+            key="artifacts")
+        rest.download.assert_called_once_with(
+            f"repos/{coordinator.REPOSITORY}/actions/artifacts/71/zip")
+
+    def test_a_transcript_that_cannot_be_read_leaves_it_to_an_older(self):
+        log = [self.agent(n, n) for n in (5, 4, 3, 2, 1)]
+        one = [{"id": 10, "name": "transcript"}]
+        artifacts = {
+            1: [],                                           # none kept
+            2: [dict(one[0], expired=True)],                 # expired
+            3: one, 4: one, 5: one}
+        rest = self.rest(artifacts, {10: self.archive(0.4)})
+        self.assertEqual(coordinator.weekly_reading(rest, log, self.NOW),
+                         (0.4, self.RESET))
+        self.assertEqual(rest.get_all.call_count, 3)
+        # Two attempts' transcripts, one too large, a broken archive, an
+        # API error: after READING_TRIES agents there is no reading.
+        artifacts[3] = one + one
+        artifacts[4] = [dict(one[0], size_in_bytes=10**9)]
+        rest = self.rest(artifacts, {10: b"not a zip"})
+        for agents in (log[2:], log[1:2], log[:1]):
+            self.assertIsNone(
+                coordinator.weekly_reading(rest, agents, self.NOW))
+        self.assertEqual(rest.get_all.call_count, 3 + 1 + 1)
+        rest.get_all.side_effect = coordinator.RestError("down")
+        self.assertIsNone(coordinator.weekly_reading(rest, log, self.NOW))
+        self.assertEqual(rest.get_all.call_count, 5 + 3)
+        # An answer of another shape is no reading either.
+        rest.get_all.side_effect = lambda path, key: ["artifact"]
+        self.assertIsNone(coordinator.weekly_reading(rest, log, self.NOW))
+
+    def test_agents_of_more_than_a_week_ago_are_not_read(self):
+        rest = self.rest({}, {})
+        log = [self.agent(169, 1), self.agent(170, 2)]
+        self.assertIsNone(coordinator.weekly_reading(rest, log, self.NOW))
+        rest.get_all.assert_not_called()
 
 
 class FindsTest(unittest.TestCase):

@@ -98,6 +98,13 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   unknown reset causes a 30-minute wait. A confirmed reset at least an
   hour away triggers an alert. A due benchmark can run during the wait
   without using the scheduled turn.
+- The week's quota is paced ([model_quota.py](model_quota.py), `pace`):
+  20% as the week's window opens, rising evenly to all of it at the
+  reset. While the last reading runs ahead of that, every agent waits,
+  as after a limit. Decide reads it from the newest agent transcript,
+  only when an agent would start, and the run's summary and log line
+  show it (`weekly`). No reading holds nothing, and a PR the owner
+  released (`retry`) does not wait.
 
 ## Codex fallback
 
