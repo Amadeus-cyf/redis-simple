@@ -102,8 +102,11 @@ class Coordinator(unittest.TestCase):
         self.cmd.setUp()
 
     def test_research_handoff_does_not_scan_or_continue_reviews(self):
+        # A feature turn gathers finds too (#210); with none waiting it stays
+        # a feature turn, and no test reads the repository's real finds.
         with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="schedule",
-                        RETRY="175"):
+                        RETRY="175"), \
+                patch.object(c, "gather_finds", return_value=[]):
             result, folder = self.cmd.decide(
                 [runs.REVIEW, runs.IMPLEMENT, dict(runs.REVIEW, pr=8)], runs.SUNDAY_0107)
         self.assertEqual(result["agent"], "auto-research")

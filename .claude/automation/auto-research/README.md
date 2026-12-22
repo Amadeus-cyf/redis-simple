@@ -24,6 +24,11 @@ feature. Each can fall back to the other when no candidate qualifies.
 New command families wait for the owner. Check open and closed PRs, the
 ledger and rejected attempts. Retrying an idea requires new evidence.
 
+- A [find](finds.py) the agent has yet to try takes a feature turn, which
+  becomes a performance one. Untried finds rank first, then by gain.
+- The log records each run's `focus`, offered `finds` and the IDs it
+  reported in `attempted_finds`. Interrupted runs keep their priority.
+
 An open PR covering a dependency takes precedence over another upgrade.
 An unmerged PR naming that dependency and release can mark it rejected
 when closed. The next release is a new candidate. Report upstream checks
@@ -132,5 +137,5 @@ gh workflow run implementation-eval.yml -f definition_ref="$CANDIDATE" -f baseli
   `gh workflow run implementation-eval.yml -f rescore="$RUN_ID"`.
 - A test-passing change that removes no plant but gains at least 2% on
   its own target may become a [find](finds.py). It must avoid protected
-  paths. A later performance turn remeasures it on current main before
-  opening a PR. The evaluation job cannot publish it.
+  paths. The next implementation run remeasures it on current main before
+  opening a PR, even on a feature turn. The evaluation job cannot publish it.
