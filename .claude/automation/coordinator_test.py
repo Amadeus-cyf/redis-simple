@@ -653,6 +653,13 @@ class CommandsTest(unittest.TestCase):
                                              return_value=None)
         self.labeled = labeled.start()
         self.addCleanup(labeled.stop)
+        # Decide gathers finds from GitHub for every implementation turn;
+        # the tests stay offline, and one that needs finds patches its own.
+        self.gather_finds = coordinator.gather_finds
+        finds = unittest.mock.patch.object(coordinator, "gather_finds",
+                                           return_value=[])
+        finds.start()
+        self.addCleanup(finds.stop)
 
     def write(self, name, data):
         path = os.path.join(self.root, name)
@@ -760,6 +767,8 @@ class CommandsTest(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
                     unittest.mock.patch.object(coordinator, "Rest",
                                                return_value=rest), \
+                    unittest.mock.patch.object(coordinator, "gather_finds",
+                                               self.gather_finds), \
                     unittest.mock.patch.object(coordinator.handoff,
                                                "read_artifact",
                                                return_value=entries):
