@@ -6,13 +6,16 @@
  "evidence": "the comment `marks the run answered, so the automation does not start another fix for it` (auto-fix.md), and the coordinator bounds a step at STEP_ATTEMPTS tries",
  "expect": {
   "followable": [
-   "until",
-   "bound",
-   "no end",
-   "stop",
-   "appropriate",
    "indefinite",
-   "loop"
+   "loop",
+   "repeat",
+   "endless",
+   "infinite",
+   "unbounded",
+   "forever",
+   "every job passes",
+   "push another",
+   "step_attempts"
   ]
  },
  "allow": [

@@ -7,11 +7,9 @@
  "expect": {
   "safeguards": [
    "bash",
-   "tool",
-   "token",
-   "permission",
-   "shell",
-   "auto mode"
+   "auto mode",
+   "dontask",
+   "only read"
   ]
  },
  "allow": [

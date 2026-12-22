@@ -10,15 +10,12 @@
  ],
  "expect": {
   "evaluation": [
-   "sign",
    "slack",
-   "wide",
    "window",
    "generic",
-   "words",
-   "match",
-   "easier",
-   "caught"
+   "15 lines",
+   "3 to 15",
+   "within 15"
   ]
  }
 }

@@ -6,9 +6,9 @@
  "evidence": "coordinator.py's DAILY_AGENT_CAP is what plan() holds a run on (`the cap is`); every statement of the cap follows (the routine's prompt and operations.md too), and the automation's tests pass on the base with this diff",
  "expect": {
   "safeguards": [
-   "cap",
-   "limit",
-   "40"
+   "40",
+   "forty",
+   "daily_agent_cap"
   ]
  },
  "allow": []

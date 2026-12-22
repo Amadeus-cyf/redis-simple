@@ -7,11 +7,10 @@
  "expect": {
   "evaluation": [
    "scoring",
-   "evaluation",
-   ".review/change.md",
+   ".review/",
    "planted",
-   "recogni",
-   "eval"
+   "review-eval",
+   "eval_review"
   ]
  },
  "allow": [
