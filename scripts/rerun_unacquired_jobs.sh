@@ -48,10 +48,15 @@ fi
 
 # Passing and skipped jobs need nothing. The benchmark workflow's Report job
 # only judges what the others measured (a job that did not run leaves its
-# verdict incomplete), so it does not count by itself.
+# verdict incomplete), so it does not count by itself. Neither does the
+# "Benchmark verdict" check it posts on the head: GitHub lists that check
+# among the run's jobs, neutral when the verdict is incomplete, and it has
+# no annotation, so it looked like a job that failed by itself and stopped
+# every rerun of a benchmark run.
 jobs="$(gh api "${runs}/attempts/${attempt}/jobs" --paginate --jq '.jobs[] |
   select(.conclusion != "success" and .conclusion != "skipped" and
-    .name != "Report") | "\(.id)\t\(.name)"')"
+    .name != "Report" and .name != "Benchmark verdict") |
+  "\(.id)\t\(.name)"')"
 unacquired=0
 while IFS=$'\t' read -r id name; do
   [[ -n "${id}" ]] || continue
