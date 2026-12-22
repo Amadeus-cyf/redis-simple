@@ -755,7 +755,11 @@ Before committing, run the relevant build and tests.
   plans and logs, with no agents). Keep a run's rules in code with tests,
   as `next_step.py`'s are. Every trigger runs main's workflow file, and
   every job checks out `main`. Only the agent job holds Claude credentials,
-  in the `auto-research` environment, which only `main` deploys to. Only the
+  in the `auto-research` environment, which only `main` deploys to. Its
+  checkout keeps no token (`persist-credentials: false`), so git pushes
+  with the Claude GitHub App's, whose pushes start CI; with the workflow's
+  own token a push's runs wait for approval (`coordinator_test.py`'s
+  `WorkflowTest`, and the smoke run, check it). Only the
   Record job writes the `auto-research-state` branch (the run log). An
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard

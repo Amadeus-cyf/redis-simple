@@ -300,11 +300,15 @@ check in `summary`, as `<check>: ok` or `<check>: failed: <error>`. Leave
 2. `gh api repos/{repository}/pulls --jq length` prints a number (pull
    requests are readable).
 3. `git fetch origin main` works, and `git status` shows the clone.
-4. `git push --dry-run origin HEAD:refs/heads/{branch}` is accepted.
-5. `cmake --version`, `python3 --version`, `clang-format --version` (it must
+4. `git config --get-all http.https://github.com/.extraheader` prints
+   nothing: the checkout left git no token, so a push uses the Claude
+   GitHub App's (a push with the workflow's own waits for the owner's
+   approval before its CI runs).
+5. `git push --dry-run origin HEAD:refs/heads/{branch}` is accepted.
+6. `cmake --version`, `python3 --version`, `clang-format --version` (it must
    be version 23), and `valgrind --version` each print a version.
-6. `cmake --preset debug` configures the build.
-7. `TZ=JST-9 date '+%F %H:%M'` prints the time in Asia/Tokyo."""
+7. `cmake --preset debug` configures the build.
+8. `TZ=JST-9 date '+%F %H:%M'` prints the time in Asia/Tokyo."""
 
 
 def parse_time(text):
@@ -661,6 +665,18 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         return SMOKE_BRIEF.format(repository=repository,
                                   branch=plan_["branch"]) + "\n"
     attribution = "\n".join(f"  {line}" for line in ATTRIBUTION)
+    push = "- Push nothing: this step needs no commit."
+    if plan_["branch"]:
+        push = (f"- Push only to the branch `{plan_['branch']}`. GitHub "
+                "Actions refuses a push to any other branch.")
+        # The review agent never commits, and reads no ledger.
+        if plan_["agent"] != "auto-review":
+            push += (
+                " `git push` goes out with the Claude GitHub App's token "
+                "(the checkout keeps none), so it starts CI. Commit through "
+                "the git data API, as older ledger lines do, only if a "
+                "push's CI run still ends `action_required`, and say so in "
+                "`left_for_owner`.")
     lines = [
         definition,
         "",
@@ -676,10 +692,7 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         "",
         f"- Repository: the current directory is a clone of `{repository}`"
         f", with `main` at {plan_['main']} and submodules checked out.",
-        f"- Push only to the branch `{plan_['branch']}`. GitHub Actions "
-        "refuses a push to any other branch."
-        if plan_["branch"] else
-        "- Push nothing: this step needs no commit.",
+        push,
         f"- Today in Asia/Tokyo: {tokyo(now):%Y-%m-%d %H:%M}. Read the time "
         "with `TZ=JST-9 date '+%F %H:%M'`.",
         "- The step, from `.claude/automation/next_step.py` (run it again "

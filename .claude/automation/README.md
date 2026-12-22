@@ -504,6 +504,11 @@ run are code with tests, and only the agent itself uses Claude.
 - **The agents' posts:** in GitHub Actions they post as `claude[bot]`.
   `next_step.py` and `review_loop.py` read that account's tagged posts as
   the agents', and any other bot's as a bot's.
+- **The agents' pushes** go out as `claude[bot]` too, so they start CI.
+  The Agent jobs' checkouts keep no token (`persist-credentials: false`):
+  git would use the workflow's own first, and a push by
+  `github-actions[bot]` leaves its runs `action_required`. The smoke run
+  checks it.
 
 | Rule | Limit |
 | --- | --- |
@@ -622,7 +627,9 @@ during a confirmed Claude quota pause, use the following settings.
    ```
 
 2. **The GitHub App.** The agent pushes with the [Claude GitHub App][app]'s
-   token, so its pushes start CI. It is installed here already.
+   token, so its pushes start CI. It is installed here already. After a
+   change to an Agent job's checkout or action, the smoke run below shows
+   whether git still has only that token.
 3. **Dry run and a smoke test.** The smoke run checks the agent's tools and
    changes nothing:
 
