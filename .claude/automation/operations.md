@@ -71,7 +71,9 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 ## Recovery and alerts
 
-- The coordinator serializes main runs around a shared state branch.
+- Each loop runs one run at a time, and the two loops run side by side:
+  only their Decide and Record jobs, which read and append to the shared
+  state branch, wait for each other.
   Branch tests and dry runs have separate accounting. An ordinary dry
   run records plans without calling a model. A smoke run is different.
 - A push to main may require a dispatched follow-up. That run reads

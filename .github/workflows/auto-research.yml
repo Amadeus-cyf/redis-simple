@@ -6,6 +6,12 @@ on:
     - cron: '7 * * * *'
   workflow_dispatch:
 
+# One research run at a time; a newer fire replaces one waiting, and each
+# plans again from GitHub. The review loop runs beside it (automation.yml).
+concurrency:
+  group: auto-research-loop-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:

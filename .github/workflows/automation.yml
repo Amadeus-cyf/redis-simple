@@ -22,11 +22,13 @@ on:
         type: string
         default: ''
 
-# Both loops use the same Claude quota, Codex cap, and state branch. Keep
-# their read-plan-record transactions serial without evicting a queued turn.
-concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'auto-research' || format('auto-research-test-{0}', github.ref_name) }}
-  queue: max
+# Both loops use the same Claude quota, Codex cap, and state branch. Each
+# caller runs its loop one run at a time; across the two loops only Decide,
+# which reads the run log, and Record, which appends to it, wait for each
+# other (the state group below), so a research agent and the review and
+# fix agents work side by side, as the owner chose. A run's agents count
+# toward the shared caps from its Record, so the other loop can start one
+# agent more than a cap while both run. The queue keeps every waiting job.
 
 permissions: {}
 
@@ -37,6 +39,9 @@ jobs:
       contains(fromJSON('["dry-run", "live"]'), inputs.mode) &&
       ((inputs.loop == 'research' && (github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch')) || inputs.loop == 'review')
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -567,6 +572,9 @@ jobs:
     name: Record
     needs: [decide, agent, agent_2, review_input, reviewer, review_post, codex, publish]
     if: always() && needs.decide.result == 'success'
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
