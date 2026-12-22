@@ -1,6 +1,7 @@
 """Run the two entry points offline, including the recorded PR #123."""
 
 import base64
+import datetime
 import json
 import os
 from pathlib import Path
@@ -351,6 +352,29 @@ class Coordinator(unittest.TestCase):
             missing = [rule for rule in rules if rule.lower() not in flat(text)]
             self.assertEqual(missing, [])
         self.assertEqual(c.MAX_AUTO, 2)
+
+    def test_research_fires_only_while_a_scheduled_turn_can_be_due(self):
+        # The research schedule fires hourly only in scheduled_due's Tokyo
+        # windows, so an idle fire never just logs a wait outside them.
+        text = (Path(c.ROOT) / ".github/workflows/auto-research.yml").read_text()
+        crons = re.findall(r"- cron: '([^']+)'", text)
+        def field(spec, value):
+            for part in spec.split(","):
+                low, _, high = part.partition("-")
+                if part == "*" or int(low) <= value <= int(high or low):
+                    return True
+            return False
+        def fires(moment):
+            return any(all(field(spec, value) for spec, value in zip(
+                cron.split(), (moment.minute, moment.hour, moment.day,
+                               moment.month, (moment.weekday() + 1) % 7)))
+                for cron in crons)
+        start = datetime.datetime(2026, 12, 14, 0, 7, tzinfo=datetime.timezone.utc)
+        for hours in range(7 * 24):
+            moment = start + datetime.timedelta(hours=hours)
+            self.assertEqual(fires(moment), c.scheduled_due(moment, []), moment)
+        self.assertEqual(sum(fires(start + datetime.timedelta(hours=h))
+                             for h in range(7 * 24)), 69)
 
     def test_entry_points_and_protected_files(self):
         workflows = Path(c.ROOT) / ".github/workflows"

@@ -39,8 +39,9 @@ flowchart LR
 
 ### When it runs
 
-- **Research** checks hourly at minute 7. The first eligible turn from
-  01:00 Tokyo time on Sunday, Tuesday or Thursday needs green CI on the
+- **Research** checks at minute 7 of each hour from 01:00 Tokyo time on
+  Sunday, Tuesday and Thursday, the only hours a turn can be due. The
+  day's first eligible fire takes the turn, which needs green CI on the
   current main commit and fewer than two open research PRs. A manual
   dispatch requests a turn directly.
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
