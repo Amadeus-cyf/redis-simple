@@ -50,12 +50,19 @@ def main():
     implementation = plan["agent"] in coordinator.CODE_AGENTS
     edit = implementation and step["action"] in codex_implement.EDIT
     if args.command == "prepare":
-        if time.time() >= plan["claude_reset"]:
-            raise ValueError("Claude quota has reset; replan on the next trigger")
-        if implementation:
-            codex_implement.prepare(Rest(), plan, step, args.folder)
-        else:
-            codex_review.prepare(Rest(), plan, step)
+        # A step that moved on before the model starts is no failure: the
+        # next run plans again, and Record logs fallback-stale.
+        try:
+            if time.time() >= plan["claude_reset"]:
+                raise codex_review.Stale("Claude quota has reset")
+            if implementation:
+                codex_implement.prepare(Rest(), plan, step, args.folder)
+            else:
+                codex_review.prepare(Rest(), plan, step)
+        except codex_review.Stale as stale:
+            print(f"::notice::Codex not started: {stale}")
+            coordinator.write_output("stale", "true")
+            return
         coordinator.write_output("edit", "true" if edit else "false")
         coordinator.write_output("base", plan["head"] or plan["main"])
         return

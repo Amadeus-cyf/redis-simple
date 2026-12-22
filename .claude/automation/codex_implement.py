@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 import loop_paths
 
@@ -66,16 +67,18 @@ def live(rest, plan, step, folder):
             or step["pr"] != number or not re.fullmatch("[0-9a-f]{40}", head or main)
             or not coordinator.in_loop(step, plan.get("loop"))
             or not model_quota.eligible(step, head, branch, main)
-            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)
-            or rest.get(BASE + "/git/ref/heads/main")["object"]["sha"] != main):
-        raise ValueError("invalid or stale implementation plan")
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)):
+        raise ValueError("invalid implementation plan")
+    if rest.get(BASE + "/git/ref/heads/main")["object"]["sha"] != main:
+        raise review.Stale("main moved since the plan")
     git("check-ref-format", "refs/heads/" + branch)
     upstream = folder / "upstream.json"
     steps, failed = coordinator.next_decisions(
         str(upstream) if upstream.exists() else None, skip=plan.get("skip", ()),
         loop=plan.get("loop"))
-    if failed or step not in steps:
-        raise ValueError("the planned step is no longer due")
+    if failed or not any(review.stable(s) == review.stable(step)
+                         for s in steps):
+        raise review.Stale("the planned step is no longer due")
     if number:
         pull = rest.get(f"{BASE}/pulls/{number}")
         if (not ci_failures.driven(pull, coordinator.REPOSITORY)
@@ -83,19 +86,20 @@ def live(rest, plan, step, folder):
                 or pull["head"]["sha"] != head or pull["base"]["ref"] != "main"
                 or pull["base"]["sha"] != main
                 or pull["draft"] != (step["failure"] if action == "fix-ci" else step)["draft"]):
-            raise ValueError("pull request moved or left the loop")
+            raise review.Stale("pull request moved or left the loop")
         return review.snapshot(rest, pull, step)
     expected = coordinator.branch_for(action, step, None, main,
                                       coordinator.parse_time(plan["time"]),
                                       int(os.environ["GITHUB_RUN_NUMBER"]))
     if head or branch != expected or not branch.startswith("auto/"):
         raise ValueError("unexpected new branch")
+    # Only this branch's own use matters: other pull requests opening or
+    # closing during the run change nothing the publisher depends on.
     pulls = rest.get_all(BASE + "/pulls?state=all")
-    history = [[p["number"], p["head"]["ref"], p["title"], p["state"]]
-               for p in pulls]
-    if any(row[1] == branch for row in history):
+    if any(p["head"]["ref"] == branch for p in pulls):
         raise ValueError("branch already used")
-    return json.dumps({"history": sorted(history), "step": step}, sort_keys=True)
+    return json.dumps({"branch": branch, "step": review.stable(step)},
+                      sort_keys=True)
 
 
 def prepare(rest, plan, step, folder):
@@ -145,7 +149,9 @@ def stage(base, patch):
     if not 0 < len(patch) <= 512000 or b"GIT binary patch" in patch:
         raise ValueError("invalid patch size or binary patch")
     git("read-tree", base)
-    git("apply", "--cached", "--whitespace=error-all", "-", data=patch)
+    # CI's format checks gate whitespace; Markdown line breaks are two
+    # trailing spaces.
+    git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
     raw = git("diff-index", "--cached", "--no-renames", "--raw", "-z", base)
     rows = raw.rstrip(b"\0").split(b"\0")
     if not raw or len(rows) > 80:
@@ -153,7 +159,10 @@ def stage(base, patch):
     for meta, name in zip(rows[::2], rows[1::2]):
         path = name.decode()
         old, new, _, blob, status = meta[1:].decode().split()
+        # An existing executable (the compare scripts a command change
+        # must extend) keeps its mode; a new file is never executable.
         if ((old, new, status) not in {("100644", "100644", "M"),
+                                        ("100755", "100755", "M"),
                                         ("000000", "100644", "A")}
                 or not (path in EXTRA or SOURCE.fullmatch(path))
                 or coordinator.protected_paths([path])):
@@ -191,7 +200,7 @@ test "$sha" = '{commit}' && test "$ref" = '{target}' && test "$before" = '{old}'
     return commit
 
 
-def publish(rest, writer, plan, step, answer, folder, patch):
+def publish(rest, writer, plan, step, answer, folder, patch, wait=time.sleep):
     fields = schema(plan)["properties"]
     if (not isinstance(answer, dict) or set(answer) != set(fields) or
             answer["result"] not in fields["result"]["enum"] or
@@ -222,7 +231,9 @@ def publish(rest, writer, plan, step, answer, folder, patch):
         raise ValueError("implementation context changed")
     body = answer["body"] + "\n\n## Checks\n\n" + answer["checks"]
     head = plan["head"]
-    tree = stage(head or plan["main"], patch) if action in EDIT else None
+    # A fix may only answer review points or comments, with no change.
+    edits = action in EDIT and (patch or action != "fix")
+    tree = stage(head or plan["main"], patch) if edits else None
     if not tree and patch:
         raise ValueError("unexpected edits")
     review.authenticate(rest)
@@ -234,7 +245,8 @@ def publish(rest, writer, plan, step, answer, folder, patch):
             "title": "[autoresearch] " + title.removeprefix("[autoresearch] "),
             "body": body + "\n\nOpened by auto-research with Codex."})
         number = pull["number"]
-    current = rest.get(f"{BASE}/pulls/{number}")
+    current = review.settle(rest, f"{BASE}/pulls/{number}",
+                            lambda p: p["head"]["sha"] == head, wait)
     if (current["state"] != "open" or current["head"]["sha"] != head
             or current["base"]["ref"] != "main"
             or current["base"]["sha"] != plan["main"]

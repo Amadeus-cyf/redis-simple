@@ -174,6 +174,26 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(coordinator.runs_agent(
             make_plan(REVIEW, mode="dry-run")))
 
+    def test_a_flaky_test_fix_gets_one_attempt_a_day(self):
+        # The review loop takes it on any run, not three times a week.
+        step = {"action": "fix-flake", "pr": None,
+                "fix_branch": "auto/fix-flake-fe61283",
+                "reason": "a test failed and passed on a rerun"}
+        self.assertEqual(make_plan(step)["agent"], "auto-fix")
+        tried = record(MONDAY_1500, action="fix-flake", agent="auto-fix",
+                       outcome="no-progress")
+        held = make_plan(step, log=[tried])
+        self.assertIsNone(held["agent"])
+        self.assertIn("already ran today", held["why"])
+        # A run the usage limit stopped spent nothing, and tomorrow is new.
+        stopped = dict(tried, outcome="usage-limit")
+        self.assertEqual(make_plan(step, log=[stopped],
+                                   now=MONDAY_1500 + datetime.timedelta(
+                                       hours=1))["agent"], "auto-fix")
+        self.assertEqual(make_plan(step, log=[tried], now=MONDAY_1500 +
+                                   datetime.timedelta(days=1))["agent"],
+                         "auto-fix")
+
     def test_a_benchmark_run_step_is_started_by_the_coordinator(self):
         step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
                 "reason": "the benchmark verdict is unclear: dispatch a full "

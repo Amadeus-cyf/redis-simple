@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -67,10 +68,20 @@ class ReadOnlyTest(unittest.TestCase):
             self.assertEqual((into / "changes.diff").read_bytes(), b"+example")
             self.assertEqual(review.digest((into / "context.json").read_text()),
                              os.environ["SNAPSHOT"])
-            for data in (b"", b"Binary files a and b differ"):
-                git.return_value = data
+            # --numstat marks a binary file "-"; the diff's text decides
+            # nothing, so a change that mentions "Binary files" is reviewed.
+            def git_output(diff, numstat):
+                return lambda command: numstat if "--numstat" in command else diff
+            for diff, numstat in ((b"", b""),
+                                  (b"+example", b"-\t-\tlogo.png\n")):
+                git.side_effect = git_output(diff, numstat)
                 with self.assertRaises(ValueError):
                     claude.prepare(self.case.rest, self.plan, fixtures.STEP, into)
+            mentions = b'+    if b"Binary files " in diff:'
+            git.side_effect = git_output(mentions, b"1\t0\tclaude_review.py\n")
+            shutil.rmtree(into)
+            claude.prepare(self.case.rest, self.plan, fixtures.STEP, into)
+            self.assertEqual((into / "changes.diff").read_bytes(), mentions)
         self.case.writer.send.assert_not_called()
 
     def post(self, step=fixtures.STEP, result=None):
@@ -110,6 +121,42 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertTrue(review_step._FINAL.match(text.splitlines()[0]))
         self.assertIn("not ready", text)
         self.assertNotIn("LGTM", text)
+
+    def test_a_judge_change_final_check_accounts_for_open_body_points(self):
+        # Leaving a judge change to the owner is a clean verdict too, so it
+        # says what became of each earlier body point, as an LGTM would.
+        prior = dict(id=51, user=dict(login="claude[bot]"), author_association="NONE",
+                     body="🔍 **Review agent** · round 1 of 3 · head 1234567\n"
+                          "- **must-fix** f:1 Bad result.")
+        self.case.rest.get_all.side_effect = (
+            lambda path: [prior] if path.endswith("/reviews") else [])
+        step = dict(fixtures.STEP, approvable=False, judge_changed=True)
+        os.environ["SNAPSHOT"] = review.digest(review.snapshot(
+            self.case.rest, self.case.pull, step))
+        with patch.dict(os.environ, REVIEW_PUBLISH_TOKEN="review"), \
+                patch.object(coordinator, "next_decision", return_value=(step, False)):
+            with self.assertRaises(ValueError):
+                review.publish(self.case.rest, self.case.writer, self.plan, step,
+                               self.case.clean, provider="claude")
+        self.case.writer.send.assert_not_called()
+
+    def test_a_plan_that_moved_gets_no_reviewer_and_fails_nothing(self):
+        # A push between next_step.py and the pull request read: Decide goes
+        # on, and the next run plans again.
+        self.write(dict(self.plan, head="0" * 40))
+        out = self.folder / "out"
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(out)), \
+                patch("sys.argv", ["claude_review.py", "route", str(self.folder)]):
+            claude.main()
+        self.assertFalse(out.exists() and "review_slot" in out.read_text())
+
+    def test_the_publisher_mentions_no_one(self):
+        text = "Thanks @someone, see `@kept`, mail a@b.example, @@x"
+        self.assertEqual(review.review_threads.quiet(text),
+                         "Thanks `@someone`, see `@kept`, mail a@b.example, @@x")
+        body = review.render(fixtures.STEP, self.case.pull,
+                             dict(self.case.clean, body="Checked with @octocat."))[0]
+        self.assertIn("`@octocat`", body)
 
     def test_preflight_errors_trigger_the_normal_retry_hold(self):
         attempts = []

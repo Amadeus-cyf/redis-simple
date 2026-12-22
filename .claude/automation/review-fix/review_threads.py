@@ -1,6 +1,7 @@
 """Constrain replies to blocking reviewer threads on the planned PR."""
 
 import json
+import re
 
 import review_body
 import review_loop
@@ -15,6 +16,14 @@ ANSWER = {
                                         "enum": ["verified", "accepted", "open"]}}},
 }
 
+
+
+def quiet(text):
+    """Text with each @login in backticks, so the publisher's account
+    mentions no one: a model echoing an untrusted pull request could
+    otherwise make it notify any GitHub user."""
+    return re.sub(r"(?<![\w`@])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\b",
+                  r"`@\1`", text)
 
 def outstanding(reviews, comments):
     """Use the table's numbering. Inline points have their own reply path."""
@@ -90,7 +99,7 @@ def checked(context, result):
             raise ValueError("unexpected thread")
         root = item["id"]
         node = roots.pop(root)
-        reason = " ".join(item["evidence"].split())
+        reason = quiet(" ".join(item["evidence"].split()))
         if (not node or not reason or len(reason) > 1200 or
                 any(tag in reason for tag in ("<!--", "🔍", "**Conclusion:", "\0"))):
             raise ValueError("invalid verification evidence")
