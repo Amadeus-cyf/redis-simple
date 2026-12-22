@@ -30,10 +30,20 @@ runner (benchmark.yml's "Confirm" step, which takes the workloads from
 --suspects) and writes PLATFORM--PART--confirm.json, and the row is judged
 again on both measurements' rounds together: within its tolerance, it is
 cleared; with the whole interval beyond it, or a change that counts, it is a
-regression; otherwise it stays unclear. A row with no tolerance (macOS p99
-latency, whose shared runners' tails move too much to bound) is shown, and
-only a change that counts fails it (scripts/measure/README.md,
-"Tolerances").
+regression; otherwise it stays unclear, unless it is a throughput or latency
+row whose workload's server CPU row is within its tolerance, whose metric,
+across all the platform's rows, moved by at most half its tolerance, and
+whose slowdown does not repeat in each of its two measurements beyond 3.5
+times its tolerance (corroborate). Those rows are timed at the client, where
+a shared runner's other work moves a lone row's tail far more than it moves
+the server's own CPU time: ten of thirteen benchmark runs of an unchanged
+commit were unclear on such rows alone. A slowdown the CPU does not show,
+such as a stall, stays unclear when it moves the metric's rows together, or
+repeats in both of a row's measurements beyond that limit; a stall confined
+to one workload that stays within the limit in one of the two passes. A row
+with no tolerance (macOS p99 latency, whose shared runners' tails move too
+much to bound) is shown, and only a change that counts fails it
+(scripts/measure/README.md, "Tolerances").
 
 Statuses, the first that applies:
   judge-changed  the pull request edits the measurement scripts or workflow,
@@ -46,7 +56,8 @@ Statuses, the first that applies:
                  show a change that counts or an interval wholly beyond
                  the tolerance
   unclear        a row is not shown within its tolerance, and no second
-                 measurement settled it
+                 measurement, or for throughput and latency the workload's
+                 server CPU, settled it
   no-gain        a target named with --targets does not show its gain
   pass-partial   nothing else applies, but only Linux was measured
   pass           otherwise
@@ -74,6 +85,23 @@ TOLERANCES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 CONFIDENCE = 0.90
 # compare_builds.py's measurements, which every platform's cpu job reports.
 LATENCY_TOOLS = {"cpu", "throughput", "latency-p50", "latency-p99"}
+# Timed at the client: the rows the workload's server CPU row may
+# corroborate.
+TIMED_TOOLS = LATENCY_TOOLS - {"cpu"}
+# The most a timed metric's median slowdown across a platform's rows may be,
+# as a share of its tolerance, for its rows to be corroborated. Across 22
+# recorded runs without a slowdown it stayed within 4.4% (p99, tolerance
+# 25%); a planted stall moved p99's by 206% and 305%.
+SHIFT_SHARE = 0.5
+# The most a timed row may be slower by in each of its two measurements on
+# its own, as a multiple of its tolerance, for it to be corroborated: a
+# runner's noise in one measurement seldom repeats in the next, and a
+# slowdown the change causes does. In 27 recorded runs without a slowdown,
+# the smaller of a corroborated row's two slowdowns reached 2.9 times its
+# tolerance; on the p99 rows a stall planted in one round of five showed in,
+# 4.3 to 18.3 times, but for one row at 1.2 (scripts/measure/README.md,
+# step 6).
+REPEAT_LIMIT = 3.5
 # Every job the workflow runs, and the tools whose rows each must report.
 EXPECTED = {
     ("Linux x86_64", "cpu"): {"instructions"} | LATENCY_TOOLS,
@@ -357,7 +385,8 @@ def settle(rows, sources, confirms, bands, tolerances):
     """Judges each unclear row again on both measurements' rounds, if its
     job measured it again: within its tolerance, it is cleared; with a
     change that counts, or the whole interval beyond the tolerance, it is a
-    regression (repeated); otherwise it stays unclear."""
+    regression (repeated); otherwise it stays unclear. It keeps the second
+    measurement's own change too ("second")."""
     for row, (part, source) in zip(rows, sources):
         if not row["unclear"]:
             continue
@@ -373,10 +402,64 @@ def settle(rows, sources, confirms, bands, tolerances):
         both = judge_row(bands, tolerances, row["platform"], joined)
         row["both"] = {key: both[key] for key in (
             "change", "interval", "worse_bound", "within")}
+        row["both"]["second"] = judge_row(bands, tolerances,
+                                          row["platform"], again)["change"]
         row["repeated"] = is_regression(both) or (
             both["better_bound"] is not None and
             both["better_bound"] > row["tolerance"])
         row["unclear"] = not row["repeated"] and not both["within"]
+
+
+def proven_within(row):
+    """Whether the row is shown within its tolerance, on both measurements
+    for a row measured again."""
+    if "both" in row:
+        return bool(row["both"]["within"]) and not row.get("repeated")
+    return bool(row["within"])
+
+
+def slowdown(tool, change):
+    """A change of the tool's in percent, positive when worse."""
+    return -change if tool in HIGHER_IS_BETTER else change
+
+
+def repeats(row):
+    """Whether each of the row's two measurements on its own shows it
+    slower by more than REPEAT_LIMIT times its tolerance."""
+    least = min(slowdown(row["tool"], row["change"]),
+                slowdown(row["tool"], row["both"]["second"]))
+    return least > REPEAT_LIMIT * row["tolerance"]
+
+
+def corroborate(rows, tolerances):
+    """Clears each throughput or latency row still unclear after it was
+    measured again when the server CPU row of its workload, on the same
+    platform, is shown within its tolerance, the row's metric moved little
+    across the platform's rows (SHIFT_SHARE), and the row's own slowdown
+    does not repeat in both measurements (REPEAT_LIMIT); such a row is
+    corroborated."""
+    bounded = {(row["platform"], workload_of(row)) for row in rows
+               if row["tool"] == "cpu" and row["tolerance"] is not None and
+               not is_regression(row) and proven_within(row)}
+    shifts = {}
+    for row in rows:
+        if row["tool"] in TIMED_TOOLS:
+            shifts.setdefault((row["platform"], row["tool"]), []).append(
+                slowdown(row["tool"], row["change"]))
+    steady = set()
+    for (platform, tool), changes in shifts.items():
+        tolerance = tolerances.get(platform, {}).get(tool)
+        if (tolerance is not None and
+                statistics.median(changes) <= SHIFT_SHARE * tolerance):
+            steady.add((platform, tool))
+    for row in rows:
+        if (row["unclear"] and row["tool"] in TIMED_TOOLS and
+                "both" in row and
+                (row["platform"], row["tool"]) in steady and
+                (row["platform"], workload_of(row)) in bounded and
+                not repeats(row)):
+            row["unclear"] = False
+            row["corroborated"] = True
 
 
 def parse_target(text):
@@ -444,6 +527,7 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
                 rows.append(judge_row(bands, tolerances, platform, row))
                 sources.append((part, row))
     settle(rows, sources, confirms, bands, tolerances)
+    corroborate(rows, tolerances)
     verdicts = [judge_target(rows, target, expected) for target in targets]
     regressions = [row for row in rows
                    if is_regression(row) or row.get("repeated")]
@@ -467,7 +551,10 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
     return {"status": status, "rows": len(rows), "targets": verdicts,
             "regressions": regressions, "unclear": unclear,
             "cleared": [row for row in rows if "both" in row and
-                        not row["repeated"] and not row["unclear"]],
+                        not row["repeated"] and not row["unclear"] and
+                        not row.get("corroborated")],
+            "corroborated": [row for row in rows
+                             if row.get("corroborated")],
             "gains": [row for row in rows
                       if row["confirmed"] and row["better"]],
             "noisy": noisy, "missing": missing,
@@ -477,17 +564,21 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
 def guarantee(rows, tolerances):
     """{platform: {tool: tolerance}} for every platform all of whose rows
     with a tolerance are within it (on both measurements, for a row
-    measured again)."""
+    measured again), apart from corroborated rows, whose tools it leaves
+    out: their bound is the server CPU's, not their own."""
     found = {}
     for platform in sorted({row["platform"] for row in rows}):
         judged = [row for row in rows if row["platform"] == platform and
                   row["tolerance"] is not None]
+        unbounded = {row["tool"] for row in judged
+                     if row.get("corroborated")}
         if all(row["within"] or ("both" in row and row["both"]["within"])
-               for row in judged):
+               for row in judged if not row.get("corroborated")):
             found[platform] = {
                 tool: value for tool, value in
                 tolerances.get(platform, {}).items()
                 if "/" not in tool and value is not None and
+                tool not in unbounded and
                 any(row["tool"] == tool for row in judged)}
     return found
 
@@ -538,6 +629,9 @@ def summary(verdict):
                               ("Gain", "gains", 6),
                               ("Within its tolerance when measured again",
                                "cleared", 4),
+                              ("Not shown within its tolerance, but its "
+                               "workload's server CPU is", "corroborated",
+                               4),
                               ("Widen the band", "noisy", 2)):
         found = verdict.get(key, [])
         for row in sorted(found, key=magnitude)[:limit]:

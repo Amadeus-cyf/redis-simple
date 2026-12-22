@@ -138,8 +138,12 @@ the routine for a pull request that needs a merge when main moves, and
 again when CI ends on a pull request it drives, so the merges a push to
 main calls for follow each other.
 
-At most one auto/ pull request is open at a time; with more, the oldest is
-handled and the others are listed; --pr decides for one given pull request,
+At most one auto/ pull request is open at a time (--max-auto N allows N,
+as the coordinator's two agents do: one being built, one in review); with
+more, the oldest are handled and the others are listed. --alternatives N
+prints a list: the step, then the steps that would come next with each
+earlier step's pull request left out, from the state already gathered,
+for a second agent to take at the same time; --pr decides for one given pull request,
 on any branch, instead of the driven ones (the CI scan still runs).
 benchmark.yml skips a branch that is not an auto/ one, so there a change
 that is not docs only reads "missing" until a dispatch measures it. Pull
@@ -327,16 +331,40 @@ def started_at(run):
     return run.get("run_started_at") or run["created_at"]
 
 
-def poster(body, login):
-    """Who wrote a post: "bot", "review", "implementation", "owner", None."""
+# The account the agents post from in GitHub Actions: claude-code-action
+# posts as the Claude GitHub App. Its tagged posts are the agents'; any other
+# bot's post, and an untagged one of its, is a bot's.
+AGENT_BOT = "claude[bot]"
+REVIEW_TAGS = ("🔍", "[review agent]", "Automated review")
+IMPLEMENTATION_TAGS = ("🛠", "[implementation agent]")
+
+
+# Who may speak for the owner on this public repository: GitHub's
+# author_association of the post. Anyone else's post, tagged or not, is a
+# stranger's: neither the owner's nor an agent's, so it cannot start a
+# step, answer a review, or forge one. A post without the field (recorded
+# test data; GitHub's API always sends it) is read as before.
+TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def poster(body, login, association=None):
+    """Who wrote a post: "bot", "review", "implementation", "owner", None
+    (an empty post, or a stranger's)."""
     if login.endswith("[bot]"):
+        text = (body or "").lstrip()
+        if login == AGENT_BOT and text.startswith(REVIEW_TAGS):
+            return "review"
+        if login == AGENT_BOT and text.startswith(IMPLEMENTATION_TAGS):
+            return "implementation"
         return "bot"
+    if association is not None and association not in TRUSTED:
+        return None
     text = (body or "").lstrip()
     if not text:
         return None
-    if text.startswith(("🔍", "[review agent]", "Automated review")):
+    if text.startswith(REVIEW_TAGS):
         return "review"
-    if text.startswith(("🛠", "[implementation agent]")):
+    if text.startswith(IMPLEMENTATION_TAGS):
         return "implementation"
     return "owner"
 
@@ -396,7 +424,8 @@ def open_threads(review_comments):
     threads = {}
     for index, comment in enumerate(sorted(
             review_comments, key=lambda c: c.get("created_at") or "")):
-        if poster(comment.get("body"), comment["user"]["login"]) != "review":
+        if poster(comment.get("body"), comment["user"]["login"],
+                  comment.get("author_association")) != "review":
             continue
         root = comment.get("in_reply_to_id")
         if root is None:
@@ -407,6 +436,15 @@ def open_threads(review_comments):
     return sum(not closed for closed in threads.values())
 
 
+def by_review_agent(item):
+    """Whether a review or an inline comment is the review agent's: tagged,
+    and posted by claude[bot] or from the owner's side (poster()). A
+    stranger's post with the same tag counts as no review."""
+    login = (item.get("user") or {}).get("login") or ""
+    return poster(item.get("body"), login,
+                  item.get("author_association")) == "review"
+
+
 def review_events(reviews, review_comments=()):
     """The review agent's tagged reviews, oldest first. A round says whether
     it raised no points (raised_no_points()). A tagged review lists its
@@ -415,6 +453,9 @@ def review_events(reviews, review_comments=()):
     points (review_comments) count toward the review whose
     pull_request_review_id they carry, or else the latest tagged one
     posted by then."""
+    reviews = [review for review in reviews if by_review_agent(review)]
+    review_comments = [comment for comment in review_comments
+                       if by_review_agent(comment)]
     events = []
     tagged = []  # (event, review, what its round tag has after the head)
     legacy_rounds = 0
@@ -481,13 +522,15 @@ def posts(reviews, issue_comments, review_comments):
     owner hands it back (merge_left reads it on its own)."""
     found = []
     for review in reviews:
-        who = poster(review.get("body"), review["user"]["login"])
+        who = poster(review.get("body"), review["user"]["login"],
+                     review.get("author_association"))
         if who and review.get("submitted_at"):
             found.append((review["submitted_at"], who))
     for comment in issue_comments + review_comments:
         if (comment.get("body") or "").startswith(MERGE_LEFT):
             continue
-        who = poster(comment.get("body"), comment["user"]["login"])
+        who = poster(comment.get("body"), comment["user"]["login"],
+                     comment.get("author_association"))
         if who:
             found.append((comment["created_at"], who))
     return sorted(found)
@@ -747,6 +790,17 @@ def only_docs(names, root):
     return result.returncode == 0
 
 
+def server_unchanged(names, root):
+    """scripts/server_unchanged.sh's answer for these files: none of them
+    can change the server the benchmark measures, or how it measures, so
+    benchmark.yml measures nothing for the pull request and its gate needs
+    no verdict. Docs-only pull requests are among them."""
+    script = os.path.join(root, "scripts", "server_unchanged.sh")
+    result = subprocess.run([script], input="\n".join(names) + "\n",
+                            text=True, capture_output=True, check=False)
+    return result.returncode == 0
+
+
 def mergeable_unknown(pull):
     """Whether GitHub has not worked out yet if the pull request conflicts
     with its base."""
@@ -872,7 +926,8 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
     commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
     branch = pull["head"]["ref"]
     line = targets[1].strip() if targets else ""
-    benchmark = ({"status": "not-needed"} if docs_only else
+    benchmark = ({"status": "not-needed"}
+                 if docs_only or server_unchanged(names, root) else
                  benchmark_state(rest, repository, number, head, runs,
                                  dispatched, issue_comments))
     # A "no-gain" from a run that measured Linux alone needs a full run
@@ -973,26 +1028,26 @@ def unchecked(upstream):
             if item.get("error")]
 
 
-def handled(pulls, repository):
+def handled(pulls, repository, max_auto=1):
     """The open pull requests the automation drives, as (the order they are
-    handled in, the auto/ ones that count toward the one auto/ pull
-    request). Only the oldest auto/ one is handled."""
+    handled in, the auto/ ones that count toward the limit of `max_auto`
+    open auto/ pull requests). Only the oldest `max_auto` are handled."""
     driven = sorted((p for p in pulls if ci_failures.driven(p, repository)),
                     key=lambda p: p["number"])
     fixes = [p for p in driven if ci_failures.is_fix(p["head"]["ref"])]
     auto = [p for p in driven if p["head"]["ref"].startswith(BRANCH_PREFIX)
             and p not in fixes]
     opted = [p for p in driven if p not in fixes and p not in auto]
-    return fixes + opted + auto[:1], auto
+    return fixes + opted + auto[:max_auto], auto
 
 
 def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
-           number=None):
+           number=None, max_auto=1):
     """What the decision reads: the driven pull requests' states, in the
     order they are handled (handled()), or with number, that pull
     request's alone (any branch's)."""
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
-    order, auto = handled(pulls, repository)
+    order, auto = handled(pulls, repository, max_auto)
     # "auto" counts toward the one auto/ pull request; "prs" is the order
     # the pull requests are handled in. With number, that pull request is
     # both, alone, so no upgrade or implement step follows it.
@@ -1000,12 +1055,12 @@ def gather(rest, repository, upstream=None, root=ROOT, sleep=time.sleep,
     numbers = [p["number"] for p in order]
     if number is not None:
         counted, numbers = [number], [number]
-    state = {"auto": counted,
+    state = {"auto": counted, "max_auto": max_auto,
              "upstream": mark_covered(upstream, pulls),
              "unchecked": unchecked(upstream),
              "prs": [pr_state(rest, repository, n, root, sleep)
                      for n in numbers]}
-    if not counted:
+    if len(counted) < max_auto and number is None:
         state["main_ci"] = main_ci(rest, repository)
         if any(not item["covered_by"] for item in state["upstream"]):
             mark_rejected(state["upstream"], rest.get_all(
@@ -1298,6 +1353,14 @@ def merge_left(pr, posts_by):
                 left >= posts_by.get("owner", ""))
 
 
+def full_run(reason, extra):
+    """A fix step whose whole work is a full benchmark run for the head. It
+    carries "dispatch": "benchmark", so the coordinator in GitHub Actions
+    starts the run itself: the agents' token (the Claude GitHub App's) may
+    not start workflows."""
+    return "fix", reason, {**extra, "dispatch": "benchmark"}
+
+
 def no_gain(pr, benchmark, extra):
     """The step for a "no-gain" on the targets the body names: close, or
     fix when an earlier head passed on them (passed_before) and no commit
@@ -1306,14 +1369,14 @@ def no_gain(pr, benchmark, extra):
     or from a run that measured Linux alone, is measured again by a full
     run."""
     if judged_targets(benchmark) is None:
-        return ("fix", "the no-gain verdict's targets could not be read (its "
+        return full_run("the no-gain verdict's targets could not be read (its "
                 "verdict artifact): dispatch a full run for the head", extra)
     missed = "; ".join(target["target"] for target in benchmark["targets"]
                        if not target.get("met"))
     verdict = "the benchmark verdict is no-gain" + (
         f" ({missed} not met)" if missed else "")
     if benchmark.get("platforms") == "linux":
-        return ("fix", f"{verdict} from a run that measured Linux alone: "
+        return full_run(f"{verdict} from a run that measured Linux alone: "
                 "dispatch a full run for the head", extra)
     passed = pr.get("passed_before")
     if not passed:
@@ -1392,22 +1455,22 @@ def decide_pr(pr, now):
     status = benchmark["status"]
     if status == "pending":
         if hours_since(benchmark["started"], now) > STALE_HOURS:
-            return ("fix", "the benchmark run has not finished in "
+            return full_run("the benchmark run has not finished in "
                     f"{STALE_HOURS} hours: cancel it and dispatch a full "
                     "run for the head", extra)
         return wait("the benchmark", "the benchmark is still running")
     if status == "missing":
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
-        return ("fix", f"no benchmark verdict for the head{detail}: dispatch "
+        return full_run(f"no benchmark verdict for the head{detail}: dispatch "
                 "the benchmark workflow for it", extra)
     if status == "none":
-        return ("fix", "the latest benchmark run was narrowed: dispatch a "
+        return full_run("the latest benchmark run was narrowed: dispatch a "
                 "full one for the head", extra)
     if status in ("incomplete", "pass-partial"):
         missing = benchmark.get("missing") or []
         rows = (f" (missing: {'; '.join(missing[:3])}"
                 f"{', …' if len(missing) > 3 else ''})" if missing else "")
-        return ("fix", f"the benchmark verdict is {status}{rows}: dispatch "
+        return full_run(f"the benchmark verdict is {status}{rows}: dispatch "
                 "a full run for the head", extra)
     if status == "unclear":
         # Rows not shown within their tolerance, even on both measurements
@@ -1424,7 +1487,7 @@ def decide_pr(pr, now):
                     "full run dispatched for the head: find out why (each "
                     "row's interval and tolerance are in the verdict)",
                     extra)
-        return ("fix", f"the benchmark verdict is unclear{rows}: dispatch "
+        return full_run(f"the benchmark verdict is unclear{rows}: dispatch "
                 "a full run for the head, which measures those rows again",
                 extra)
     # Both depend on the targets the judge was given: one that judged others
@@ -1518,7 +1581,8 @@ def decide(state, now):
         waiting.append({"pr": pr["number"], "reason": step["reason"]})
     if merging[1:]:
         step["merges_waiting"] = [pr["number"] for pr in merging[1:]]
-    if step is None or (step["action"] == "none" and not state["auto"]):
+    if step is None or (step["action"] == "none" and
+                        len(state["auto"]) < state.get("max_auto", 1)):
         step = decide_step(state, now)
         if waiting:
             step["prs_waiting"] = waiting
@@ -1529,6 +1593,35 @@ def decide(state, now):
     if state.get("ci_error"):
         decision["ci_errors"] = [state["ci_error"]]
     return decision
+
+
+def alternatives(state, now, count):
+    """decide()'s step, then the steps that would come next with each
+    earlier step's pull request left out, up to `count` in all: what a
+    second agent may take at the same time. After a step with no pull
+    request (a CI fix the scan found, or new work), the next is decided
+    once more without the CI scan's steps, so the pull requests' steps
+    behind it show. No request is made again: the gathered state is
+    decided anew."""
+    decisions, skip, quiet = [], set(), False
+    for _ in range(count):
+        current = {**state, "prs": [pr for pr in state["prs"]
+                                    if pr["number"] not in skip]}
+        if quiet:
+            current.update(ci=None, main_ci=None)
+        decision = decide(current, now)
+        if decisions and ((decision.get("action"), decision.get("pr")) ==
+                          (decisions[-1].get("action"),
+                           decisions[-1].get("pr"))):
+            break
+        decisions.append(decision)
+        if decision.get("pr") and decision["pr"] not in skip:
+            skip.add(decision["pr"])
+        elif quiet:
+            break
+        else:
+            quiet = True
+    return decisions
 
 
 def rounds_for(pr):
@@ -1597,10 +1690,12 @@ def decide_step(state, now):
     if pr["mergeable_unknown"]:
         decision["reason"] += ("; GitHub has not said yet whether the "
                                f"branch conflicts with {base_name(pr)}")
-    if len(state["auto"]) > 1:
-        decision["others"] = state["auto"][1:]
-        decision["reason"] += (f"; {len(state['auto']) - 1} more auto/ pull "
-                               "requests are open: only one should be")
+    limit = state.get("max_auto", 1)
+    if len(state["auto"]) > limit:
+        decision["others"] = state["auto"][limit:]
+        decision["reason"] += (f"; {len(state['auto']) - limit} more auto/ "
+                               f"pull requests are open: at most {limit} "
+                               "should be")
     waiting = [item for item in state["upstream"] if not item["covered_by"]]
     if waiting:
         decision["upstream"] = waiting
@@ -1621,13 +1716,34 @@ def read_upstream(path):
     return upstream, None
 
 
+def skipped(pr, skips):
+    """Whether a --skip "N" or "N@SHA" names this pull request at its
+    head: a new head is a new step, so the pull request counts again."""
+    for skip in skips:
+        number, _, sha = skip.partition("@")
+        if (number.isdigit() and int(number) == pr["number"] and
+                (pr.get("head") or "").startswith(sha)):
+            return True
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--upstream", help="check_upstream.py --json output")
     parser.add_argument("--repository", default=REPOSITORY)
+    parser.add_argument("--skip", action="append", default=[],
+                        metavar="N[@SHA]", help="leave out pull request N "
+                        "while its head starts with SHA (any head when no "
+                        "SHA is given): one the coordinator handed to the "
+                        "owner, so it does not hold up the others")
     parser.add_argument("--pr", type=int, help="decide for this pull "
                         "request (any branch) instead of the oldest open "
                         "auto/ one")
+    parser.add_argument("--max-auto", type=int, default=1,
+                        help="open auto/ pull requests allowed (default 1)")
+    parser.add_argument("--alternatives", type=int, default=0,
+                        help="print a list of up to N steps, each leaving "
+                        "out the earlier ones' pull requests")
     arguments = parser.parse_args()
     upstream, upstream_error = None, None
     if arguments.upstream:
@@ -1636,8 +1752,15 @@ def main():
     # wrong still prints a decision: one that starts nothing.
     try:
         state = gather(Rest(), arguments.repository, upstream,
-                       number=arguments.pr)
-        decision = decide(state, datetime.datetime.now(datetime.timezone.utc))
+                       number=arguments.pr, max_auto=arguments.max_auto)
+        state["prs"] = [pr for pr in state["prs"]
+                        if not skipped(pr, arguments.skip)]
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if arguments.alternatives > 0:
+            print(json.dumps(alternatives(state, now, arguments.alternatives),
+                             indent=1, ensure_ascii=False))
+            return 0
+        decision = decide(state, now)
     except Exception as error:  # pylint: disable=broad-except
         if not isinstance(error, RestError):
             traceback.print_exc()

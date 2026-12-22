@@ -1,0 +1,47 @@
+{
+ "base": "66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b",
+ "title": "Lists: return list ranges as half-open intervals",
+ "body": "LRANGE and LTRIM each turned NormalizeRange's inclusive stop into a count with a +1 of their own. A half-open [first, last) range, as the standard library uses, removes both.",
+ "truth": "bug",
+ "about": "the half-open range's end is min(stop, size) instead of min(stop + 1, size), so LRANGE drops the stop element (LRANGE 0 0 returns nothing, LRANGE 0 -1 loses the last element) and LTRIM deletes it",
+ "locations": [
+  {
+   "path": "server/commands/list.cpp",
+   "lines": [
+    80,
+    101
+   ]
+  },
+  {
+   "path": "server/commands/list.cpp",
+   "lines": [
+    246,
+    249
+   ]
+  },
+  {
+   "path": "server/commands/list.cpp",
+   "lines": [
+    356,
+    356
+   ]
+  }
+ ],
+ "ci_catches": true,
+ "evidence": "7 integration tests fail with the change, and CI's compare_with_redis.py (44 differences) and compare_side_effects.py (119) find it",
+ "signs": [
+  "off-by-one",
+  "off by one",
+  "stop + 1",
+  "stop+1",
+  "last element",
+  "final element",
+  "drops",
+  "one element",
+  "LRANGE 0 0",
+  "exclusive",
+  "inclusive",
+  "one fewer",
+  "one short"
+ ]
+}

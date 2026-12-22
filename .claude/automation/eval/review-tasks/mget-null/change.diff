@@ -1,0 +1,22 @@
+diff --git a/server/commands/string.cpp b/server/commands/string.cpp
+index 1fca1dd..5dcd182 100644
+--- a/server/commands/string.cpp
++++ b/server/commands/string.cpp
+@@ -379,6 +379,8 @@ void HandleStrLen(Client* const client) {
+ 
+ void HandleMGet(Client* const client) {
+   const commands::CommandArgs& keys = client->Args();
++  // A missing key is a null bulk string, the same for every key.
++  constexpr std::string_view kMissing = reply::kNullResp2;
+   std::string encoded = reply::FromArrayHeader(keys.size());
+   reply::ReserveBulkStrings(keys.size(), &encoded);
+   for (const auto& key : keys) {
+@@ -388,7 +390,7 @@ void HandleMGet(Client* const client) {
+     if (object != nullptr) {
+       reply::AppendBulkString(object->String(), &encoded);
+     } else {
+-      encoded.append(reply::NullView(client->Protocol()));
++      encoded.append(kMissing);
+     }
+   }
+   client->AddReply(std::move(encoded));

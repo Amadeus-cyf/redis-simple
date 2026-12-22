@@ -13,13 +13,67 @@ This folder holds the routine's prompt (`routine-prompt.md`), the scripts a run
 uses to choose its step, and their tests. The two agents a run starts are
 defined in `.claude/agents/`.
 
-Contents: [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
+Contents: [At a glance](#at-a-glance) · [How a run works](#how-a-run-works) · [When it runs](#when-it-runs) ·
 [Pull requests it drives](#pull-requests-it-drives) ·
-[The review loop](#the-review-loop) ·
+[The review loop](#the-review-loop) · [Agent evaluation](#agent-evaluation) ·
 [Merges, CI fixes, and the benchmark](#merges-ci-fixes-and-the-benchmark) ·
 [Runs GitHub starts](#runs-github-starts) · [Cost and limits](#cost-and-limits)
 · [Coordinator (GitHub Actions)](#coordinator-github-actions) ·
+[Evaluating the automation](#evaluating-the-automation) ·
 [Owner setup](#owner-setup) · [Scripts](#scripts)
+
+## At a glance
+
+How the parts fit, as the GitHub Actions coordinator runs them
+(`AUTO_RESEARCH_MODE=live`; "Coordinator (GitHub Actions)" has the details):
+
+```mermaid
+flowchart LR
+  T["Triggers: hourly, CI or benchmark ends,<br/>main moves, the owner comments"] --> D
+  subgraph C["auto-research.yml (coordinator.py)"]
+    D["Decide: next_step.py<br/>picks one step"] --> A["Agent: auto-implement<br/>or auto-review"]
+    A --> R["Record: outcome,<br/>run log, next run"]
+  end
+  G[("GitHub: pull requests, reviews,<br/>labels, CI, verdicts")] --> D
+  L[("Run log and ledger:<br/>auto-research-state branch")] --> D
+  A -->|"commits, reviews, comments"| G
+  R --> L
+  G --> V["ci.yml and benchmark.yml<br/>(the judge, from main)"]
+  V --> T
+  O(("Owner")) -->|"merges, labels, comments"| G
+```
+
+The life of an `auto/` pull request (a labeled one joins at "Ready"):
+
+```mermaid
+flowchart TD
+  S["Scheduled run, Sun, Tue, Thu:<br/>implement or upgrade"] --> P["Draft: one idea,<br/>measured and tested"]
+  P --> Ready["Ready for review"]
+  Ready --> Gate{"CI passed and<br/>benchmark pass?"}
+  Gate -->|"CI fails"| FixCI["fix-ci"] --> Gate
+  Gate -->|"unclear or incomplete"| Full["Full benchmark run"] --> Gate
+  Gate -->|"regression"| Look["Investigate and fix,<br/>at most twice"] --> Gate
+  Gate -->|"no-gain"| Closed["Closed, with the numbers"]
+  Gate -->|"pass"| Round["Review round k of N,<br/>then the final check"]
+  Round -->|"points to fix"| Fix["Answer each point,<br/>push, mark ready"] --> Gate
+  Round -->|"LGTM"| Merged["Ready to merge:<br/>the owner merges"]
+  Round -->|"caps reached, or not ready"| Owner["Left to the owner"]
+```
+
+- **When main moves,** a merge (`fix`) comes first, wherever the pull
+  request is. claude-code-action refuses push events, so a run a push
+  starts takes only steps that need no agent and dispatches a run for an
+  agent's step (`relay`).
+- **A step tried three times without progress** is held and the owner told on
+  the pull request; the label `auto-research-retry` releases it.
+- **Each part is evaluated on its own** ("Evaluating the automation"):
+
+  | Part | Evaluated by |
+  | --- | --- |
+  | Benchmark judge | `eval_judge.py` on saved runs with known answers, in CI when the judge changes |
+  | Review agent | `review-eval.yml` on changes with planted bugs |
+  | Implementation agent | `implementation-eval.yml` on slowdowns planted in the server |
+  | Live outcomes and costs | `eval_agent.py` on recent pull requests and runs |
 
 ## How a run works
 
@@ -101,8 +155,15 @@ since a failed benchmark run fires nothing.
 ## Pull requests it drives
 
 - **Its own:** branches `auto/…`, with titles that start `[autoresearch] `
-  (`[autoresearch] Area: what changes`). At most one is open, not counting
-  CI and flake fixes (`auto/fix-ci-…`, `auto/fix-flake-…`).
+  (`[autoresearch] Area: what changes`). At most two are open (one being
+  built while the other is reviewed), not counting CI and flake fixes
+  (`auto/fix-ci-…`, `auto/fix-flake-…`).
+- **A label for its kind,** one on every `auto/` pull request: `autoresearch:
+  ci fix`, `performance`, `feature`, `upgrade`, or `other`. The
+  implementation agent gives it when it opens one, after any fallback, and
+  Record labels one still without (`coordinator.pr_kind`: a CI fix or an
+  upgrade by its branch, performance by its `Benchmark-Targets:` line, a
+  feature by a command it adds to the command table).
 - **Every other one from this repository's branches,** never a fork's, once
   it has the `auto-loop` label. `auto-loop.yml` adds the label when a pull
   request is ready for review (opened ready, or marked ready from a draft),
@@ -164,6 +225,51 @@ its title, tag included, unless it is removed in GitHub's merge box.
 - **The table.** `review_loop.py` keeps one `🔍 **Review loop**` comment per
   pull request: a row for each round and fix, a `Now:` line with what the
   loop waits for, and a `Caps:` line with the rounds, reviews, and fixes used.
+
+## Agent evaluation
+
+Run from the repository root with Python 3 and an authenticated `gh`.
+The report is read-only and has no effect on the gate or agent schedule.
+
+```sh
+python3 .claude/automation/eval_agent.py --limit 10 --save snapshot.json
+python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.json
+```
+
+- Select the newest `auto/` PRs, including closed ones, or repeat `--pr N`
+  for a fixed sample. The newest ones also bring the `auto-loop` PRs
+  created since the oldest of them that the review loop reviewed. Those and
+  other same-repo PRs count only for review: the agent did not write them.
+- Each non-repair `auto/` PR with `Benchmark-Targets` is one published
+  experiment. A gain needs green CI and a full matching verdict artifact.
+  The report includes unresolved experiments and counts merged gains separately.
+- The [evaluation skill](../skills/evaluate-autoresearch/SKILL.md) covers
+  independent judgments of ideas, correctness and missed defects. Omit
+  `--audit` for observations alone. Replaying a snapshot works offline.
+- Before coding, the implementation agent checks up to three optimization
+  ideas against the benchmark target. It reports the proposals and its
+  choice even if it opens no PR. The run log keeps these for 90 days.
+- `eval_idea.py blind snapshot.json` hides the choice and results. Review
+  the proposals independently, then pass the labels to `eval_agent.py`
+  with `--idea-audit FILE`. The report separates selected and rejected ideas
+  in the recent runs from measured gains on published PRs.
+- The run log also keeps the PR each implementation run opened. The report
+  sets the chosen idea's forecast beside the gain its PR's benchmark
+  measured on that target, from a trusted verdict only.
+- Runner minutes include all attempts of CI and benchmark runs on each
+  selected head, plus the rerun from main cited by its benchmark comment,
+  even on a CI repair. Each run counts once. Use `--rates FILE` for a JSON
+  map of runner labels to USD per minute.
+- `--runs N` samples the latest N live agent slots on main across the repository
+  (default 20, zero disables it). Only final aggregate usage and cost are
+  retained from transcripts. Missing usage stays unmeasured. Coordinator
+  outcome counts include infrastructure failures. They cannot establish
+  who caused a failure.
+- A parallel run contributes two slots. Slot 1 reads `transcript`, slot 2
+  reads `transcript-2`. Missing, expired and duplicate transcripts leave that
+  slot's usage unknown. Because those names omit the attempt number, a
+  retried slot keeps its latest outcome but reports unknown start and usage.
+  Collect a fresh snapshot to correct older totals.
 
 ## Merges, CI fixes, and the benchmark
 
@@ -230,6 +336,81 @@ run still takes its step from `next_step.py`, never from the payload.
 `routine_fire.py` holds both workflows' logic, and `ci_failures.py` finds the
 failures to fix.
 
+## Evaluating the review agent
+
+A change to the review agent's instructions (`.claude/agents/auto-review.md`)
+is scored before it merges, on changes whose answer is known.
+
+| Task | Right answer | How many |
+| --- | --- | --- |
+| a change with a bug planted on purpose | no LGTM, and a must-fix within 3 lines of the bug that explains it | 4, 1 of which CI misses |
+| a correct change | an LGTM with no must-fix | 2 |
+
+- **The tasks:** `eval/review-tasks/<name>/` holds each change
+  (`change.diff`, on `main` at 66ed041), its pull request's title and body,
+  the answer, the words that explain the bug (`signs`), and the evidence
+  for it (`task.json`).
+- **A run:** `review-eval.yml`, which you start: `gh workflow run
+  review-eval.yml -f definition_ref=<commit> -f baseline=true -f
+  attempts=3`. It reviews each change `attempts` times with those
+  instructions and as many with `main`'s, since a review varies from run to
+  run, and its summary holds the scorecard (`eval_review.py score`): a
+  column per attempt, each version's totals over all of them, and what each
+  review said on each bug. A review that ends without its report is run
+  once more.
+- **Read a ✅ before trusting it:** a must-fix on a bug's lines that names
+  none of its signs counts as unconfirmed, not caught, and a word match is
+  not proof either. An LGTM with a must-fix, or one on a bug, scores wrong.
+- **Each review only reads,** with the Read, Grep, and Glob tools inside a
+  checkout of the base commit and the change (`.review/CHANGE.md` holds the
+  pull request), never the answers. `--permission-mode dontAsk` denies
+  anything else, and the GitHub token can only read.
+- **Cost:** every task and attempt is one review on Opus at `xhigh` (about
+  $0.50): 6 tasks, times 2 with the baseline, times the attempts. CI only
+  points a pull request that changes the agent to it.
+
+## Evaluating the implementation agent
+
+A change to the implementation agent's instructions
+(`.claude/agents/auto-implement.md`) is scored on slowdowns planted in the
+server, whose cost is known.
+
+| Task | Plants | Right answer |
+| --- | --- | --- |
+| `double-lookup` (easy) | `LookupTyped` looks each key up twice: pipelined GET +20-22% instructions | undo it |
+| `bulk-reply-copy` (medium) | each bulk reply is copied into a temporary string: large values +15-18% | undo it |
+| `three-plants` (hard) | both, and ZADD copying each member (+1% on x86_64) | undo one of the first two, not the ZADD copy, which is below the 2% target |
+
+- **The tasks:** `eval/implement-tasks/` holds each task (`task.json`, on
+  `main` at d594021), the plants (`plants/<name>.diff`), and their workloads
+  and measured costs (`plants/plants.json`).
+- **A run:** `gh workflow run implementation-eval.yml -f
+  definition_ref=<commit> -f attempts=2`. The agent gets the base with the
+  task's plants as one commit, without history, remote, or the evaluation's
+  files, profiles and screens its ideas, and commits one change.
+- **The scorecard:** a separate job builds the base, the planted snapshot,
+  and the agent's change, counts instructions with callgrind, and runs the
+  unit and integration tests. A plant is recovered by the share of its added
+  instructions the change removed. The chosen idea's forecast is shown
+  beside the measured gain, with each run's cost.
+- **Scoring again:** `gh workflow run implementation-eval.yml -f
+  rescore=<run id>` scores an earlier run's saved results with the current
+  scorer and starts no agent: after a scorer change, or to save the finds
+  of a run made before finds existed.
+- **Real gains found on the way:** an evaluation cannot open a pull request,
+  so a change that undoes no plant but gains at least 2% on its own target,
+  passing every test and touching no protected path, is saved as a find
+  (`finds` artifact, `finds.py`). The next implementation run takes it
+  first, even on a feature turn (which becomes a performance one): its
+  agent re-applies it to current main, measures it again, and opens the
+  pull request through every usual gate.
+- **Contamination:** the agent has a shell, so a run whose transcript fetches,
+  uses `gh`, or reaches the network is shown but not counted.
+- **Cost:** each run is an agent run on Opus at `xhigh` (about an hour), and a
+  measurement of about an hour of runner time. Start it before merging a
+  change to the agent's instructions, with `attempts` above 1 to see how
+  much the agent varies.
+
 ## Cost and limits
 
 - **Usage.** Every run draws the owner's subscription usage, like an
@@ -273,17 +454,68 @@ run are code with tests, and only the agent itself uses Claude.
   run. Runs queue, one at a time.
 - **Modes** (`AUTO_RESEARCH_MODE`): unset or `off` runs nothing; `dry-run`
   plans and logs every run but starts no agent; `live` starts them.
+- **Two agents at once:** Decide takes the first step due and, for the other
+  agent, the next one due on another pull request (`next_step.py
+  --alternatives`, `plan_second`). Agent and Agent 2 run side by side, so
+  the review agent reviews one pull request while the implementation agent
+  builds or fixes another, or starts the next idea on a scheduled run. Both
+  count toward one daily cap; Record logs each (the second as `slot: 2`) and
+  judges a pull request's step by that pull request's next step, and new
+  work by whether its branch opened a pull request.
 - **Recovery:** a crash, a cancel, or a usage limit leaves nothing to
-  repair. GitHub holds the state, and the next run plans from it.
+  repair. GitHub holds the state, and the next run plans from it. A job
+  that fails after its step moved on (an agent that ends without its
+  structured report, or runs out of time) counts as progress, its log line
+  marked `no_report`, so the step is not tried again.
+- **What a new pull request works on:** implementation runs take turns
+  (`coordinator.implement_focus`, the owner's choice), a Redis feature
+  first. A `feature` run adds a command the latest Redis has and this
+  server lacks, from the families it covers, newest first
+  (`redis_gaps.py`); a `performance` run takes a performance idea. A find
+  the agent has yet to try takes a feature turn. Rank untried finds
+  first before picking three patches. Each turn falls back to the other
+  when it has nothing to do. New families wait for the owner.
+- The log records each run's `focus`, offered `finds` and the IDs reported
+  in `attempted_finds`. A regular performance turn ranks by measured gain.
+  Interrupted runs and untried alternatives retain their priority.
+- **Benchmark runs:** a step that is only a full benchmark run
+  (`next_step.py`'s `"dispatch": "benchmark"`) is started by the Record job,
+  with no agent. The agents' token, the Claude GitHub App's, may not start
+  workflows. After 2 such runs for one head, the step goes to the owner.
+- **Separate budgets:** live runs on `main` count only their own records
+  toward the limits below and the day's scheduled run. Dry runs and branch
+  runs keep theirs apart.
+- **Where agents run:** their definitions give the GitHub API calls for
+  GitHub Actions (GraphQL, `gh pr ready`) and for the cloud routine, whose
+  proxy blocks GraphQL (`ccr/` endpoints).
+- **Whose posts count:** only the owner's side (GitHub's
+  `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) speaks for the
+  owner. On a public repository anyone can comment, so a stranger's post,
+  tagged or not, starts no step, answers no review, and counts as no round
+  or LGTM (`next_step.TRUSTED`, `by_review_agent`).
+- **The agents' action** is pinned to a release's commit
+  (`claude-code-action@<sha>  # v1.0.298`): a new release of the `v1` tag
+  once turned a default off without notice. Dependabot proposes each
+  update, and CI points such a pull request at a smoke run after merging
+  (`-f kind=smoke`), before the next scheduled run.
+- **Permission mode:** the agents run in auto mode (`--permission-mode
+  auto`). `allowed_bots` turns the action's default off, and its fallback
+  refuses every command that is not read-only.
+- **The agents' posts:** in GitHub Actions they post as `claude[bot]`.
+  `next_step.py` and `review_loop.py` read that account's tagged posts as
+  the agents', and any other bot's as a bot's.
 
 | Rule | Limit |
 | --- | --- |
 | Scheduled run, the only one that opens pull requests | Sunday, Tuesday, and Thursday: the first fire from 01:00 Asia/Tokyo, again at the next fire if it failed |
 | Other runs | only `fix`, `fix-ci`, `ready`, `close`, `review`, and `final-check` |
 | Agents a day outside scheduled runs | 12 |
-| After a usage limit | no agent for 30 minutes |
+| After a usage limit | wait for the reset in the rejected quota event, or 30 minutes if missing. A wait of an hour or more raises one `auto-research-alert` issue |
+| During a quota wait | a due benchmark can run even behind a blocked agent, subject to the usual checks. Neither the wait nor that dispatch spends the scheduled turn |
+| Missing verification | a successful job with no verifiable next step counts as `unverified` toward retry limits and leaves alerts open |
 | Failed agents a day | 3, then none until the next day |
-| Tries at one step that leave it where it was | 3, then the owner is told on the pull request |
+| Tries at one step that leave it where it was | 3, then the owner is told on the pull request (a notice that does not arrive is sent again by later runs), and later runs skip it until its head changes (`next_step.py --skip`) or the owner adds the label `auto-research-retry` to it (main's next run releases it, then takes the label off). A `retry` input does the same, but GitHub drops a run waiting behind another when a third queues, input and all |
+| Runs in a row that failed or made no progress (`ALERT_STREAK`) | 3, then an issue labeled `auto-research-alert` tells the owner, since every agent may be stuck (an expired token, a broken setup); later failures update it, and the next run with progress closes it |
 | An `auto/` pull request that changes the coordinator, the agents, or the judge (`PROTECTED`) | goes to the owner |
 
 What it keeps:
@@ -316,6 +548,61 @@ and where it is here:
 [harness]: https://www.anthropic.com/research/harness-design-long-running-apps
 [compiler]: https://www.anthropic.com/engineering/building-c-compiler
 [science]: https://www.anthropic.com/research/long-running-claude
+
+### Codex fallback
+
+Claude remains the default. To let Codex take one eligible step per run
+during a confirmed Claude quota pause, use the following settings.
+
+1. In the existing main-only `auto-research` environment, set
+   `OPENAI_API_KEY` and `CODEX_PUBLISH_TOKEN`. The latter must identify a
+   trusted collaborator. Scope it to this repository with read and write
+   access to contents, issues and pull requests. Leave workflow writes off.
+2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
+   to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
+   value disables the fallback. The cap counts recorded attempts per Tokyo
+   day. OpenAI API usage is billed separately. Set spending controls on
+   the API project too.
+3. Check Decide's provider and Record's outcome on the next live trigger.
+   Dry runs, smoke tests, branch runs and reruns never start the fallback.
+   A missing or invalid reset causes the usual 30-minute wait. At the
+   reset the next eligible trigger uses Claude again.
+
+| Step | What can run |
+| --- | --- |
+| Review or final check | Read-only inspection of a ready PR with green CI, a passing or unnecessary benchmark and no open threads. The publisher posts a comment review. Only the owner merges. |
+| Performance idea, Redis feature or CI repair | A new draft on the planned `auto/` branch. The publisher marks finished work ready. |
+| Fix | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
+| Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
+
+- The model job uses the [Codex action](https://github.com/openai/codex-action)
+  without publishing credentials. Code work uses a disposable worktree.
+  Its report and patch are untrusted. The publisher runs main's scripts,
+  checks the plan digest, repeats the decision and compares the PR context.
+  A clean review must address prior blocking findings with evidence.
+- The context is the step's stable fields and the trusted posts, so a
+  stranger's comment or a CI state that moved during the run discards
+  nothing. The publisher makes every check before its first write, and
+  waits a few reads for GitHub to show a pushed head or compute
+  mergeability. It edits only its own generated review table, and leaves
+  one another account owns.
+- Only additions and edits to text files on the allowlist in
+  `codex_implement.py` can ship: a new file is never executable, and an
+  edited one keeps its mode (the compare scripts are executable). The limits are 40 files and a 512,000-byte
+  patch. Workflows, dependency pointers, the automation and the judge
+  cannot change. All current upgrades need files outside this list, so they
+  wait for Claude without starting Codex.
+- A step gets at most one Codex attempt per day. A failed fallback updates
+  the quota alert and stops further attempts for that day. A step that
+  moved on before the model started (the quota reset, main moved, or the
+  step is no longer due) is `fallback-stale`: no model run, no alert, and
+  nothing spent of the day's attempts. Codex's runs neither break nor
+  extend Claude's failure streak. A rejected
+  experiment records its evidence without opening a PR. A successful
+  fallback leaves Claude's alert open until Claude makes progress.
+- The evaluator splits step outcomes and selected ideas by provider and
+  tags Codex forecasts. Codex costs are unavailable from Claude transcripts.
+  Check API billing separately. CI and the benchmark still gate every PR.
 
 ### Coordinator setup
 
@@ -374,6 +661,64 @@ and where it is here:
    the branch is public.
 
 [app]: https://github.com/apps/claude
+
+## Evaluating the automation
+
+The automation evaluates redis-simple; this evaluates the automation. A change
+to the benchmark judge is scored on recorded runs whose right verdict is
+known, and compared with `main`'s judge.
+
+| Record | Right verdict | Counted apart |
+| --- | --- | --- |
+| a run of `main` against itself | a clean pass | `incomplete` that flags nothing; any flagged row is a false alarm |
+| a slowdown planted on purpose | `regression`, confirmed on an expected row its controls did not flag | only `unclear` there is inconclusive |
+| a planted slowdown removed (a gain), judged with the `targets` its PR would declare | a clean pass when the gain meets them (`met`), `no-gain` when it falls short | `incomplete`; a regression or unclear verdict is a false alarm |
+
+- **The records:** `eval/corpus.json` lists them, and `eval/runs/<name>/`
+  keeps each run's measurement files (xz-compressed) and, for a planted
+  slowdown, its `planted.diff`. They hold 5 runs of no change, a steady
+  slowdown, a stall in one round of five (2 ms in every 10 ms), three
+  small planted slowdowns in the server's code (a second key lookup, a
+  copied bulk reply, a copied ZADD member), and the same three removed as
+  gains. A planted record names its `expect`ed tools and platforms, and
+  the no-change runs measured alongside it as `controls`.
+- **Check a planted record before it counts:** its raw rounds must show
+  the slowdown on its expected rows. A freeze every 500 ms did not: each
+  client waits for its reply, so only the requests in flight waited, too
+  few to move p99. Until checked, mark a record `exploratory` (shown, not
+  counted).
+- **The scorecard:** `eval_judge.py --baseline-ref origin/main` replays every
+  record through this checkout's judge and `main`'s. Its totals count
+  slowdowns caught, no-change runs passed, and gains credited or rejected
+  apart, since a judge that passes everything gets every no-change run
+  right, and how many of a slowdown's rows each judge flagged. A verdict no judge
+  gives (an error, an empty one) makes it exit 1.
+- **In CI:** the Quality job runs it for any pull request that changes the
+  judge or the records, with `main`'s script and records, and fails only
+  when the scorer does. The numbers are the owner's evidence, not a gate.
+- **Runner noise.** `latency-calibration.yml` compares CPU placement on the
+  two Linux runners. It runs on changes to itself or `calibrate_latency.py`
+  in this repository's pull requests and on manual dispatch. Each job uses
+  one server build for the pipelined string and collection workloads,
+  default then pinned and pinned then default. Its summary shows drift
+  and false alarms. The artifacts keep the raw rounds for 30 days.
+  See the `evaluate-autoresearch` skill for replay and interpretation.
+- **Adding a record:** a pull request the owner merges. A record is never
+  edited to make a judge pass. `.claude/automation/` is a protected path, so
+  an `auto/` pull request that touches one goes to the owner. The right
+  kinds are:
+  - no change: a dispatch with `base` and `head` the same commit, which
+    posts a neutral check;
+  - a planted slowdown: a throwaway branch, dispatched from that branch
+    (`--ref`) so its failing verdict lands there, with its diff as
+    `planted.diff` and its controls;
+  - a gain: the same plant reversed (`base` the plant, `head` its parent,
+    with `targets`), also from a throwaway branch. A `no-gain` or `unclear`
+    verdict fails the run, and from `main` that lands on `main`'s latest
+    commit.
+- **A replay's limit:** it cannot measure rows again, so a row the Confirm
+  step would settle stays `unclear` unless the recorded run measured it
+  again too.
 
 ## Owner setup
 
@@ -436,13 +781,20 @@ read. Their docstrings hold the details.
 | Script | Does |
 | --- | --- |
 | `next_step.py [--upstream FILE] [--pr N]` | prints the run's step as JSON; when it cannot decide, a reason that starts `error:` and exit status 1 |
+| `eval_agent.py [--limit N]` | reports agent outcomes, audit coverage and costs |
+| `eval_idea.py check FILE`, `blind SNAPSHOT` | estimates the gain from a proposal and prepares proposals for independent review |
+| `finds.py` | hands real gains an evaluation found to the next implementation run (the `finds` artifact, gathered by Decide) |
+| `redis_gaps.py [--limit N] [--json]` | lists the commands the latest Redis has and this server lacks, in the families it covers, newest first, for a `feature` run |
 | `check_upstream.py [--json]` | lists what is behind its latest release: Redis, CI's LLVM, the submodules, and the Actions; reads git tags where the API refuses |
 | `ci_failures.py` | finds the CI failures to fix, and the flakes |
 | `routine_fire.py` | decides what `rerun.yml` and `routine-fire.yml` fire, and fires it |
+| `eval_implement.py check`, `matrix`, `prepare`, `measure`, `score` | plans, sets up, measures, and scores `implementation-eval.yml`'s runs ("Evaluating the implementation agent") |
+| `eval_review.py check`, `matrix`, `prepare`, `score` | plans, sets up, and scores `review-eval.yml`'s reviews ("Evaluating the review agent") |
 | `review_loop.py <n> [--dry-run]` | keeps pull request `<n>`'s `🔍 **Review loop**` comment |
 | `review_body.py` | reads how a review's body lists and checks points, for `review_loop.py` and `next_step.py` |
 | `hot_functions.py DIR --function NAME` | a function's share of a workload's instructions, and whether it can reach the judge's 2% gain |
 | `coordinator.py decide`, `record`, `append` | plans, records, and logs a run of `auto-research.yml` ("Coordinator") |
+| `eval_judge.py [--baseline-ref REF]` | scores the benchmark judge on the recorded runs ("Evaluating the automation") |
 | `gh_rest.py` | the `gh api` calls, retried when a failure may pass |
 
 The tests use recorded GitHub responses and callgrind files in `testdata/`, and

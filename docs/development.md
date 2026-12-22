@@ -171,7 +171,9 @@ change counts only when it is larger than both its own A/A change and that
 band, and the base's and head's ranges do not overlap. Every row must also
 show it is within its platform's tolerance (`tolerances.json`), or its job
 measures it again, and it fails when both measurements together do not show
-it. `judge_benchmark.py` applies those rules. The workflow's
+it, unless its workload's server CPU corroborates a throughput or latency row
+(`scripts/measure/README.md`, step 6). `judge_benchmark.py` applies those
+rules. The workflow's
 `report` job posts its verdict as a `Benchmark verdict` check on the head, and
 fails only on a verdict against the change (`no-gain`, `regression`,
 `unclear`, or `error`): an `incomplete` one, where a slow runner left rows

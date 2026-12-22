@@ -20,12 +20,15 @@ exactly, or as a substring when no name matches exactly; functions of the
 same name in different files or objects are added together, as
 compare_callgrind.py does.
 
-Callgrind can lose track of returns (on Linux aarch64 it does, for this
-server): a call that never returns gets the cost of all that runs after
-it, and some inclusive costs exceed the workload's total. Such a profile's
-inclusive shares are not shown, and there a function reaches the gate only
-by its self share, which is always right; a profile from Linux x86_64 has
-the inclusive shares.
+Callgrind can lose track of returns (it does in the event loop's poll and
+the clock it reads, on aarch64 and x86_64 alike): a call that never
+returns gets the cost of all that runs after it, and its inclusive cost
+exceeds the workload's total. Only those functions and the ones above them
+in the call graph lose their inclusive shares (Profile.distrusted); every
+other function keeps its own, so a cost in a callee, such as a copy that
+shows up as libc's memcpy, still counts toward the function that calls it.
+A function without an inclusive share reaches the gate only by its self
+share, which is always right.
 
 Usage:
   PROFILE_OUTPUT_DIR=/tmp/profile scripts/measure/profile_server.sh \\
@@ -59,6 +62,8 @@ class Profile:
     def __init__(self):
         self.self_cost = collections.Counter()
         self.called_cost = collections.Counter()
+        # callee: the functions that call it, for distrusted().
+        self.callers = collections.defaultdict(set)
         self.total = 0
 
     def inclusive(self, name):
@@ -66,6 +71,26 @@ class Profile:
 
     def names(self):
         return set(self.self_cost) | set(self.called_cost)
+
+    def distrusted(self):
+        """The functions whose inclusive cost cannot be trusted: those over
+        the total (callgrind lost their returns, as it does in the event
+        loop's poll and the clock it reads) and every function above them
+        in the call graph, whose costs include theirs. Any other function's
+        inclusive cost holds, so one lost return does not hide them all."""
+        lost = {name for name in self.names()
+                if self.inclusive(name) > self.total}
+        seen, stack = set(lost), list(lost)
+        while stack:
+            for caller in self.callers.get(stack.pop(), ()):
+                if caller not in seen:
+                    seen.add(caller)
+                    stack.append(caller)
+        return seen
+
+    def trusts(self, name):
+        """Whether `name`'s inclusive cost holds (distrusted())."""
+        return name not in self.distrusted()
 
     def tracks_calls(self):
         """False when an inclusive cost exceeds the total: lost returns."""
@@ -102,6 +127,7 @@ class Profile:
                     if in_call:
                         if callee != function:
                             self.called_cost[function] += value
+                            self.callers[callee].add(function)
                         in_call = False
                     elif function is not None:
                         self.self_cost[function] += value
@@ -159,11 +185,12 @@ def report(profiles, wanted, top, gate):
     for workload, profile in profiles.items():
         names = profile.names()
         tracked = profile.tracks_calls()
+        distrusted = profile.distrusted()
 
         def shares(name):
             own = share(profile.self_cost[name], profile.total)
             return own, (share(profile.inclusive(name), profile.total)
-                         if tracked else None)
+                         if name not in distrusted else None)
 
         hottest = sorted(names, key=lambda n: -profile.self_cost[n])[:top]
         entry = {"total": profile.total, "calls_tracked": tracked,

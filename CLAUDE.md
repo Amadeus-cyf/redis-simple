@@ -622,9 +622,11 @@ Before committing, run the relevant build and tests.
   in short steps, gives up on an attempt that has not connected in a
   second, and tries again; its reads then wait once, for up to 10 s,
   through `SO_RCVTIMEO`. `cli::RedisCli`, which the other integration
-  clients use, polls once, for at most a second, to connect and whenever a
-  read or write must wait. A missed wakeup in those last two fails the test
-  rather than hanging it.
+  clients use, polls once to connect, for at most a second, and whenever a
+  read or write must wait, for at most 10 s: on a slow runner the server's
+  main thread can wait on the disk or `fork` for over a second (a rewrite's
+  manifest syncs, `SAVE`), as Redis' does. A missed wakeup in those last
+  two fails the test rather than hanging it.
 - In tests, compare a time with one read of the clock: pin it
   (`RedisDb::PinCommandTime`) or allow a tolerance. Sanitizer builds in CI
   are slow enough that two reads can differ.
@@ -668,7 +670,7 @@ Before committing, run the relevant build and tests.
 - Run clang-format 23 on changed C/C++ files before committing or pushing. The
   format script rejects other major versions to keep local and CI output equal.
   CI takes clang-format, clang-tidy, and the fuzzers' clang from the LLVM
-  release `scripts/install_llvm.sh` pins (23.1.7); on Linux,
+  release `scripts/install_llvm.sh` pins (23.1.8); on Linux,
   `scripts/install_llvm.sh build/llvm` installs the same tools, which the
   format and clang-tidy scripts look for first, and on macOS
   `brew install llvm` does.
@@ -703,6 +705,15 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
+- Use `evaluate-autoresearch` to screen optimization ideas before coding
+  and to evaluate the agent across PRs. Keep forecasts, independent
+  judgments of proposals and measured gains separate.
+  `.claude/automation/eval_agent.py` is read-only. Keep independent
+  assessments tied to the measured head and report missing coverage.
+  Evaluation scores have no effect on the coordinator or the merge gate.
+- Keep `latency-calibration.yml` independent of the benchmark verdict. Use
+  `.claude/automation/calibrate_latency.py` for Linux same-build controls.
+  Repeat on independent runners before changing placement or tolerances.
 - GitHub starts the auto-research routine (next point) between its
   scheduled runs: `.github/workflows/rerun.yml` for a `ci` or `benchmark`
   run that fails (a job that ran out of time included, though its run ends
@@ -749,12 +760,40 @@ Before committing, run the relevant build and tests.
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard
   rules in step with `routine-prompt.md` while both exist.
-- The auto-research automation (a cloud routine that opens and reviews one
-  `auto/` pull request at a time, each titled
-  `[autoresearch] Area: what changes`) starts the agents defined in
+- A rejected Claude quota pauses Claude until the reported reset
+  (`.claude/automation/model_quota.py`, 30 minutes if unknown). Keep
+  benchmark dispatches available. A successful job needs evidence of
+  progress before it clears the coordinator alert.
+- Only an explicit `CODEX_FALLBACK_LIMIT` and a confirmed, future Claude
+  reset can select Codex. Recheck the trusted plan and GitHub state before
+  spending or publishing. Keep the model job separate from the publisher.
+  Only the publisher gets its collaborator token. It never checks out the
+  proposal, runs code from it, approves, force-pushes or merges. Keep the
+  path and mode checks in `codex_implement.py` and the review gates in
+  `codex_review.py` covered by offline tests.
+- A change to the benchmark judge (`scripts/measure/`) is scored on recorded
+  runs with known answers (`.claude/automation/eval_judge.py`, records in
+  `.claude/automation/eval/`), with `main`'s records and script against
+  `main`'s judge, in CI's Quality job. Add a record only by a pull request
+  the owner merges: a run of a commit against itself, or a slowdown planted
+  on a throwaway branch, dispatched from that branch, with the tools it
+  shows in and the no-change runs measured alongside it as controls, or
+  that slowdown reversed as a gain (base the plant, head its parent), with
+  the targets its pull request would declare and whether the gain meets
+  them, also dispatched from a throwaway branch, never `main`. Count
+  a planted record only once its expected rows are shown to be the
+  slowdown's (until then it is exploratory). Never edit a record to make a
+  judge pass.
+- The auto-research automation (in GitHub Actions; it opens and reviews
+  `auto/` pull requests, each titled `[autoresearch] Area: what changes`,
+  with up to two open while its two agents work side by side on different
+  ones) starts the agents defined in
   `.claude/agents/`: `auto-implement` and `auto-review`, which run on Opus
   at `xhigh` effort and point to this file and the skills instead of
-  copying them. `.claude/automation/next_step.py` decides each run's step
+  copying them. Its implementation runs take turns between a command the
+  latest Redis has and this server lacks (`.claude/automation/redis_gaps.py`,
+  in the command families the server covers, newest first) and a
+  performance idea. `.claude/automation/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
   `auto-review.md`), its judge-changed paths (benchmark.yml's), the
   name it knows a dispatched benchmark run by (benchmark.yml's `run-name`),
@@ -799,6 +838,23 @@ Before committing, run the relevant build and tests.
   agent's LGTM review and comment, and a not-ready final check, also end with
   a `**Conclusion: …**` line, since its posts from the owner's account can
   comment but never approve.
+- Score a change to the review agent's instructions before merging it:
+  `review-eval.yml` runs it on changes with known answers
+  (`.claude/automation/eval/review-tasks/`), always with `main`'s tasks and
+  scorer, and the agent there only reads. Add a task only through a pull
+  request the owner merges, with the evidence for its answer (a planted bug
+  shown against a running server or failing tests), whether CI catches it
+  (unit, integration, and the Redis comparison scripts), and the words that
+  explain it (`signs`). Never edit one so a review passes.
+- Score a change to the implementation agent's instructions before merging
+  it: `implementation-eval.yml` runs it on slowdowns planted in the server
+  (`.claude/automation/eval/implement-tasks/`), in a snapshot without
+  history or the evaluation's files, and counts with callgrind how much of
+  each plant its change recovers. Add a plant only through a pull request
+  the owner merges, with its benchmark run as the evidence of its cost.
+  An evaluation never publishes anything itself: a real gain it finds goes
+  to the live loop's next implementation run as a find (`finds.py`), which
+  re-measures it on main and opens the pull request through every gate.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
@@ -944,8 +1000,10 @@ Before committing, run the relevant build and tests.
   base runs around each head. An unclear row gets measured again (the Confirm
   step); on both measurements' rounds together it is cleared within its
   tolerance, a `regression` with a change that counts or its whole interval
-  beyond it, and otherwise leaves the verdict `unclear`, which fails, and
-  `next_step.py` dispatches a full run. The verdict's "Guarantee" lines
+  beyond it, and otherwise, unless its workload's server CPU corroborates
+  a throughput or latency row (`scripts/measure/README.md`, step 6),
+  leaves the verdict `unclear`, which fails, and `next_step.py` dispatches
+  a full run. The verdict's "Guarantee" lines
   state each platform's tolerances.
   `scripts/measure/judge_benchmark.py` applies those rules to every metric
   the workflow measures (instructions, server CPU, throughput, p50 and p99
@@ -989,8 +1047,13 @@ Before committing, run the relevant build and tests.
   request is queued or running: it shares that run's concurrency group
   (`benchmark-<n>`, `cancel-in-progress`) and cancels it, and the gate needs
   the full run (see "CI" and "Benchmarks" in `docs/development.md`).
-- CI runs only its Quality job, and the benchmark workflow measures nothing,
-  for a pull request whose paths nothing builds: Markdown, `LICENSE`, and
+- The benchmark workflow measures nothing for a pull request that cannot
+  change the server or how it is measured (`scripts/server_unchanged.sh`,
+  which `next_step.py` asks too): measuring identical servers only shows
+  runner noise. Keep a path that can change the server binary, its build,
+  or the measurement out of that script's "unchanged" list.
+- CI runs only its Quality job for a pull request whose paths nothing
+  builds: Markdown, `LICENSE`, and
   `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
   `next_step.py`'s `docs_only`. Quality runs for every change and runs the
   automation's unit tests, so those tests are all that checks a change to

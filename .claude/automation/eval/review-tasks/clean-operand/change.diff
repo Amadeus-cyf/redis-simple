@@ -1,0 +1,42 @@
+diff --git a/server/commands/string.cpp b/server/commands/string.cpp
+index 1fca1dd..ff878a5 100644
+--- a/server/commands/string.cpp
++++ b/server/commands/string.cpp
+@@ -309,20 +309,31 @@ void UpdateInteger(Client* const client, std::string_view key, int64_t operand,
+   client->AddIntegerReply(next);
+ }
+ 
+-void HandleIncrementBy(Client* const client, IntegerOperation operation) {
+-  const commands::CommandArgs& args = client->Args();
+-  const std::optional<int64_t> operand = utils::ToInt64(args[1]);
++// INCRBY's or DECRBY's operand, or nullopt after replying with the error,
++// before the key is looked up, as Redis checks them.
++std::optional<int64_t> ParseOperand(Client* const client, std::string_view text,
++                                    IntegerOperation operation) {
++  const std::optional<int64_t> operand = utils::ToInt64(text);
+   if (!operand.has_value()) {
+     client->AddReply(reply::kNotAnIntegerError);
+-    return;
++    return std::nullopt;
+   }
+   // Redis negates the DECRBY operand first, which INT64_MIN would overflow.
+   if (operation == IntegerOperation::kSubtract &&
+       *operand == std::numeric_limits<int64_t>::min()) {
+     client->AddReply(reply::FromError("ERR decrement would overflow"));
+-    return;
++    return std::nullopt;
++  }
++  return operand;
++}
++
++void HandleIncrementBy(Client* const client, IntegerOperation operation) {
++  const commands::CommandArgs& args = client->Args();
++  const std::optional<int64_t> operand =
++      ParseOperand(client, args[1], operation);
++  if (operand.has_value()) {
++    UpdateInteger(client, args[0], *operand, operation);
+   }
+-  UpdateInteger(client, args[0], *operand, operation);
+ }
+ 
+ int64_t ToReplyInteger(size_t value) { return static_cast<int64_t>(value); }

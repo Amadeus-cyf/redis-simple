@@ -18,7 +18,11 @@ Run every script from the repository root.
 - `only_docs_changed.sh`: reads a pull request's changed paths and
   succeeds when all are docs in its wide sense, paths nothing is built from:
   Markdown, `LICENSE`, and `.claude/`. `ci.yml` then runs its Quality job
-  alone, and the benchmark workflow measures nothing.
+  alone.
+- `server_unchanged.sh`: reads changed paths and succeeds when none can
+  change the server the benchmark measures, or how it measures. Then the
+  benchmark workflow measures nothing, since two identical servers only show
+  runner noise.
 - [`measure/`](measure/README.md): performance and memory measurement,
   not used by CTest or `ci.yml`; the benchmark workflow runs some of them.
 
@@ -124,7 +128,7 @@ Formatting is pinned to clang-format 23, so local and CI output stay the
 same:
 
 - **Linux:** `scripts/install_llvm.sh build/llvm` installs the LLVM release CI
-  pins (23.1.7) from LLVM's GitHub releases, checked against the SHA-256 it
+  pins (23.1.8) from LLVM's GitHub releases, checked against the SHA-256 it
   pins. It keeps clang, clang-format, clang-tidy, run-clang-tidy, and clang's
   resource directory, about 560 MB of the 2 GB archive, and reuses an
   existing installation of that version.

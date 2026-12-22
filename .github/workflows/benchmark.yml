@@ -21,7 +21,9 @@ run-name: >-
 # the job warns, and the check is neutral. A row one measurement does not
 # show within its tolerance (judge_benchmark.py's "unclear") is measured
 # again by its job (the Confirm step), and the verdict judges it on both
-# measurements' rounds together.
+# measurements' rounds together. A run of one commit against itself, a
+# record for the judge's evaluation (.claude/automation/eval/), tests the
+# judge, not a change: its check is neutral, and the job never fails.
 #
 # The scripts that measure and judge come from main (from the dispatched ref
 # for a dispatch), never from the pull request, so a change cannot be judged
@@ -179,12 +181,14 @@ jobs:
           if [[ -n "${PR}" ]]; then
             files="$(gh api "repos/${REPOSITORY}/pulls/${PR}/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)')"
-            # A dispatch asks for the measurement, whatever changed.
+            # A dispatch asks for the measurement, whatever changed. A pull
+            # request that cannot change the server is not measured: two
+            # identical servers on shared runners only show noise.
             if [[ "${EVENT}" == pull_request ]] &&
-              scripts/only_docs_changed.sh <<< "${files}"; then
+              scripts/server_unchanged.sh <<< "${files}"; then
               measure=false
             fi
-            if grep -qE '^(scripts/measure/|scripts/build_latest_redis\.sh$|\.github/workflows/benchmark\.yml$)' \
+            if grep -qE '^(scripts/measure/|scripts/build_latest_redis\.sh$|scripts/server_unchanged\.sh$|\.github/workflows/benchmark\.yml$)' \
               <<< "${files}"; then
               judge_changed=true
             fi
@@ -617,6 +621,11 @@ jobs:
             incomplete | none | judge-changed) conclusion=neutral ;;
             *) conclusion=failure ;;
           esac
+          # Every change between a commit and itself is noise, so the
+          # verdict says nothing about the commit.
+          if [[ "${BASE}" == "${HEAD}" ]]; then
+            conclusion=neutral
+          fi
           missing=0
           regressions=0
           unclear=0
@@ -639,6 +648,9 @@ jobs:
             else
               title+=", regressions in the rows measured: ${regressions}"
             fi
+          fi
+          if [[ "${BASE}" == "${HEAD}" ]]; then
+            title+=" (base and head are one commit: this run tests the judge, not a change)"
           fi
           # The judge lists four missing entries; the check lists them all.
           {
@@ -681,9 +693,15 @@ jobs:
       # (VERDICT_STEPS), so rename it there too.
       - name: Fail on a verdict against the change
         env:
+          BASE: ${{ needs.setup.outputs.base }}
+          HEAD: ${{ needs.setup.outputs.head }}
           STATUS: ${{ steps.judge.outputs.status }}
         run: |
           cat verdict.md
+          if [[ "${BASE}" == "${HEAD}" ]]; then
+            echo "::notice title=Benchmark of one commit::Base and head are the same commit, so this verdict (${STATUS}) tests the judge, not a change."
+            exit 0
+          fi
           case "${STATUS}" in
             pass | pass-partial | none) ;;
             incomplete)

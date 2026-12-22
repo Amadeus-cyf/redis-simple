@@ -124,7 +124,7 @@ FIRE_HEADERS = {"anthropic-version": "2023-06-01",
                 "Content-Type": "application/json"}
 MAX_RETRY_WAIT = 120
 # Who may start the routine with a post: the owner, and collaborators.
-OWNER_SIDE = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+OWNER_SIDE = next_step.TRUSTED
 # In a review a routine run posts: that run takes the next step itself.
 ROUTINE_MARKER = "<!-- auto-research:routine -->"
 # The review loop's table comment, which says nothing new.

@@ -272,12 +272,27 @@ def _valid_version(version):
                 isinstance(c[2], int) and c[3] in CHECKS for c in checks))
 
 
+def generated_table(comment, publisher=None):
+    """Only a trusted table may supply history. Edit only our own table."""
+    login = (comment.get("user") or {}).get("login")
+    if not login or (publisher is not None and login != publisher):
+        return False
+    if (login not in (next_step.AGENT_BOT, REPOSITORY.split("/")[0]) and
+            (login.endswith("[bot]") or comment.get("author_association") not in next_step.TRUSTED)):
+        return False
+    lines = (comment.get("body") or "").rstrip().splitlines()
+    return (len(lines) >= 7 and lines[0] == TITLE and lines[-1] == MARKER
+            and lines[-2].startswith(VERSIONS) and lines[-2].endswith(" -->")
+            and lines[-3].startswith("<sub>Edited in place by `.claude/automation/")
+            and "| Round | Head | Verdict | Points | Review |" in lines)
+
+
 def stored_versions(comments):
     """{review id: [version, ...]} from the hidden line of the table's
     comment (the oldest with the marker, the one update() edits); {} when
     there is none or it cannot be read. A review's versions that are not
     all readable are dropped."""
-    tables = sorted((c for c in comments if MARKER in (c.get("body") or "")),
+    tables = sorted((c for c in comments if generated_table(c)),
                     key=lambda c: (c["created_at"], c["id"]))
     lines = (tables[0]["body"] or "").replace("\r", "").split("\n") if (
         tables) else []
@@ -294,11 +309,24 @@ def stored_versions(comments):
             all(_valid_version(v) for v in versions)}
 
 
-def poster(body, login):
+def poster(body, login, association=None):
     """review, implementation, owner, or None (a bot, an empty review, this
-    table): next_step.py's reading, which decides whose turn it is."""
+    table, a stranger's post): next_step.py's reading, which decides whose
+    turn it is."""
     text = (body or "").lstrip()
-    if login.endswith("[bot]") or not text or MARKER in text:
+    if not text or MARKER in text:
+        return None
+    if (not login.endswith("[bot]") and association is not None and
+            association not in next_step.TRUSTED):
+        return None
+    if login.endswith("[bot]"):
+        # In GitHub Actions the agents post as the Claude GitHub App
+        # (next_step.AGENT_BOT): its tagged posts are theirs.
+        if login == "claude[bot]" and text.startswith(REVIEW_PREFIXES):
+            return "review"
+        if login == "claude[bot]" and text.startswith(
+                IMPLEMENTATION_PREFIXES):
+            return "implementation"
         return None
     if text.startswith(REVIEW_PREFIXES):
         return "review"
@@ -383,7 +411,8 @@ class Loop:
         the new version starts at `now`, the first run that sees it, but
         never after the next tagged review, which the edit came before, and
         never before the version it follows."""
-        reviews = sorted((r for r in reviews if r.get("submitted_at")),
+        reviews = sorted((r for r in reviews if r.get("submitted_at") and
+                          next_step.by_review_agent(r)),
                          key=lambda r: (r["submitted_at"], r["id"]))
         tagged = [r for r in reviews if parse_tag(r.get("body")) or
                   str(r["id"]) in stored]
@@ -471,8 +500,9 @@ class Loop:
         # for that review when it is not posted yet.
         for comment in self.review_comments:
             point = self.points.get(comment.get("in_reply_to_id"))
-            if not point or poster(comment.get("body"),
-                                   comment["user"]["login"]) != "review":
+            if not point or poster(
+                    comment.get("body"), comment["user"]["login"],
+                    comment.get("author_association")) != "review":
                 continue
             later = range(point["event"] + 1, len(self.events))
             if not later:
@@ -514,13 +544,15 @@ class Loop:
         """(time, who, kind, item) for every tagged or owner post."""
         found = []
         for review in reviews:
-            who = poster(review.get("body"), review["user"]["login"])
+            who = poster(review.get("body"), review["user"]["login"],
+                         review.get("author_association"))
             if who and review.get("submitted_at"):
                 found.append((review["submitted_at"], who, "review", review))
         for kind, items in (("issue", self.issue_comments),
                             ("inline", self.review_comments)):
             for item in items:
-                who = poster(item.get("body"), item["user"]["login"])
+                who = poster(item.get("body"), item["user"]["login"],
+                             item.get("author_association"))
                 if who:
                     found.append((item["created_at"], who, kind, item))
         return sorted(found, key=lambda post: (post[0], post[1]))
@@ -873,13 +905,22 @@ def gather(rest, repository, number):
     }
 
 
-def update(rest, writer, repository, number, now, dry_run=False):
+def update(rest, writer, repository, number, now, dry_run=False, *, publisher=None):
     """Renders the table and creates, edits, or leaves its comment. Returns
     a line saying which."""
     data = gather(rest, repository, number)
+    if publisher and any(generated_table(c) and
+                         (c.get("user") or {}).get("login") != publisher
+                         for c in data["issue_comments"]):
+        # Another trusted account's table holds the history; a second one
+        # would go stale. Its owner's next run updates it.
+        return f"#{number}: the table is another account's; left for it"
+    if publisher:
+        data["issue_comments"] = [c for c in data["issue_comments"]
+                                  if not generated_table(c) or generated_table(c, publisher)]
     body = render(data, repository, now)
     existing = sorted((c for c in data["issue_comments"]
-                       if MARKER in (c.get("body") or "")),
+                       if generated_table(c, publisher)),
                       key=lambda c: (c["created_at"], c["id"]))
     old = existing[0] if existing else None
     if body is None:

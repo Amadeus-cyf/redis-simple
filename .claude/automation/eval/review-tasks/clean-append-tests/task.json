@@ -1,0 +1,10 @@
+{
+ "base": "66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b",
+ "title": "Tests: cover APPEND to an integer value and to a wrong type",
+ "body": "APPEND had no test on a value stored as an integer, which it converts back to raw bytes, or on a key of another type. The new cases append to a counter, increment it after, and append to a list.",
+ "truth": "clean",
+ "about": "test cases only, each matching Redis' replies",
+ "locations": [],
+ "ci_catches": false,
+ "evidence": "the new cases pass, as do every unit and integration test, compare_with_redis.py, and compare_side_effects.py"
+}

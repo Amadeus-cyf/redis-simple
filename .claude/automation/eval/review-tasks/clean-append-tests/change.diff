@@ -1,0 +1,25 @@
+diff --git a/integration/commands/string_client_test.cpp b/integration/commands/string_client_test.cpp
+index 94d5a04..1a88156 100644
+--- a/integration/commands/string_client_test.cpp
++++ b/integration/commands/string_client_test.cpp
+@@ -123,6 +123,11 @@ int Run() {
+       {"APPEND string_append _world\r\n", "11\n"},
+       {"GET string_append\r\n", "hello_world\n"},
+       {"STRLEN string_append\r\n", "11\n"},
++      {"APPEND string_append_counter 12\r\n", "2\n"},
++      {"INCR string_append_counter\r\n", "13\n"},
++      {"APPEND string_append_counter 4\r\n", "3\n"},
++      {"GET string_append_counter\r\n", "134\n"},
++      {"INCR string_append_counter\r\n", "135\n"},
+       {"STRLEN string_strlen_missing\r\n", "0\n"},
+       {"MSET string_mget_1 one string_mget_2 two\r\n", "OK\n"},
+       {"MGET string_mget_1 missing_string_key string_mget_2\r\n",
+@@ -136,6 +141,8 @@ int Run() {
+        "WRONGTYPE Operation against a key holding the wrong kind of value\n"},
+       {"DECRBY string_wrong_type 1\r\n",
+        "WRONGTYPE Operation against a key holding the wrong kind of value\n"},
++      {"APPEND string_wrong_type tail\r\n",
++       "WRONGTYPE Operation against a key holding the wrong kind of value\n"},
+       {"STRLEN string_wrong_type\r\n",
+        "WRONGTYPE Operation against a key holding the wrong kind of value\n"},
+       {"DEL\r\n", "ERR wrong number of arguments for 'del' command\n"},

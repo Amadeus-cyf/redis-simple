@@ -1,0 +1,51 @@
+diff --git a/server/commands/list.cpp b/server/commands/list.cpp
+index 90db33e..3212a29 100644
+--- a/server/commands/list.cpp
++++ b/server/commands/list.cpp
+@@ -77,6 +77,8 @@ std::optional<size_t> NormalizeIndex(int64_t index, size_t size) {
+   return static_cast<size_t>(index);
+ }
+ 
++// The elements start..stop of a list of `size`, as the half-open range
++// [first, last), or nullopt when the range holds none.
+ std::optional<std::pair<size_t, size_t>> NormalizeRange(int64_t start,
+                                                         int64_t stop,
+                                                         size_t size) {
+@@ -91,12 +93,12 @@ std::optional<std::pair<size_t, size_t>> NormalizeRange(int64_t start,
+     stop += list_size;
+   }
+   start = std::max<int64_t>(start, 0);
+-  stop = std::min<int64_t>(stop, list_size - 1);
+-  if (start > stop || start >= list_size) {
++  const int64_t last = std::min<int64_t>(stop, list_size);
++  if (start >= last) {
+     return std::nullopt;
+   }
+   return std::pair<size_t, size_t>(static_cast<size_t>(start),
+-                                   static_cast<size_t>(stop));
++                                   static_cast<size_t>(last));
+ }
+ 
+ std::pair<size_t, ListEnd> NormalizeRemoveCount(int64_t count) {
+@@ -241,10 +243,10 @@ void HandleLRange(Client* const client) {
+     client->AddReply(reply::FromArrayHeader(0));
+     return;
+   }
+-  const size_t count = range->second - range->first + 1;
++  const size_t count = range->second - range->first;
+   std::string encoded = reply::FromArrayHeader(count);
+   reply::ReserveBulkStrings(count, &encoded);
+-  list->ForEach(range->first, range->second,
++  list->ForEach(range->first, range->second - 1,
+                 [&encoded](std::string_view value) {
+                   reply::AppendBulkString(value, &encoded);
+                   return true;
+@@ -351,7 +353,7 @@ void HandleLTrim(Client* const client) {
+   const std::optional<std::pair<size_t, size_t>> range =
+       NormalizeRange(start, stop, size);
+   if (range.has_value()) {
+-    list->Trim(range->first, range->second);
++    list->Trim(range->first, range->second - 1);
+   } else {
+     // An empty range trims every element.
+     list->Trim(1, 0);

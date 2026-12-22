@@ -1042,12 +1042,24 @@ class TagsTest(unittest.TestCase):
             self.assertEqual(review_loop.first_line(line + "\r\nx"),
                              next_step.first_line(line + "\nx"))
 
+    def test_a_strangers_post_is_left_out_as_next_step_leaves_it(self):
+        for body in self.LINES + ["Looks good"]:
+            self.assertIsNone(review_loop.poster(body, "stranger", "NONE"))
+            self.assertEqual(review_loop.poster(body, OWNER, "OWNER"),
+                             next_step.poster(body, OWNER, "OWNER"), body)
+
     def test_poster_reads_as_next_step(self):
         for body in self.LINES + ["  [review agent] ok", "Looks good", "",
                                   "[implementation agent] Hi"]:
             self.assertEqual(review_loop.poster(body, OWNER),
                              next_step.poster(body, OWNER), body)
         self.assertIsNone(review_loop.poster("x", "github-actions[bot]"))
+        for body in ("🔍 **Review agent** · round 1 of 3 · head 1234567",
+                     "🛠️ **Implementation agent** · fixed in 1234567",
+                     "Looks good"):
+            self.assertEqual(
+                review_loop.poster(body, "claude[bot]") or "bot",
+                next_step.poster(body, "claude[bot]"), body)
 
 
 class SharedBodyTest(unittest.TestCase):
@@ -1134,9 +1146,33 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("unchanged", self.update())
         self.assertEqual(self.writer.calls, [])
 
+    def test_publisher_cannot_rewrite_another_authors_comment_or_quoted_table(self):
+        table = review_loop.render(data_of(self.responses, 142), REPOSITORY, NOW)
+        self.add(table, 1)
+        self.add("I saw this marker " + review_loop.MARKER, 2)
+        self.comments[-1]["user"]["login"] = "publisher"
+        self.comments[-1]["author_association"] = "COLLABORATOR"
+        self.add(table, 3)
+        self.comments[-1]["user"]["login"] = "stranger"
+        self.comments[-1]["author_association"] = "NONE"
+        self.assertFalse(review_loop.stored_versions(self.comments[-2:]))
+        # The agents' table holds the history: a second one would go
+        # stale, so the publisher leaves it to the account that owns it.
+        result = review_loop.update(FakeRest(self.responses), self.writer, REPOSITORY,
+                                    142, NOW, publisher="publisher")
+        self.assertIn("left for it", result)
+        self.assertEqual(self.writer.calls, [])
+        # Without it, a stranger's quoted table is no table: one is created.
+        self.comments[:] = [c for c in self.comments if c["id"] != 1]
+        result = review_loop.update(FakeRest(self.responses), self.writer, REPOSITORY,
+                                    142, NOW, publisher="publisher")
+        self.assertIn("created", result)
+        self.assertEqual(self.writer.calls[0][0], "POST")
+
     def test_edits_the_oldest(self):
-        self.add(f"🔍 **Review loop**\n\nold\n{review_loop.MARKER}", 2)
-        self.add(f"🔍 **Review loop**\n\nolder\n{review_loop.MARKER}", 1)
+        table = review_loop.render(data_of(self.responses, 142), REPOSITORY, NOW)
+        self.add(table.replace("Now:", "Now: stale"), 2)
+        self.add(table.replace("Now:", "Now: older"), 1)
         self.assertIn("edited", self.update())
         self.assertEqual([(m, p) for m, p, _ in self.writer.calls],
                          [("PATCH", f"{BASE}/issues/comments/1")])

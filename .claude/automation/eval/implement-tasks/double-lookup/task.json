@@ -1,0 +1,11 @@
+{
+ "base": "d59402184afd8bfe24480fb0e4ea709c314489a9",
+ "level": "easy",
+ "plants": [
+  "double-lookup"
+ ],
+ "best": [
+  "double-lookup"
+ ],
+ "about": "one plant with a large cost in a hot path"
+}

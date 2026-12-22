@@ -174,6 +174,58 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(coordinator.runs_agent(
             make_plan(REVIEW, mode="dry-run")))
 
+    def test_a_benchmark_run_step_is_started_by_the_coordinator(self):
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+                "reason": "the benchmark verdict is unclear: dispatch a full "
+                          "run for the head"}
+        result = make_plan(step, head="d" * 40, pr_branch="auto/fix-flake")
+        self.assertIsNone(result["agent"])
+        self.assertEqual(result["dispatch"], 179)
+        self.assertEqual(result["label"], "benchmark #179")
+        self.assertFalse(coordinator.runs_agent(result))
+        # It counts toward the step's tries like an agent's.
+        log = [record(MONDAY_1500, key=result["key"], outcome="failure")
+               for _ in range(3)]
+        held = make_plan(step, head="d" * 40, log=log)
+        self.assertNotIn("dispatch", held)
+        self.assertTrue(held["needs_owner"])
+        for dispatched, expected in (("success", "dispatched"),
+                                     ("failure", "failure"),
+                                     (None, "failure")):
+            self.assertEqual(coordinator.classify(
+                result, "skipped", False, None, dispatched=dispatched),
+                expected)
+        dry = make_plan(step, mode="dry-run")
+        self.assertEqual(coordinator.classify(dry, "skipped", False, None,
+                                              dispatched="skipped"),
+                         "dry-run")
+
+    def test_a_head_gets_at_most_two_dispatched_benchmark_runs(self):
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+                "reason": "the benchmark verdict is incomplete: dispatch a "
+                          "full run for the head"}
+        key = make_plan(step, head="d" * 40)["key"]
+        earlier = MONDAY_1500 - datetime.timedelta(hours=3)
+        once = [record(earlier, key=key, outcome="dispatched")]
+        self.assertEqual(make_plan(step, head="d" * 40, log=once)["dispatch"],
+                         179)
+        twice = once + [record(earlier, key=key, outcome="dispatched")]
+        held = make_plan(step, head="d" * 40, log=twice)
+        self.assertNotIn("dispatch", held)
+        self.assertTrue(held["needs_owner"])
+        self.assertIn("inconclusive", held["why"])
+        # A new head is a new step, with its own runs.
+        self.assertEqual(make_plan(step, head="e" * 40, log=twice)["dispatch"],
+                         179)
+
+    def test_a_failed_smoke_run_does_not_hold_the_days_agents(self):
+        earlier = MONDAY_1500 - datetime.timedelta(hours=3)
+        log = [record(earlier, kind="smoke", agent="smoke",
+                      key="smoke", outcome="failure"),
+               record(earlier, key="a", outcome="no-progress"),
+               record(earlier, key="b", outcome="no-progress")]
+        self.assertEqual(make_plan(REVIEW, log=log)["agent"], "auto-review")
+
     def test_off_holds_everything(self):
         result = make_plan(REVIEW, mode="off")
         self.assertIsNone(result["agent"])
@@ -225,6 +277,28 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(make_plan(REVIEW, head="c" * 40, log=log)["agent"],
                          "auto-review")
 
+    def test_the_owners_retry_counts_a_held_steps_tries_again(self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        log = [record(earlier, key=key, outcome="no-progress")
+               for _ in range(3)]
+        self.assertIsNone(make_plan(REVIEW, head="b" * 40, log=log)["agent"])
+        # The run the owner started with the retry, and runs after it.
+        retried = make_plan(REVIEW, head="b" * 40, log=log, retry=175)
+        self.assertEqual(retried["agent"], "auto-review")
+        self.assertEqual(retried["retry"], 175)
+        log.append(record(earlier, key=key, pr=175, retry=175,
+                          outcome="failure"))
+        log.append(record(earlier, key=key, outcome="failure"))
+        self.assertEqual(make_plan(REVIEW, head="b" * 40, log=log)["agent"],
+                         "auto-review")
+        log.append(record(earlier, key=key, outcome="failure"))
+        self.assertTrue(make_plan(REVIEW, head="b" * 40,
+                                  log=log)["needs_owner"])
+        # A retry of another pull request changes nothing here.
+        self.assertIsNone(make_plan(REVIEW, head="b" * 40, log=log,
+                                    retry=179)["agent"])
+
     def test_three_failures_today_stop_agents_until_tomorrow(self):
         earlier = MONDAY_1500 - datetime.timedelta(hours=3)
         log = [record(earlier, key=f"fix #{n} x", outcome="failure")
@@ -246,6 +320,24 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(make_plan(REVIEW, log=log, now=later)["agent"],
                          "auto-review")
 
+    def test_both_slots_wait_until_reset_and_preserve_the_scheduled_turn(self):
+        reset = SUNDAY_0107 + datetime.timedelta(hours=6)
+        limited = record(SUNDAY_0107, outcome="usage-limit", agent="auto-implement",
+                         usage_reset=int(reset.timestamp()), slot=2)
+        fallback = record(SUNDAY_0107, outcome="usage-limit", agent="auto-review")
+        log = [limited, fallback]
+        now = reset - datetime.timedelta(seconds=1)
+        for action in (REVIEW, IMPLEMENT):
+            held = make_plan(action, log=log, kind="scheduled", now=now)
+            self.assertIsNone(held["agent"])
+            outcome = coordinator.classify(held, "skipped", False, None)
+            self.assertEqual(outcome, "quota-wait")
+            log.append(dict(held, outcome=outcome))
+            self.assertTrue(coordinator.scheduled_due(reset, log))
+            self.assertTrue(make_plan(action, log=log, kind="scheduled", now=reset)["agent"])
+        step = dict(action="fix", pr=179, dispatch="benchmark", reason="retry")
+        self.assertEqual(make_plan(step, log=log, now=now)["dispatch"], 179)
+
     def test_twelve_agents_outside_the_scheduled_run_cap_the_day(self):
         earlier = MONDAY_1500 - datetime.timedelta(hours=2)
         log = [record(earlier, agent="auto-review", key=f"k{n}")
@@ -265,6 +357,73 @@ class PlanTest(unittest.TestCase):
             "auto-review")
 
 
+class IsolationTest(unittest.TestCase):
+    def test_own_log_keeps_the_same_mode_and_branch(self):
+        log = [record(MONDAY_1500, mode="live", run=1),
+               record(MONDAY_1500, mode="dry-run", run=2),
+               record(MONDAY_1500, mode="live", ref="feature", run=3),
+               record(MONDAY_1500, mode="live", ref="main", run=4)]
+        self.assertEqual([r["run"] for r in
+                          coordinator.own_log(log, "live", "main")], [1, 4])
+        self.assertEqual([r["run"] for r in
+                          coordinator.own_log(log, "dry-run", "main")], [2])
+
+    def test_a_dry_run_does_not_use_up_the_live_runs(self):
+        earlier = MONDAY_1500 - datetime.timedelta(hours=2)
+        dry = [record(earlier, mode="dry-run", agent="auto-review",
+                      key=f"k{n}") for n in range(12)]
+        live = coordinator.own_log(dry, "live", "main")
+        self.assertEqual(make_plan(REVIEW, log=live)["agent"], "auto-review")
+        # Nor the day's scheduled run.
+        done = [record(SUNDAY_0107, kind="scheduled", mode="dry-run",
+                       outcome="dry-run")]
+        later = SUNDAY_0107 + datetime.timedelta(hours=1)
+        self.assertEqual(coordinator.run_kind(
+            later, "schedule", "auto",
+            coordinator.own_log(done, "live", "main")), "scheduled")
+
+    def test_held_pull_requests_are_skipped_at_their_head(self):
+        log = [record(MONDAY_1500, pr=179, head="d" * 40, needs_owner=True),
+               record(MONDAY_1500, pr=181, head="e" * 40),
+               record(MONDAY_1500, pr=182, needs_owner=True)]
+        self.assertEqual(coordinator.held_prs(log),
+                         ["179@dddddddddddd", "182"])
+        # The owner's retry releases a pull request until it is held again.
+        log.append(record(MONDAY_1500, pr=181, retry=179))
+        self.assertEqual(coordinator.held_prs(log), ["182"])
+        log.append(record(MONDAY_1500, pr=179, head="d" * 40,
+                          needs_owner=True))
+        self.assertEqual(coordinator.held_prs(log),
+                         ["179@dddddddddddd", "182"])
+
+    def test_the_retry_input_is_a_pull_request_number(self):
+        self.assertEqual(coordinator.pull_number(" #179 "), 179)
+        self.assertEqual(coordinator.pull_number("179"), 179)
+        for text in ("", "0", "abc", "179; rm", "-3"):
+            self.assertIsNone(coordinator.pull_number(text))
+
+    def test_next_decision_passes_the_skips(self):
+        captured = []
+
+        def run_script(name, *arguments, **_):
+            captured.append((name, arguments))
+            return unittest.mock.Mock(stdout='{"action": "none"}',
+                                      stderr="", returncode=0)
+        with unittest.mock.patch.object(coordinator, "run_script",
+                                        run_script):
+            coordinator.next_decision(skip=["179@dddd", "182"])
+            coordinator.next_decision(pr=175)
+            steps, failed = coordinator.next_decisions(skip=["182"])
+        self.assertEqual(captured, [
+            ("next_step.py", ("--skip", "179@dddd", "--skip", "182",
+                              "--max-auto", "2")),
+            ("next_step.py", ("--max-auto", "2", "--pr", "175")),
+            ("next_step.py", ("--skip", "182", "--max-auto", "2",
+                              "--alternatives", "4"))])
+        # A single decision (next_step.py's error output) reads as a list.
+        self.assertEqual((steps, failed), ([{"action": "none"}], False))
+
+
 class ClassifyTest(unittest.TestCase):
     def setUp(self):
         self.plan = make_plan(REVIEW, head="b" * 40)
@@ -273,10 +432,13 @@ class ClassifyTest(unittest.TestCase):
         key = self.plan["key"]
         cases = [("success", False, "fix #175 x", "success"),
                  ("success", False, key, "no-progress"),
-                 ("success", False, None, "success"),
+                 ("success", False, None, "unverified"),
                  ("failure", False, None, "failure"),
+                 ("failure", False, key, "failure"),
                  ("failure", True, None, "usage-limit"),
+                 ("failure", True, "fix #175 x", "usage-limit"),
                  ("cancelled", False, None, "cancelled"),
+                 ("cancelled", False, key, "cancelled"),
                  ("cancelled", True, None, "usage-limit"),
                  ("skipped", False, None, "skipped"),
                  ("", False, None, "skipped")]
@@ -284,6 +446,19 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual(
                 coordinator.classify(self.plan, result, limited, after),
                 expected, (result, limited, after))
+
+    def test_a_failed_job_whose_step_moved_on_made_progress(self):
+        # The agent did its step, then ended without its structured report
+        # (the job fails) or ran out of time: GitHub shows the progress.
+        for result in ("failure", "cancelled"):
+            self.assertEqual(coordinator.classify(
+                self.plan, result, False, "fix #175 x"), "success", result)
+            # Not when Claude never started: something else moved it.
+            self.assertEqual(coordinator.classify(
+                self.plan, result, False, "fix #175 x", ran=False), result)
+        smoke = make_plan({"action": "none"}, kind="smoke")
+        self.assertEqual(coordinator.classify(smoke, "failure", False,
+                                              "other"), "failure")
 
     def test_an_agent_claude_never_started_is_skipped(self):
         self.assertEqual(coordinator.classify(self.plan, "success", False,
@@ -335,14 +510,56 @@ class ChainAndNoticeTest(unittest.TestCase):
         self.assertFalse(coordinator.should_chain(
             dry, "success", {"action": "fix"}))
 
+    def test_a_notice_that_did_not_arrive_is_sent_again(self):
+        key = coordinator.step_key("fix", 179, "d" * 40)
+        hold = record(MONDAY_1500, key=key, pr=179, head="d" * 40,
+                      action="fix", why="3 agents left this step",
+                      needs_owner=True, notice_key=key, notice_pr=179)
+        self.assertEqual(coordinator.unsent_notice([hold]),
+                         {"pr": 179, "key": key, "action": "fix",
+                          "why": "3 agents left this step"})
+        held = dict(make_plan({"action": "fix", "pr": 179}, head="d" * 40),
+                    needs_owner=True)
+        self.assertTrue(coordinator.first_notice(held, [hold]))
+        # A later run delivered it.
+        sent = record(MONDAY_1500, pr=181, notice_key=key, notice_pr=179,
+                      notice_sent=True)
+        self.assertIsNone(coordinator.unsent_notice([hold, sent]))
+        self.assertFalse(coordinator.first_notice(held, [hold, sent]))
+        # Delivered on the hold's own run.
+        self.assertIsNone(coordinator.unsent_notice(
+            [dict(hold, notice_sent=True)]))
+        # Released by the owner's retry, it needs no notice.
+        self.assertIsNone(coordinator.unsent_notice(
+            [hold, record(MONDAY_1500, pr=184, retry=179)]))
+        # A hold from before delivery was logged is never sent again.
+        legacy = {k: v for k, v in hold.items()
+                  if not k.startswith("notice_")}
+        self.assertIsNone(coordinator.unsent_notice([legacy]))
+        self.assertFalse(coordinator.first_notice(held, [legacy]))
+
+    def test_the_summary_names_a_release_and_a_notice(self):
+        plan_ = dict(make_plan(REVIEW, retry=179), notice_pending={
+            "pr": 179, "key": "fix #179 ddd", "action": "fix", "why": "x"})
+        text = coordinator.summary_markdown(plan_)
+        self.assertIn("| Step | `review` on #175 |", text)
+        self.assertIn("#179's hold (retry)", text)
+        self.assertIn("| Owner notice | on #179, for `fix #179 ddd` |", text)
+
     def test_the_owner_is_told_once_per_held_step(self):
         held = make_plan(REVIEW, protected=["scripts/measure/"])
         self.assertTrue(coordinator.first_notice(held, []))
         log = [record(MONDAY_1500, key=held["key"], needs_owner=True)]
         self.assertFalse(coordinator.first_notice(held, log))
         self.assertFalse(coordinator.first_notice(make_plan(REVIEW), []))
-        self.assertIn(coordinator.NOTIFY_TAG,
-                      coordinator.notice(held, "https://run"))
+        text = coordinator.notice(held, "https://run")
+        self.assertIn(coordinator.NOTIFY_TAG, text)
+        self.assertIn("`auto-research-retry`", text)
+        # Held again after the owner's retry, the owner is told again.
+        again = make_plan(REVIEW, protected=["scripts/measure/"], retry=175)
+        self.assertTrue(coordinator.first_notice(again, log))
+        log.append(record(MONDAY_1500, pr=175, retry=175))
+        self.assertTrue(coordinator.first_notice(held, log))
 
 
 class BriefTest(unittest.TestCase):
@@ -400,6 +617,18 @@ class BriefTest(unittest.TestCase):
         self.assertIn("git show FETCH_HEAD:tried-and-rejected.md", section)
 
 
+class RetryLabelTest(unittest.TestCase):
+    def test_labeled_retry_takes_the_lowest_labeled_pull_request(self):
+        rest = unittest.mock.Mock()
+        rest.get.return_value = [{"number": 184, "pull_request": {}},
+                                 {"number": 179, "pull_request": {}},
+                                 {"number": 5}]
+        self.assertEqual(coordinator.labeled_retry(rest, "o/r"), 179)
+        self.assertIn("labels=auto-research-retry", rest.get.call_args[0][0])
+        rest.get.return_value = [{"number": 5}]
+        self.assertIsNone(coordinator.labeled_retry(rest, "o/r"))
+
+
 class CommandsTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -420,6 +649,10 @@ class CommandsTest(unittest.TestCase):
             return_value=("b" * 40, "feature", []))
         facts.start()
         self.addCleanup(facts.stop)
+        labeled = unittest.mock.patch.object(coordinator, "labeled_retry",
+                                             return_value=None)
+        self.labeled = labeled.start()
+        self.addCleanup(labeled.stop)
 
     def write(self, name, data):
         path = os.path.join(self.root, name)
@@ -442,6 +675,142 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(out, "plan.json"), encoding="utf-8") as file:
             return json.load(file), out
 
+    def test_a_push_hands_an_agents_step_to_a_dispatched_run(self):
+        # claude-code-action refuses a push event, so the run takes no
+        # agent's step and starts a run that can.
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "push"}):
+            plan_, out = self.decide(REVIEW)
+        self.assertIsNone(plan_["agent"])
+        self.assertTrue(plan_["relayed"])
+        self.assertIn("refuses the event", plan_["why"])
+        self.assertIn("run=false\n", self.outputs())
+        self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
+        self.assertTrue(coordinator.should_chain(plan_, "none", None))
+        self.assertEqual(coordinator.classify(plan_, "skipped", False, None),
+                         "none")
+        plan_["mode"] = "dry-run"
+        self.assertFalse(coordinator.should_chain(plan_, "none", None))
+
+    def test_a_push_relays_both_agents_steps(self):
+        # The second slot is relayed too: Decide writes empty outputs for
+        # it, so neither Agent job starts on the push.
+        fix = {"action": "fix", "pr": 179, "reason": "round 1"}
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "push"}):
+            plan_, out = self.decide([REVIEW, fix])
+        with open(os.path.join(out, "plan-2.json"), encoding="utf-8") as file:
+            plan_2 = json.load(file)
+        self.assertIsNone(plan_["agent"])
+        self.assertIsNone(plan_2["agent"])
+        self.assertTrue(plan_2["relayed"])
+        outputs = self.outputs()
+        for line in ("run=false\n", "run_2=false\n", "agent_2=\n",
+                     "branch_2=\n"):
+            self.assertIn(line, outputs)
+        for name in ("brief.md", "brief-2.md"):
+            self.assertFalse(os.path.exists(os.path.join(out, name)))
+        self.assertTrue(coordinator.should_chain(plan_, "none", None))
+
+    def test_a_waiting_find_takes_the_next_implementation_run(self):
+        find = {"id": "eval-7-candidate-t-1", "task": "t",
+                "target": "instructions/collections", "measured_pct": 10.7,
+                "change": "a digit table",
+                "patch": "eval-7-candidate-t-1.diff"}
+        with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
+                unittest.mock.patch.object(coordinator, "gather_finds",
+                                           return_value=[find]):
+            plan_, out = self.decide(IMPLEMENT)
+        # The first turn is a feature's; the find takes it.
+        self.assertEqual(plan_["focus"], "performance")
+        self.assertIn("a real gain an evaluation found", plan_["why"])
+        self.assertEqual(plan_["finds"], [find])
+        with open(os.path.join(out, "brief.md"), encoding="utf-8") as file:
+            text = file.read()
+        self.assertIn("## This run's focus: performance", text)
+        self.assertIn("## Real gains the evaluations found", text)
+        with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
+                unittest.mock.patch.object(coordinator, "gather_finds",
+                                           return_value=[]):
+            plan_, _ = self.decide(IMPLEMENT)
+        self.assertEqual(plan_["focus"], "feature")
+
+    def test_a_find_tried_before_leaves_the_feature_turn(self):
+        find = {"id": "eval-7-candidate-t-1", "task": "t",
+                "target": "instructions/collections", "measured_pct": 10.7,
+                "change": "a digit table",
+                "patch": "eval-7-candidate-t-1.diff"}
+        other = dict(find, id="eval-8-candidate-u-1", measured_pct=3.4,
+                     patch="eval-8-candidate-u-1.diff")
+        # Days back, so the day's scheduled run and caps stay out of it.
+        older = MONDAY_1500 - datetime.timedelta(days=3)
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        tried = record(earlier, action="implement", agent="auto-implement",
+                       focus="performance", attempted_finds=[find["id"]])
+        os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+
+        def decide(log, found, second=False):
+            self.write("state/runs.jsonl",
+                       "".join(json.dumps(line) + "\n" for line in log))
+            # Exercise the real ranking and cutoff with a saved result list.
+            rest = unittest.mock.Mock()
+            rest.get.side_effect = [
+                [], {"workflow_runs": [{"id": 1,
+                                        "created_at": older.isoformat()}]},
+                {"artifacts": [{"id": 2, "name": "finds"}]}]
+            entries = [(item, "+++ b/server/reply.cpp\n") for item in found]
+            with unittest.mock.patch.dict(os.environ, {"KIND": "scheduled"}), \
+                    unittest.mock.patch.object(coordinator, "Rest",
+                                               return_value=rest), \
+                    unittest.mock.patch.object(coordinator.handoff,
+                                               "read_artifact",
+                                               return_value=entries):
+                plan_, out = self.decide([REVIEW, IMPLEMENT] if second
+                                         else IMPLEMENT)
+            if second:
+                self.assertEqual(plan_["agent"], "auto-review")
+                with open(os.path.join(out, "plan-2.json"),
+                          encoding="utf-8") as file:
+                    plan_ = json.load(file)
+                self.assertEqual(plan_["slot"], 2)
+            brief = "brief-2.md" if second else "brief.md"
+            with open(os.path.join(out, brief), encoding="utf-8") as file:
+                return plan_, file.read()
+
+        # A previously tried find leaves the next feature turn alone.
+        plan_, text = decide([tried], [find])
+        self.assertEqual(plan_["focus"], "feature")
+        self.assertNotIn("a real gain", plan_["why"])
+        self.assertNotIn("finds", plan_)
+        self.assertNotIn("## Real gains the evaluations found", text)
+        self.assertIn("## This run's focus: a Redis feature", text)
+        # A new find takes the feature turn and is first in the brief.
+        for second in (False, True):
+            plan_, text = decide([tried], [find, other], second)
+            self.assertEqual(plan_["focus"], "performance")
+            self.assertEqual(plan_["finds"], [other, find])
+            self.assertLess(text.index(other["id"]), text.index(find["id"]))
+            self.assertIn("attempted_finds", text)
+            self.assertIn("attempted_finds", coordinator.report_schema(plan_)["required"])
+        # Untried results must rank before the three-patch cutoff, too.
+        larger = [dict(find, id=f"eval-{i}-t", patch=f"eval-{i}-t.diff")
+                  for i in range(coordinator.handoff.LIMIT)]
+        previous = dict(tried, attempted_finds=[row["id"] for row in larger])
+        plan_, _ = decide([previous], [*larger, other])
+        self.assertEqual(plan_["finds"], [other, *larger[:-1]])
+        # A missing report or a failed start cannot spend priority.
+        for outcome in ("failure", "success"):
+            before = dict(tried, outcome=outcome, finds=[find["id"]])
+            del before["attempted_finds"]
+            plan_, _ = decide([before], [find])
+            self.assertEqual(plan_["focus"], "performance")
+        # A performance turn still lists the one tried before.
+        feature = record(earlier, action="implement", agent="auto-implement",
+                         focus="feature")
+        plan_, text = decide([dict(tried, time=older.isoformat()), feature],
+                             [find, other])
+        self.assertEqual(plan_["focus"], "performance")
+        self.assertEqual(plan_["finds"], [find, other])
+        self.assertIn(f"`{find['id']}`", text)
+
     def test_decide_writes_the_plan_brief_and_outputs(self):
         plan_, out = self.decide(REVIEW)
         self.assertEqual(plan_["agent"], "auto-review")
@@ -455,6 +824,122 @@ class CommandsTest(unittest.TestCase):
         with open(self.summary, encoding="utf-8") as file:
             self.assertIn("auto-review", file.read())
 
+    def test_decide_and_record_carry_the_owners_retry(self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        state = os.path.join(self.root, "state")
+        os.makedirs(state, exist_ok=True)
+        # Two days back, so the day's cap on failed agents stays out of it.
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        self.write("state/runs.jsonl", "".join(
+            json.dumps(record(earlier, key=key, pr=175, head="b" * 40,
+                              outcome="no-progress",
+                              needs_owner=index == 2)) + "\n"
+            for index in range(3)))
+        self.assertIsNone(self.decide(REVIEW)[0]["agent"])
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "#175"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertEqual((plan_["agent"], plan_["retry"]),
+                         ("auto-review", 175))
+        line = coordinator.log_line(plan_, "success", run={"run": 1},
+                                    report={}, after=None)
+        self.assertEqual(line["retry"], 175)
+
+    def test_the_retry_label_releases_a_held_pull_request(self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        earlier = MONDAY_1500 - datetime.timedelta(days=2)
+        os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+        self.write("state/runs.jsonl", "".join(
+            json.dumps(record(earlier, key=key, pr=175, head="b" * 40,
+                              outcome="no-progress",
+                              needs_owner=index == 2)) + "\n"
+            for index in range(3)))
+        self.assertIsNone(self.decide(REVIEW)[0]["agent"])
+        self.labeled.return_value = 175
+        plan_, _ = self.decide(REVIEW)
+        self.assertEqual((plan_["agent"], plan_["retry"],
+                          plan_["retry_label"]), ("auto-review", 175, 175))
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success")
+        self.assertEqual(line["retry"], 175)
+        self.assertIn("retry_label=175\n", self.outputs())
+
+    def test_the_label_waits_for_main_and_for_a_run_that_is_not_smoke(
+            self):
+        self.labeled.return_value = 175
+        for environment in ({"KIND": "smoke"}, {"REF": "feature"},
+                            {"AUTO_RESEARCH_MODE": "off"}):
+            self.labeled.reset_mock()
+            with unittest.mock.patch.dict(os.environ, environment):
+                plan_, _ = self.decide(REVIEW)
+            self.labeled.assert_not_called()
+            self.assertIsNone(plan_["retry_label"], environment)
+        # A retry input is honored first, and the label stays for later.
+        self.labeled.reset_mock()
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "179"}):
+            plan_, _ = self.decide(REVIEW)
+        self.labeled.assert_not_called()
+        self.assertEqual((plan_["retry"], plan_["retry_label"]), (179, None))
+
+    def test_a_retry_that_is_not_a_number_or_comes_with_smoke_is_refused(
+            self):
+        key = coordinator.step_key("review", 175, "b" * 40, 1)
+        hold = record(MONDAY_1500 - datetime.timedelta(days=2), key=key,
+                      pr=175, head="b" * 40, needs_owner=True)
+        os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+        self.write("state/runs.jsonl", json.dumps(hold) + "\n")
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "175; rm"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertIsNone(plan_["agent"])
+        self.assertIsNone(plan_["retry"])
+        self.assertIn("must be a pull request number", plan_["why"])
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "175",
+                                                   "KIND": "smoke"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertIsNone(plan_["agent"])
+        self.assertIn("cannot release a hold", plan_["why"])
+        # The refused run logs no retry, so the next run still skips #175.
+        line = coordinator.log_line(plan_, "none", run={"run": 1},
+                                    report={}, after=None)
+        self.assertNotIn("retry", line)
+        self.assertEqual(coordinator.held_prs([hold, line]),
+                         ["175@bbbbbbbbbbbb"])
+
+    def test_record_logs_whether_the_notice_was_delivered(self):
+        with unittest.mock.patch.object(
+                coordinator, "pull_facts",
+                return_value=("b" * 40, "auto/x", ["scripts/measure/"])):
+            plan_, _ = self.decide(REVIEW)
+        line, out = self.record(plan_, REVIEW, AGENT_RESULT="skipped")
+        self.assertEqual((line["notice_key"], line["notice_pr"]),
+                         (plan_["key"], 175))
+        into = os.path.join(self.root, "branch")
+        os.makedirs(into)
+        arguments = coordinator.main.__globals__["argparse"].Namespace(
+            into=into, record=out)
+        coordinator.command_append(arguments, now=MONDAY_1500)
+        with open(os.path.join(out, "notice-sent"), "w",
+                  encoding="utf-8"):
+            pass
+        coordinator.command_append(arguments, now=MONDAY_1500)
+        with open(os.path.join(into, "runs.jsonl"), encoding="utf-8") as f:
+            sent = [json.loads(entry).get("notice_sent") for entry in f]
+        self.assertEqual(sent, [None, True])
+
+    def test_a_run_sends_an_earlier_runs_undelivered_notice(self):
+        key = coordinator.step_key("fix", 179, "d" * 40)
+        hold = record(MONDAY_1500 - datetime.timedelta(days=2), key=key,
+                      pr=179, head="d" * 40, action="fix", why="held",
+                      needs_owner=True, notice_key=key, notice_pr=179)
+        os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+        self.write("state/runs.jsonl", json.dumps(hold) + "\n")
+        plan_, _ = self.decide(REVIEW)
+        self.assertEqual(plan_["agent"], "auto-review")
+        self.assertEqual(plan_["notice_pending"]["pr"], 179)
+        line, out = self.record(plan_, REVIEW, AGENT_RESULT="success")
+        self.assertIn("notify_pr=179\n", self.outputs())
+        self.assertEqual(line["notice_key"], key)
+        with open(os.path.join(out, "notify.md"), encoding="utf-8") as file:
+            self.assertIn("`auto-research-retry`", file.read())
+
     def test_a_feature_test_on_a_branch_is_logged_with_its_branch(self):
         with unittest.mock.patch.dict(os.environ, {"REF": "my-feature"}):
             plan_, _ = self.decide(REVIEW)
@@ -462,6 +947,51 @@ class CommandsTest(unittest.TestCase):
             line, _ = self.record(plan_, {"action": "fix", "pr": 175},
                                   AGENT_RESULT="success", REPORT="")
         self.assertEqual(line["ref"], "my-feature")
+
+    def test_decide_asks_record_to_start_a_benchmark_run_only_when_live(
+            self):
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+                "reason": "dispatch a full run for the head"}
+        self.decide(step)
+        self.assertIn("dispatch_pr=179\n", self.outputs())
+        self.assertIn("run=false\n", self.outputs())
+        os.remove(self.output)
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTO_RESEARCH_MODE": "dry-run"}):
+            self.decide(step)
+        self.assertIn("dispatch_pr=\n", self.outputs())
+
+    def test_benchmark_behind_a_paused_review_keeps_scheduled_turn(self):
+        reset = SUNDAY_0107 + datetime.timedelta(hours=4)
+        limited = record(SUNDAY_0107, outcome="usage-limit",
+                         usage_reset=int(reset.timestamp()))
+        os.makedirs(os.path.join(self.root, "state"))
+        self.write("state/runs.jsonl", limited)
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark"}
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "schedule"}):
+            for steps in ([REVIEW, step], [step, REVIEW]):
+                plan_, _ = self.decide(steps, now=SUNDAY_0107)
+                self.assertEqual(plan_["kind"], "scheduled")
+                self.assertEqual(plan_["dispatch"], 179)
+                self.assertIsNone(plan_["agent"])
+                line, _ = self.record(plan_, {}, DISPATCHED="success")
+                self.assertEqual(line["outcome"], "dispatched")
+                self.assertTrue(coordinator.scheduled_due(reset, [limited, line]))
+            plan_, _ = self.decide([REVIEW, step], now=reset)
+            self.assertEqual(plan_["agent"], "auto-review")
+            self.assertNotIn("dispatch", plan_)
+
+    def test_paused_review_cannot_dispatch_a_protected_alternative(self):
+        limited = record(MONDAY_1500, outcome="usage-limit")
+        os.makedirs(os.path.join(self.root, "state"))
+        self.write("state/runs.jsonl", limited)
+        step = {"action": "fix", "pr": 179, "dispatch": "benchmark"}
+        facts = [("b" * 40, "review", []), ("a" * 40, "auto/x", ["judge"])]
+        with unittest.mock.patch.object(coordinator, "pull_facts",
+                                        side_effect=facts):
+            plan_, _ = self.decide([REVIEW, step])
+        self.assertTrue(plan_["quota_wait"])
+        self.assertNotIn("dispatch", plan_)
 
     def test_decide_writes_no_brief_when_nothing_is_due(self):
         plan_, out = self.decide({"action": "none", "reason": "waiting"})
@@ -501,11 +1031,68 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(line["outcome"], "no-progress")
         self.assertIn("chain=false\n", self.outputs())
 
+    def test_record_raises_the_alert_on_the_third_failure(self):
+        plan_, _ = self.decide(REVIEW)
+        plan_["streak"] = [{"time": "t", "action": "review", "pr": 175,
+                            "outcome": "failure", "run": n} for n in (1, 2)]
+        _, out = self.record(plan_, REVIEW, AGENT_RESULT="failure",
+                             REPORT="")
+        self.assertIn("alert=raise\n", self.outputs())
+        with open(os.path.join(out, "alert.md"), encoding="utf-8") as file:
+            self.assertIn("last 3 runs failed", file.read())
+        os.remove(self.output)
+        self.record(plan_, {"action": "fix", "pr": 175, "reason": "r"},
+                    AGENT_RESULT="success", REPORT="")
+        self.assertIn("alert=clear\n", self.outputs())
+
+    def test_record_progress_without_the_report(self):
+        # The agent moved the step on, then its job failed for want of the
+        # structured report: progress, marked, and the next run chained.
+        plan_, _ = self.decide(REVIEW)
+        line, _ = self.record(
+            plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
+            AGENT_RESULT="failure", REPORT="")
+        self.assertEqual(line["outcome"], "success")
+        self.assertTrue(line["no_report"])
+        self.assertIn("chain=true\n", self.outputs())
+        # Without progress it stays a failure, still marked.
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="failure",
+                              REPORT="")
+        self.assertEqual(line["outcome"], "failure")
+        self.assertTrue(line["no_report"])
+        # A run whose agent never started has no report to miss.
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success",
+                              AGENT_RAN="false", REPORT="")
+        self.assertNotIn("no_report", line)
+
+    def test_failed_head_lookup_cannot_clear_an_alert(self):
+        plan_, _ = self.decide(REVIEW)
+        with unittest.mock.patch.object(coordinator, "pull_facts",
+                                        side_effect=KeyError("head")):
+            line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success", REPORT="")
+        self.assertEqual(line["outcome"], "unverified")
+        self.assertNotIn("alert=clear", self.outputs())
+        self.assertNotIn("chain=true", self.outputs())
+
     def test_record_a_usage_limit(self):
         plan_, _ = self.decide(REVIEW)
         line, _ = self.record(plan_, REVIEW, AGENT_RESULT="failure",
                               USAGE_LIMIT="true", REPORT="")
         self.assertEqual(line["outcome"], "usage-limit")
+
+    def test_long_quota_pause_is_logged_and_alerted_once(self):
+        plan_, _ = self.decide(REVIEW)
+        reset = int(MONDAY_1500.timestamp()) + 86400
+        line, out = self.record(plan_, REVIEW, AGENT_RESULT="failure",
+                                USAGE_LIMIT="true", USAGE_RESET=str(reset), REPORT="")
+        self.assertEqual(line["usage_reset"], reset)
+        self.assertIn("alert=quota", self.outputs())
+        self.assertIn(f"alert_reset={reset}\n", self.outputs())
+        with open(os.path.join(out, "alert.md"), encoding="utf-8") as file:
+            self.assertIn("2026-12-15 15:00", file.read())
+        held = make_plan(REVIEW, now=MONDAY_1500 + datetime.timedelta(hours=1),
+                         log=[line])
+        self.assertEqual(coordinator.alert(held, "quota-wait")[0], "")
 
     def test_record_tells_the_owner_about_a_held_pull_request(self):
         with unittest.mock.patch.object(
@@ -568,6 +1155,280 @@ class CommandsTest(unittest.TestCase):
                              "- learned two\n")
         with open(os.path.join(into, "README.md"), encoding="utf-8") as f:
             self.assertIn("auto-research-state", f.read())
+
+
+
+class AlertTest(unittest.TestCase):
+    def test_the_streak_runs_back_to_the_last_progress(self):
+        log = [record(MONDAY_1500, action="review", pr=1, run=1),
+               record(MONDAY_1500, action="fix", pr=1, run=2,
+                      outcome="failure"),
+               record(MONDAY_1500, action="fix", pr=1, run=3,
+                      outcome="usage-limit"),
+               record(MONDAY_1500, action="none", run=4, outcome="none"),
+               record(MONDAY_1500, action="review", pr=2, run=5,
+                      outcome="decide-error"),
+               record(MONDAY_1500, action="fix", pr=1, run=6,
+                      outcome="no-progress")]
+        self.assertEqual([r["run"] for r in coordinator.failure_streak(log)],
+                         [2, 5, 6])
+        self.assertEqual(coordinator.failure_streak(log[:1]), [])
+
+    def test_the_third_failure_raises_and_progress_clears(self):
+        streak = [{"time": "t", "action": "fix", "pr": 1,
+                   "outcome": "failure", "run": n} for n in (1, 2)]
+        plan_ = dict(make_plan(REVIEW), streak=streak)
+        action, rows = coordinator.alert(plan_, "failure")
+        self.assertEqual((action, len(rows)), ("raise", 3))
+        self.assertEqual(coordinator.alert(dict(plan_, streak=streak[:1]),
+                                           "failure")[0], "")
+        self.assertEqual(coordinator.alert(plan_, "success"), ("clear", []))
+        # A usage limit or a run with nothing to do changes nothing.
+        for outcome in ("usage-limit", "none", "skipped"):
+            self.assertEqual(coordinator.alert(plan_, outcome)[0], "")
+        # Only main's live runs raise one.
+        for other in ({"mode": "dry-run"}, {"ref": "feature"},
+                      {"kind": "smoke"}):
+            self.assertEqual(coordinator.alert(dict(plan_, **other),
+                                               "failure"), ("", []))
+        body = coordinator.alert_body(rows, "https://x/runs/9")
+        self.assertIn("last 3 runs failed", body)
+        self.assertIn("| review | #175 | failure | [this run](https://x/runs/9) |",
+                      body)
+
+
+class FocusTest(unittest.TestCase):
+    def test_implementation_runs_take_turns_a_feature_first(self):
+        self.assertEqual(coordinator.implement_focus([]), "feature")
+        done = record(MONDAY_1500, action="implement", focus="feature",
+                      agent="auto-implement")
+        self.assertEqual(coordinator.implement_focus([done]), "performance")
+        # A run that did nothing still took its turn.
+        stuck = dict(done, focus="performance", outcome="no-progress")
+        self.assertEqual(coordinator.implement_focus([done, stuck]),
+                         "feature")
+        # One a limit or a cancel cut short keeps it.
+        for outcome in ("usage-limit", "cancelled", "skipped", "none"):
+            cut = dict(done, focus="performance", outcome=outcome)
+            self.assertEqual(coordinator.implement_focus([done, cut]),
+                             "performance", outcome)
+        # Other steps do not count.
+        other = record(MONDAY_1500, action="review", focus="feature")
+        self.assertEqual(coordinator.implement_focus([other]), "feature")
+
+    def test_only_attempts_on_completed_turns_use_priority(self):
+        done = record(MONDAY_1500, action="implement", agent="auto-implement",
+                      focus="performance", attempted_finds=["eval-1-a-t-1"])
+        self.assertEqual(coordinator.attempted_finds([done]), {"eval-1-a-t-1"})
+        stuck = dict(done, outcome="no-progress", attempted_finds=["eval-2-a-t-1"])
+        self.assertEqual(coordinator.attempted_finds([done, stuck]),
+                         {"eval-1-a-t-1", "eval-2-a-t-1"})
+        # One a limit or a cancel cut short never started on them.
+        for outcome in ("usage-limit", "cancelled", "skipped", "none"):
+            cut = dict(done, outcome=outcome)
+            self.assertEqual(coordinator.attempted_finds([cut]), set(), outcome)
+        # Other steps, and a damaged line, offer none.
+        review = dict(done, action="review")
+        damaged = [dict(done, attempted_finds="eval-1-a-t-1"),
+                   dict(done, attempted_finds=[{"id": "eval-1-a-t-1"}])]
+        self.assertEqual(coordinator.attempted_finds([review] + damaged), set())
+
+    def test_the_plan_the_log_and_the_brief_carry_it(self):
+        log = [record(MONDAY_1500, action="implement", focus="feature",
+                      agent="auto-implement")]
+        plan_ = make_plan(IMPLEMENT, kind="scheduled", log=log)
+        self.assertEqual(plan_["focus"], "performance")
+        line = coordinator.log_line(plan_, "success", run={}, report={},
+                                    after=None)
+        self.assertEqual(line["focus"], "performance")
+        text = coordinator.brief(plan_, IMPLEMENT, "You implement.")
+        self.assertIn("## This run's focus: performance", text)
+        feature = make_plan(IMPLEMENT, kind="scheduled")
+        text = coordinator.brief(feature, IMPLEMENT, "You implement.")
+        self.assertIn("## This run's focus: a Redis feature", text)
+        self.assertIn("redis_gaps.py --limit 20", text)
+        # Only an implementation run that may start has one.
+        for held in (make_plan(IMPLEMENT), make_plan(REVIEW)):
+            self.assertNotIn("focus", held)
+            self.assertNotIn("focus", coordinator.log_line(
+                held, "none", run={}, report={}, after=None))
+        self.assertNotIn("This run's focus",
+                         coordinator.brief(make_plan(REVIEW), REVIEW,
+                                           "Review."))
+
+
+
+class ParallelTest(unittest.TestCase):
+    FIX = {"action": "fix", "pr": 179, "reason": "round 1"}
+    REVIEW_2 = {"action": "review", "pr": 191, "round": 1, "reason": "r"}
+
+    def test_the_other_agent_takes_the_next_step_on_another_pr(self):
+        steps = [REVIEW, {"action": "review", "pr": 191}, self.FIX,
+                 IMPLEMENT]
+        self.assertEqual(coordinator.second_step(steps, REVIEW), self.FIX)
+        # Never the same pull request, never a bare benchmark run.
+        self.assertIsNone(coordinator.second_step(
+            [REVIEW, {"action": "fix", "pr": 175}], REVIEW))
+        self.assertIsNone(coordinator.second_step(
+            [REVIEW, {"action": "fix", "pr": 179,
+                      "dispatch": "benchmark"}], REVIEW))
+        # New work beside a review: the pipeline.
+        self.assertEqual(coordinator.second_step([REVIEW, IMPLEMENT], REVIEW),
+                         IMPLEMENT)
+        self.assertIsNone(coordinator.second_step(
+            [{"action": "none"}, IMPLEMENT], {"action": "none"}))
+
+    def test_the_second_plan_shares_the_days_cap(self):
+        env = {"mode": "live", "run_number": 42, "ref": "main"}
+        first = make_plan(REVIEW)
+        with unittest.mock.patch.object(
+                coordinator, "pull_facts",
+                return_value=("e" * 40, "auto/x", [])), \
+                unittest.mock.patch.object(coordinator, "Rest"):
+            second, step = coordinator.plan_second(
+                [REVIEW, self.FIX], REVIEW, first, kind="event", env=env,
+                log=[], now=MONDAY_1500)
+            self.assertEqual((second["agent"], second["pr"], step),
+                             ("auto-implement", 179, self.FIX))
+            # With 11 agents started today, the first plan is the 12th:
+            # the second waits.
+            today = [record(MONDAY_1500, agent="auto-review",
+                            action="review", pr=n) for n in range(11)]
+            self.assertIsNone(coordinator.plan_second(
+                [REVIEW, self.FIX], REVIEW, make_plan(REVIEW, log=today),
+                kind="event", env=env, log=today, now=MONDAY_1500))
+            # New work waits for a scheduled run even beside a review.
+            self.assertIsNone(coordinator.plan_second(
+                [REVIEW, IMPLEMENT], REVIEW, first, kind="event", env=env,
+                log=[], now=MONDAY_1500))
+            second, _ = coordinator.plan_second(
+                [REVIEW, IMPLEMENT], REVIEW,
+                make_plan(REVIEW, kind="scheduled"), kind="scheduled",
+                env=env, log=[], now=MONDAY_1500)
+            self.assertEqual(second["action"], "implement")
+
+    def test_new_work_made_progress_once_its_pr_exists(self):
+        plan_ = make_plan(IMPLEMENT, kind="scheduled")
+        rest = unittest.mock.Mock()
+        rest.get.return_value = [{"number": 205}]
+        self.assertEqual(coordinator.opened_key(rest, plan_), "opened #205")
+        self.assertIn(f"head=Amadeus-cyf:{plan_['branch']}",
+                      rest.get.call_args.args[0])
+        rest.get.return_value = []
+        self.assertEqual(coordinator.opened_key(rest, plan_), plan_["key"])
+        rest.get.side_effect = coordinator.RestError("down")
+        self.assertIsNone(coordinator.opened_key(rest, plan_))
+
+
+class FindsTest(unittest.TestCase):
+    FIND = {"id": "eval-7-candidate-bulk-reply-copy-1", "task": "t",
+            "target": "instructions/collections", "measured_pct": 10.7,
+            "change": "a digit table", "summary": "s",
+            "patch": "eval-7-candidate-bulk-reply-copy-1.diff"}
+
+    def test_decide_saves_the_untaken_finds_for_the_agent(self):
+        rest = unittest.mock.Mock()
+        rest.get.return_value = [
+            {"head": {"ref": "auto/x"}, "title": "t",
+             "body": "from eval-1-candidate-old-1"},
+            {"head": {"ref": "feature"}, "title": "", "body": None}]
+        with tempfile.TemporaryDirectory() as out, \
+                unittest.mock.patch.object(
+                    coordinator.handoff, "gather",
+                    return_value=[(self.FIND, "+++ b/a.cpp\n")]) as gather:
+            listed = coordinator.gather_finds(rest, MONDAY_1500,
+                                              "ledger text", out)
+            taken = gather.call_args.args[3]
+            self.assertIn("ledger text", taken)
+            self.assertIn("eval-1-candidate-old-1", taken)
+            with open(os.path.join(out, "finds", self.FIND["patch"]),
+                      encoding="utf-8") as file:
+                self.assertEqual(file.read(), "+++ b/a.cpp\n")
+        self.assertEqual(listed[0]["id"], self.FIND["id"])
+        self.assertNotIn("summary", listed[0])
+        rest.get.side_effect = coordinator.RestError("down")
+        self.assertEqual(coordinator.gather_finds(rest, MONDAY_1500, "",
+                                                  "/nowhere"), [])
+
+    def test_only_reported_ids_from_the_plan_count_in_either_slot(self):
+        names = ["eval-7-a-t-1", "eval-8-a-t-1"]
+        for slot in (1, 2):
+            plan = dict(make_plan(IMPLEMENT, kind="scheduled"), slot=slot,
+                        finds=[dict(self.FIND, id=name) for name in names])
+            self.assertIn("attempted_finds", coordinator.report_schema(plan)["properties"])
+            for reported, expected in (([names[1], "unknown", names[1]], [names[1]]),
+                                       ([], []), (None, []), (names[0], [])):
+                line = coordinator.log_line(plan, "success", run={},
+                    report={"attempted_finds": reported}, after=None)
+                self.assertEqual(line["finds"], names)
+                self.assertEqual(coordinator.attempted_finds([line]), set(expected))
+
+    def test_the_brief_and_the_log_name_them(self):
+        plan_ = dict(make_plan(IMPLEMENT, kind="scheduled"),
+                     focus="performance", finds=[self.FIND])
+        text = coordinator.brief(plan_, IMPLEMENT, "You implement.")
+        self.assertIn("## Real gains the evaluations found", text)
+        self.assertIn("+10.7% on `instructions/collections`", text)
+        self.assertIn("$RUNNER_TEMP/plan/finds/" + self.FIND["patch"], text)
+        line = coordinator.log_line(plan_, "success", run={}, report={},
+                                    after=None)
+        self.assertEqual(line["finds"], [self.FIND["id"]])
+        plain = make_plan(IMPLEMENT, kind="scheduled")
+        self.assertNotIn("Real gains", coordinator.brief(
+            plain, IMPLEMENT, "You implement."))
+
+
+
+class KindLabelTest(unittest.TestCase):
+    TABLE = [{"filename": "server/commands/command.cpp",
+              "patch": '@@ -1 +1,2 @@\n+    WriteCommand("HGETEX", h, VariableArity(3), OneKey()),\n'}]
+
+    def test_each_kind_by_its_rule(self):
+        kind = coordinator.pr_kind
+        self.assertEqual(kind("auto/fix-ci-4a52f14", "", []), "ci fix")
+        self.assertEqual(kind("auto/fix-flake-4a52f14", "", []), "ci fix")
+        self.assertEqual(kind("auto/2026-12-17-upgrade-153", "", []),
+                         "upgrade")
+        self.assertEqual(kind("auto/2026-12-17-implement-9",
+                              "x\nBenchmark-Targets: instructions/x\n", []),
+                         "performance")
+        self.assertEqual(kind("auto/2026-12-17-implement-9", "", self.TABLE),
+                         "feature")
+        # A command table edit that adds no command is not a feature.
+        edit = [{"filename": "server/commands/command.cpp",
+                 "patch": "+  // a comment\n"}]
+        self.assertEqual(kind("auto/2026-12-17-implement-9", "", edit),
+                         "other")
+
+    def test_only_unlabeled_auto_prs_from_here_get_one(self):
+        repo = {"full_name": coordinator.REPOSITORY}
+        pulls = [
+            {"number": 1, "head": {"ref": "auto/fix-ci-a", "repo": repo},
+             "labels": []},
+            {"number": 2, "head": {"ref": "auto/2026-12-17-implement-9",
+                                   "repo": repo},
+             "labels": [{"name": "autoresearch: feature"}]},
+            {"number": 3, "head": {"ref": "feature", "repo": repo},
+             "labels": []},
+            {"number": 4, "head": {"ref": "auto/x", "repo": None},
+             "labels": []},
+            {"number": 5, "head": {"ref": "auto/2026-12-17-implement-9",
+                                   "repo": repo}, "labels": [], "body": ""}]
+        rest = unittest.mock.Mock()
+        rest.get_all.side_effect = lambda path: (
+            pulls if path.endswith("state=open") else self.TABLE)
+        self.assertEqual(coordinator.unlabeled_kinds(rest),
+                         [(1, "ci fix"), (5, "feature")])
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch.object(coordinator, "Rest",
+                                           return_value=rest):
+            out = os.path.join(folder, "labels.tsv")
+            coordinator.main(["labels", "--out", out])
+            with open(out, encoding="utf-8") as file:
+                lines = file.read().splitlines()
+        self.assertEqual(lines[0].split("\t")[:3],
+                         ["1", "autoresearch: ci fix", "d73a4a"])
+        self.assertEqual(len(lines), 2)
 
 
 if __name__ == "__main__":
