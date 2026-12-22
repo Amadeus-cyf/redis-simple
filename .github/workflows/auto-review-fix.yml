@@ -60,6 +60,14 @@ jobs:
       pull-requests: write
       statuses: read
     uses: ./.github/workflows/automation.yml
+    # The worker reads only the secrets passed here, so every one it uses
+    # is named. They are the auto-research environment's: the worker's jobs
+    # that name that environment get its values, and no other job does.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      CODEX_PUBLISH_TOKEN: ${{ secrets.CODEX_PUBLISH_TOKEN }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      REVIEW_PUBLISH_TOKEN: ${{ secrets.REVIEW_PUBLISH_TOKEN }}
     with:
       loop: review
       mode: ${{ vars.AUTO_REVIEW_MODE || vars.AUTO_RESEARCH_MODE }}

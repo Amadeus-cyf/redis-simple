@@ -757,6 +757,39 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("persist-credentials: false",
                               checkout.split("\n      - ")[0], name)
 
+    def test_both_callers_pass_every_secret_the_worker_reads(self):
+        # A called workflow reads only the secrets its caller passes. One
+        # left out is empty there, with no error, even in a job that names
+        # the environment holding it: the first agent after the loops were
+        # split started without its token (run 51129037010).
+        def read(name):
+            with open(os.path.join(coordinator.ROOT, ".github",
+                                   "workflows", name)) as file:
+                return file.read()
+
+        trigger, text = read("automation.yml").split("\njobs:\n")
+        header = re.compile(r"^  (\w+):$", re.MULTILINE)
+        jobs = dict(zip(header.findall(text), header.split(text)[2::2]))
+        used = sorted(set(re.findall(r"\bsecrets\.(\w+)", text)))
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", used)
+        declared = trigger.split("\n  workflow_call:\n    secrets:\n")[1]
+        self.assertEqual(
+            re.findall(r"^      (\w+):$", declared.split("\n    inputs:")[0],
+                       re.MULTILINE), used)
+        for caller in ("auto-research.yml", "auto-review-fix.yml"):
+            job = read(caller).split(
+                "\n    uses: ./.github/workflows/automation.yml\n")[1]
+            passed = job.split("\n    secrets:\n")[1].split("\n    with:\n")[0]
+            self.assertEqual(
+                passed.splitlines(),
+                [f"      {name}: ${{{{ secrets.{name} }}}}" for name in used],
+                caller)
+        # The values are an environment's, so only a job that names one
+        # gets them.
+        for name, job in jobs.items():
+            if "secrets." in job:
+                self.assertIn("\n    environment: ", job, name)
+
 
 class RetryLabelTest(unittest.TestCase):
     def test_labeled_retry_takes_the_lowest_labeled_pull_request(self):
