@@ -153,6 +153,7 @@ loop](.claude/automation/review-fix/README.md) handles reviews, CI repairs
 and benchmark follow-up. Only the owner merges.
 
 [Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
-for experiment outcomes, review quality and resource use.
+for experiment outcomes, review quality and resource use. Compare agent
+definitions with [known fixes, Redis features and upgrades](.claude/automation/README.md#evaluating-edits).
 The [optional Codex fallback](.claude/automation/README.md#codex-fallback)
 can continue work during a Claude quota pause.

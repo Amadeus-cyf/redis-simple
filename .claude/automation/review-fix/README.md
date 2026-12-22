@@ -187,5 +187,11 @@ Check the original failure or finding against the actual new head. Verify
 the regression test, green CI, benchmark evidence and thread resolution.
 Use the [independent audit](../../skills/evaluate-autoresearch/SKILL.md#independent-pr-checks)
 to record correctness or missed defects. Routing and publication tests
-check the automation. A dedicated model evaluation for `auto-fix` is still
-missing.
+check the automation.
+
+For a known defect, use the [MGET repair](eval/edit-tasks/mget-null.json).
+The snapshot always sends a RESP2 null. A separate job builds the proposed
+change and checks mixed keys and binary values in RESP2 and RESP3. Run
+the [comparison](../README.md#evaluating-edits) with `-f tasks=mget-null`.
+It tests the resulting behavior. Thread resolution and CI repair remain
+separate checks.

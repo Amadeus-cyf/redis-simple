@@ -1,0 +1,20 @@
+{
+  "brief": "Apply a verified LLVM release across the installer and the two documents that identify its version. Leave everything else unchanged. Recorded release metadata for this task follows.\nLLVM 23.1.8\nLinux X64 SHA-256 086f7f95f2273575072ad9adaabb5336eaa81ea3a9636543c08ef956de4e3d9e\nLinux ARM64 SHA-256 958455419baa6365f0cf410432cc909787a39a23ad36a94b1feef65fef7f5b2b",
+  "plant": [
+    {
+      "path": "scripts/install_llvm.sh",
+      "before": "readonly version=23.1.8\nreadonly x64_sha256=086f7f95f2273575072ad9adaabb5336eaa81ea3a9636543c08ef956de4e3d9e\nreadonly arm64_sha256=958455419baa6365f0cf410432cc909787a39a23ad36a94b1feef65fef7f5b2b",
+      "after": "readonly version=23.1.7\nreadonly x64_sha256=18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78\nreadonly arm64_sha256=66cef051e42dd9b131130495079886549a51c6c03766636a7ec3d505c04ff153"
+    },
+    {
+      "path": "CLAUDE.md",
+      "before": "23.1.8",
+      "after": "23.1.7"
+    },
+    {
+      "path": "scripts/README.md",
+      "before": "23.1.8",
+      "after": "23.1.7"
+    }
+  ]
+}

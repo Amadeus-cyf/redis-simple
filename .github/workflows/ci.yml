@@ -125,6 +125,17 @@ jobs:
             echo "::notice title=The review agent changed::Score it before merging: ${command}"
             echo "This pull request changes the review agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
           fi
+          if git cat-file -e FETCH_HEAD:.github/workflows/edit-eval.yml 2>/dev/null; then
+            for role in auto-fix auto-research; do
+              if ! git diff --quiet FETCH_HEAD HEAD -- ".claude/agents/$role.md"; then
+                tasks=mget-null
+                [[ "$role" == auto-research ]] && tasks="strlen llvm-pins"
+                command="gh workflow run edit-eval.yml -f definition_ref=$HEAD_SHA -f baseline=true -f tasks='$tasks'"
+                echo "::notice title=Score $role before merging::$command"
+                echo "Compare $role with main using \`$command\`." >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
+          fi
           if git diff FETCH_HEAD HEAD -- .github/workflows/automation.yml | grep -q '^+.*anthropics/claude-code-action@'; then
             command="gh workflow run auto-review-fix.yml -f kind=smoke"
             echo "::notice title=The agents' action changed::After merging, check it before the next scheduled run: ${command}"

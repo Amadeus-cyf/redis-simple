@@ -111,7 +111,7 @@ before enabling writes.
 | Question | Evidence |
 | --- | --- |
 | Was an idea worthwhile? | [Blind proposal audit and measured gains](auto-research/README.md#idea-quality) |
-| Did the fixer resolve the issue? | [Check the new head and the original finding](review-fix/README.md#evaluating-fixes). No dedicated model evaluation yet. |
+| Did the fixer resolve the issue? | [Check a planted bug and the real PR head](review-fix/README.md#evaluating-fixes). |
 | Was the observed improvement real? | [Verify targets, CI and the PR head](operations.md#reading-the-outcome-report) |
 
 Run this read-only report from the repository root with authenticated `gh`.
@@ -135,6 +135,28 @@ on the same three tasks. The manual workflow consumes model allowance.
 
 [Compare reviews](review-fix/README.md#evaluating-the-review-agent) on
 four buggy changes and two clean ones. Inspect the actual findings.
+
+### Evaluating edits
+
+[The edit workflow](../../.github/workflows/edit-eval.yml) compares the
+candidate agent definitions against main using one [fix](review-fix/README.md#evaluating-fixes)
+and two [research tasks](auto-research/README.md#features-and-upgrades).
+[The grader](eval_edits.py) checks actual changes against the pinned
+`d594021` snapshot. Run the first command offline. The second uses model
+allowance after this workflow lands on main. Set `CANDIDATE` to a commit.
+
+```sh
+python3 .claude/automation/eval_edits.py check
+gh workflow run edit-eval.yml --ref main -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=1
+```
+
+Each model sees one definition and a few source files. It returns literal
+edits. A fresh runner applies them. Server builds and protocol tests run
+in an unprivileged container with read-only inputs, isolated networking
+and no access to the score files. Only the runner records the exit status.
+One baseline and one candidate cost six calls across all tasks. Inspect
+failures and invalid responses. Missing jobs or artifacts are unavailable.
+These small tests cover code changes. They cannot verify end-to-end autonomy.
 
 ## Evaluating the automation
 

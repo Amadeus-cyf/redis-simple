@@ -101,8 +101,8 @@ history. Three stalls on the same step still trigger a hold. See
 
 [implementation-eval.yml](../../../.github/workflows/implementation-eval.yml)
 tests performance work with [three tasks](eval/implement-tasks/) on
-`d594021`. These fixtures cover optimization choices. Feature parity
-and upgrade safety still need their own checks.
+`d594021`. These fixtures cover optimization choices. The
+[editing tasks](#features-and-upgrades) cover two other research steps.
 
 | Task | Known cost | Expected choice |
 | --- | --- | --- |
@@ -139,3 +139,17 @@ gh workflow run implementation-eval.yml -f definition_ref="$CANDIDATE" -f baseli
   its own target may become a [find](finds.py). It must avoid protected
   paths. The next implementation run remeasures it on current main before
   opening a PR, even on a feature turn. The evaluation job cannot publish it.
+
+### Features and upgrades
+
+Use the [edit comparison](../README.md#evaluating-edits) with
+`-f tasks="strlen llvm-pins"` for the research definition.
+
+- [STRLEN](eval/edit-tasks/strlen.json) removes the handler, declaration
+  and registration. A separate job builds the proposed change and checks
+  read-only registration, arity, binary strings, integer encoding, wrong
+  types and missing keys against the server.
+- [LLVM pins](eval/edit-tasks/llvm-pins.json) replays the 23.1.7 to 23.1.8
+  upgrade from recorded release data. Both architecture checksums, the
+  version and both documents must match the known release. The grader
+  never executes an edited installer or downloads the release.

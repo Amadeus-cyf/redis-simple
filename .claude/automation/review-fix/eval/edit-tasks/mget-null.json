@@ -1,0 +1,10 @@
+{
+  "brief": "Address this review finding in the string command implementation. Clients using HELLO 3 get the wrong null representation from MGET for missing and non-string keys. Preserve existing RESP2 replies, binary values and ordering.",
+  "plant": [
+    {
+      "path": "server/commands/string.cpp",
+      "before": "encoded.append(reply::NullView(client->Protocol()));",
+      "after": "encoded.append(reply::kNullResp2);"
+    }
+  ]
+}
