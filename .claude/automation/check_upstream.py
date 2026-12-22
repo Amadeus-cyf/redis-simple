@@ -252,9 +252,11 @@ def check_submodule(rest, root, run, name, path, repository):
 
 
 def actions_used(root):
-    """{owner/repo: major version} for every action the workflows use: by
-    its tag (`@v7`), or pinned to a commit with its release as a comment
-    (`@<sha>  # v1.0.298`), as Dependabot keeps a pin."""
+    """{owner/repo: (major version, how the workflows name it)} for every
+    action the workflows use. An action is named by its tag (`@v7`), or
+    pinned to a commit with its release as a comment
+    (`@<sha>  # v1.0.298`), as Dependabot keeps a pin: the second value
+    holds "tag", "pin", or both."""
     used = {}
     for path in sorted(glob.glob(os.path.join(root, ".github/workflows",
                                               "*.yml"))):
@@ -262,17 +264,29 @@ def actions_used(root):
             for match in re.finditer(
                     r"uses: *([\w.-]+/[\w.-]+)@(?:v(\d+)\b|[0-9a-f]{40}"
                     r"[ \t]+#[ \t]*v(\d+)\b)", file.read()):
-                used[match[1]] = int(match[2] or match[3])
+                named = used.get(match[1], (0, frozenset()))[1]
+                used[match[1]] = (int(match[2] or match[3]),
+                                  named | {"tag" if match[2] else "pin"})
     return used
 
 
-def check_action(rest, root, run, repository, major):
+def check_action(rest, root, run, repository, major, named=("tag",)):
     tag, latest, from_git = latest_release(rest, run, root, repository)
+    # A pin moves to the release's commit and stays a pin. Told to move
+    # `@v<major>`, which no workflow holds for it, the upgrade would write
+    # the tag over the commit and undo what the pin is for.
+    how = []
+    if "tag" in named:
+        how.append(f"move every {repository}@v{major} in .github/workflows")
+    if "pin" in named:
+        how.append(f"move every pin of {repository} (`@<commit>  # "
+                   f"v{major}.x.y`) in .github/workflows to {tag}'s commit, "
+                   f"with `# {tag}` as its comment, and keep it a pin")
     item = {"name": repository, "repository": repository,
             "current": f"v{major}", "latest": tag,
             "behind": version_key(latest)[0] > major,
             "keywords": [repository],
-            "how": f"move every {repository}@v{major} in .github/workflows"}
+            "how": ", and ".join(how)}
     if from_git:
         item["detail"] = FROM_GIT
     return item
@@ -284,9 +298,9 @@ def check_all(rest, root=ROOT, run=run_command):
     for name, path, repository in submodules(root):
         checks.append((name, lambda n=name, p=path, r=repository:
                        check_submodule(rest, root, run, n, p, r)))
-    for repository, major in actions_used(root).items():
-        checks.append((repository, lambda r=repository, m=major:
-                       check_action(rest, root, run, r, m)))
+    for repository, (major, named) in actions_used(root).items():
+        checks.append((repository, lambda r=repository, m=major, n=named:
+                       check_action(rest, root, run, r, m, n)))
     items = []
     for name, check in checks:
         try:

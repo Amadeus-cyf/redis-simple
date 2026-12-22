@@ -169,6 +169,31 @@ class CheckUpstreamTest(unittest.TestCase):
         self.assertEqual([item["name"] for item in result["behind"]],
                          ["llvm", "mimalloc", "actions/checkout"])
 
+    def test_a_pinned_action_moves_as_a_pin(self):
+        pin = "      - uses: actions/checkout@" + "a" * 40 + "  # v6.0.0\n"
+        self.write(".github/workflows/ci.yml", pin)
+        item = self.check()[1]["actions/checkout"]
+        self.assertEqual((item["current"], item["latest"], item["behind"]),
+                         ("v6", "v7.0.1", True))
+        # No workflow holds `actions/checkout@v6` to move: writing a tag
+        # over the commit would undo the pin.
+        self.assertNotIn("actions/checkout@v6", item["how"])
+        self.assertIn("to v7.0.1's commit, with `# v7.0.1` as its comment, "
+                      "and keep it a pin", item["how"])
+        # By its tag in another workflow as well: both are moved.
+        self.write(".github/workflows/other.yml",
+                   "      - uses: actions/checkout@v6\n")
+        how = self.check()[1]["actions/checkout"]["how"]
+        self.assertTrue(how.startswith(
+            "move every actions/checkout@v6 in .github/workflows, and move "
+            "every pin of actions/checkout (`@<commit>  # v6.x.y`)"), how)
+        # By its tag only, as before.
+        self.write(".github/workflows/ci.yml",
+                   "      - uses: actions/checkout@v6\n")
+        self.assertEqual(
+            self.check()[1]["actions/checkout"]["how"],
+            "move every actions/checkout@v6 in .github/workflows")
+
     def test_submodule_on_a_side_branch_behind_the_release(self):
         compare = self.responses[
             "repos/google/googletest/compare/v1.18.0..."
@@ -440,7 +465,6 @@ class ReleasedAfterTest(unittest.TestCase):
             self.released_after("v1.0.0", "0" * 39 + "1")
 
 
-
 class PinnedActionTest(unittest.TestCase):
     def test_a_commit_pin_counts_by_its_release_comment(self):
         with tempfile.TemporaryDirectory() as root:
@@ -454,8 +478,8 @@ class PinnedActionTest(unittest.TestCase):
                     # A commit without its release cannot be tracked.
                     "      - uses: other/action@" + "c" * 40 + "\n")
             self.assertEqual(check_upstream.actions_used(root),
-                             {"actions/checkout": 7,
-                              "anthropics/claude-code-action": 1})
+                             {"actions/checkout": (7, {"tag"}),
+                              "anthropics/claude-code-action": (1, {"pin"})})
 
 
 if __name__ == "__main__":
