@@ -53,6 +53,33 @@ python3 .claude/automation/eval_idea.py check /tmp/idea.json --profiles .claude/
   Use all false if none was tried, or an empty list for unrelated work.
   Keep the forecast unchanged after seeing results.
 
+## Check runner noise before changing the benchmark
+
+Use `gh workflow run latency-calibration.yml` for a fresh pair of Linux
+runners. Each job uses the same binary throughout. The default and pinned
+controls run in both orders on that machine. The pinned server and client
+use different cores according to the runner's topology. A machine without
+two known, allowed cores cannot provide this comparison.
+
+Set `run` to the run ID. Download its artifacts to a new directory and
+replay them with the judge in this checkout.
+
+```sh
+out=$(mktemp -d)
+gh run download "$run" --pattern 'controls-*' --dir "$out"
+for sample in "$out"/controls-*; do
+  python3 .claude/automation/calibrate_latency.py --replay "$sample"
+done
+```
+
+Record the run ID, commit and client version from the run and machine.json.
+Compare p50 and p99 separately on each architecture. Inspect the largest
+absolute changes as well as typical A/A drift. Count unclear rows and
+false regressions before confirmation. Repeat on independent runners.
+These two pipelined workloads cannot establish a speedup or a tolerance.
+Before changing the gate, check the known slowdowns and gains with
+`python3 .claude/automation/eval_judge.py --baseline-ref origin/main`.
+
 ## Collect observations
 
 ```sh

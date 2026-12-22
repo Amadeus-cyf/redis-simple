@@ -711,6 +711,9 @@ Before committing, run the relevant build and tests.
   `.claude/automation/eval_agent.py` is read-only. Keep independent
   assessments tied to the measured head and report missing coverage.
   Evaluation scores have no effect on the coordinator or the merge gate.
+- Keep `latency-calibration.yml` independent of the benchmark verdict. Use
+  `.claude/automation/calibrate_latency.py` for Linux same-build controls.
+  Repeat on independent runners before changing placement or tolerances.
 - GitHub starts the auto-research routine (next point) between its
   scheduled runs: `.github/workflows/rerun.yml` for a `ci` or `benchmark`
   run that fails (a job that ran out of time included, though its run ends
