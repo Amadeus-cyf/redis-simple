@@ -5,10 +5,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -273,22 +275,56 @@ TEST_F(BackgroundJobsTest, DeletesFilesAndLongPathsAtOnce) {
   EXPECT_FALSE(std::filesystem::exists(Path("second")));
 }
 
-// DIAGNOSTIC ONLY: a child that has not finished in 3 s says where it is.
+// DIAGNOSTIC ONLY: a child that has not finished in 1 s says which step it
+// is in, and goes on waiting there so the parent can look at it.
+volatile sig_atomic_t g_diag_stage = 0;
 void DiagStuckChild(int /*signal*/) {
-  void* frames[64];
-  const int count = backtrace(frames, 64);
-  const char message[] = "\nDIAG fork-test child stuck after 3 s, backtrace:\n";
+  char message[] = "\nDIAG fork-test child stuck after 1 s in step 0\n";
+  message[sizeof(message) - 3] = static_cast<char>('0' + g_diag_stage);
   static_cast<void>(write(2, message, sizeof(message) - 1));
-  backtrace_symbols_fd(frames, count, 2);
-  _exit(97);
+}
+
+// DIAGNOSTIC ONLY: what the system says a stuck child is doing.
+void DiagInspectChild(pid_t child) {
+  std::array<char, 2048> command{};
+  const int pid = static_cast<int>(child);
+  std::snprintf(
+      command.data(), command.size(),
+      "exec 2>&1; echo; echo 'DIAG ps of the stuck child %d:'; "
+      "ps -H -o pid,tid,stat,wchan,pcpu,time,args -p %d; "
+      "echo 'DIAG system calls of the stuck child in one second:'; "
+      "rm -f diag-ktrace.%d; ktrace -f diag-ktrace.%d -p %d; sleep 1; "
+      "ktrace -c -f diag-ktrace.%d -p %d; "
+      "kdump -f diag-ktrace.%d | awk '{print $3, $4}' | sort | uniq -c | "
+      "sort -rn | head -8; echo 'DIAG first lines of that trace:'; "
+      "kdump -f diag-ktrace.%d | head -12; rm -f diag-ktrace.%d; "
+      "echo 'DIAG debugger:'; "
+      "if command -v egdb > /dev/null; then "
+      "egdb -p %d -batch -ex 'info threads' -ex 'thread apply all bt' "
+      "< /dev/null | tail -60; "
+      "elif command -v lldb > /dev/null; then "
+      "lldb -p %d --batch -o 'thread backtrace all' < /dev/null | tail -60; "
+      "else echo 'no debugger installed'; fi; echo 'DIAG end'",
+      pid, pid, pid, pid, pid, pid, pid, pid, pid, pid, pid, pid);
+  // NOLINTNEXTLINE(concurrency-mt-unsafe,cert-env33-c)
+  static_cast<void>(std::system(command.data()));
 }
 
 // Whether `child` exits with status 0 before `timeout`. One that does not
 // is killed.
 bool ExitsCleanly(pid_t child, std::chrono::seconds timeout) {
   const auto deadline = std::chrono::steady_clock::now() + timeout;
+  const auto inspect_at =
+      std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  bool inspected = false;
   int status = 0;
   while (utils::WaitForChild(child, &status, WNOHANG) == 0) {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    if (!inspected && std::getenv("DIAG_INSPECT_CHILD") != nullptr &&
+        std::chrono::steady_clock::now() >= inspect_at) {
+      inspected = true;
+      DiagInspectChild(child);
+    }
     if (std::chrono::steady_clock::now() >= deadline) {
       kill(child, SIGKILL);
       utils::WaitForChild(child, &status, 0);
@@ -312,15 +348,23 @@ TEST_F(BackgroundJobsTest, AChildForkedRightAfterStartCanTakeItsFirstLock) {
     ASSERT_GE(child, 0);
     if (child == 0) {
       signal(SIGALRM, DiagStuckChild);
-      alarm(3);
+      alarm(1);
       // As a saving child does first: allocate, and lock a mutex that no
       // thread has locked.
+      g_diag_stage = 1;
       const auto first_use = std::make_unique<std::mutex>();
+      g_diag_stage = 2;
+      // NOLINTNEXTLINE(concurrency-mt-unsafe)
+      while (std::getenv("DIAG_FAKE_STUCK") != nullptr) {
+        pause();
+      }
       first_use->lock();
+      g_diag_stage = 3;
       first_use->unlock();
+      g_diag_stage = 4;
       _exit(0);
     }
-    ASSERT_TRUE(ExitsCleanly(child, std::chrono::seconds(10)))
+    ASSERT_TRUE(ExitsCleanly(child, std::chrono::seconds(20)))
         << "the child of fork " << fork_number << " did not exit";
   }
 }

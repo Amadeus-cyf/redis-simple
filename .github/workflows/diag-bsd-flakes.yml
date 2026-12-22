@@ -25,6 +25,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: OpenBSD release, main's background threads
+            system: openbsd
+            version: '8.0'
+            install: sudo pkg_add -I cmake-core gdb
+            cc: cc
+            cxx: c++
+            ldflags: -lexecinfo
+            preset: release
+            fix: without
           - name: DragonFly BSD debug, large handoff
             system: dragonflybsd
             version: '6.4.2'
@@ -62,12 +71,11 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
       - name: Build the unit tests
         run: cmake --build --preset ${{ matrix.preset }} --target redis_simple_tests
-      - name: 'OpenBSD: the background save in fresh processes'
+      - name: 'OpenBSD: look at the stuck child of a fork right after Start'
         if: matrix.system == 'openbsd'
-        run: sh diag/stress.sh build/${{ matrix.preset }}/redis_simple_tests 'RdbBackgroundSaveTest.SavesInAChildAndCountsChangesMadeMeanwhile' 3000 12
-      - name: 'OpenBSD: a hundred forks right after Start, in fresh processes'
-        if: matrix.system == 'openbsd'
-        run: sh diag/stress.sh build/${{ matrix.preset }}/redis_simple_tests 'BackgroundJobsTest.AChildForkedRightAfterStartCanTakeItsFirstLock' 60 6
+        run: |
+          command -v egdb lldb gdb ktrace kdump || true
+          DIAG_INSPECT_CHILD=1 sh diag/stress.sh build/${{ matrix.preset }}/redis_simple_tests 'BackgroundJobsTest.AChildForkedRightAfterStartCanTakeItsFirstLock' 12 3
       - name: 'DragonFly BSD: the large handoff in fresh processes'
         if: matrix.system == 'dragonflybsd'
         run: |
