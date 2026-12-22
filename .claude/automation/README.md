@@ -260,11 +260,16 @@ python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.
   selected head, plus the rerun from main cited by its benchmark comment,
   even on a CI repair. Each run counts once. Use `--rates FILE` for a JSON
   map of runner labels to USD per minute.
-- `--runs N` samples the latest N live agent runs on main across the repository
+- `--runs N` samples the latest N live agent slots on main across the repository
   (default 20, zero disables it). Only final aggregate usage and cost are
   retained from transcripts. Missing usage stays unmeasured. Coordinator
   outcome counts include infrastructure failures. They cannot establish
   who caused a failure.
+- A parallel run contributes two slots. Slot 1 reads `transcript`, slot 2
+  reads `transcript-2`. Missing, expired and duplicate transcripts leave that
+  slot's usage unknown. Because those names omit the attempt number, a
+  retried slot keeps its latest outcome but reports unknown start and usage.
+  Collect a fresh snapshot to correct older totals.
 
 ## Merges, CI fixes, and the benchmark
 

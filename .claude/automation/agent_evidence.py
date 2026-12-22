@@ -249,12 +249,17 @@ def usage(archive):
     return numbers
 
 
-def agent_usage(rest, run):
-    """A transcript is named per run, not per attempt. Skip ambiguous runs."""
+def transcript_name(slot):
+    """The two upload steps use distinct artifact names, even if one fails."""
+    return "transcript" if slot == 1 else f"transcript-{slot}"
+
+
+def agent_usage(rest, run, slot=1):
+    """A transcript belongs to a run and slot. Skip ambiguous attempts."""
     try:
         artifacts = rest.get_all(f"{BASE}/actions/runs/{run}/artifacts",
                                  key="artifacts")
-        files = [a for a in artifacts if a["name"] == "transcript"]
+        files = [a for a in artifacts if a["name"] == transcript_name(slot)]
         if len(files) != 1 or files[0].get("expired"):
             return None
         artifact = files[0]
@@ -266,9 +271,9 @@ def agent_usage(rest, run):
         return None
 
 
-def started(rest, run):
-    """Whether Claude started in the run. The agent job uploads a
-    transcript whenever Claude wrote one, so a run without a transcript
+def started(rest, run, slot=1):
+    """Whether Claude started in the slot. The agent job uploads a
+    transcript whenever Claude wrote one, so a slot without a transcript
     stopped before Claude ran: the action refused it (a bot's run, a
     workflow that differs from main's) or its setup failed. An expired
     transcript still counts. None when the artifacts cannot be read."""
@@ -277,11 +282,11 @@ def started(rest, run):
                                  key="artifacts")
     except RestError:
         return None
-    return any(a.get("name") == "transcript" for a in artifacts)
+    return any(a.get("name") == transcript_name(slot) for a in artifacts)
 
 
 def activity(rest, limit):
-    """Latest live main-agent runs, once per GitHub run, including failures."""
+    """Latest live agents on main, once per run and slot, including failures."""
     source = rest.get(f"{BASE}/contents/runs.jsonl"
                       f"?ref={coordinator.STATE_BRANCH}")
     # With proposals the 90-day log can outgrow the Contents API's inline
@@ -292,22 +297,31 @@ def activity(rest, limit):
         raise ValueError("cannot read the coordinator log")
     log = coordinator.read_log(base64.b64decode(source["content"]).decode())
     records = {}
+    ambiguous = set()
     for record in coordinator.own_log(log, "live", "main"):
+        run, slot = record.get("run"), record.get("slot", 1)
+        if not run or type(slot) is not int or slot not in (1, 2):
+            continue
+        key = (run, slot)
+        # Artifact names identify slots but omit the attempt. A single surviving
+        # transcript can belong to the earlier agent even when a retry failed.
+        attempt = record.get("attempt", 1)
+        if type(attempt) is not int or attempt != 1:
+            ambiguous.add(key)
         if (record.get("agent") in ("auto-implement", "auto-review") and
-                record.get("outcome") not in ("skipped", "none", "dry-run")
-                and record.get("run")):
-            # A run's two agents (slot 2, coordinator.plan_second) count
-            # apart; a run's attempts, once.
-            key = (record["run"], record.get("slot", 1))
+                record.get("outcome") not in ("skipped", "none", "dry-run")):
             records.pop(key, None)
             records[key] = record
     result = []
-    for record in list(records.values())[-limit:]:
-        run = record["run"]
-        row = {"run": run, "agent": record["agent"], "outcome": record["outcome"],
-               "started": started(rest, run), "usage": agent_usage(rest, run)}
+    for (run, slot), record in list(records.items())[-limit:]:
+        row = {"run": run, "slot": slot, "attempt": record.get("attempt", 1),
+               "agent": record["agent"], "outcome": record["outcome"],
+               "started": None, "usage": None}
+        if (run, slot) not in ambiguous:
+            row["started"] = started(rest, run, slot)
+            row["usage"] = agent_usage(rest, run, slot)
         if record["agent"] == "auto-implement" and record.get("action") == "implement":
-            row.update(main=record.get("main"), attempt=record.get("attempt", 1),
+            row.update(main=record.get("main"),
                        ideas=eval_idea.recorded(record.get("ideas")))
             if type(record.get("opened")) is int:
                 row["opened"] = record["opened"]
