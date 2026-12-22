@@ -20,8 +20,9 @@ exactly, or as a substring when no name matches exactly; functions of the
 same name in different files or objects are added together, as
 compare_callgrind.py does.
 
-Callgrind can lose track of returns (it does in the event loop's poll and
-the clock it reads, on aarch64 and x86_64 alike): a call that never
+Callgrind can lose track of returns (on aarch64 it does in the event loop's
+poll and the clock it reads; an x86_64 profile lost them only in the
+startup frames valgrind names "(below main)"): a call that never
 returns gets the cost of all that runs after it, and its inclusive cost
 exceeds the workload's total. Only those functions and the ones above them
 in the call graph lose their inclusive shares (Profile.distrusted); every
@@ -227,10 +228,10 @@ def print_text(result, wanted):
     for workload, entry in result["workloads"].items():
         print(f"== {workload}: {entry['total']:,} instructions")
         if not entry["calls_tracked"]:
-            print("!! callgrind lost track of returns in this profile (an "
-                  "inclusive cost exceeds the total, as on Linux aarch64): "
-                  "inclusive shares are not shown, and only a self share "
-                  "can reach the gate")
+            print("!! callgrind lost track of returns in this profile: the "
+                  "functions whose inclusive cost exceeds the total, and "
+                  "the functions that call them, show n/a and reach the "
+                  "gate only by their self share")
         print(f"{'self %':>7} {'incl %':>7}  function")
         for function in entry["functions"]:
             inclusive = function["inclusive"]
@@ -248,8 +249,9 @@ def print_text(result, wanted):
                                f"a {match['needed_cut']}% cut of its cost")
             elif match["reachable"] is None:
                 verdict = (f"unknown: its self share is below the "
-                           f"{result['gate']}% gate, and this profile's "
-                           f"inclusive costs are not usable")
+                           f"{result['gate']}% gate, and its inclusive "
+                           f"cost is not usable (callgrind lost a return "
+                           f"in it or below it)")
             else:
                 verdict = (f"cannot reach the {result['gate']}% gate: at "
                            f"most {match['inclusive']}% even at no cost")
