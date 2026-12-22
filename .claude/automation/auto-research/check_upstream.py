@@ -28,7 +28,7 @@ published as a release (mimalloc's v3.5.4), a draft's, and a prerelease's,
 so each item read that way says in its detail that the tag may have no
 release yet.
 
-Usage: .claude/automation/check_upstream.py [--json]
+Usage: .claude/automation/auto-research/check_upstream.py [--json]
 Exits 0 whatever it finds; an item it could not check carries "error". A
 git command or `build_latest_redis.sh` that has not answered in
 TIMEOUT_SECONDS counts as failed: nothing watches an unattended run. The
@@ -45,10 +45,10 @@ import sys
 import tempfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 from gh_rest import Rest, RestError  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 STYLE_GUIDE = "https://google.github.io/styleguide/cppguide.html"
 TIMEOUT_SECONDS = 120
 # The detail of every item whose release was read as a git tag.

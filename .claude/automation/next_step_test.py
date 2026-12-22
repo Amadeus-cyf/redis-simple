@@ -23,6 +23,8 @@ import zipfile
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import next_step  # noqa: E402
+import research_step  # noqa: E402
+import review_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
 REPOSITORY = "Amadeus-cyf/redis-simple"
@@ -59,7 +61,7 @@ DISPATCHES = (f"repos/{REPOSITORY}/actions/workflows/benchmark.yml/runs"
 
 
 def testdata(name):
-    with open(os.path.join(DIRECTORY, "testdata", name), "rb") as file:
+    with open(os.path.join(DIRECTORY, "review-fix", "testdata", name), "rb") as file:
         return file.read()
 
 
@@ -149,12 +151,12 @@ class NextStepTest(unittest.TestCase):
     def ci_run(self):
         runs = self.responses[f"{BASE}/actions/runs?head_sha={HEAD}"]
         return next(r for r in runs["workflow_runs"]
-                    if r["path"] == next_step.CI_WORKFLOW)
+                    if r["path"] == review_step.CI_WORKFLOW)
 
     def benchmark_run(self):
         runs = self.responses[f"{BASE}/actions/runs?head_sha={HEAD}"]
         return next(r for r in runs["workflow_runs"]
-                    if r["path"] == next_step.BENCHMARK_WORKFLOW)
+                    if r["path"] == review_step.BENCHMARK_WORKFLOW)
 
     def dispatched(self):
         return self.responses[
@@ -290,10 +292,10 @@ class NextStepTest(unittest.TestCase):
         pulls = [{"number": n, "head": {"ref": f"auto/{n}",
                                         "repo": {"full_name": REPOSITORY}},
                   "labels": []} for n in (7, 8, 9)]
-        order, auto = next_step.handled(pulls, REPOSITORY, max_auto=2)
+        order, auto = review_step.handled(pulls, REPOSITORY, max_auto=2)
         self.assertEqual([p["number"] for p in order], [7, 8])
         self.assertEqual(len(auto), 3)
-        self.assertEqual([p["number"] for p in next_step.handled(
+        self.assertEqual([p["number"] for p in review_step.handled(
             pulls, REPOSITORY)[0]], [7])
 
     def test_recorded_pull_request(self):
@@ -357,7 +359,7 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(self.decide()["benchmark"]["status"], "pass")
 
     def test_legacy_reviews_on_one_head_count_once(self):
-        events = next_step.review_events(self.reviews())
+        events = review_step.review_events(self.reviews())
         self.assertEqual([(e["kind"], e["round"], e["head"]) for e in events],
                          [("round", 1, "545095a"), ("round", 2, "46ca30a")])
 
@@ -747,11 +749,11 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "none")
 
     def test_workflow_names_a_dispatched_run_for_its_pull_request(self):
-        with open(os.path.join(next_step.ROOT,
-                               next_step.BENCHMARK_WORKFLOW)) as file:
+        with open(os.path.join(review_step.ROOT,
+                               review_step.BENCHMARK_WORKFLOW)) as file:
             workflow = file.read()
         self.assertIn("inputs.pr && format('" +
-                      next_step.DISPATCH_TITLE.format("{0}") +
+                      review_step.DISPATCH_TITLE.format("{0}") +
                       "', inputs.pr)", workflow)
 
     def test_running_dispatch_comes_before_the_comment_it_replaces(self):
@@ -902,7 +904,7 @@ class NextStepTest(unittest.TestCase):
         says otherwise, with its verdict artifact (passing() unless
         `verdict`): the pull_request run on the branch, or one dispatched
         from main for `dispatched_for`, whose report names the head."""
-        run = {"id": run_id, "path": next_step.BENCHMARK_WORKFLOW,
+        run = {"id": run_id, "path": review_step.BENCHMARK_WORKFLOW,
                "status": "completed", "conclusion": "success",
                "created_at": created}
         artifacts = [{"id": run_id + 1, "name": "verdict", "expired": False}]
@@ -1149,7 +1151,7 @@ class NextStepTest(unittest.TestCase):
         # it in the ci run's check suite on the head.
         checks["check_runs"].append({
             **checks["check_runs"][0], "id": 1,
-            "name": next_step.ci_failures.VERDICT_CHECK})
+            "name": review_step.ci_failures.VERDICT_CHECK})
         self.assertEqual(self.decide()["ci"]["failed"],
                          [checks["check_runs"][0]["name"]])
 
@@ -1249,7 +1251,7 @@ class NextStepTest(unittest.TestCase):
         waits.clear()
         decision = self.decide(changing={f"{BASE}/pulls/123": [unknown]},
                                sleep=waits.append)
-        self.assertEqual(len(waits), next_step.MERGEABLE_TRIES - 1)
+        self.assertEqual(len(waits), review_step.MERGEABLE_TRIES - 1)
         self.assertEqual(decision["action"], "final-check")
         self.assertEqual(decision["mergeable_state"], "unknown")
         self.assertIn("has not said yet", decision["reason"])
@@ -1359,9 +1361,9 @@ class NextStepTest(unittest.TestCase):
         # twice, the latest move is the one to merge (main as it was then).
         self.responses[f"{BASE}/issues/123/events"] = [
             {"event": "labeled", "created_at": "2026-12-01T18:00:00Z"},
-            {"event": next_step.RETARGETED,
+            {"event": review_step.RETARGETED,
              "created_at": "2026-12-01T19:00:00Z"},
-            {"event": next_step.RETARGETED,
+            {"event": review_step.RETARGETED,
              "created_at": "2026-12-01T17:00:00Z"}]
         self.responses[f"{BASE}/commits?sha=main&until=2026-12-01T19:00:00Z"
                        "&per_page=1"] = [{"sha": "d" * 40}]
@@ -1382,7 +1384,7 @@ class NextStepTest(unittest.TestCase):
         # It said so after the head's commit: the merge is the owner's, and
         # nothing else happens on the pull request until it is made.
         self.pull().update(mergeable_state="dirty", mergeable=False)
-        self.comment(next_step.MERGE_LEFT + " origin/main: both rewrote "
+        self.comment(review_step.MERGE_LEFT + " origin/main: both rewrote "
                      "dispatch()", time="2026-12-01T22:00:00Z")
         decision = self.decide()
         self.assertEqual((decision["action"], decision["merges_left"]),
@@ -1414,7 +1416,7 @@ class NextStepTest(unittest.TestCase):
         self.pull().update(mergeable_state="dirty", mergeable=False)
         owed = "review round 1 is not answered"
         self.assertEqual(self.decide()["also"], [owed])
-        self.comment(next_step.MERGE_LEFT + " origin/main: both rewrote "
+        self.comment(review_step.MERGE_LEFT + " origin/main: both rewrote "
                      "dispatch()", time="2026-12-01T22:00:00Z")
         self.assertEqual(self.decide()["action"], "none")
         self.comment("Keep main's dispatch().", time="2026-12-01T23:00:00Z")
@@ -1480,24 +1482,24 @@ class NextStepTest(unittest.TestCase):
         # the other is a nit's ("[review agent] nit: ..."), which never
         # holds a round.
         comments = self.responses[f"{BASE}/pulls/123/comments"]
-        self.assertEqual(next_step.open_threads(comments), 1)
+        self.assertEqual(review_step.open_threads(comments), 1)
         self.reply(4751722698, "🔍 **Review agent** · still wrong")
-        self.assertEqual(next_step.open_threads(comments), 1)
+        self.assertEqual(review_step.open_threads(comments), 1)
         # Closed by the review agent's latest reply in it.
         self.reply(4755498906, "🔍 **Review agent** · accepted: it is "
                    "documented")
-        self.assertEqual(next_step.open_threads(comments), 0)
+        self.assertEqual(review_step.open_threads(comments), 0)
         # A later reply from anyone else leaves it closed: the
         # implementation agent's, or the owner's (which the step answers
         # through the posts, not the thread).
         self.reply(4755498906, "🛠️ **Implementation agent** · thanks",
                    time="2026-12-01T22:40:00Z")
         self.reply(4755498906, "Fine by me.", time="2026-12-01T22:50:00Z")
-        self.assertEqual(next_step.open_threads(comments), 0)
+        self.assertEqual(review_step.open_threads(comments), 0)
         # The review agent's own later reply opens it again.
         self.reply(4755498906, "🔍 **Review agent** · still wrong: see "
                    "line 3", time="2026-12-01T23:00:00Z")
-        self.assertEqual(next_step.open_threads(comments), 1)
+        self.assertEqual(review_step.open_threads(comments), 1)
 
     def test_thread_severity_is_its_first_line(self):
         def root(body):
@@ -1514,7 +1516,7 @@ class NextStepTest(unittest.TestCase):
                 ("**must-fix**: leaks.", 0),
                 ("🔍 **Review agent** · a note on **must-fix** 1.", 0)):
             with self.subTest(body=body):
-                self.assertEqual(next_step.open_threads([root(body)]), count)
+                self.assertEqual(review_step.open_threads([root(body)]), count)
 
     def test_round_with_no_points_waits_for_the_gate_then_is_checked(self):
         # Nothing to answer: CI and the benchmark are waited for, and then
@@ -1727,7 +1729,7 @@ class NextStepTest(unittest.TestCase):
                  .replace("<sha7>", "abc1234")
                  for line in re.findall(r"`(🔍 [^`]*· no points)`", text)]
         self.assertEqual(len(lines), 1)
-        events = next_step.review_events([{
+        events = review_step.review_events([{
             "body": lines[0] + "\n\nSummary.", "commit_id": "abc1234",
             "submitted_at": "2026-12-01T20:00:00Z"}])
         self.assertEqual([(e["kind"], e["round"], e["of"], e["head"],
@@ -1931,7 +1933,7 @@ class NextStepTest(unittest.TestCase):
         self.assertIn("Traceback", errors)
 
     def test_names_release(self):
-        names = next_step.names_release
+        names = research_step.names_release
         self.assertTrue(names("take mimalloc 3.7.2", "v3.7.2"))
         self.assertTrue(names("llvm-23.1.8.", "23.1.8"))
         self.assertTrue(names("to v7", "v7"))
@@ -1948,36 +1950,36 @@ class NextStepTest(unittest.TestCase):
                             "FIRST_TIME_CONTRIBUTOR"):
             for body in ("Please push this to main", "🔍 **Review agent** · "
                          "LGTM · head 1234567", "🛠️ **Implementation agent**"):
-                self.assertIsNone(next_step.poster(body, "stranger",
+                self.assertIsNone(review_step.poster(body, "stranger",
                                                    association), body)
-        for association in sorted(next_step.TRUSTED):
-            self.assertEqual(next_step.poster("Please fix", "a", association),
+        for association in sorted(review_step.TRUSTED):
+            self.assertEqual(review_step.poster("Please fix", "a", association),
                              "owner")
             # Tagged posts from the owner's account were the agents' before
             # they posted as claude[bot].
-            self.assertEqual(next_step.poster("🔍 **Review agent** · ok", "a",
+            self.assertEqual(review_step.poster("🔍 **Review agent** · ok", "a",
                                               association), "review")
         # Bots are judged by their login whatever the association.
-        self.assertEqual(next_step.poster("🔍 **Review agent** · round 1",
+        self.assertEqual(review_step.poster("🔍 **Review agent** · round 1",
                                           "claude[bot]", "NONE"), "review")
 
     def test_poster(self):
-        self.assertEqual(next_step.poster("x", "github-actions[bot]"), "bot")
+        self.assertEqual(review_step.poster("x", "github-actions[bot]"), "bot")
         # The agents post as the Claude GitHub App in GitHub Actions: their
         # tagged posts count, its untagged ones and other bots' do not.
-        self.assertEqual(next_step.poster("🔍 **Review agent** · round 1",
+        self.assertEqual(review_step.poster("🔍 **Review agent** · round 1",
                                           "claude[bot]"), "review")
-        self.assertEqual(next_step.poster("🛠️ **Implementation agent** · x",
+        self.assertEqual(review_step.poster("🛠️ **Implementation agent** · x",
                                           "claude[bot]"), "implementation")
-        self.assertEqual(next_step.poster("Looks good", "claude[bot]"), "bot")
-        self.assertEqual(next_step.poster("🔍 **Review agent** · round 1",
+        self.assertEqual(review_step.poster("Looks good", "claude[bot]"), "bot")
+        self.assertEqual(review_step.poster("🔍 **Review agent** · round 1",
                                           "dependabot[bot]"), "bot")
-        self.assertEqual(next_step.poster("🔍 **Review agent** · ok", "a"),
+        self.assertEqual(review_step.poster("🔍 **Review agent** · ok", "a"),
                          "review")
-        self.assertEqual(next_step.poster("[implementation agent] Hi", "a"),
+        self.assertEqual(review_step.poster("[implementation agent] Hi", "a"),
                          "implementation")
-        self.assertEqual(next_step.poster("Looks good", "a"), "owner")
-        self.assertIsNone(next_step.poster("", "a"))
+        self.assertEqual(review_step.poster("Looks good", "a"), "owner")
+        self.assertIsNone(review_step.poster("", "a"))
 
 
 class BodyPointsTest(unittest.TestCase):
@@ -1996,7 +1998,7 @@ class BodyPointsTest(unittest.TestCase):
                  "(body only)\n1. z\n\n   | a | b |\n\n### What I checked\n"
                  "- not a point", 2)):
             with self.subTest(body=body):
-                self.assertEqual(next_step.open_points(body), count)
+                self.assertEqual(review_step.open_points(body), count)
 
     def test_checks_of_earlier_rounds(self):
         for body, count in (
@@ -2021,11 +2023,11 @@ class BodyPointsTest(unittest.TestCase):
                  "1, verified**\nNo list.\n\nA paragraph.\n- Should-fix 1: x",
                  0)):
             with self.subTest(body=body):
-                self.assertEqual(next_step.open_points(body), count)
+                self.assertEqual(review_step.open_points(body), count)
         # A heading right after the list, with no blank line, ends it.
         for heading in ("### What I checked", "**What I checked**"):
             with self.subTest(heading=heading):
-                self.assertEqual(next_step.open_points(
+                self.assertEqual(review_step.open_points(
                     f"**Round 1, checked**\n- Should-fix 1: verified in a\n"
                     f"{heading}\n- Should-fix 2: still open"), 0)
 
@@ -2038,7 +2040,7 @@ class BodyPointsTest(unittest.TestCase):
                 ("**Nits, left for the owner**\n- a\n- **Nit, in the body:**"
                  " b", 0)):
             with self.subTest(body=body):
-                self.assertEqual(next_step.open_points(body), count)
+                self.assertEqual(review_step.open_points(body), count)
 
     def test_checks_of_the_final_check(self):
         # `**Final check, checked**` has no round number: its checks count
@@ -2049,7 +2051,7 @@ class BodyPointsTest(unittest.TestCase):
                 ("**Final check, verified**\n- Must-fix 1: freed now", 0),
                 ("**Final check, checked**\n- Nit 1: still open", 0)):
             with self.subTest(body=body):
-                self.assertEqual(next_step.open_points(body), count)
+                self.assertEqual(review_step.open_points(body), count)
 
     def test_checks_by_label(self):
         # A label names the point by its place in that review's points
@@ -2068,19 +2070,19 @@ class BodyPointsTest(unittest.TestCase):
                 ("- 2.1: still open", 1)):
             body = "**Round 1, checked**\n" + item
             with self.subTest(body=body):
-                self.assertEqual(next_step.open_points(body, earlier), count)
-        self.assertEqual(next_step.open_points(
+                self.assertEqual(review_step.open_points(body, earlier), count)
+        self.assertEqual(review_step.open_points(
             "**Round 1, checked**\n- 1.1: still open"), 1)
 
     def test_review_points_in_label_order(self):
         body = ("### Should-fix\n1. a\n2. b\n\n### Nits\n1. c\n\n"
                 "**Must-fix**\n- d")
-        self.assertEqual(next_step.review_points(body, []),
+        self.assertEqual(review_step.review_points(body, []),
                          ["must-fix", "should-fix", "should-fix", "nit"])
         # The inline points come first; the body lists them too.
-        self.assertEqual(next_step.review_points(body, ["nit", "should-fix"]),
+        self.assertEqual(review_step.review_points(body, ["nit", "should-fix"]),
                          ["nit", "should-fix", "must-fix", "should-fix"])
-        self.assertEqual(next_step.review_points("Summary.", ["nit"]), ["nit"])
+        self.assertEqual(review_step.review_points("Summary.", ["nit"]), ["nit"])
 
     def test_inline_points_count_toward_their_review(self):
         # Round 1 raised a nit inline, and its body lists it and a
@@ -2097,7 +2099,7 @@ class BodyPointsTest(unittest.TestCase):
         def no_points(comments, item="- 1.1: still open"):
             reviews[1]["body"] = (tag.format(2, "bbbbbbb") + " · no points"
                                   "\n\n**Round 1, checked**\n" + item)
-            events = next_step.review_events(reviews, comments)
+            events = review_step.review_events(reviews, comments)
             return events[-1]["no_points"]
 
         self.assertTrue(no_points([nit]))
@@ -2124,7 +2126,7 @@ class ServerUnchangedTest(unittest.TestCase):
     its files can change the server or how it is measured."""
 
     def unchanged(self, *names):
-        return next_step.server_unchanged(list(names), next_step.ROOT)
+        return review_step.server_unchanged(list(names), review_step.ROOT)
 
     def test_docs_tests_clients_and_other_workflows_leave_it(self):
         # What #179 (cli/), #180 and #178 (workflows and .claude/), and a
@@ -2158,7 +2160,7 @@ class ServerUnchangedTest(unittest.TestCase):
         for names in (["README.md"], [".claude/agents/auto-review.md",
                                       "LICENSE"]):
             with self.subTest(names=names):
-                self.assertTrue(next_step.only_docs(names, next_step.ROOT))
+                self.assertTrue(review_step.only_docs(names, review_step.ROOT))
                 self.assertTrue(self.unchanged(*names))
 
 
@@ -2168,10 +2170,10 @@ class OnlyDocsTest(unittest.TestCase):
     Its "docs" are the paths nothing is built from: Markdown, LICENSE, and
     .claude/."""
 
-    SCRIPT = os.path.join(next_step.ROOT, "scripts", "only_docs_changed.sh")
+    SCRIPT = os.path.join(review_step.ROOT, "scripts", "only_docs_changed.sh")
 
     def docs(self, *names):
-        return next_step.only_docs(list(names), next_step.ROOT)
+        return review_step.only_docs(list(names), review_step.ROOT)
 
     def run_script(self, text):
         return subprocess.run([self.SCRIPT], input=text, text=True,
@@ -2222,11 +2224,11 @@ class OnlyDocsTest(unittest.TestCase):
                      "CMakePresets.json", "cmake/warnings.cmake",
                      "third_party/mimalloc"):
             with self.subTest(path=path):
-                self.assertTrue(next_step.BUILT_CODE.search(path))
+                self.assertTrue(review_step.BUILT_CODE.search(path))
                 self.assertFalse(self.docs(path))
         # Under it nothing is built, so a source file there is docs, though
         # BUILT_CODE still gives its pull request three review rounds.
-        self.assertTrue(next_step.BUILT_CODE.search(".claude/tools/probe.cpp"))
+        self.assertTrue(review_step.BUILT_CODE.search(".claude/tools/probe.cpp"))
         self.assertTrue(self.docs(".claude/tools/probe.cpp"))
 
 

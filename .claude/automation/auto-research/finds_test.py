@@ -14,7 +14,7 @@ import unittest
 import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import coordinator  # noqa: E402
 import finds  # noqa: E402
 

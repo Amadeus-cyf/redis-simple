@@ -19,7 +19,7 @@ import unittest
 import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import hot_functions  # noqa: E402
 
 PROFILE = os.path.join(DIRECTORY, "testdata", "binary-collections.cg")

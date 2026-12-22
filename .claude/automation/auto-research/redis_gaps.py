@@ -28,7 +28,7 @@ import tarfile
 import urllib.request
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 TABLE = os.path.join(ROOT, "server", "commands", "command.cpp")
 ARCHIVE = "https://github.com/redis/redis/archive/refs/tags/{version}.tar.gz"
 TIMEOUT_SECONDS = 120

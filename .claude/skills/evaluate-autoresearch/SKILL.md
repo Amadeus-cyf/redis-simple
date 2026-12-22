@@ -8,6 +8,26 @@ description: Screen redis-simple optimization ideas before coding or evaluate th
 Run from the repository root with Python 3. Only collecting a new snapshot
 needs an authenticated `gh`. Keep temporary files outside the checkout.
 
+## Separate research from review
+
+Read `agent`, `loop` and `provider` in the run log or evaluation snapshot.
+`auto-research` investigates ideas, implements features and upgrades, and
+hands off new PRs. Score proposals only for its `implement` step.
+`auto-review` reviews independently. Count `auto-fix` in the review loop
+even when it opens a CI repair PR. Keep legacy `auto-implement` records
+and their forecasts. Leave missing loop values unclassified.
+A successful step measures progress. Check the PR head, CI and benchmark
+to count an optimization gain.
+
+Use `.claude/automation/auto-research/` for profiling, idea scoring and
+planted slowdowns. Use `.claude/automation/review-fix/` for review tasks
+and CI repairs. For routing changes, test both loops and Codex publication.
+
+```sh
+python3 -m unittest discover -s .claude/automation -p 'automation_loops_test.py'
+python3 -m unittest discover -s .claude/automation -p 'codex_*_test.py'
+```
+
 ## Screen optimization ideas before coding
 
 For each proposal, check previous PRs, the ledger and rejected attempts.
@@ -33,7 +53,7 @@ cat > /tmp/idea.json <<'EOF'
   "test": "Compare tied ZRANGE replies with Redis and remeasure collections"
 }
 EOF
-python3 .claude/automation/eval_idea.py check /tmp/idea.json --profiles .claude/automation/testdata
+python3 .claude/automation/auto-research/eval_idea.py check /tmp/idea.json --profiles .claude/automation/auto-research/testdata
 ```
 
 - For instructions, use the actual profile directory from
@@ -52,6 +72,11 @@ python3 .claude/automation/eval_idea.py check /tmp/idea.json --profiles .claude/
   objects in `ideas`. Add `selected` to each, true only for the one tried.
   Use all false if none was tried, or an empty list for unrelated work.
   Keep the forecast unchanged after seeing results.
+- For an [attempted change that missed its target](../../automation/auto-research/README.md#handoff-and-unsuccessful-experiments),
+  set `rejection` to the selected target and measured `baseline` and
+  `candidate` in matching units. Record the command and numbers in the
+  summary and ledger. Use null for an untested proposal or an opened PR.
+  Count a measured rejection as a completed step. Never count it as a gain.
 
 ## Check runner noise before changing the benchmark
 
@@ -98,7 +123,7 @@ includes attempts without PRs and is independent of the PR sample.
 Give the reviewer only the following sheet, which omits choices and results.
 
 ```sh
-python3 .claude/automation/eval_idea.py blind snapshot.json > /tmp/proposals.json
+python3 .claude/automation/auto-research/eval_idea.py blind snapshot.json > /tmp/proposals.json
 ```
 
 Against the recorded base, check that the problem exists, the mechanism
