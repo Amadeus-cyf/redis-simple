@@ -218,8 +218,8 @@ def raised_no_points(rest, body, earlier=None):
     return open_points(body, earlier) == 0
 
 
-def open_threads(review_comments):
-    """How many of the review agent's must-fix and should-fix threads are
+def open_thread_ids(review_comments):
+    """Which of the review agent's must-fix and should-fix threads are
     open: those whose latest reply from the review agent does not close
     them. Replies from anyone else leave a thread as it is. A thread's
     replies name its first comment in in_reply_to_id."""
@@ -235,7 +235,11 @@ def open_threads(review_comments):
                 threads[comment.get("id", f"#{index}")] = False
         elif root in threads:
             threads[root] = bool(_CLOSED.match(first_line(comment["body"])))
-    return sum(not closed for closed in threads.values())
+    return [key for key, closed in threads.items() if not closed]
+
+
+def open_threads(review_comments):
+    return len(open_thread_ids(review_comments))
 
 
 def by_review_agent(item):

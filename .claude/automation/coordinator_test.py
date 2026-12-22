@@ -8,6 +8,7 @@ import datetime
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -741,14 +742,20 @@ class WorkflowTest(unittest.TestCase):
         # action_required (runs 50980552791 and 50980552625).
         with open(os.path.join(coordinator.ROOT, ".github", "workflows",
                                "automation.yml")) as file:
-            jobs = file.read().split("\n  agent:\n")[1]
-        jobs = jobs.split("\n  codex:\n")[0].split("\n  agent_2:\n")
-        self.assertEqual(len(jobs), 2)
-        for job in jobs:
-            self.assertIn("claude_code_oauth_token:", job)
-            [checkout] = job.split("- uses: actions/checkout@")[1:]
-            checkout = checkout.split("\n      - ")[0]
-            self.assertIn("persist-credentials: false", checkout)
+            text = file.read().split("\njobs:\n")[1]
+        # Each job by its name: only a job's header is indented by two
+        # spaces. The read-only reviewer holds the model's token too.
+        header = re.compile(r"^  (\w+):$", re.MULTILINE)
+        jobs = dict(zip(header.findall(text), header.split(text)[2::2]))
+        holders = {name for name, job in jobs.items()
+                   if "claude_code_oauth_token:" in job}
+        self.assertLessEqual({"agent", "agent_2"}, holders)
+        for name in sorted(holders):
+            checkouts = jobs[name].split("- uses: actions/checkout@")[1:]
+            self.assertTrue(checkouts, name)
+            for checkout in checkouts:
+                self.assertIn("persist-credentials: false",
+                              checkout.split("\n      - ")[0], name)
 
 
 class RetryLabelTest(unittest.TestCase):

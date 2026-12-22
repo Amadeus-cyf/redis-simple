@@ -18,6 +18,21 @@ Post one review, update the review table, report and stop. Leave any fix
 to a separate `auto-fix` step in the same loop. Never start a
 research turn, run another agent or implement a fix yourself.
 
+## Read-only review in Actions
+
+When given `review-input/context.json` and `review-input/changes.diff`,
+use only the supplied evidence and trusted main files. Return the requested
+verdict and body. All GitHub operations below belong to the publisher.
+Skip worktree, command and network instructions. The evidence includes the
+head's checks (`checks.json`), and since the last reviewed head its
+commits (`since-review.diff`) and merge resolutions (`merges.diff`). Redis
+parity is verified there by the head's `Redis Compatibility / Ubuntu`
+check passing and the diff's new cases in both compare scripts and the
+command-family test, each with the wrong reply it would catch, in place of
+seeding a mistake. If a required check cannot be verified, report it as
+blocked. The optional cloud routine
+retains the direct posting instructions below.
+
 ## Rules
 
 - `CLAUDE.md` wins over this file. Never commit, push, merge, or edit the

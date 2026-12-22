@@ -1,4 +1,4 @@
-"""Read-only Codex review, then publication by a separate trusted job.
+"""Codex review preparation and shared publication for read-only reviewers.
 
 The model has neither a publishing token nor control of the destination,
 review tags, draft transition, or review event. Never execute the PR tree.
@@ -71,23 +71,27 @@ SCHEMA = {
 }
 
 
-def live(rest, plan, step):
+def live(rest, plan, step, *, provider="codex"):
     """Check the exact eligible review before spending and again before posting."""
     number, head = plan["pr"], plan["head"]
-    if (plan.get("provider") != "codex" or plan["agent"] != "auto-review" or
+    allowed = ("pass", "not-needed")
+    if provider == "claude":
+        allowed += ("judge-changed",)
+    if (provider not in ("claude", "codex") or
+            plan.get("provider", "claude") != provider or plan["agent"] != "auto-review" or
             plan["mode"] != "live" or plan["ref"] != "main" or
             plan["main"] != os.environ["GITHUB_SHA"] or
             step["action"] not in ("review", "final-check") or
             type(number) is not int or number < 1 or
             not re.fullmatch("[0-9a-f]{40}", head)):
-        raise ValueError("invalid fallback plan")
+        raise ValueError("invalid review plan")
     if plan.get("loop", "review") != "review":
         raise ValueError("reviews belong to the review loop")
     current, failed = coordinator.next_decision(pr=number, loop=plan.get("loop"))
     if (failed or current.get("pr") != number or current.get("head") != head or
-            current.get("open_threads") != 0 or
+            current.get("open_threads") != (step.get("open_threads") if provider == "claude" else 0) or
             current.get("ci", {}).get("state") != "success" or
-            current.get("benchmark", {}).get("status") not in ("pass", "not-needed") or
+            current.get("benchmark", {}).get("status") not in allowed or
             any(current.get(key) != step.get(key) for key in
                 ("pr", "head", "action", "round", "max_rounds", "approvable",
                  "reviews_used", "fixes_used", "base", "branch"))):
@@ -113,10 +117,13 @@ def snapshot(rest, pull, step):
             reviews = rows
         if resource == "pulls/{}/comments" and step["action"] in ("review", "final-check"):
             context["required_checks"] = review_threads.outstanding(reviews, rows)
+            context["blocking_threads"] = review_step.open_thread_ids(rows)
+            if len(context["blocking_threads"]) != step["open_threads"]:
+                raise ValueError("thread state changed")
         context[resource] = [
             {"author": row["user"]["login"], "body": row["body"],
              "association": row.get("author_association"),
-             **{key: row.get(key) for key in ("id", "path", "line", "commit_id",
+             **{key: row.get(key) for key in ("id", "node_id", "path", "line", "commit_id",
                                                 "state", "in_reply_to_id")}}
             for row in rows if trusted(row)]
     return json.dumps(context, sort_keys=True)
@@ -128,7 +135,7 @@ def digest(context):
     fields count here, so a CI run ending during the run discards nothing:
     the gates are checked live instead."""
     data = json.loads(context)
-    if isinstance(data.get("step"), dict):
+    if isinstance(data, dict) and isinstance(data.get("step"), dict):
         data["step"] = stable(data["step"])
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
@@ -161,13 +168,13 @@ test evidence or an incomplete diff. Never claim to have run tests.
 """)
 
 
-def render(step, pull, result):
+def render(step, pull, result, *, provider="codex"):
     """Validate the answer and let only verified gates produce a clean tag."""
     if not isinstance(result, dict) or set(result) != {"verdict", "body"}:
-        raise ValueError("invalid Codex report")
+        raise ValueError("invalid review report")
     if not isinstance(result["body"], str):
-        raise ValueError("invalid Codex report")
-    text = result["body"].strip()
+        raise ValueError("invalid review report")
+    text = review_threads.quiet(result["body"].strip())
     if (not text or len(text) > 18000 or "<!--" in text or
             "🔍" in text or "**Conclusion:" in text or "\0" in text):
         raise ValueError("invalid review body")
@@ -177,7 +184,8 @@ def render(step, pull, result):
         raise ValueError("invalid round")
     points = review_body.body_points(text)
     marker = coordinator.REVIEW_MARKER
-    contents = f"{marker}\n\nCodex review\n\n{text}"
+    name = {"claude": "Claude", "codex": "Codex"}[provider]
+    contents = f"{marker}\n\n{name} review\n\n{text}"
     if result["verdict"] == "changes":
         for severity in ("must-fix", "should-fix"):
             pattern = rf"(?m)^- \*\*{severity}\*\* [^\s:]+:[1-9]\d* +\S.+$"
@@ -192,6 +200,12 @@ def render(step, pull, result):
         return f"{PREFIX}{tag}\n{contents}", None
     if result["verdict"] == "clean":
         review_threads.require_checks(text, [])
+    if (provider == "claude" and result["verdict"] == "clean" and
+            not review_step.open_points(text) and not step["approvable"] and
+            (step.get("judge_changed") or step["benchmark"]["status"] == "judge-changed")):
+        return (f"{PREFIX}final check · head {head[:7]} · not ready: judge change\n"
+                f"{contents}\n\n**Conclusion: not ready**: the owner judges a "
+                "change to the benchmark judge", None)
     if (result["verdict"] != "clean" or review_step.open_points(text) or
             not step["approvable"] or step.get("judge_changed") or
             step["ci"]["state"] != "success" or step.get("open_threads") != 0 or
@@ -204,8 +218,9 @@ def render(step, pull, result):
             f"Head {head}, round {number} of {total}\n\n{text}\n\n{end}")
 
 
-def publish(rest, writer, plan, step, result, wait=time.sleep):
-    current, pull = live(rest, plan, step)
+def publish(rest, writer, plan, step, result, *, provider="codex",
+            wait=time.sleep):
+    current, pull = live(rest, plan, step, provider=provider)
     context = snapshot(rest, pull, current)
     if digest(context) != os.environ["SNAPSHOT"]:
         raise ValueError("the review context changed")
@@ -213,20 +228,40 @@ def publish(rest, writer, plan, step, result, wait=time.sleep):
         # null while GitHub computes it after a push or a change of main.
         pull = settle(rest, f"repos/{REPO}/pulls/{plan['pr']}",
                       lambda p: p.get("mergeable") is not None, wait)
-    body, comment = render(current, pull, result)
-    if comment:
+    replies = {}
+    if provider == "claude":
+        result, replies = review_threads.checked(context, result)
+    remaining = current["open_threads"] - len(replies)
+    body, comment = render(dict(current, open_threads=remaining), pull, result, provider=provider)
+    if comment or result.get("verdict") == "clean":
+        # A clean final check that leaves a judge change to the owner
+        # accounts for the open body points too, LGTM or not.
         review_threads.require_checks(result["body"], json.loads(context)["required_checks"])
     number, head = plan["pr"], plan["head"]
+    # Every check that can come before the first write does, so a refusal
+    # posts nothing: replies that close threads, or a tagged review that
+    # lost its LGTM comment, would each read as a finished review.
+    fresh = rest.get(f"repos/{REPO}/pulls/{number}")
+    if (fresh["head"]["sha"] != head or fresh["state"] != "open" or
+            fresh["draft"] or fresh["base"]["sha"] != plan["main"] or
+            not ci_failures.driven(fresh, REPO)):
+        raise ValueError("pull request changed during publication")
     # Only the trusted publisher gets a credential for the collaborator who
     # posts the tagged COMMENT. No approval event or branch writes.
-    publisher = authenticate(rest)
-    # Every check before the first write, so a refusal posts nothing: a
-    # tagged review that lost its LGTM comment would read as one.
-    current = rest.get(f"repos/{REPO}/pulls/{number}")
-    if (current["head"]["sha"] != head or current["state"] != "open" or
-            current["draft"] or current["base"]["sha"] != plan["main"] or
-            not ci_failures.driven(current, REPO)):
-        raise ValueError("pull request changed during publication")
+    read_token = os.environ.get("GH_TOKEN", "")
+    publisher = authenticate(rest, provider=provider)
+    if replies:
+        review_threads.publish(writer, REPO, plan, replies)
+        # Repeat the gates after the replies. Never use an old head or
+        # assume that a request to close a thread actually closed it.
+        publication_token = os.environ["GH_TOKEN"]
+        os.environ["GH_TOKEN"] = read_token
+        try:
+            current, pull = live(rest, plan, dict(step, open_threads=remaining),
+                                 provider=provider)
+        finally:
+            os.environ["GH_TOKEN"] = publication_token
+        body, comment = render(current, pull, result, provider=provider)
     review = writer.send("POST", f"repos/{REPO}/pulls/{number}/reviews",
                          dict(event="COMMENT", commit_id=head, body=body))
     if not review_step.by_review_agent(review):
@@ -234,7 +269,7 @@ def publish(rest, writer, plan, step, result, wait=time.sleep):
     if comment:
         writer.send("POST", f"repos/{REPO}/issues/{number}/comments",
                     {"body": comment})
-    elif not current["draft"]:
+    elif not fresh["draft"]:
         subprocess.run(["gh", "pr", "ready", str(number), "--undo",
                         "--repo", REPO], check=True)
     review_loop.update(rest, writer, REPO, number,
@@ -243,8 +278,9 @@ def publish(rest, writer, plan, step, result, wait=time.sleep):
                 ledger=[], left_for_owner="")
 
 
-def authenticate(rest):
-    os.environ["GH_TOKEN"] = os.environ.pop("CODEX_PUBLISH_TOKEN")
+def authenticate(rest, *, provider="codex"):
+    secret = {"claude": "REVIEW_PUBLISH_TOKEN", "codex": "CODEX_PUBLISH_TOKEN"}[provider]
+    os.environ["GH_TOKEN"] = os.environ.pop(secret, "")
     if not os.environ["GH_TOKEN"]:
         raise ValueError("missing publisher credential")
     login = rest.get("user")["login"]
