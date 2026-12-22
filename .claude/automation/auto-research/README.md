@@ -108,9 +108,11 @@ research's otherwise. A dispatch with `improve` asks for one any day.
 - **What went wrong:** failed or held runs, repeated usage limits, the
   owner's posts on driven PRs, and driven PRs closed unmerged. The agents'
   notes for the owner and the PRs merged by hand come with it.
-- **The PR:** one cause, its failing case first (a unit test or a new
-  evaluation task), on an `improve/` branch. Review, the model judge and
-  the owner take it like any labeled PR.
+- **Aim:** better agents in both loops (research, review, fix, and the
+  reviewers beside them), through their definitions, briefs and scripts.
+- **The PR:** every cause it finds, a commit each with its failing case (a
+  unit test or a new evaluation task), on an `improve/` branch. Review,
+  the model judge and the owner take it like any labeled PR.
 - **Nothing left to change:** the turn completes as `rejected`, with a
   ledger line per cause. The next turn's brief carries those lines.
 - **Limits and the off switch:** [Safeguards](../operations.md#safeguards).

@@ -893,19 +893,22 @@ Before committing, run the relevant build and tests.
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
   step.
-- Once a week the research loop proposes a change to the automation
-  itself. Sunday's scheduled research turn, or a research dispatch with
-  `improve`, goes to the improve agent when
+- Once a week the research loop improves the automation's agents from
+  their recent runs. Sunday's scheduled research turn, or a research
+  dispatch with `improve`, goes to the improve agent when
   `.claude/automation/improve_step.py` finds an improvement due: no
   `improve/` pull request open or opened in the last six days, green CI
   on main, and something that went wrong in the last two weeks (failed
   or held runs, repeated usage limits, the owner's posts on driven pull
   requests, and driven ones closed unmerged), which the agents' notes for
   the owner and the pull requests merged by hand that changed the
-  automation come with. It opens one
-  pull request on an `improve/` branch, whose failing case (a unit test
-  or a new evaluation task) shows the failure it would have prevented;
-  the review loop, the model judge, and the owner take it from there.
+  automation come with. It opens one pull request on an `improve/`
+  branch that fixes every cause it finds, in either loop's agents or
+  what drives them (definitions, briefs, skills, and the scripts that
+  plan and check their steps), each in a commit of its own with a
+  failing case (a unit test or a new evaluation task) that shows the
+  failure it would have prevented; the review loop, the model judge,
+  and the owner take it from there.
   When nothing is left to change, the turn completes as `rejected` with
   a ledger line per cause, which the next turn's brief carries. Such a
   pull request never changes the workflows, `scripts/measure/`, the

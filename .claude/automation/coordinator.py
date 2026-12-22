@@ -35,8 +35,9 @@ A run's rules (README.md, "Coordinator"):
   judges the automation (PROTECTED). One that does goes to the owner.
 - Improvement: Sunday's scheduled research turn, or a research dispatch
   with `improve`, goes to the improve agent when a week's improvement is
-  due (improve_step.py): one pull request on an improve/ branch that would
-  have prevented a recent failure. Otherwise the turn is research's.
+  due (improve_step.py): one pull request on an improve/ branch that
+  fixes what went wrong in either loop's recent runs, through the agents
+  and what drives them. Otherwise the turn is research's.
 - Model judge: a live review run on main also picks at most one change to
   the agents for change-eval.yml to grade (change_judge.py), which the
   worker's judge job starts. It waits while Claude waits, and its grade
@@ -800,9 +801,11 @@ def improve_brief():
 Your pull request goes on the branch above, an `improve/` one. It exists
 to change the automation, so the hard rule that an `auto/` pull request
 never changes what decides, runs, or judges it does not apply. These do:
-- Open at most one pull request, for one cause from the decision's
-  `evidence`. Stop after opening it and marking it ready. Never review,
-  repair, close, or otherwise change an existing pull request.
+- Open at most one pull request, with a fix for every cause in the
+  decision's `evidence` that still needs one, in either loop, each in a
+  commit of its own with its failing case. Stop after opening it and
+  marking it ready. Never review, repair, close, or otherwise change an
+  existing pull request.
 - It never changes {kept}, an evaluation's scorer (`eval_*.py`), an
   existing file under {inputs} (a new one is welcome), or the
   coordinator's {guards}. The coordinator hands a pull request that does

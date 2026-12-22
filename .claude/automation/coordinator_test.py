@@ -989,9 +989,23 @@ class ImproveTest(unittest.TestCase):
                      coordinator.improve_step.GUARDS):
             self.assertIn(f"`{name}`", text)
         self.assertIn('"evidence"', text)
+        self.assertIn("a fix for every cause", text)
         self.assertIn("- 2026-12-06 · improve · retries · added a test", text)
         self.assertNotIn("a finding", text)
         self.assertNotIn("an optimization, Redis feature", text)
+
+    def test_its_definition_aims_at_every_other_agent(self):
+        # A new agent's definition joins the improve agent's aim.
+        agents = os.path.join(coordinator.ROOT, ".claude", "agents")
+        with open(os.path.join(agents, "auto-improve.md"),
+                  encoding="utf-8") as file:
+            text = file.read()
+        others = sorted(name for name in os.listdir(agents)
+                        if name.endswith(".md") and
+                        name != "auto-improve.md")
+        self.assertTrue(others)
+        for name in others:
+            self.assertIn(f"`{name}`", text)
 
     def test_the_workflows_run_it_and_let_the_owner_switch_it(self):
         workflows = os.path.join(coordinator.ROOT, ".github", "workflows")

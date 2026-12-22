@@ -4,10 +4,12 @@ what its pull request may not change.
 
 Once a week the research loop can spend its turn on the automation
 itself. On Sunday's scheduled research turn, or a research dispatch with
-`improve`, the improve agent (.claude/agents/auto-improve.md) proposes
-one change to the agents or the automation that would have prevented a
-failure of the last WINDOW, with that case as a failing test or a new
-evaluation task, as one pull request on an improve/ branch. The review
+`improve`, the improve agent (.claude/agents/auto-improve.md) fixes what
+went wrong in either loop's runs of the last WINDOW, through the agents
+(the research agent, the review and fix agents, and those beside them)
+and what drives them: every cause it finds, each with its case as a
+failing test or a new evaluation task, in one pull request on an
+improve/ branch. The review
 loop reviews and fixes it like any pull request labeled auto-loop, the
 model judge grades it (change_judge.py), and the owner merges it or not.
 When the step is not due, the turn is research's.
