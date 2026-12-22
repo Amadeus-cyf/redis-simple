@@ -16,6 +16,8 @@ research. Only the owner merges.
 
 - The loop follows `auto/` branches in this repository. Each gets one kind
   label such as `autoresearch: feature` or `autoresearch: ci fix`.
+- The title's tag names the agent that opened it: `[auto-fix]` for a CI or
+  flaky-test fix, `[autoresearch]` for research.
 - [auto-loop.yml](../../../.github/workflows/auto-loop.yml) adds `auto-loop`
   to other same-repository PRs once ready for review. Removing it opts out
   of automatic review. Reopening or marking ready does not restore it.

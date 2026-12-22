@@ -812,8 +812,12 @@ Before committing, run the relevant build and tests.
   slowdown's (until then it is exploratory). Never edit a record to make a
   judge pass.
 - Research opens `auto/` PRs titled `[autoresearch] Area: what changes`,
-  with at most two open. The review loop can review one PR while it
-  fixes a different one. The three definitions in `.claude/agents/`
+  with at most two open. The fix agent titles a CI or flaky-test fix it
+  opens `[auto-fix] Area: what changes`, so the tag names the agent that
+  opened it (`codex_implement.FIX_TAG` and `RESEARCH_TAG` for Codex's,
+  which its tests check against the definitions). The review loop can
+  review one PR while it fixes a different one.
+  The three definitions in `.claude/agents/`
   separate responsibilities. `auto-research.md` owns `implement` and
   `upgrade` through initial handoff. `auto-review.md` owns `review` and
   `final-check`. `auto-fix.md` owns repairs, CI fixes, `ready` and `close`.
