@@ -282,7 +282,8 @@ macOS x86_64 HSET throughput down 33.0%, inside that row's 44.9% band.
   shared runners' tails move too much to bound. Such a row is shown, and only
   a change that counts fails it.
 - **The verdict's "Guarantee" lines** state the slowdowns each platform
-  rules out, for each platform all of whose rows are within their tolerances.
+  rules out, for each platform all of whose rows are within their tolerances
+  apart from corroborated ones (step 6), whose metrics they leave out.
 
 How a row shows it:
 
@@ -307,6 +308,56 @@ How a row shows it:
    change that counts, or the whole interval beyond the tolerance, is a
    `regression`; otherwise it stays `unclear`, and `next_step.py` dispatches a
    full run.
+6. A throughput or latency row still unclear on both measurements is
+   **corroborated** instead ("Not shown within its tolerance, but its
+   workload's server CPU is") when all three hold:
+   - its workload's server CPU row on that platform is within its
+     tolerance;
+   - its metric's median slowdown across all that platform's rows is at
+     most half its tolerance (`SHIFT_SHARE`);
+   - its slowdown does not repeat: one of its two measurements, on its own,
+     is slower by at most 3.5 times its tolerance (`REPEAT_LIMIT`).
+
+   Those rows are timed at the client, where a shared runner's other work
+   moves one row's tail far more than the server's CPU time, and seldom in
+   both measurements. A slowdown the CPU does not show, such as a stall,
+   stays `unclear` when it moves the metric's rows together or repeats in
+   both measurements. A change that counts still fails the row.
+
+   **Not caught:** a stall confined to one workload that slows its rows by
+   at most 3.5 times their tolerance in one of the two measurements (87.5%
+   for a p99 row).
+
+   The evidence, from replays of saved runs:
+
+   | Runs | Without step 6 | With it |
+   | --- | --- | --- |
+   | 13 of a commit against itself (2026-12-17) | 10 unclear | none unclear |
+   | Planted stall (`stall-round-3-dense`) | unclear | unclear |
+   | That stall in one workload only | unclear in 8 workloads | in 7 of them |
+   | `eval_judge.py` corpus, gains | 2 false alarms | none |
+   | `eval_judge.py` corpus, slowdowns | 4 of 5 caught | the same 4 |
+
+   - **The 13 runs:** `main` and `experiment/pin-cpus` against themselves,
+     50076081183, 50076101531, 50076120066, 50076137956, 50076176287,
+     50076193281, 50076212672, 50159006613, 50159015027, 50159024337,
+     50159032777, 50159041467, and 50159049328.
+   - **The metric's shift:** across 22 runs without a slowdown, each
+     metric's median slowdown on each platform stayed within 4.4%. The
+     stall's p99 moved +206% (x86_64) and +305% (arm64).
+   - **One workload:** each workload's rows from the stall, swapped into
+     `no-change-2026-12-16-1` and `-2`. Of the 8 workloads whose p99 it
+     moved on both measurements, 7 stay `unclear`, their p99 up 141% to
+     467%, 4.3 to 18.3 times their tolerance in each measurement. x86_64
+     `AOF everysec, pipeline 16`, up 32%, passes.
+   - **The repeat limit:** in 27 runs without a slowdown (the 13, the
+     corpus' 5 no-change runs and 3 gains, and runs 49499633177,
+     49812388378, 49873496301, 49880424235, 49907667215, and 50973665844,
+     of pull requests that left the server unchanged), the smaller of a
+     corroborated row's two slowdowns reached 2.9 times its tolerance. On
+     both together one reached 7.6 times, which no bound on both together
+     could tell from the stall: arm64 p99 `AOF always, pipeline 16 / SET`,
+     +364% and then -1% (49907667215).
 
 These rows have their own tolerance, since the runner's disk syncs, threads,
 or a key's TTL move them more than the rest of their metric:

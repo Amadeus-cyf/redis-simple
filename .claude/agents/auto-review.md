@@ -89,7 +89,8 @@ the code around it, and the earlier rounds and their threads.
   any platform, in any metric (the judge reads throughput and p50 and p99
   latency too, and every row must show it is within its platform's
   tolerance: read its "Guarantee" and "Within its tolerance when measured
-  again" lines). A verdict other than `pass` is
+  again" lines, and "but its workload's server CPU is" for a throughput or
+  latency row the CPU corroborated). A verdict other than `pass` is
   a must-fix
   ("no confirmed gain"), with the numbers: the implementation agent
   investigates it on this pull request, never in a new one. A full run's
