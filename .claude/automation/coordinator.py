@@ -966,18 +966,41 @@ def alert_body(streak, run_url):
     return "\n".join(lines) + "\n"
 
 
+# A page of pull requests, and the most pages read for one answer.
+PULLS_PAGE = 100
+PULLS_PAGES = 10
+
+
+def pulls_since(rest, since, repository=REPOSITORY):
+    """The pull requests opened since `since`, open or closed, newest
+    first: a page at a time until one reaches back past it (that page's
+    older ones come along)."""
+    pulls = []
+    for page in range(1, PULLS_PAGES + 1):
+        batch = rest.get(f"repos/{repository}/pulls?state=all&sort=created"
+                         f"&direction=desc&per_page={PULLS_PAGE}&page={page}")
+        pulls += batch
+        if (len(batch) < PULLS_PAGE or
+                parse_time(batch[-1]["created_at"].replace(
+                    "Z", "+00:00")) < since):
+            break
+    return pulls
+
+
 def gather_finds(rest, now, notes, out, repository=REPOSITORY, *,
                  attempted=()):
     """The real gains evaluations found (finds.py) that no note and no
     `auto/` pull request names yet, their patches saved into the plan
-    folder `out` for the agent. None on any error: a find never fails a
-    run."""
+    folder `out` for the agent. The pull requests are those opened while a
+    find lasts (finds.MAX_AGE): a fixed number of the latest covered only
+    two weeks when many were opened, and a find named in an older one was
+    offered again. None on any error: a find never fails a run."""
     try:
-        pulls = rest.get(f"repos/{repository}/pulls?state=all&per_page=50")
+        pulls = pulls_since(rest, now - handoff.MAX_AGE, repository)
         taken = notes + "\n".join(
             f"{p.get('title') or ''}\n{p.get('body') or ''}" for p in pulls
             if p["head"]["ref"].startswith("auto/"))
-    except (RestError, KeyError, TypeError):
+    except (RestError, KeyError, TypeError, ValueError):
         return []
     listed = []
     for find, patch in handoff.gather(rest, repository, now, taken,

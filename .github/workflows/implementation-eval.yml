@@ -335,8 +335,9 @@ jobs:
           path: scorecard.md
           retention-days: 90
       # A real gain an agent found here, which this isolated run cannot
-      # publish: the coordinator's next performance run takes it from this
-      # artifact (finds.py) and opens the pull request through every gate.
+      # publish: the coordinator's next implementation run takes it from
+      # this artifact (finds.py) and opens the pull request through every
+      # gate.
       - uses: actions/upload-artifact@v7
         if: always() && hashFiles('finds/finds.json') != ''
         with:

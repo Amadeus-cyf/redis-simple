@@ -1359,6 +1359,48 @@ class FindsTest(unittest.TestCase):
         self.assertEqual(coordinator.gather_finds(rest, MONDAY_1500, "",
                                                   "/nowhere"), [])
 
+    def test_the_pull_requests_read_cover_as_long_as_a_find_lasts(self):
+        def pull(days, body=""):
+            opened = MONDAY_1500 - datetime.timedelta(days=days)
+            return {"head": {"ref": "auto/x"}, "title": "t", "body": body,
+                    "created_at": opened.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+        # 100 pull requests in two weeks, as in 2026-12 (50 in 14 days,
+        # #163 to #212): the pull request that names a 20-day-old find is
+        # on the second page, which ends past the 30 days a find lasts.
+        named = pull(20, "from eval-1-candidate-old-1")
+        pages = {1: [pull(14 * n / 100) for n in range(100)],
+                 2: ([pull(15)] * 40 + [named] + [pull(29)] * 40
+                     + [pull(31)] * 19),
+                 3: [pull(40, "eval-9-never-read")]}
+        asked = []
+
+        def get(path):
+            asked.append(path)
+            return pages[int(path.rsplit("page=", 1)[1])]
+
+        rest = unittest.mock.Mock()
+        rest.get.side_effect = get
+        with tempfile.TemporaryDirectory() as out, \
+                unittest.mock.patch.object(coordinator.handoff, "gather",
+                                           return_value=[]) as gather:
+            self.assertEqual(coordinator.gather_finds(
+                rest, MONDAY_1500, "ledger text", out), [])
+        taken = gather.call_args.args[3]
+        self.assertIn("eval-1-candidate-old-1", taken)
+        self.assertNotIn("eval-9-never-read", taken)
+        self.assertEqual(asked, [
+            f"repos/{coordinator.REPOSITORY}/pulls?state=all&sort=created"
+            f"&direction=desc&per_page=100&page={page}" for page in (1, 2)])
+        # A page without the date it is cut by offers no find, as any
+        # other error does.
+        pages[1] = [dict(pull(1), created_at="soon")] * 100
+        with unittest.mock.patch.object(coordinator.handoff,
+                                        "gather") as gather:
+            self.assertEqual(coordinator.gather_finds(
+                rest, MONDAY_1500, "", "/nowhere"), [])
+        gather.assert_not_called()
+
     def test_only_reported_ids_from_the_plan_count_in_either_slot(self):
         names = ["eval-7-a-t-1", "eval-8-a-t-1"]
         for slot in (1, 2):
