@@ -49,7 +49,9 @@ flowchart LR
 ### Runs GitHub starts
 
 [auto-loop.yml](../../.github/workflows/auto-loop.yml) labels ready
-same-repository PRs and wakes the review workflow. The [optional cloud
+same-repository PRs and wakes the review workflow. A PR runs its own copy
+of it, so the PR that adds the review workflow has none to wake until it
+merges: the step says so and passes. The [optional cloud
 routine](operations.md#runs-github-starts) has separate event triggers.
 
 ### Pull requests it drives

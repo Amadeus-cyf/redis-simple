@@ -5,6 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import ANY, Mock, patch
 
@@ -16,6 +20,25 @@ import next_step
 import research_step
 import review_step
 import next_step_test as github
+
+
+# A gh for RelayTest: "gh api --paginate PATH --jq FILTER" prints the file
+# $GH_WORKFLOWS through jq, as gh's --jq does, and fails as gh does when
+# there is no such file; anything else is noted in $GH_CALLS.
+FAKE_GH = """
+import os, subprocess, sys
+arguments = sys.argv[1:]
+if arguments[0] != "api":
+    with open(os.environ["GH_CALLS"], "a") as calls:
+        calls.write(" ".join(arguments) + "\\n")
+    sys.exit(0)
+if not os.path.exists(os.environ["GH_WORKFLOWS"]):
+    sys.exit("gh: Server Error (HTTP 502)")
+with open(os.environ["GH_WORKFLOWS"]) as workflows:
+    sys.exit(subprocess.run(
+        ["jq", "-r", arguments[arguments.index("--jq") + 1]],
+        stdin=workflows).returncode)
+"""
 
 
 class Decisions(unittest.TestCase):
@@ -359,3 +382,68 @@ class Coordinator(unittest.TestCase):
         for caller in (research, review):
             self.assertIn("\nconcurrency:\n", caller)
         self.assertNotIn("secrets: inherit", review + research)
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq stands in for gh's --jq")
+class RelayTest(unittest.TestCase):
+    """auto-loop.yml's dispatch step, as a pull request's own copy of that
+    file runs it, with FAKE_GH as its gh."""
+
+    REVIEW = ".github/workflows/auto-review-fix.yml"
+    OTHERS = [".github/workflows/auto-loop.yml",
+              ".github/workflows/auto-research.yml"]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        gh = self.directory / "gh"
+        gh.write_text(f"#!{sys.executable}{FAKE_GH}")
+        gh.chmod(0o755)
+        relay = (Path(c.ROOT) / ".github/workflows/auto-loop.yml").read_text()
+        step = relay.split("- name: Dispatch auto-review-fix.yml on main\n")[1]
+        script = []
+        for line in step.split("        run: |\n")[1].splitlines():
+            if line.strip() and not line.startswith(" " * 10):
+                break
+            script.append(line[10:])
+        (self.directory / "step.sh").write_text("\n".join(script) + "\n")
+
+    def dispatch(self, known):
+        """The step's exit status, what it printed, and the gh calls it
+        made after asking which workflows GitHub knows: those at the paths
+        `known`, or with None the question fails."""
+        workflows, calls = self.directory / "known", self.directory / "calls"
+        calls.write_text("")
+        if known is not None:
+            workflows.write_text(json.dumps(
+                {"total_count": len(known),
+                 "workflows": [{"path": path, "state": "active"}
+                               for path in known]}))
+        done = subprocess.run(
+            ["bash", "-e", str(self.directory / "step.sh")],
+            capture_output=True, text=True, env={
+                "PATH": f"{self.directory}{os.pathsep}{os.environ['PATH']}",
+                "REPOSITORY": "owner/name", "NUMBER": "216",
+                "ACTION": "ready_for_review", "GH_CALLS": str(calls),
+                "GH_WORKFLOWS": str(workflows)})
+        return done.returncode, done.stdout, calls.read_text().splitlines()
+
+    def test_starts_the_review_loop_main_has(self):
+        status, _, calls = self.dispatch([*self.OTHERS, self.REVIEW])
+        self.assertEqual((status, calls), (0, [
+            "workflow run auto-review-fix.yml --repo owner/name --ref main "
+            "-f kind=auto -f hint=#216 ready_for_review"]))
+
+    def test_the_pull_request_adding_the_loop_passes_and_starts_nothing(self):
+        # Main has no auto-review-fix.yml until this pull request merges,
+        # and its "ready for review" runs this copy of auto-loop.yml.
+        status, printed, calls = self.dispatch(self.OTHERS)
+        self.assertEqual((status, calls), (0, []))
+        self.assertIn("::notice title=No review loop to start::", printed)
+        self.assertIn("#216", printed)
+
+    def test_a_question_github_does_not_answer_fails_the_step(self):
+        status, _, calls = self.dispatch(None)
+        self.assertNotEqual(status, 0)
+        self.assertEqual(calls, [])

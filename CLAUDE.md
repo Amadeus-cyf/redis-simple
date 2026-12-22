@@ -758,7 +758,11 @@ Before committing, run the relevant build and tests.
   call `automation.yml` and share one quota and writer. Restrict both
   planners and the publisher to the caller's loop. Test the rules in code,
   as `next_step.py`'s are. Every trigger runs main's workflow file, and
-  every job checks out `main`. Only the agent job holds Claude credentials,
+  every job checks out `main`. `auto-loop.yml` is the one a pull request
+  runs from its own copy, so its dispatch starts nothing, and passes, while
+  the workflow it names is not on `main` yet (`RelayTest`): only the pull
+  request that adds or renames that workflow meets this, and `main`'s runs
+  still find it. Only the agent job holds Claude credentials,
   in the `auto-research` environment, which only `main` deploys to. Only the
   Record job writes the `auto-research-state` branch (the run log). An
   `auto/` pull request never changes what decides, runs, or judges the
