@@ -56,6 +56,19 @@ class ScreenTest(unittest.TestCase):
         idea["basis"] = "self"
         self.assertGreater(eval_idea.estimate(idea, profiles)["forecast_pct"], 2)
 
+    def test_a_trusted_inclusive_cost_predicts_beside_lost_returns(self):
+        # The same profile: callgrind lost a return below Loop::Run(), not
+        # below AppendBulkString, whose inclusive cost (500,000 of
+        # 1,000,000, its memcpy included) is therefore a forecast.
+        profiles = hot_functions.load([str(DATA / "aarch64-collections.cg")])
+        name = next(n for n in profiles["aarch64-collections"].names()
+                    if "AppendBulkString" in n)
+        idea = dict(PROPOSAL, target="instructions/aarch64-collections",
+                    function=name, basis="inclusive", cut_pct=4)
+        self.assertEqual(eval_idea.estimate(idea, profiles)["forecast_pct"], 2.0)
+        idea["basis"] = "self"
+        self.assertEqual(eval_idea.estimate(idea, profiles)["forecast_pct"], 0.12)
+
     def test_retry_needs_new_evidence(self):
         old = estimate(history="retry")
         self.assertEqual(eval_idea.screen(old)[0], "skip")

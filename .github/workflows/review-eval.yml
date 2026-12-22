@@ -3,9 +3,11 @@ name: review-eval
 # Scores the review agent on changes whose answer is known
 # (.claude/automation/review-fix/eval/review-tasks/, eval_review.py). Each task's
 # change is reviewed once by the agent's definition at `definition_ref`,
-# and with `baseline` once more by main's, and the scorecard compares
-# them. The owner starts it, for a change to .claude/agents/auto-review.md
-# before merging it, since every run spends model usage (Opus at xhigh).
+# and with `baseline` once more by main's. `attempts` repeats both, since
+# a review varies from run to run, and the scorecard compares them over
+# every attempt. The owner starts it, for a change to
+# .claude/agents/auto-review.md before merging it, since every run spends
+# model usage (Opus at xhigh).
 #
 # The job holds the model's token, so the agent only reads and searches
 # files in its checkout: --tools leaves it Read, Grep, and Glob, and
@@ -145,7 +147,11 @@ jobs:
           rm -rf evaluator
       # A review that ends without its structured report fails this step:
       # it is reviewed once more, a read-only review being cheap, and the
-      # job fails only when that one also gives none.
+      # job fails only when that one also gives none. The retry does not
+      # help against the subscription's usage limit, which the action
+      # reports the same way ("did not return structured_output"): the
+      # second review meets the same limit. Start the run again after the
+      # limit resets, with fewer `attempts` or `tasks`.
       - name: Review the change
         id: claude
         continue-on-error: true
@@ -164,9 +170,14 @@ jobs:
             --permission-mode dontAsk
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
+      # No always(): continue-on-error keeps the job passing after a failed
+      # first review, so this step runs then. It must not run after a
+      # cancel, the job's timeout, or a failed setup step, which may have
+      # left the tasks' answers on disk. Its `with:` is the first review's
+      # (eval_review_test.py compares them): change both together.
       - name: Review again, since the first gave no report
         id: again
-        if: always() && steps.claude.outputs.structured_output == ''
+        if: steps.claude.outputs.structured_output == ''
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

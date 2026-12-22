@@ -365,14 +365,18 @@ class UsageTest(unittest.TestCase):
             return self.archive([dict(type="result", total_cost_usd=value,
                                       usage=dict.fromkeys(evidence.TOKENS, value))])
         rest.download.side_effect = download
-        for artifacts, expected in (([two, one], [1, 2]), ([two], [None, 2]),
-                                    ([one], [1, None]), ([one, two, two], [1, None]),
-                                    ([one, dict(two, expired=True)], [1, None])):
+        # A slot started when its transcript is listed, even one that has
+        # expired or is listed twice: only its usage is unknown then.
+        for artifacts, started, expected in (
+                ([two, one], [True, True], [1, 2]),
+                ([two], [False, True], [None, 2]),
+                ([one], [True, False], [1, None]),
+                ([one, two, two], [True, True], [1, None]),
+                ([one, dict(two, expired=True)], [True, True], [1, None])):
             rest.get_all.return_value = artifacts
             rows = evidence.activity(rest, 20)
             self.assertEqual([r["slot"] for r in rows], [1, 2])
-            self.assertEqual([r["started"] for r in rows],
-                             [one in artifacts, len(artifacts) > 1 or two in artifacts])
+            self.assertEqual([r["started"] for r in rows], started)
             self.assertEqual([(r["usage"] or {}).get("total_cost_usd")
                               for r in rows], expected)
             self.assertEqual([(r["usage"] or {}).get("input_tokens")
