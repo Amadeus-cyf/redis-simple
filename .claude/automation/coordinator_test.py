@@ -770,6 +770,80 @@ class RetryLabelTest(unittest.TestCase):
         self.assertIsNone(coordinator.labeled_retry(rest, "o/r"))
 
 
+class WaitTest(unittest.TestCase):
+    def test_a_usage_limit_holds_claude_until_its_reset(self):
+        self.assertEqual(coordinator.usage_wait([], MONDAY_1500),
+                         (MONDAY_1500, MONDAY_1500))
+        reset = MONDAY_1500 + datetime.timedelta(hours=2)
+        limited = record(MONDAY_1500, outcome="usage-limit",
+                         usage_reset=int(reset.timestamp()))
+        self.assertEqual(coordinator.usage_wait([limited], MONDAY_1500),
+                         (reset, reset))
+        # A reset nobody reported holds for the fallback, and confirms
+        # nothing.
+        unknown = record(MONDAY_1500, outcome="usage-limit")
+        until, confirmed = coordinator.usage_wait([unknown], MONDAY_1500)
+        self.assertEqual(until, MONDAY_1500 + coordinator.model_quota.FALLBACK)
+        self.assertEqual(confirmed, MONDAY_1500)
+
+    def test_claude_waits_for_a_limit_or_the_weeks_pace(self):
+        self.assertIsNone(coordinator.claude_waits([], MONDAY_1500, None))
+        reset = MONDAY_1500 + datetime.timedelta(hours=2)
+        limited = record(MONDAY_1500, outcome="usage-limit",
+                         usage_reset=int(reset.timestamp()))
+        self.assertIn("a usage limit, until 2026-12-14 17:00",
+                      coordinator.claude_waits([limited], MONDAY_1500,
+                                               None))
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        week = int((opened + datetime.timedelta(days=7)).timestamp())
+        self.assertEqual(coordinator.claude_waits(
+            [], MONDAY_1500, lambda: (0.3, week)),
+            "the week's quota runs ahead of an even pace")
+        self.assertIsNone(coordinator.claude_waits(
+            [], MONDAY_1500, lambda: (0.25, week)))
+
+
+class JudgeJobTest(unittest.TestCase):
+    """automation.yml's job that starts the model judge, which no run on
+    a branch can test."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               "automation.yml"), encoding="utf-8") as file:
+            text = file.read().split("\njobs:\n")[1]
+        header = re.compile(r"^  (\w+):$", re.MULTILINE)
+        cls.jobs = dict(zip(header.findall(text), header.split(text)[2::2]))
+
+    def test_it_only_starts_change_eval_from_main(self):
+        job = self.jobs["judge"]
+        permissions = job.split("    permissions:\n", 1)[1].split("\n    ")[0]
+        self.assertEqual(permissions.split("#")[0].strip(), "actions: write")
+        for held in ("secrets.", "environment:", "actions/checkout",
+                     "python3"):
+            self.assertNotIn(held, job)
+        self.assertIn("inputs.loop == 'review'", job)
+        self.assertIn("github.ref == 'refs/heads/main'", job)
+        self.assertIn("gh workflow run change-eval.yml", job)
+        self.assertIn("--ref main", job)
+
+    def test_the_run_ends_after_its_dispatch(self):
+        # The next run of the loop, which waits for this one, must find the
+        # change-eval run this one started, or it grades that version again.
+        needs = self.jobs["record"].split("    needs: [", 1)[1].split("]")[0]
+        self.assertIn("judge", [name.strip() for name in needs.split(",")])
+        self.assertIn("if: always() && needs.decide.result == 'success'",
+                      self.jobs["record"])
+
+    def test_decide_hands_it_the_plan_and_the_owners_switch(self):
+        decide = self.jobs["decide"]
+        for name in ("judge_pr", "judge_key", "judge_attempts"):
+            self.assertIn(f"{name}: ${{{{ steps.plan.outputs.{name} }}}}",
+                          decide)
+            self.assertIn(f"needs.decide.outputs.{name}", self.jobs["judge"])
+        self.assertIn("CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}", decide)
+
+
 class CommandsTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -806,6 +880,13 @@ class CommandsTest(unittest.TestCase):
                                             return_value=None)
         self.weekly = weekly.start()
         self.addCleanup(weekly.stop)
+        # And the model judge's look at the open pull requests, on the
+        # review loop's runs.
+        judge = unittest.mock.patch.object(
+            coordinator.change_judge, "pending",
+            return_value=(None, "no ungraded change to the agents"))
+        self.judge = judge.start()
+        self.addCleanup(judge.stop)
 
     def write(self, name, data):
         path = os.path.join(self.root, name)
@@ -1225,6 +1306,66 @@ class CommandsTest(unittest.TestCase):
         self.assertIsNone(plan_["agent"])
         self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
         self.assertIn("agent=\n", self.outputs())
+
+    def test_a_live_review_run_on_main_has_the_judge_grade_a_change(self):
+        choice = {"pr": 226, "key": "0123456789ab", "head": "b" * 40,
+                  "attempts": 2}
+        self.judge.return_value = (choice, "a version no run has graded")
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertEqual(plan_["agent"], "auto-review")
+        self.assertEqual(plan_["judge"], choice)
+        _, options = self.judge.call_args
+        self.assertEqual(options, {"waits": None,
+                                   "max_auto": coordinator.MAX_AUTO})
+        outputs = self.outputs()
+        for line in ("judge_pr=226\n", "judge_key=0123456789ab\n",
+                     "judge_attempts=2\n"):
+            self.assertIn(line, outputs)
+        with open(self.summary, encoding="utf-8") as file:
+            self.assertIn("| Model judge | grades #226 (change "
+                          "`0123456789ab`, 2 runs) |", file.read())
+        line, _ = self.record(
+            plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
+            AGENT_RESULT="success", REPORT=json.dumps({"done": True}))
+        self.assertEqual(line["judge"], {"pr": 226, "key": "0123456789ab"})
+
+    def test_only_mains_live_review_runs_ask_for_the_judge(self):
+        for environment in ({"AUTOMATION_LOOP": "research",
+                             "EVENT": "workflow_dispatch"},
+                            {"AUTOMATION_LOOP": "review",
+                             "AUTO_RESEARCH_MODE": "dry-run"},
+                            {"AUTOMATION_LOOP": "review", "REF": "feature"},
+                            {"AUTOMATION_LOOP": "review", "KIND": "smoke",
+                             "EVENT": "workflow_dispatch"},
+                            {"AUTOMATION_LOOP": "review",
+                             "CHANGE_JUDGE": "off"},
+                            {}):
+            with self.subTest(**environment), \
+                    unittest.mock.patch.dict(os.environ, environment):
+                plan_, _ = self.decide(REVIEW)
+                self.assertNotIn("judge", plan_)
+                self.assertIn("judge_pr=\n", self.outputs())
+        self.judge.assert_not_called()
+
+    def test_the_judge_waits_while_claude_does(self):
+        state = os.path.join(self.root, "state")
+        os.makedirs(state, exist_ok=True)
+        reset = MONDAY_1500 + datetime.timedelta(hours=2)
+        self.write("state/runs.jsonl", record(
+            MONDAY_1500 - datetime.timedelta(minutes=5), agent="auto-fix",
+            outcome="usage-limit", usage_reset=int(reset.timestamp())))
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertIsNone(plan_["agent"])
+        _, options = self.judge.call_args
+        self.assertEqual(options["waits"], "a usage limit, until "
+                         "2026-12-14 17:00 (Asia/Tokyo)")
+        with open(self.summary, encoding="utf-8") as file:
+            self.assertIn("| Model judge | none: no ungraded change to the "
+                          "agents |", file.read())
 
     def record(self, plan_, after, **environment):
         out = os.path.join(self.root, "record")

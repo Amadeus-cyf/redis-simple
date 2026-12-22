@@ -872,7 +872,16 @@ Before committing, run the relevant build and tests.
   request number: it reads the change against
   `.claude/automation/eval/change-rubric.md` and flags dimensions for
   the owner. A flag counts only with a quote the scorer finds in the
-  change. It decides nothing, and no gate, planner, or agent reads it.
+  change. The review loop starts it (`change_judge.py`, from a live
+  Decide on `main`, and the worker's `judge` job, which may only start
+  workflows) for each new version of those files on an open pull request
+  the loop drives: at most two a day and three per pull request, never
+  while Claude waits, and never when the variable `CHANGE_JUDGE` is
+  `off`. Its `publish` job, which holds no model token and checks out
+  nothing, keeps one comment with the scorecard on the pull request. It
+  decides nothing, no gate or planner reads it, and the reviewer's
+  context leaves it out, as it does every post GitHub does not mark as
+  the owner's or a collaborator's.
   The job that holds the model's token only reads, and only its
   checkout (`--restricted`, and no allow rule, which would cover every
   path on the runner). That checkout is the change's base, and the

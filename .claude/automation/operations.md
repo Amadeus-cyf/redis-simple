@@ -276,6 +276,13 @@ the diff, expected rows and controls where available.
   [known changes](eval/change-tasks/) with `rubric_ref` and `baseline`
   before merging it. A run that ends without an answer fails its job:
   start it again once the usage limit resets.
+- **The loop's model judge:** a live review run on main starts
+  `change-eval.yml` for one changed pull request ([change_judge.py](change_judge.py)):
+  two model runs, at most two gradings a day and three per pull request,
+  and none while Claude waits for a reset or the week's pace. The run's
+  summary says in its **Model judge** row what it chose, or why nothing.
+  `gh variable set CHANGE_JUDGE --body off --repo Amadeus-cyf/redis-simple`
+  stops it, and deleting the variable starts it again.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each

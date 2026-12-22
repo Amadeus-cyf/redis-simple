@@ -33,6 +33,10 @@ A run's rules (README.md, "Coordinator"):
   owner until the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
   judges the automation (PROTECTED). One that does goes to the owner.
+- Model judge: a live review run on main also picks at most one change to
+  the agents for change-eval.yml to grade (change_judge.py), which the
+  worker's judge job starts. It waits while Claude waits, and its grade
+  decides nothing.
 
 Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
@@ -45,7 +49,8 @@ EVENT (github.event_name), KIND (the
 dispatch's kind input), HINT, RETRY (the dispatch's retry input: a held
 pull request to release, refused with kind smoke or anything but a
 number), REF (the run's branch: main, or one a feature
-test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, and RUN_URL.
+test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, RUN_URL, and
+CHANGE_JUDGE (the repository variable: "off" starts no model judge).
 record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
 when claude-code-action started Claude, which it skips for a workflow file
 that differs from main's), USAGE_LIMIT ("true" when the transcript shows
@@ -71,6 +76,7 @@ sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.RESEARCH)
+import change_judge  # noqa: E402
 import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
@@ -500,6 +506,36 @@ def implement_focus(log):
     return FOCUSES[0]
 
 
+def usage_wait(log, now):
+    """Until when Claude waits after a usage limit (`now` when it does
+    not), and until when a reset Claude reported holds (now when none
+    does). A later record from the other slot may carry a shorter
+    cooldown: it does not re-enable either agent before the longer
+    reset."""
+    until = confirmed = now
+    for row in log:
+        if row.get("outcome") == "usage-limit":
+            start = parse_time(row["time"])
+            reset = model_quota.reset_time(row.get("usage_reset"), start)
+            until = max(until, reset or start + model_quota.FALLBACK)
+            if reset and row.get("provider", "claude") == "claude":
+                confirmed = max(confirmed, reset)
+    return until, confirmed
+
+
+def claude_waits(log, now, weekly):
+    """Why Claude's agents wait now, or None: a usage limit's reset is
+    still ahead, or the week's quota runs ahead of an even pace
+    (`weekly` gives its reading, as for plan())."""
+    until, _ = usage_wait(log, now)
+    if now < until:
+        return (f"a usage limit, until {tokyo(until):%Y-%m-%d %H:%M} "
+                "(Asia/Tokyo)")
+    if weekly and model_quota.pace(weekly(), now):
+        return "the week's quota runs ahead of an even pace"
+    return None
+
+
 def attempted_finds(log):
     """A brief lists alternatives. Only a reported attempt uses priority."""
     return {name for row in log if row.get("action") == "implement"
@@ -585,16 +621,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if tries >= STEP_ATTEMPTS:
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
-    # A later record from the other slot may carry a shorter cooldown.
-    # Do not let it re-enable either agent before the longer reset.
-    until = confirmed = now
-    for row in log:
-        if row.get("outcome") == "usage-limit":
-            start = parse_time(row["time"])
-            reset = model_quota.reset_time(row.get("usage_reset"), start)
-            until = max(until, reset or start + model_quota.FALLBACK)
-            if reset and row.get("provider", "claude") == "claude":
-                confirmed = max(confirmed, reset)
+    until, confirmed = usage_wait(log, now)
     if decision.get("dispatch") == "benchmark" and action == "fix" and pr:
         # The step is only a benchmark run, which needs no agent, and the
         # agents' token may not start one anyway.
@@ -949,6 +976,8 @@ def log_line(plan_, outcome, *, run, report, after):
                                        if name in attempted]
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
+    if plan_.get("judge"):
+        line["judge"] = {key: plan_["judge"][key] for key in ("pr", "key")}
     line.update(run)
     line["outcome"] = outcome
     if line["action"] == "implement" and line["agent"] == "auto-research":
@@ -1262,6 +1291,12 @@ def summary_markdown(plan_, outcome=None, line=None):
     if plan_.get("retry"):
         rows.append(("Released", f"#{plan_['retry']}'s hold (retry): its "
                      "step's tries count from this run"))
+    if plan_.get("judge"):
+        judge = plan_["judge"]
+        rows.append(("Model judge", f"grades #{judge['pr']} (change "
+                     f"`{judge['key']}`, {judge['attempts']} runs)"))
+    elif plan_.get("judge_why"):
+        rows.append(("Model judge", f"none: {plan_['judge_why']}"))
     due = due_notice(plan_)
     if due:
         rows.append(("Owner notice", f"on #{due['pr']}, for `{due['key']}`"))
@@ -1695,6 +1730,14 @@ def command_decide(arguments, now=None):
         second = None
     relay(result, env["event"])
     relay(second[0] if second else None, env["event"])
+    # Beside the run's step, the model judge may grade a pull request's
+    # change to the agents (change_judge.py), on main's live review runs.
+    if (loop == "review" and env["mode"] == "live" and
+            env["ref"] == "main" and kind != "smoke" and
+            os.environ.get("CHANGE_JUDGE", "") != "off"):
+        result["judge"], result["judge_why"] = change_judge.pending(
+            Rest(), now, waits=claude_waits(log, now, weekly),
+            max_auto=MAX_AUTO)
     ledger = read_text(os.path.join(arguments.state, "ledger.md"))
     rejected = read_text(os.path.join(arguments.state,
                                       "tried-and-rejected.md"))
@@ -1738,6 +1781,10 @@ def command_decide(arguments, now=None):
                  else "")
     write_output("branch", result["branch"])
     write_output("label", result["label"])
+    judge = result.get("judge") or {}
+    write_output("judge_pr", str(judge.get("pr") or ""))
+    write_output("judge_key", judge.get("key") or "")
+    write_output("judge_attempts", str(judge.get("attempts") or ""))
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     plan_2 = second[0] if second else None
     write_output("agent_2", (plan_2["agent"] or "") if plan_2 else "")

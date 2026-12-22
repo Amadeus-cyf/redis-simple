@@ -100,6 +100,10 @@ with `python3 .claude/automation/eval_change.py check`. Only start
 a pull request. `-f rubric_ref=<commit> -f baseline=true` scores a
 changed rubric beside main's.
 
+The review loop already grades each new version of an open pull
+request's covered files. Read its comment (`<!-- change-eval -->`)
+before starting another run for the same change.
+
 Read each flag's reason and quotes. A flag points the owner at something
 and decides nothing. Report runs without a valid answer separately, and
 never count a flag whose quote was not found in the change.

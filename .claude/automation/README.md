@@ -183,6 +183,8 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 
 - The first command checks the [changes with known answers](eval/change-tasks/) offline.
 - The second grades a pull request with main's rubric, one model run per attempt.
+- The review loop grades each new version of an open pull request's covered files itself, with two runs, at most two a day and three per pull request ([change_judge.py](change_judge.py)).
+- Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
 - The third scores a changed rubric beside main's on those changes, 28 runs.
 - A flag points the owner at something. It decides nothing and holds no gate.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.
@@ -192,7 +194,8 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 
 CI runs the offline suites and checks fixture integrity. The
 [benchmark replay](operations.md#evaluating-the-automation) compares
-judge changes with main. Model evaluations are manual.
+judge changes with main. Model evaluations are manual, except the
+review loop's [model judge](#evaluating-a-change-to-the-agents).
 
 ## Scripts
 

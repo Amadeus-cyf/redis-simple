@@ -16,6 +16,7 @@ import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import change_judge  # noqa: E402
 import coordinator  # noqa: E402
 import eval_change  # noqa: E402
 
@@ -697,8 +698,66 @@ class PullRequestTest(unittest.TestCase):
                                           summary)
         self.assertIn("1 time. A flag", text)
         self.assertEqual(text.count("| 0 of 1 |"), 6)
-        for absent in ("What the flags say", "Not graded", "no valid"):
+        for absent in ("What the flags say", "Not graded", "no valid",
+                       "compare it with main", "Model use"):
             self.assertNotIn(absent, text)
+
+    def test_the_evaluations_its_definitions_get_and_what_it_used(self):
+        summary = eval_change.summarize(self.PULL, [answer()], CHANGE)
+        text = eval_change.pull_scorecard(
+            self.PULL, summary, {".claude/agents/auto-review.md"},
+            (1, 30, 2.0))
+        self.assertIn("#### Evaluations that compare it with main\n", text)
+        self.assertIn(
+            "- auto-review.md: `gh workflow run review-eval.yml --repo "
+            f"{eval_change.REPOSITORY} -f definition_ref={'a' * 40} "
+            "-f baseline=true`\n", text)
+        self.assertTrue(text.endswith(
+            "Model use: 1 session, 30 turns; the CLI counts $2.00 at API "
+            "prices.\n"))
+
+
+class ComparisonTest(unittest.TestCase):
+    def test_each_changed_definition_names_what_compares_it_with_mains(self):
+        head = "a" * 40
+        found = eval_change.comparisons(
+            {".claude/agents/auto-research.md", ".claude/agents/auto-fix.md",
+             "CLAUDE.md"}, head)
+        prefix = f"gh workflow run {{}} --repo {eval_change.REPOSITORY} "
+        self.assertEqual(found, [
+            (prefix.format("edit-eval.yml") + f"-f definition_ref={head}",
+             ["auto-fix.md", "auto-research.md"]),
+            (prefix.format("implementation-eval.yml") +
+             f"-f definition_ref={head} -f baseline=true",
+             ["auto-research.md"])])
+        self.assertEqual(eval_change.comparisons({"CLAUDE.md"}, head), [])
+        # Every one names a workflow that takes those inputs.
+        for _, workflow, arguments in eval_change.EVALUATIONS:
+            text = read(ROOT, ".github", "workflows", workflow)
+            for name in re.findall(r"-f (\w+)=", arguments):
+                self.assertIn(f"\n      {name}:\n", text, workflow)
+
+    def test_what_the_runs_used_comes_from_their_transcripts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = {"type": "result", "num_turns": 30,
+                      "total_cost_usd": 2.125}
+            write(folder, {
+                "transcript-main-pr-7-1/claude-execution-output.json":
+                    json.dumps([{"type": "system"}, result]),
+                "transcript-main-pr-7-2/claude-execution-output.json":
+                    json.dumps([dict(result, num_turns=12,
+                                     total_cost_usd=0.5)]),
+                "transcript-main-pr-7-2-again/claude-execution-output.json":
+                    "not JSON",
+                "transcript-main-pr-7-3/claude-execution-output.json":
+                    json.dumps([{"type": "assistant"}])})
+            use = eval_change.model_use(folder)
+            self.assertEqual(use, (2, 42, 2.625))
+            self.assertEqual(eval_change.use_line(use),
+                             "Model use: 2 sessions, 42 turns; the CLI "
+                             "counts $2.62 at API prices.")
+            self.assertIsNone(eval_change.model_use(
+                os.path.join(folder, "none")))
 
 
 class MainTest(unittest.TestCase):
@@ -785,6 +844,15 @@ class MainTest(unittest.TestCase):
             self.assertEqual(
                 (summary["pr"], summary["runs"], summary["answered"],
                  summary["dimensions"]["safeguards"]["flags"]), (7, 2, 2, 1))
+            # With the runs' transcripts, it says what they used.
+            write(folder, {"transcripts/transcript-1/out.json": json.dumps(
+                [{"type": "result", "num_turns": 9,
+                  "total_cost_usd": 1}])})
+            code, printed, _ = run(*arguments, "--attempts", "2",
+                                   "--transcripts",
+                                   os.path.join(folder, "transcripts"))
+            self.assertIn("Model use: 1 session, 9 turns; the CLI counts "
+                          "$1.00 at API prices.\n", printed)
             # A run without an answer fails the step, and is still shown.
             code, printed, errors = run(*arguments, "--attempts", "3")
             self.assertEqual(code, 1)
@@ -837,8 +905,34 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("format('change-eval #{0}', inputs.pr)", block)
         self.assertTrue(block.rstrip().endswith("}}"))
 
+    def test_the_loop_finds_its_runs_by_their_name(self):
+        # change_judge.py counts the loop's gradings by this name.
+        block = self.text.split("\nrun-name: >-\n", 1)[1].split("\n\n")[0]
+        self.assertIn("format('change-eval #{0} {1}', inputs.pr, "
+                      "inputs.key)", block)
+        title = change_judge.TITLE.format(pr=226, key="0123456789ab")
+        self.assertEqual(title, "change-eval #226 0123456789ab")
+        self.assertEqual(change_judge.started([{
+            "display_title": title, "head_branch": "main",
+            "event": "workflow_dispatch",
+            "created_at": "2026-12-14T06:00:00Z"}])[0][:2],
+            (226, "0123456789ab"))
+
+    def test_a_version_that_moved_on_is_not_graded(self):
+        plan = self.jobs["plan"]
+        self.assertIn('change_judge.py key --pr "${PR}"', plan)
+        self.assertIn('[[ ! "${KEY}" =~ ^[0-9a-f]{12}$ ]]', plan)
+        self.assertLess(plan.index('echo "grade=false"'),
+                        plan.index("eval_change.py subject"))
+        self.assertIn("\n    if: needs.plan.outputs.grade == 'true'\n",
+                      self.jobs["judge"])
+        for name in ("score", "publish"):
+            self.assertIn("needs.plan.outputs.grade == 'true'",
+                          self.jobs[name].split("\n    steps:")[0], name)
+
     def test_only_the_judge_holds_the_models_token(self):
-        self.assertEqual(list(self.jobs), ["plan", "judge", "score"])
+        self.assertEqual(list(self.jobs),
+                         ["plan", "judge", "score", "publish"])
         for name, job in self.jobs.items():
             self.assertEqual("secrets." in job, name == "judge", name)
             self.assertEqual("environment:" in job, name == "judge", name)
@@ -865,14 +959,34 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--json-schema",
                       "\n".join(self.settings(self.step("Grade the change"))))
 
-    def test_no_job_can_write_and_no_checkout_keeps_a_token(self):
+    def test_only_the_publisher_writes_and_no_checkout_keeps_a_token(self):
         self.assertIn("\npermissions:\n  contents: read\n\n", self.text)
-        self.assertNotIn(": write", self.text)
+        for name, job in self.jobs.items():
+            self.assertEqual(": write" in job, name == "publish", name)
         checkouts = self.text.split("- uses: actions/checkout@")[1:]
         self.assertEqual(len(checkouts), 4)
         for checkout in checkouts:
             self.assertIn("persist-credentials: false",
                           checkout.split("\n      - ")[0])
+
+    def test_the_publisher_runs_only_gh_on_the_scorers_card(self):
+        job = self.jobs["publish"]
+        permissions = job.split("    permissions:\n", 1)[1].split(
+            "\n    steps:")[0]
+        self.assertEqual(
+            [line.strip() for line in permissions.splitlines()],
+            ["contents: read", "pull-requests: write"])
+        for absent in ("actions/checkout", "python3", "secrets.",
+                       "environment:"):
+            self.assertNotIn(absent, job)
+        self.assertIn("\n    needs: [plan, score]\n", job)
+        self.assertIn("inputs.pr != ''", job)
+        self.assertIn("cat scorecard/scorecard.md", job)
+        # One comment, found again by its first line and edited in place.
+        self.assertIn('marker="<!-- change-eval -->"', job)
+        self.assertIn('select(.user.login == \\"github-actions[bot]\\"',
+                      job)
+        self.assertIn("gh api -X PATCH", job)
 
     def test_it_runs_from_main_with_mains_rubric_tasks_and_scorer(self):
         self.assertIn("\n    if: github.ref == 'refs/heads/main'\n",

@@ -76,6 +76,7 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 - An LGTM leaves the PR ready. A final check that cannot clear it leaves
   the decision to the owner. A draft made by the owner after an LGTM
   or a round with no points remains theirs.
+- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment, for the owner. No round counts it.
 - [review_loop.py](review_loop.py) maintains one **Review loop** comment
   with each round, what happens next and the remaining allowance.
   [review_body.py](review_body.py) parses the tagged findings.
