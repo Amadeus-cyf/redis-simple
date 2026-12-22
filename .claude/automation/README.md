@@ -510,7 +510,9 @@ run are code with tests, and only the agent itself uses Claude.
 | Scheduled run, the only one that opens pull requests | Sunday, Tuesday, and Thursday: the first fire from 01:00 Asia/Tokyo, again at the next fire if it failed |
 | Other runs | only `fix`, `fix-ci`, `ready`, `close`, `review`, and `final-check` |
 | Agents a day outside scheduled runs | 12 |
-| After a usage limit | no agent for 30 minutes |
+| After a usage limit | wait for the reset in the rejected quota event, or 30 minutes if missing. A wait of an hour or more raises one `auto-research-alert` issue |
+| During a quota wait | a due benchmark can run even behind a blocked agent, subject to the usual checks. Neither the wait nor that dispatch spends the scheduled turn |
+| Missing verification | a successful job with no verifiable next step counts as `unverified` toward retry limits and leaves alerts open |
 | Failed agents a day | 3, then none until the next day |
 | Tries at one step that leave it where it was | 3, then the owner is told on the pull request (a notice that does not arrive is sent again by later runs), and later runs skip it until its head changes (`next_step.py --skip`) or the owner adds the label `auto-research-retry` to it (main's next run releases it, then takes the label off). A `retry` input does the same, but GitHub drops a run waiting behind another when a third queues, input and all |
 | Runs in a row that failed or made no progress (`ALERT_STREAK`) | 3, then an issue labeled `auto-research-alert` tells the owner, since every agent may be stuck (an expired token, a broken setup); later failures update it, and the next run with progress closes it |
@@ -546,6 +548,61 @@ and where it is here:
 [harness]: https://www.anthropic.com/research/harness-design-long-running-apps
 [compiler]: https://www.anthropic.com/engineering/building-c-compiler
 [science]: https://www.anthropic.com/research/long-running-claude
+
+### Codex fallback
+
+Claude remains the default. To let Codex take one eligible step per run
+during a confirmed Claude quota pause, use the following settings.
+
+1. In the existing main-only `auto-research` environment, set
+   `OPENAI_API_KEY` and `CODEX_PUBLISH_TOKEN`. The latter must identify a
+   trusted collaborator. Scope it to this repository with read and write
+   access to contents, issues and pull requests. Leave workflow writes off.
+2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
+   to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
+   value disables the fallback. The cap counts recorded attempts per Tokyo
+   day. OpenAI API usage is billed separately. Set spending controls on
+   the API project too.
+3. Check Decide's provider and Record's outcome on the next live trigger.
+   Dry runs, smoke tests, branch runs and reruns never start the fallback.
+   A missing or invalid reset causes the usual 30-minute wait. At the
+   reset the next eligible trigger uses Claude again.
+
+| Step | What can run |
+| --- | --- |
+| Review or final check | Read-only inspection of a ready PR with green CI, a passing or unnecessary benchmark and no open threads. The publisher posts a comment review. Only the owner merges. |
+| Performance idea, Redis feature or CI repair | A new draft on the planned `auto/` branch. The publisher marks finished work ready. |
+| Fix | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
+| Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
+
+- The model job uses the [Codex action](https://github.com/openai/codex-action)
+  without publishing credentials. Code work uses a disposable worktree.
+  Its report and patch are untrusted. The publisher runs main's scripts,
+  checks the plan digest, repeats the decision and compares the PR context.
+  A clean review must address prior blocking findings with evidence.
+- The context is the step's stable fields and the trusted posts, so a
+  stranger's comment or a CI state that moved during the run discards
+  nothing. The publisher makes every check before its first write, and
+  waits a few reads for GitHub to show a pushed head or compute
+  mergeability. It edits only its own generated review table, and leaves
+  one another account owns.
+- Only additions and edits to text files on the allowlist in
+  `codex_implement.py` can ship: a new file is never executable, and an
+  edited one keeps its mode (the compare scripts are executable). The limits are 40 files and a 512,000-byte
+  patch. Workflows, dependency pointers, the automation and the judge
+  cannot change. All current upgrades need files outside this list, so they
+  wait for Claude without starting Codex.
+- A step gets at most one Codex attempt per day. A failed fallback updates
+  the quota alert and stops further attempts for that day. A step that
+  moved on before the model started (the quota reset, main moved, or the
+  step is no longer due) is `fallback-stale`: no model run, no alert, and
+  nothing spent of the day's attempts. Codex's runs neither break nor
+  extend Claude's failure streak. A rejected
+  experiment records its evidence without opening a PR. A successful
+  fallback leaves Claude's alert open until Claude makes progress.
+- The evaluator splits step outcomes and selected ideas by provider and
+  tags Codex forecasts. Codex costs are unavailable from Claude transcripts.
+  Check API billing separately. CI and the benchmark still gate every PR.
 
 ### Coordinator setup
 
