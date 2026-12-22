@@ -1,7 +1,7 @@
 name: review-eval
 
 # Scores the review agent on changes whose answer is known
-# (.claude/automation/eval/review-tasks/, eval_review.py). Each task's
+# (.claude/automation/review-fix/eval/review-tasks/, eval_review.py). Each task's
 # change is reviewed once by the agent's definition at `definition_ref`,
 # and with `baseline` once more by main's, and the scorecard compares
 # them. The owner starts it, for a change to .claude/agents/auto-review.md
@@ -84,7 +84,7 @@ jobs:
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-          matrix="$(python3 .claude/automation/eval_review.py matrix "${arguments[@]}")"
+          matrix="$(python3 .claude/automation/review-fix/eval_review.py matrix "${arguments[@]}")"
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           if [[ "${BASELINE}" == true ]]; then
             echo "labels=candidate main" >> "$GITHUB_OUTPUT"
@@ -135,11 +135,11 @@ jobs:
           TASK: ${{ matrix.task }}
           LABEL: ${{ matrix.label }}
         run: |
-          python3 evaluator/.claude/automation/eval_review.py prepare \
+          python3 evaluator/.claude/automation/review-fix/eval_review.py prepare \
             --task "${TASK}" --definition "${RUNNER_TEMP}/definitions/${LABEL}.md" \
             --into . --brief "${RUNNER_TEMP}/brief.md"
           python3 evaluator/.claude/automation/coordinator.py output --name text --file "${RUNNER_TEMP}/brief.md"
-          python3 -c 'import json, sys; sys.path.insert(0, "evaluator/.claude/automation"); import eval_review; print("schema=" + json.dumps(eval_review.FINDINGS_SCHEMA, separators=(",", ":")))' >> "$GITHUB_OUTPUT"
+          python3 -c 'import json, sys; sys.path.insert(0, "evaluator/.claude/automation/review-fix"); import eval_review; print("schema=" + json.dumps(eval_review.FINDINGS_SCHEMA, separators=(",", ":")))' >> "$GITHUB_OUTPUT"
           # The tasks' answers leave the disk before the agent starts; the
           # change it reviews is in .review/CHANGE.md, read-only.
           rm -rf evaluator
@@ -236,5 +236,5 @@ jobs:
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
           # shellcheck disable=SC2086
-          python3 .claude/automation/eval_review.py score --findings findings \
+          python3 .claude/automation/review-fix/eval_review.py score --findings findings \
             --labels ${LABELS} "${arguments[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

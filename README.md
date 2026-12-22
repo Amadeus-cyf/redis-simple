@@ -146,6 +146,12 @@ The code follows Google C++ style without exceptions.
 [docs/development.md](docs/development.md) covers tooling, style, and CI;
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
+
+[Auto-research](.claude/automation/auto-research/README.md) opens PRs for
+optimizations, Redis features and upgrades. A separate [review and fix
+loop](.claude/automation/review-fix/README.md) handles reviews, CI repairs
+and benchmark follow-up. Only the owner merges.
+
 [Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use.
 The [optional Codex fallback](.claude/automation/README.md#codex-fallback)

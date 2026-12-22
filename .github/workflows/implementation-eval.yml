@@ -1,7 +1,7 @@
 name: implementation-eval
 
-# Scores the implementation agent on slowdowns planted in the server, whose
-# cost is known (.claude/automation/eval/implement-tasks/,
+# Scores the research agent on slowdowns planted in the server, whose
+# cost is known (.claude/automation/auto-research/eval/implement-tasks/,
 # eval_implement.py). For each task and attempt, the agent, with its
 # definition from `definition_ref` (and with `baseline`, main's too), gets
 # a snapshot of main with the task's plants applied: one commit, without
@@ -10,7 +10,7 @@ name: implementation-eval
 # Measure job then builds the base, the snapshot, and the snapshot with the
 # change, counts their instructions with callgrind, and runs the tests, and
 # Score writes the scorecard. The owner starts it, for a change to
-# .claude/agents/auto-implement.md before merging it: every run spends model
+# .claude/agents/auto-research.md before merging it: every run spends model
 # usage (Opus at xhigh, about an hour per run) and runner time.
 #
 # The agent has a shell, as in a live run, but no way to publish: the job's
@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       definition_ref:
-        description: 'The branch or commit whose .claude/agents/auto-implement.md to score'
+        description: 'The branch or commit whose .claude/agents/auto-research.md to score'
         required: false
         default: main
       baseline:
@@ -82,14 +82,19 @@ jobs:
           git fetch --quiet origin "${REF}"
           candidate="$(git rev-parse FETCH_HEAD)"
           mkdir -p definitions
-          git show "${candidate}:.claude/agents/auto-implement.md" > definitions/candidate.md
-          cp .claude/agents/auto-implement.md definitions/main.md
+          definition=.claude/agents/auto-research.md
+          # Historical candidates used a single agent for research and repairs.
+          if ! git cat-file -e "${candidate}:${definition}" 2>/dev/null; then
+            definition=.claude/agents/auto-implement.md
+          fi
+          git show "${candidate}:${definition}" > definitions/candidate.md
+          cp .claude/agents/auto-research.md definitions/main.md
           arguments=(--attempts "${ATTEMPTS}")
           [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-          matrix="$(python3 .claude/automation/eval_implement.py matrix "${arguments[@]}")"
+          matrix="$(python3 .claude/automation/auto-research/eval_implement.py matrix "${arguments[@]}")"
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           if [[ "${BASELINE}" == true ]]; then
             echo "labels=candidate main" >> "$GITHUB_OUTPUT"
@@ -97,7 +102,7 @@ jobs:
             echo "labels=candidate" >> "$GITHUB_OUTPUT"
           fi
           {
-            echo "Scoring the implementation agent's instructions at \`${REF}\` (candidate, ${candidate})."
+            echo "Scoring the research agent's instructions at \`${REF}\` (candidate, ${candidate})."
             echo "Main's instructions, tasks, and scorer: ${GITHUB_SHA}."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
@@ -168,10 +173,10 @@ jobs:
           LABEL: ${{ matrix.label }}
         run: |
           evaluator="${RUNNER_TEMP}/evaluator/.claude/automation"
-          python3 "${evaluator}/eval_implement.py" prepare --task "${TASK}" --into . \
+          python3 "${evaluator}/auto-research/eval_implement.py" prepare --task "${TASK}" --into . \
             --definition "${RUNNER_TEMP}/definitions/${LABEL}.md" --brief "${RUNNER_TEMP}/brief.md"
           python3 "${evaluator}/coordinator.py" output --name text --file "${RUNNER_TEMP}/brief.md"
-          python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import coordinator; print("schema=" + json.dumps(coordinator.report_schema({"agent": "auto-implement", "action": "implement"}), separators=(",", ":")))' "${evaluator}" >> "$GITHUB_OUTPUT"
+          python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import coordinator; print("schema=" + json.dumps(coordinator.report_schema({"agent": coordinator.AGENTS["implement"], "action": "implement"}), separators=(",", ":")))' "${evaluator}" >> "$GITHUB_OUTPUT"
           # The tasks' answers leave the disk before the agent starts.
           rm -rf "${RUNNER_TEMP}/evaluator"
       - name: Implement
@@ -269,7 +274,7 @@ jobs:
           [[ -f run/change.diff ]] || : > run/change.diff
           report=()
           [[ -s run/report.json ]] && report=(--report run/report.json)
-          python3 evaluator/.claude/automation/eval_implement.py measure --task "${TASK}" \
+          python3 evaluator/.claude/automation/auto-research/eval_implement.py measure --task "${TASK}" \
             --base-tree base --change run/change.diff "${report[@]}" \
             --work "${RUNNER_TEMP}/work" --out out/measurement.json
           cp "${RUNNER_TEMP}/work/measure.log" out/ 2> /dev/null || true
@@ -324,7 +329,7 @@ jobs:
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
           # shellcheck disable=SC2086
-          python3 .claude/automation/eval_implement.py score --runs runs \
+          python3 .claude/automation/auto-research/eval_implement.py score --runs runs \
             --labels ${LABELS} --finds finds --run "${GITHUB_RUN_ID}" \
             "${arguments[@]}" | tee scorecard.md
           cat scorecard.md >> "$GITHUB_STEP_SUMMARY"
@@ -398,7 +403,7 @@ jobs:
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-          python3 .claude/automation/eval_implement.py score --runs runs \
+          python3 .claude/automation/auto-research/eval_implement.py score --runs runs \
             --labels "${labels[@]}" --finds finds --run "${RESCORE}" \
             "${arguments[@]}" | tee scorecard.md
           {

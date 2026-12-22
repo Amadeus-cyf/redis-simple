@@ -1,0 +1,68 @@
+name: auto-review-fix
+
+# Event hints are data. Re-evaluate what is due from GitHub on every wake.
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'Check the queue or smoke-test the agent environment'
+        type: choice
+        options: [auto, smoke]
+        default: auto
+      hint:
+        description: 'Why this run started'
+        type: string
+        default: ''
+      retry:
+        description: 'Release a held PR by number. The auto-research-retry label also works.'
+        type: string
+        default: ''
+  workflow_run:
+    workflows: [ci, benchmark]
+    types: [completed]
+  issue_comment:
+    types: [created]
+  push:
+    branches: [main]
+
+# Coalesce event bursts here. No research fire shares this group.
+concurrency:
+  group: auto-review-fix-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      contains(fromJSON('["dry-run", "live"]'), vars.AUTO_REVIEW_MODE || vars.AUTO_RESEARCH_MODE) &&
+      (github.event_name == 'schedule' || github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_repository.full_name ==
+      github.repository) ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+      github.event.comment.author_association) &&
+      !startsWith(github.event.comment.body, '🛠') &&
+      !startsWith(github.event.comment.body, '🔍') &&
+      !startsWith(github.event.comment.body, '🤖') &&
+      !contains(github.event.comment.body, '<!-- auto-research:routine -->')))
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      id-token: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    uses: ./.github/workflows/automation.yml
+    with:
+      loop: review
+      mode: ${{ vars.AUTO_REVIEW_MODE || vars.AUTO_RESEARCH_MODE }}
+      kind: ${{ inputs.kind || 'auto' }}
+      hint: ${{ inputs.hint || '' }}
+      retry: ${{ inputs.retry || '' }}

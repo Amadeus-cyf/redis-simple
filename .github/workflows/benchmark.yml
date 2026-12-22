@@ -689,7 +689,7 @@ jobs:
       # no-gain and regression, unclear (a row worse than one measurement
       # can call, which its job could not measure again), and error (no
       # verdict).
-      # .claude/automation/ci_failures.py knows the step by its name
+      # .claude/automation/review-fix/ci_failures.py knows the step by its name
       # (VERDICT_STEPS), so rename it there too.
       - name: Fail on a verdict against the change
         env:

@@ -172,8 +172,8 @@ of its `timeout-minutes` counts, though GitHub shows its run as cancelled;
 its annotation says "has exceeded the maximum execution time". So a failure at
 attempt 2 or later has been rerun already, and one a rerun cleared was a
 flake. Once the owner has set it up, a failure that stays starts the
-auto-research automation (`.claude/automation/README.md`, "Runs GitHub
-starts"), which fixes it on
+[review and fix loop](../../automation/review-fix/README.md#conflicts-and-ci),
+which handles failures on
 `main` and on the pull requests it drives at once, and on another pull
 request from this repository's branches once it is open, not a draft, and
 its head has been quiet for 30 minutes, with a comment that starts

@@ -5,9 +5,12 @@ import datetime
 import json
 import os
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
+DIRECTORY = Path(__file__).resolve().parent
+sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
 import agent_evidence
 import codex_fallback
 import codex_review as review
@@ -15,7 +18,7 @@ import coordinator
 import coordinator_test as fixtures
 import eval_agent
 import model_quota
-import next_step
+import review_step
 
 
 HEAD = "b" * 40
@@ -131,7 +134,7 @@ class FallbackTest(unittest.TestCase):
         self.assertIn("stale=true", out.read_text())
         # The workflow skips the model and the publisher for it.
         workflow = (Path(coordinator.ROOT) /
-                    ".github/workflows/auto-research.yml").read_text()
+                    ".github/workflows/automation.yml").read_text()
         self.assertIn("if: steps.prepare.outputs.stale != 'true'", workflow)
         self.assertIn("needs.codex.outputs.stale != 'true'", workflow)
         self.assertIn("CODEX_STALE: $" + "{{ needs.codex.outputs.stale }}",
@@ -150,7 +153,7 @@ class FallbackTest(unittest.TestCase):
         self.assertEqual(len(streak), 3)
 
     def test_job_boundaries(self):
-        workflow = Path(coordinator.ROOT) / ".github/workflows/auto-research.yml"
+        workflow = Path(coordinator.ROOT) / ".github/workflows/automation.yml"
         jobs = workflow.read_text().split("\n  codex:\n")[1]
         model, publish = jobs.split("\n  publish:\n")
         publish = publish.split("\n  record:\n")[0]
@@ -295,7 +298,7 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(first.args[2]["event"], "COMMENT")
         self.assertEqual(first.args[2]["commit_id"], HEAD)
         self.assertIn("LGTM · head bbbbbbb", first.args[2]["body"])
-        self.assertTrue(second.args[2]["body"].startswith(next_step.LGTM_COMMENT))
+        self.assertTrue(second.args[2]["body"].startswith(review_step.LGTM_COMMENT))
 
     def test_changes_enter_the_existing_fix_loop(self):
         change = dict(verdict="changes", body="- **must-fix** f:1 Wrong result.")
@@ -304,9 +307,9 @@ class PublicationTest(unittest.TestCase):
         run.assert_called_once()
         self.assertIn("--undo", run.call_args.args[0])
         fields = self.writer.send.call_args.args[2]
-        event = next_step.review_events([self.writer.send.side_effect("", "", fields)])[0]
+        event = review_step.review_events([self.writer.send.side_effect("", "", fields)])[0]
         self.assertEqual(event["round"], 1)
-        self.assertTrue(next_step.asks_fix(event))
+        self.assertTrue(review_step.asks_fix(event))
         final, _ = review.render(dict(STEP, round="final"), self.pull, change)
         self.assertIn("not ready after 3 rounds", final)
         self.assertIn("**Conclusion: not ready**", final)

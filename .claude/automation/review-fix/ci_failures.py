@@ -32,7 +32,7 @@ A target waits, with the reason in the decision's "ci_waiting", while:
     rerun it: attempt 1 with no deterministic failure, or only jobs no
     runner took before attempt MAX_ATTEMPTS, finished less than
     RERUN_GRACE_MINUTES ago;
-  - the implementation agent posted CI_FIX_POST after the run: on the pull
+  - the fix agent posted CI_FIX_POST after the run: on the pull
     request, or for main on its head commit;
   - it is main, and an auto/fix-ci- pull request is open, or the one for
     its head was closed without merging (left to the owner);
@@ -250,7 +250,7 @@ def run_facts(run):
 
 
 def fix_posts(comments):
-    """When the implementation agent posted CI_FIX_POST."""
+    """When the fix agent posted CI_FIX_POST."""
     return sorted(c["created_at"] for c in comments
                   if (c.get("body") or "").lstrip().startswith(CI_FIX_POST))
 
@@ -534,7 +534,7 @@ def wait_reason(target, ci, now):
     if coming:
         return coming
     if any(time > (target["finished"] or "") for time in target["ci_fixes"]):
-        return "the implementation agent answered this run (CI fix)"
+        return "the fix agent answered this run (CI fix)"
     if target["target"] == "main":
         if ci["fix_ci_open"]:
             return f"#{ci['fix_ci_open'][0]} fixes it"

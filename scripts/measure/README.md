@@ -260,7 +260,7 @@ change), and fails only on a verdict against the change:
   full run.
 - **The check** is posted with the workflow's token, so GitHub may list it
   under another workflow's run on the same commit, and failing to post it is
-  only a warning. `.claude/automation/ci_failures.py` knows the failing step
+  only a warning. `.claude/automation/review-fix/ci_failures.py` knows the failing step
   by its name (`VERDICT_STEPS`): rename the step there too.
 
 ### Tolerances

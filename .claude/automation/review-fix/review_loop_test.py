@@ -22,8 +22,8 @@ import unittest
 from unittest import mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
-import next_step  # noqa: E402
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import review_step  # noqa: E402
 import review_body  # noqa: E402
 import review_loop  # noqa: E402
 from gh_rest import RestError  # noqa: E402
@@ -220,7 +220,7 @@ class RecordedTest(unittest.TestCase):
         self.assertEqual([row[2:4] for row in rows],
                          [["must-fix", "2 must-fix, 1 should-fix, 3 nit"],
                           ["pushed 1 commit", "1.1–1.6 fixed"]])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "mark it ready for review round 2")
 
     def test_pull_request_141_final_check_edited_to_lgtm(self):
@@ -285,7 +285,7 @@ class RecordedTest(unittest.TestCase):
                                    "1.2–1.4 fixed; 1.1 answered", ""])
         self.assertEqual(rows[0][2:4],
                          ["must-fix", "1 must-fix, 1 should-fix, 2 nit"])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "mark it ready for review round 2")
 
 
@@ -303,7 +303,7 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(rows, [["1", link(A), "must-fix", "1 must-fix, 1 nit",
                                  "[review](https://example.invalid/review/"
                                  "1001)"]])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "answer round 1 (draft)")
 
     def test_a_due_review_on_a_draft_waits_for_ready(self):
@@ -315,7 +315,7 @@ class SyntheticTest(unittest.TestCase):
         pull.push(B)
         pull.reply(point, "🛠️ **Implementation agent** · fixed in bbbbbbb")
         body = pull.render()
-        self.assertEqual(table(body)[1], "waiting for the implementation "
+        self.assertEqual(table(body)[1], "waiting for the fix "
                          "agent to mark it ready for review round 2")
         # The caps next_step.py counts: N = 3 up to 300 changed lines.
         self.assertIn("\nCaps: 1 of 3 rounds used; 1 of 4 reviews, 1 of 3 "
@@ -372,7 +372,7 @@ class SyntheticTest(unittest.TestCase):
         # A thread the review agent reopened holds it.
         pull.data["pull"]["draft"] = False
         pull.reply(point, "🔍 **Review agent** · still wrong: x")
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to answer round 2")
         # Once the thread is verified again and the branch moves on (a
         # merge), round 3 is due on the new head, and a draft is still the
@@ -432,7 +432,7 @@ class SyntheticTest(unittest.TestCase):
         # The tag's one round is the old rule for no built code: every pull
         # request gets 3 or more now, so round 2 comes once the
         # implementation agent marks it ready.
-        self.assertEqual(now, "waiting for the implementation agent to mark "
+        self.assertEqual(now, "waiting for the fix agent to mark "
                               "it ready for review round 2")
         # With N's rounds used, it is the owner's.
         for review in pull.data["reviews"]:
@@ -441,13 +441,13 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(pull.table()[1], "left to the owner (draft)")
         # 600 lines: N is 5, so round 4 comes.
         pull.data["pull"].update(additions=500, deletions=100)
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to mark it ready for review round 4")
         # Answered or not: an answer to the final check does not make it
         # the owner's, or another final check (next_step.py's grown_past
         # comes first).
         pull.comment("🛠️ **Implementation agent** · fixed in bbbbbbb")
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to mark it ready for review round 4")
         pull.data["pull"]["draft"] = False
         self.assertEqual(pull.table()[1], "waiting for review round 4")
@@ -498,7 +498,7 @@ class SyntheticTest(unittest.TestCase):
         pull = Synthetic(A)
         pull.review("🔍 **Review agent** · round 1 of 3 · head aaaaaaa")
         pull.comment("Please also cover FLUSHALL.")
-        self.assertEqual(pull.table()[1], "waiting for the implementation "
+        self.assertEqual(pull.table()[1], "waiting for the fix "
                          "agent to answer the owner's comment")
 
     def test_body_only_points_checked_in_the_next_body(self):
@@ -544,7 +544,7 @@ class SyntheticTest(unittest.TestCase):
         rows, now = pull.table()
         self.assertEqual(rows[2][2:4], ["points to fix", "1.1, 1.3, 1.4 "
                                         "verified; 1.2 still open"])
-        self.assertEqual(now, "waiting for the implementation agent to "
+        self.assertEqual(now, "waiting for the fix agent to "
                               "answer round 2")
 
     def test_lgtm_at_once(self):
@@ -905,7 +905,7 @@ class ParseTest(unittest.TestCase):
 
 def auto_review_md():
     """auto-review.md, its lines joined."""
-    path = os.path.join(DIRECTORY, "..", "agents", "auto-review.md")
+    path = os.path.join(DIRECTORY, "..", "..", "agents", "auto-review.md")
     with open(path) as file:
         return " ".join(file.read().split())
 
@@ -913,7 +913,7 @@ def auto_review_md():
 def doc_spans(pattern):
     """The spans in backticks in auto-review.md that start with `pattern`,
     its placeholders filled. A round's `of <max_rounds>` is the decision's
-    count, sized by next_step.rounds_for, so a real tag carries a number."""
+    count, sized by review_step.rounds_for, so a real tag carries a number."""
     filled = {"<k>": "2", "<max_rounds>": "4", "<sha7>": "abc1234",
               "<commit>": "abc1234", "<why>": "fair"}
     lines = []
@@ -950,10 +950,10 @@ class TagsTest(unittest.TestCase):
 
     def check(self, line):
         mine = review_loop.parse_tag(line)
-        theirs = next_step.review_events([{"body": line + "\n\nBody.",
+        theirs = review_step.review_events([{"body": line + "\n\nBody.",
                                            "submitted_at": "t",
                                            "commit_id": "0" * 40}])
-        if line.startswith(next_step._LEGACY):
+        if line.startswith(review_step._LEGACY):
             self.assertIsNone(mine, line)
             return
         self.assertEqual(len(theirs), 0 if mine is None else 1, line)
@@ -1014,7 +1014,7 @@ class TagsTest(unittest.TestCase):
         self.assertEqual(len(not_ready), 2)
         for first, last in (
                 ("🔍 **Review agent** · LGTM · head abc1234", lgtm),
-                (next_step.LGTM_COMMENT + " — ready to merge", lgtm),
+                (review_step.LGTM_COMMENT + " — ready to merge", lgtm),
                 ("🔍 **Review agent** · final check · head abc1234 · not "
                  "ready after 3 rounds", not_ready[0]),
                 ("🔍 **Review agent** · final check · head abc1234 · not "
@@ -1032,34 +1032,34 @@ class TagsTest(unittest.TestCase):
     def test_table_is_never_an_owner_comment(self):
         body = review_loop.render(data_of(recorded(142), 142), REPOSITORY,
                                   NOW)
-        self.assertEqual(next_step.poster(body, OWNER), "review")
-        self.assertFalse(body.startswith(next_step.LGTM_COMMENT))
+        self.assertEqual(review_step.poster(body, OWNER), "review")
+        self.assertFalse(body.startswith(review_step.LGTM_COMMENT))
         self.assertIsNone(review_loop.parse_tag(body))
-        self.assertEqual(next_step.review_events(
+        self.assertEqual(review_step.review_events(
             [{"body": body, "submitted_at": "t"}]), [])
-        self.assertEqual(review_loop.LGTM_COMMENT, next_step.LGTM_COMMENT)
+        self.assertEqual(review_loop.LGTM_COMMENT, review_step.LGTM_COMMENT)
         for line in self.LINES:
             self.assertEqual(review_loop.first_line(line + "\r\nx"),
-                             next_step.first_line(line + "\nx"))
+                             review_step.first_line(line + "\nx"))
 
     def test_a_strangers_post_is_left_out_as_next_step_leaves_it(self):
         for body in self.LINES + ["Looks good"]:
             self.assertIsNone(review_loop.poster(body, "stranger", "NONE"))
             self.assertEqual(review_loop.poster(body, OWNER, "OWNER"),
-                             next_step.poster(body, OWNER, "OWNER"), body)
+                             review_step.poster(body, OWNER, "OWNER"), body)
 
     def test_poster_reads_as_next_step(self):
         for body in self.LINES + ["  [review agent] ok", "Looks good", "",
                                   "[implementation agent] Hi"]:
             self.assertEqual(review_loop.poster(body, OWNER),
-                             next_step.poster(body, OWNER), body)
+                             review_step.poster(body, OWNER), body)
         self.assertIsNone(review_loop.poster("x", "github-actions[bot]"))
         for body in ("🔍 **Review agent** · round 1 of 3 · head 1234567",
                      "🛠️ **Implementation agent** · fixed in 1234567",
                      "Looks good"):
             self.assertEqual(
                 review_loop.poster(body, "claude[bot]") or "bot",
-                next_step.poster(body, "claude[bot]"), body)
+                review_step.poster(body, "claude[bot]"), body)
 
 
 class SharedBodyTest(unittest.TestCase):
@@ -1077,14 +1077,14 @@ class SharedBodyTest(unittest.TestCase):
 
     def test_next_step_keeps_no_drifted_copy(self):
         for copy_name, name in self.COPIES.items():
-            if not hasattr(next_step, copy_name):
+            if not hasattr(review_step, copy_name):
                 continue
-            theirs = getattr(next_step, copy_name)
+            theirs = getattr(review_step, copy_name)
             mine = getattr(review_body, name)
             if isinstance(mine, re.Pattern):
                 theirs = (theirs.pattern, theirs.flags)
                 mine = (mine.pattern, mine.flags)
-            self.assertEqual(theirs, mine, f"next_step.{copy_name} differs "
+            self.assertEqual(theirs, mine, f"review_step.{copy_name} differs "
                              f"from review_body.{name}: import it")
 
     def test_review_loop_reads_with_it(self):
@@ -1098,7 +1098,7 @@ class SharedBodyTest(unittest.TestCase):
         # "points" (next_step_test.py's BodyPointsTest checks an inline
         # point without its review's id).
         self.assertEqual(
-            (next_step._POINT.pattern, next_step._POINT.flags),
+            (review_step._POINT.pattern, review_step._POINT.flags),
             (review_loop._POINT.pattern, review_loop._POINT.flags))
         for number in (136, 141, 142, 144):
             data = data_of(recorded(number), number)
@@ -1107,7 +1107,7 @@ class SharedBodyTest(unittest.TestCase):
                                        for point in event["points"]])
                       for event in loop.events]
             mine = [(event["time"], event["points"]) for event in
-                    next_step.review_events(data["reviews"],
+                    review_step.review_events(data["reviews"],
                                             data["review_comments"])
                     if "points" in event]
             with self.subTest(number=number):
@@ -1143,6 +1143,13 @@ class UpdateTest(unittest.TestCase):
         body = review_loop.render(data_of(self.responses, 142), REPOSITORY,
                                   NOW - datetime.timedelta(hours=3))
         self.add(body.replace("\n", "\r\n"), 1)
+        self.assertIn("unchanged", self.update())
+        self.assertEqual(self.writer.calls, [])
+
+    def test_moving_the_script_does_not_repost_a_table(self):
+        body = review_loop.render(data_of(self.responses, 142), REPOSITORY, NOW)
+        self.assertIn("review-fix/review_loop.py", body)
+        self.add(body.replace("review-fix/review_loop.py", "review_loop.py"), 1)
         self.assertIn("unchanged", self.update())
         self.assertEqual(self.writer.calls, [])
 
