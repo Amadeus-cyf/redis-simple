@@ -842,7 +842,7 @@ Before committing, run the relevant build and tests.
   each plant its change recovers. Add a plant only through a pull request
   the owner merges, with its benchmark run as the evidence of its cost.
   An evaluation never publishes anything itself: a real gain it finds goes
-  to the live loop's next performance run as a find (`finds.py`), which
+  to the live loop's next implementation run as a find (`finds.py`), which
   re-measures it on main and opens the pull request through every gate.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
