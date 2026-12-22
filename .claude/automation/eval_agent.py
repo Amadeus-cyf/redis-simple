@@ -108,7 +108,7 @@ def costs(pulls, activity, rates):
               "work that opened no PR. Token totals cover only readable "
               "transcripts. Retried slots have unknown usage and start status "
               "because artifact names omit the attempt number.", "",
-              f"{len(usage)}/{len(activity)} runs have usage data.", "",
+              f"{len(usage)}/{len(activity)} slots have usage data.", "",
               "| Tokens | Count |", "| --- | ---: |"]
     if usage:
         for field in evidence.TOKENS:
@@ -119,7 +119,7 @@ def costs(pulls, activity, rates):
     lines.append("")
     if spend:
         lines.append(f"- The model reported an estimated ${sum(spend):,.2f} "
-                     f"across {len(spend)} runs. Billing may differ.")
+                     f"across {len(spend)} slots. Billing may differ.")
     fallback = sum(r.get("provider") == "codex" for r in activity)
     if fallback:
         lines.append(f"- {fallback} Codex fallback attempts. Check OpenAI API "
@@ -146,7 +146,7 @@ def costs(pulls, activity, rates):
                   "can stop a run before the model starts. The log does "
                   "not assign fault; a run with no transcript shows where "
                   "the model never started.", "",
-                  "| Outcome | Runs | No transcript |",
+                  "| Outcome | Slots | No transcript |",
                   "| --- | ---: | ---: |"]
         for outcome, n in sorted(outcomes.items()):
             lines.append(f"| {outcome} | {n} | {stopped[outcome]} |")
