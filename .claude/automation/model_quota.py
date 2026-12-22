@@ -56,7 +56,9 @@ def daily_limit(value):
 
 def available(limit, today, key):
     """Stop after an unavailable fallback, or one attempt per step per day."""
-    used = [row for row in today if row.get("provider") == "codex"]
+    # A run that found its step stale started no model and spent nothing.
+    used = [row for row in today if row.get("provider") == "codex" and
+            row.get("outcome") != "fallback-stale"]
     return len(used) < limit and not any(
         row.get("outcome") == "fallback-unavailable" or row.get("key") == key
         for row in used)

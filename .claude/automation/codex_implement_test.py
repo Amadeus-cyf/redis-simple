@@ -135,7 +135,7 @@ class PublicationTest(unittest.TestCase):
         if result is None:
             result = RESULT if self.plan["action"] == "implement" else FIX_RESULT
         return impl.publish(self.rest, self.writer, self.plan, self.step,
-                            result, self.folder, data)
+                            result, self.folder, data, wait=lambda seconds: None)
 
     def test_stale_and_forged_proposals_write_nothing(self):
         for change in (dict(title="line\nline"), dict(body="<!-- tag -->"),
@@ -187,6 +187,55 @@ class PublicationTest(unittest.TestCase):
         self.rest.get_all.return_value = [dict(self.pull, number=193)]
         with self.assertRaises(ValueError):
             self.submit()
+
+    def test_a_fix_with_no_change_only_answers(self):
+        # Accepting a review point needs a reply, not a commit.
+        with patch.object(impl, "push") as push, \
+                patch.object(impl.subprocess, "run"):
+            self.assertTrue(self.submit(data=b"")["done"])
+        push.assert_not_called()
+        self.assertIn("/issues/175/comments", self.writer.send.call_args.args[1])
+
+    def test_waits_for_github_to_show_the_pushed_head(self):
+        new, reads = "d" * 40, []
+
+        def get(path):
+            if "/git/ref/" in path:
+                return {"object": {"sha": fixtures.MAIN}}
+            reads.append(path)
+            # The first reads after the push still show the old head.
+            return dict(self.pull, head=dict(self.pull["head"],
+                                             sha=new if len(reads) > 3 else HEAD))
+        self.rest.get.side_effect = get
+        with patch.object(impl, "stage", return_value="tree"), \
+                patch.object(impl, "push", return_value=new), \
+                patch.object(impl.subprocess, "run"):
+            report = self.submit()
+        self.assertEqual(report["head"], new)
+
+    def test_unrelated_activity_during_the_run_keeps_the_context(self):
+        # A new step's reason or CI state moving, and another pull request
+        # opening, change nothing the publisher depends on.
+        self.current = [dict(FIX, reason="CI finished",
+                             ci={"state": "pending"})]
+        with patch.object(impl, "stage", return_value="tree"), \
+                patch.object(impl, "push", side_effect=lambda *a:
+                             self.pull["head"].update(sha="d" * 40) or "d" * 40), \
+                patch.object(impl.subprocess, "run"):
+            self.assertTrue(self.submit()["done"])
+        self.pull["head"]["sha"] = HEAD
+        self.step, self.current = NEW, [NEW]
+        self.plan = plan(NEW, head=None, kind="scheduled")
+        self.snapshot()
+        other = dict(self.pull, number=300, title="Someone else's",
+                     head=dict(self.pull["head"], ref="dependabot/x"))
+        self.rest.get_all.return_value = [other]
+        self.pull["head"]["ref"] = self.plan["branch"]
+        self.writer.send.return_value = {"number": 193}
+        with patch.object(impl, "stage", return_value="tree"), \
+                patch.object(impl, "push", return_value=HEAD), \
+                patch.object(impl.subprocess, "run"):
+            self.assertEqual(self.submit()["pr"], 193)
 
     def test_ready_and_close_accept_no_patch(self):
         for action in ("ready", "close"):
@@ -312,6 +361,29 @@ class GitTest(unittest.TestCase):
         for data in (b"", b"GIT binary patch", b"x" * 512001):
             with self.assertRaises(ValueError):
                 impl.stage(self.base, data)
+
+    def test_an_existing_executable_keeps_its_mode(self):
+        # The compare scripts every command change extends are executable.
+        name = "scripts/compare_with_redis.py"
+        Path("scripts").mkdir()
+        Path(name).write_text("before\n")
+        Path(name).chmod(0o755)
+        impl.git("-c", "core.filemode=true", "add", name)
+        impl.git("commit", "-qm", "executable")
+        self.base = impl.git("rev-parse", "HEAD").decode().strip()
+        tree = impl.stage(self.base, self.change(name, 0o755))
+        self.assertEqual(impl.git("show", tree + ":" + name), b"after\n")
+        with self.assertRaises(ValueError):
+            impl.stage(self.base, self.change("server/new.cpp", 0o755))
+
+    def test_markdown_line_breaks_are_accepted(self):
+        Path("README.md").write_text("a line break  \nafter\n")
+        impl.git("read-tree", self.base)
+        impl.git("add", "README.md")
+        data = impl.git("diff", "--cached", "--binary", self.base)
+        tree = impl.stage(self.base, data)
+        self.assertEqual(impl.git("show", tree + ":README.md"),
+                         b"a line break  \nafter\n")
 
     def test_push_checks_the_old_tip_even_for_a_fast_forward(self):
         tree = impl.stage(self.base, self.change("README.md"))

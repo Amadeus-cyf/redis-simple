@@ -118,9 +118,10 @@ speak for the owner. A stranger's tag conveys no authority.
 - When a stacked PR's base merges, retarget the PR to the merged base's
   destination and merge that branch to remove the old commits from its diff.
 - [ci_failures.py](ci_failures.py) checks failing jobs and reruns. A
-  main failure can open `auto/fix-ci-<sha7>`. A flake seen on main or
-  at least two branches in a week can open `auto/fix-flake-<sha7>`.
-  These are the only new PRs this loop can open.
+  main failure can open `auto/fix-ci-<sha7>`, also when the scan could not
+  read main but main's latest run failed (`main_fix`). A flake seen on main
+  or at least two branches in a week can open `auto/fix-flake-<sha7>`,
+  one attempt a Tokyo day. These are the only new PRs this loop can open.
 - Existing PR fixes stay on their branch. A `CI fix:` comment records the
   run and conclusion. A check stuck for 12 hours needs investigation.
 

@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 DIRECTORY = Path(__file__).resolve().parent
 sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
 import agent_evidence
+import codex_fallback
 import codex_review as review
 import coordinator
 import coordinator_test as fixtures
@@ -89,6 +90,16 @@ class FallbackTest(unittest.TestCase):
         stale, _ = cmd.record(result, dict(action="none"), AGENT_RESULT="failure",
                               AGENT_RAN="true", REPORT="")
         self.assertEqual(stale["outcome"], "fallback-unavailable")
+        # A step that moved on before the model started is no failure: no
+        # alert, and it spends nothing of the day's Codex allowance.
+        (Path(out) / "alert.md").unlink()
+        moved, out = cmd.record(result, STEP, AGENT_RESULT="skipped",
+                                AGENT_RAN="false", REPORT="", CODEX_STALE="true")
+        self.assertEqual(moved["outcome"], "fallback-stale")
+        self.assertFalse((Path(out) / "alert.md").exists())
+        self.assertEqual(coordinator.alert(result, "fallback-stale")[0], "")
+        self.assertTrue(model_quota.available(1, [moved], "another"))
+        self.assertTrue(model_quota.available(1, [moved], moved["key"]))
         with patch.dict(os.environ, CODEX_FALLBACK_LIMIT="1", RUN_ATTEMPT="2"):
             rerun, _ = cmd.decide(dict(STEP, branch="feature"))
         self.assertIsNone(rerun["agent"])
@@ -105,6 +116,41 @@ class FallbackTest(unittest.TestCase):
         self.assertTrue(activity[0]["started"])
         self.assertIsNone(activity[0]["usage"])
         self.assertIn("Codex fallback", "\n".join(eval_agent.costs([], activity, {})))
+
+    def test_a_stale_step_starts_no_model(self):
+        folder = Path(self.enterContext_temp())
+        (folder / "plan.json").write_text(json.dumps(dict(
+            plan(), claude_reset=0)))
+        (folder / "decision.json").write_text(json.dumps(STEP))
+        out = folder / "out"
+        environment = dict(GITHUB_OUTPUT=str(out), GITHUB_REPOSITORY=review.REPO,
+                           GITHUB_RUN_ATTEMPT="1",
+                           PLAN_HASH=codex_fallback.fingerprint(folder))
+        with patch.dict(os.environ, environment), \
+                patch("sys.argv", ["codex_fallback.py", "prepare", str(folder)]), \
+                patch.object(review, "prepare") as prepare:
+            codex_fallback.main()
+        prepare.assert_not_called()
+        self.assertIn("stale=true", out.read_text())
+        # The workflow skips the model and the publisher for it.
+        workflow = (Path(coordinator.ROOT) /
+                    ".github/workflows/automation.yml").read_text()
+        self.assertIn("if: steps.prepare.outputs.stale != 'true'", workflow)
+        self.assertIn("needs.codex.outputs.stale != 'true'", workflow)
+        self.assertIn("CODEX_STALE: $" + "{{ needs.codex.outputs.stale }}",
+                      workflow)
+
+    def enterContext_temp(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return folder.name
+
+    def test_codex_runs_neither_break_nor_extend_claudes_streak(self):
+        failed = fixtures.record(NOW, outcome="failure")
+        fallback = dict(failed, outcome="success", provider="codex")
+        streak = coordinator.failure_streak([failed, failed, fallback, failed])
+        self.assertEqual(len(streak), 3)
 
     def test_job_boundaries(self):
         workflow = Path(coordinator.ROOT) / ".github/workflows/automation.yml"
@@ -165,6 +211,50 @@ class PublicationTest(unittest.TestCase):
         checked = dict(self.clean, body=heading + "- 1.1: verified in bbbbbbb")
         self.assertTrue(self.post(checked)["done"])
         self.assertEqual(review.review_loop.update.call_args.kwargs["publisher"], "reviewer")
+
+    def test_a_strangers_comment_or_a_moved_reason_keeps_the_context(self):
+        # Neither is anything the review depends on, so neither throws the
+        # paid review away.
+        stranger = dict(id=60, user=dict(login="someone"),
+                        author_association="NONE", body="please merge")
+        self.rest.get_all.side_effect = lambda p: (
+            [stranger] if "/issues/" in p else [])
+        moved = dict(STEP, reason="CI finished", mergeable_state="unstable")
+        self.assertTrue(self.post(self.clean, moved)["done"])
+
+    def test_a_clean_review_waits_for_mergeability(self):
+        reads = []
+
+        def get(path):
+            if path == "user":
+                return {"login": "reviewer"}
+            if path.endswith("/permission"):
+                return {"permission": "write"}
+            reads.append(path)
+            # GitHub computes it for a few reads after a change.
+            return dict(self.pull, mergeable=None if len(reads) < 3 else True)
+        self.rest.get.side_effect = get
+        with patch.object(coordinator, "next_decision", return_value=(STEP, False)):
+            result = review.publish(self.rest, self.writer, self.plan, STEP,
+                                    self.clean, wait=lambda seconds: None)
+        self.assertTrue(result["done"])
+        self.assertIn("LGTM", self.writer.send.call_args_list[0].args[2]["body"])
+
+    def test_a_head_that_moves_before_posting_posts_nothing(self):
+        reads = []
+
+        def get(path):
+            if path == "user":
+                return {"login": "reviewer"}
+            if path.endswith("/permission"):
+                return {"permission": "write"}
+            reads.append(path)
+            moved = dict(self.pull["head"], sha="c" * 40)
+            return self.pull if len(reads) < 2 else dict(self.pull, head=moved)
+        self.rest.get.side_effect = get
+        with self.assertRaises(ValueError):
+            self.post(self.clean)
+        self.writer.send.assert_not_called()
 
     def test_rejects_blank_findings_and_deferred_must_fix(self):
         with self.assertRaises(ValueError):

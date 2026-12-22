@@ -72,6 +72,24 @@ class Decisions(unittest.TestCase):
             self.case.responses[github.BASE + "/pulls?state=open"] = []
             self.assertEqual(self.steps("review")[0]["action"], "none")
 
+    def test_a_red_main_the_ci_scan_missed_gets_a_fix(self):
+        # scan_main() leaves main to this read when GitHub refused it, and
+        # research waits for green CI, so without it both loops would stall.
+        head = "e" * 40
+        state = {"auto": [], "max_auto": 2, "upstream": [], "prs": [],
+                 "loop": "review", "ci": None,
+                 "main_ci": {"conclusion": "failure", "head": head,
+                             "url": "https://example.invalid/run"}}
+        step = review_step.decide(state, runs.MONDAY_1500)
+        self.assertEqual(step["action"], "fix-ci")
+        self.assertIsNone(step["pr"])
+        self.assertEqual(step["failure"]["target"], "main")
+        self.assertEqual(step["failure"]["fix_branch"],
+                         "auto/fix-ci-" + head[:7])
+        green = dict(state, main_ci=dict(state["main_ci"], conclusion="success"))
+        self.assertEqual(review_step.decide(green, runs.MONDAY_1500)["action"],
+                         "none")
+
     def test_empty_review_never_fills_research_capacity(self):
         self.case.responses[github.BASE + "/pulls?state=open"] = []
         self.assertEqual([s["action"] for s in self.steps("review")], ["none"])

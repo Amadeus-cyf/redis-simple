@@ -139,6 +139,7 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
 #   unverified   GitHub could not confirm the next step
 #   quota-wait   a known limit deferred this step without starting an agent
 #   fallback-unavailable  Codex or its publisher could not complete the step
+#   fallback-stale  the step moved on before Codex started (no model run)
 #   rejected     a measured experiment ended without a publishable change
 #   failure, cancelled  the agent's job failed or was cancelled (a timeout
 #                is a cancel)
@@ -148,6 +149,9 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
 #                "dispatch"), and the coordinator started it
 COMPLETED = frozenset({"success", "rejected"})
 FAILED = frozenset({"failure", "cancelled", "no-progress", "unverified"})
+# Outcomes of a run whose agent never did the step's work.
+UNSPENT = frozenset({"usage-limit", "skipped", "none", "dry-run", "quota-wait",
+                     "fallback-stale"})
 # Events claude-code-action refuses to run under ("Unsupported event type"):
 # a run they start takes only the steps that need no agent and hands an
 # agent's step to a run it dispatches (relay).
@@ -155,7 +159,8 @@ AGENTLESS_EVENTS = frozenset({"push"})
 # A scheduled run that ended so has not done its day's run, so the next
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
-                     "skipped", "quota-wait", "unverified", "fallback-unavailable"})
+                     "skipped", "quota-wait", "unverified", "fallback-unavailable",
+                     "fallback-stale"})
 # After this many runs in a row that failed (or made no progress) since the
 # last that did, Record raises an issue with this label, so a stop that
 # holds every agent (an expired token, a broken setup) reaches the owner
@@ -575,6 +580,13 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     if failures >= DAILY_FAILURE_CAP:
         return hold(f"{failures} agents failed or made no progress today: "
                     "none starts again until tomorrow (Asia/Tokyo)")
+    # A flaky test waited for a scheduled run, three a week. The review loop
+    # takes it on any run, so it gets one attempt a day, not one an hour.
+    if action == "fix-flake" and any(
+            record.get("action") == "fix-flake" and record.get("agent") and
+            record.get("outcome") not in UNSPENT for record in today):
+        return hold("a flaky-test fix already ran today: the next waits for "
+                    "tomorrow (Asia/Tokyo)")
     # Re-plan from GitHub on a later trigger. A missing report, a stale
     # reset, or the generic 30-minute backoff cannot authorize API spend.
     codex = (now < confirmed and mode == "live" and ref == "main" and
@@ -969,6 +981,9 @@ def failure_streak(log):
     a skip, and a run with nothing to do neither break nor extend it."""
     streak = []
     for record in reversed(log):
+        # Codex's runs say nothing of whether Claude recovered (alert()).
+        if record.get("provider") == "codex":
+            continue
         outcome = record.get("outcome")
         if outcome in COMPLETED:
             break
@@ -1597,7 +1612,10 @@ def command_record(arguments):
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
                        report=report,
                        dispatched=os.environ.get("DISPATCHED"))
-    if (plan_.get("provider") == "codex" and not report.get("done")
+    if (plan_.get("provider") == "codex" and
+            os.environ.get("CODEX_STALE") == "true"):
+        outcome = "fallback-stale"
+    elif (plan_.get("provider") == "codex" and not report.get("done")
             and outcome != "rejected"):
         # A stale proposal may coincide with another push. Only count
         # completion when the trusted publisher confirms the operation.
