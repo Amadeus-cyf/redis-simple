@@ -1,0 +1,64 @@
+name: latency-calibration
+
+# Independent of benchmark.yml and its verdict. Exercise the experiment on
+# changes to its own code, or dispatch for fresh independent runner samples.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/latency-calibration.yml
+      - .claude/automation/calibrate_latency.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: latency-calibration-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Find the latest Redis release
+        id: redis
+        run: echo "version=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: redis
+          key: benchmark-redis-${{ matrix.os }}-${{ runner.arch }}-${{ steps.redis.outputs.version }}-jemalloc
+      - name: Build the same client and server as the benchmark
+        env:
+          REDIS_VERSION: ${{ steps.redis.outputs.version }}
+          REDIS_MALLOC: jemalloc
+        run: |
+          scripts/build_latest_redis.sh redis
+          echo "${GITHUB_WORKSPACE}/redis/src" >> "$GITHUB_PATH"
+          cmake --preset release -DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON
+          cmake --build --preset release --target redis_simple \
+            --parallel "$(getconf _NPROCESSORS_ONLN)"
+      - name: Compare CPU placement on one runner
+        shell: bash
+        run: |
+          python3 .claude/automation/calibrate_latency.py controls \
+            --binary build/release/redis_simple | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: controls-${{ matrix.os }}
+          path: controls/*.json
+          if-no-files-found: warn
+          retention-days: 30

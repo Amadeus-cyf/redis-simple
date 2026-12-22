@@ -714,6 +714,9 @@ Before committing, run the relevant build and tests.
   `.claude/automation/eval_agent.py` is read-only. Keep independent
   assessments tied to the measured head and report missing coverage.
   Evaluation scores have no effect on the coordinator or the merge gate.
+- Keep `latency-calibration.yml` independent of the benchmark verdict. Use
+  `.claude/automation/calibrate_latency.py` for Linux same-build controls.
+  Repeat on independent runners before changing placement or tolerances.
 - GitHub starts the auto-research routine (next point) between its
   scheduled runs: `.github/workflows/rerun.yml` for a `ci` or `benchmark`
   run that fails (a job that ran out of time included, though its run ends
@@ -860,7 +863,7 @@ Before committing, run the relevant build and tests.
   each plant its change recovers. Add a plant only through a pull request
   the owner merges, with its benchmark run as the evidence of its cost.
   An evaluation never publishes anything itself: a real gain it finds goes
-  to the live loop's next performance run as a find (`finds.py`), which
+  to the live loop's next implementation run as a find (`finds.py`), which
   re-measures it on main and opens the pull request through every gate.
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
