@@ -133,11 +133,19 @@ jobs:
       ran: ${{ steps.claude.outputs.execution_file != '' }}
 
     steps:
+      # The checkout keeps no token. checkout@v7 leaves the workflow's own
+      # where git reads it before any other credential (a file the config
+      # pulls in with includeIf, which the agent's action does not remove),
+      # so the agent's `git push` went out as github-actions[bot], and the
+      # ci and benchmark runs of such a push wait for the owner's approval.
+      # Without it git asks the action's credential helper, which answers
+      # with the Claude GitHub App's token: its pushes start CI.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           submodules: true
+          persist-credentials: false
       # The agents format, lint, and profile as CI does: the pinned LLVM
       # release (cached) and valgrind.
       - name: Find the pinned LLVM release
@@ -235,11 +243,13 @@ jobs:
       ran: ${{ steps.claude.outputs.execution_file != '' }}
 
     steps:
+      # No token is kept, as in the Agent job.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           submodules: true
+          persist-credentials: false
       # The agents format, lint, and profile as CI does: the pinned LLVM
       # release (cached) and valgrind.
       - name: Find the pinned LLVM release

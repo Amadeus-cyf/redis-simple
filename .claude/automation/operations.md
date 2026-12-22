@@ -26,6 +26,11 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 2. **The GitHub App.** Use the [Claude GitHub App][app] for agent pushes
    that should start CI. Check that it is installed for this repository.
+   The Agent jobs' checkouts keep no token (`persist-credentials: false`):
+   git would use the workflow's own first, and a push by
+   `github-actions[bot]` leaves its runs `action_required`. After a change
+   to an Agent job's checkout or action, the smoke run below shows whether
+   git still has only the App's token.
 3. **Dry run and a smoke test.** The smoke test starts Claude and
    uses model allowance even in dry-run mode. It checks the agent's tools
    without changing a PR.

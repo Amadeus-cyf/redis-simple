@@ -679,6 +679,8 @@ class BriefTest(unittest.TestCase):
         self.assertNotIn(coordinator.PR_FOOTER, text)
         self.assertNotIn("secret notes", text)
         self.assertIn("2026-12-14 15:00", text)
+        # The review agent never commits: no word on how a push goes out.
+        self.assertNotIn("git push", text)
 
     def test_an_implementation_brief_has_the_notes(self):
         plan_ = make_plan(IMPLEMENT, kind="scheduled")
@@ -693,12 +695,17 @@ class BriefTest(unittest.TestCase):
         self.assertIn("- line 2", text)
         self.assertNotIn(coordinator.REVIEW_MARKER, text)
         self.assertIn("auto/2026-12-14-implement-42", text)
+        # A plain push is the agent's way to commit: it starts CI.
+        self.assertIn("`git push` goes out with the Claude GitHub App's "
+                      "token", text)
 
     def test_a_smoke_brief_changes_nothing(self):
         plan_ = make_plan({"action": "none"}, kind="smoke")
         text = coordinator.brief(plan_, {}, "")
         self.assertIn("Change nothing", text)
         self.assertIn("auto/smoke-42", text)
+        # It checks that git kept no token of the checkout's.
+        self.assertIn("http.https://github.com/.extraheader", text)
 
     def test_every_brief_ends_with_a_newline(self):
         # The workflow passes the brief as a step output between markers.
@@ -720,6 +727,28 @@ class BriefTest(unittest.TestCase):
         self.assertIn("- idea 0", section)
         self.assertNotIn("- idea 999", section)
         self.assertIn("git show FETCH_HEAD:tried-and-rejected.md", section)
+
+
+class WorkflowTest(unittest.TestCase):
+    """What automation.yml, which holds both loops' Agent jobs, must
+    keep, which no run on a branch can test: the Claude GitHub App gives
+    its token only to main's file."""
+
+    def test_the_agents_checkouts_keep_no_token(self):
+        # checkout@v7 leaves the workflow's token where git reads it before
+        # the action's credential helper, so the agent's `git push` went out
+        # as github-actions[bot] and its ci and benchmark runs ended
+        # action_required (runs 50980552791 and 50980552625).
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               "automation.yml")) as file:
+            jobs = file.read().split("\n  agent:\n")[1]
+        jobs = jobs.split("\n  codex:\n")[0].split("\n  agent_2:\n")
+        self.assertEqual(len(jobs), 2)
+        for job in jobs:
+            self.assertIn("claude_code_oauth_token:", job)
+            [checkout] = job.split("- uses: actions/checkout@")[1:]
+            checkout = checkout.split("\n      - ")[0]
+            self.assertIn("persist-credentials: false", checkout)
 
 
 class RetryLabelTest(unittest.TestCase):
