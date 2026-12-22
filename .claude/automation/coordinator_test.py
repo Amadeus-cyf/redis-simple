@@ -1798,7 +1798,10 @@ class KindLabelTest(unittest.TestCase):
             {"number": 4, "head": {"ref": "auto/x", "repo": None},
              "labels": []},
             {"number": 5, "head": {"ref": "auto/2026-12-17-implement-9",
-                                   "repo": repo}, "labels": [], "body": ""}]
+                                   "repo": repo}, "labels": [], "body": ""},
+            # A label's former name still counts.
+            {"number": 6, "head": {"ref": "auto/fix-ci-b", "repo": repo},
+             "labels": [{"name": "autoresearch: ci fix"}]}]
         rest = unittest.mock.Mock()
         rest.get_all.side_effect = lambda path: (
             pulls if path.endswith("state=open") else self.TABLE)
@@ -1812,8 +1815,25 @@ class KindLabelTest(unittest.TestCase):
             with open(out, encoding="utf-8") as file:
                 lines = file.read().splitlines()
         self.assertEqual(lines[0].split("\t")[:3],
-                         ["1", "autoresearch: ci fix", "d73a4a"])
+                         ["1", "auto-fix: ci fix", "d73a4a"])
         self.assertEqual(len(lines), 2)
+
+    def test_the_definitions_name_the_kind_labels(self):
+        # The agent that opens a pull request gives it the label Record
+        # would: the fix agent its CI fixes', research the rest.
+        agents = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              os.pardir, "agents")
+
+        def definition(name):
+            path = os.path.join(agents, f"{name}.md")
+            with open(path, encoding="utf-8") as file:
+                return file.read()
+
+        self.assertIn(f"`{coordinator.KIND_LABELS['ci fix'][0]}`",
+                      definition("auto-fix"))
+        research = definition("auto-research")
+        for kind in ("performance", "feature", "upgrade"):
+            self.assertIn(f"`{coordinator.KIND_LABELS[kind][0]}`", research)
 
 
 if __name__ == "__main__":

@@ -818,10 +818,12 @@ Before committing, run the relevant build and tests.
   `upgrade` through initial handoff. `auto-review.md` owns `review` and
   `final-check`. `auto-fix.md` owns repairs, CI fixes, `ready` and `close`.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
-  A title's tag names the loop that opened the pull request: the review
-  loop's fix agent titles a CI or flaky-test fix it opens
-  `[auto-fix] Area: what changes` (Codex's take `codex_implement.FIX_TAG`
-  and `RESEARCH_TAG`, which its tests check against the definitions).
+  A title's tag and kind label name the loop that opened the pull
+  request: the review loop's fix agent opens a CI or flaky-test fix as
+  `[auto-fix] Area: what changes`, labeled `auto-fix: ci fix`
+  (`coordinator.KIND_LABELS`; Codex's titles take
+  `codex_implement.FIX_TAG` and `RESEARCH_TAG`). Tests check both against
+  the definitions.
   The Claude agents run on Opus at `xhigh` effort and refer to this file
   and the skills. Research implementation turns alternate between a command the
   latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
