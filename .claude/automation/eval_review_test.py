@@ -255,6 +255,16 @@ class AttemptsTest(unittest.TestCase):
         self.assertEqual(
             {run["attempt"] for run in eval_review.matrix(tasks, attempts=2)},
             {1, 2})
+        # The jobs start in this order: a run cut short after its first
+        # jobs holds both definitions' reviews of the same tasks.
+        order = [(run["attempt"], run["task"], run["label"]) for run in
+                 eval_review.matrix(tasks, baseline=True, attempts=2)]
+        names = [task["name"] for task in tasks]
+        self.assertEqual(order, [(attempt, name, label)
+                                 for attempt in (1, 2) for name in names
+                                 for label in ("candidate", "main")])
+        self.assertEqual(order[:2], [(1, names[0], "candidate"),
+                                     (1, names[0], "main")])
         self.assertTrue(eval_review.findings_file("f", "main", "t", 2)
                         .endswith("main--t--2.json"))
         hidden = dict(BUG, name="hidden")
@@ -282,6 +292,43 @@ class AttemptsTest(unittest.TestCase):
                              1)
             self.assertEqual(eval_review.main(["matrix", "--attempts", "2"]),
                              0)
+
+
+class WorkflowTest(unittest.TestCase):
+    """review-eval.yml's two review steps, read as text."""
+
+    def step(self, name):
+        with open(os.path.join(ROOT, ".github", "workflows",
+                               "review-eval.yml"), encoding="utf-8") as file:
+            steps = file.read().split("\n      - ")
+        found = [step for step in steps if step.startswith(f"name: {name}\n")]
+        self.assertEqual(len(found), 1, name)
+        return found[0]
+
+    def settings(self, step):
+        """The step's `with:` block, without its comments."""
+        lines = step.split("\n        with:\n")[1].splitlines()
+        return [line.strip() for line in lines
+                if line.startswith(" " * 10) and
+                not line.strip().startswith("#")]
+
+    def test_the_retry_reviews_as_the_first_review_does(self):
+        first = self.step("Review the change")
+        again = self.step("Review again, since the first gave no report")
+        self.assertIn("--json-schema", "\n".join(self.settings(first)))
+        self.assertEqual(self.settings(again), self.settings(first))
+
+    def test_the_retry_runs_only_after_a_review_without_a_report(self):
+        first = self.step("Review the change")
+        again = self.step("Review again, since the first gave no report")
+        # continue-on-error keeps the job passing after the first review
+        # fails, so the retry needs no always(): with one it also ran after
+        # a cancel, the job's timeout, or a failed setup step.
+        self.assertIn("\n        continue-on-error: true\n", first)
+        conditions = [line.strip() for line in again.splitlines()
+                      if line.strip().startswith("if:")]
+        self.assertEqual(
+            conditions, ["if: steps.claude.outputs.structured_output == ''"])
 
 
 class MainTest(unittest.TestCase):
