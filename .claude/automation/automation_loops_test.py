@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import agent_evidence
 import eval_agent
@@ -68,9 +68,20 @@ class Decisions(unittest.TestCase):
         with patch.object(review_step, "decide", side_effect=AssertionError):
             self.assertEqual(self.steps("research")[0]["action"], "implement")
         with patch.object(research_step, "choose", side_effect=AssertionError), \
-                patch.object(research_step, "main_ci", side_effect=AssertionError):
+                patch.object(research_step, "decide", side_effect=AssertionError):
             self.case.responses[github.BASE + "/pulls?state=open"] = []
             self.assertEqual(self.steps("review")[0]["action"], "none")
+
+    def test_both_loops_read_main_with_one_function(self):
+        # One copy of "main's latest finished ci run", so the loops cannot
+        # disagree on whether main is green.
+        self.assertFalse(hasattr(research_step, "main_ci"))
+        self.assertFalse(hasattr(review_step, "main_run"))
+        for loop in ("research", "review"):
+            with patch.object(next_step, "main_ci",
+                              wraps=next_step.main_ci) as read:
+                self.steps(loop)
+            read.assert_called_once_with(ANY, github.REPOSITORY)
 
     def test_a_red_main_the_ci_scan_missed_gets_a_fix(self):
         # scan_main() leaves main to this read when GitHub refused it, and
@@ -89,6 +100,31 @@ class Decisions(unittest.TestCase):
         green = dict(state, main_ci=dict(state["main_ci"], conclusion="success"))
         self.assertEqual(review_step.decide(green, runs.MONDAY_1500)["action"],
                          "none")
+        # The fix-ci pull request takes no research slot, so full research
+        # capacity, with every open pull request waiting, does not hold it.
+        with patch.object(review_step, "needs_merge", return_value=None), \
+                patch.object(review_step, "step_for_pr",
+                             side_effect=lambda _, pr, __: {
+                                 "action": "none", "pr": pr["number"],
+                                 "reason": "the benchmark is still running"}):
+            full = dict(state, auto=[301, 302],
+                        prs=[{"number": 301}, {"number": 302}])
+            step = review_step.decide(full, runs.MONDAY_1500)
+            self.assertEqual(step["action"], "fix-ci")
+            self.assertEqual(step["failure"]["fix_branch"],
+                             "auto/fix-ci-" + head[:7])
+            self.assertEqual([w["pr"] for w in step["prs_waiting"]], [301, 302])
+            # A green main keeps the last pull request's own reason.
+            step = review_step.decide(dict(full, main_ci=green["main_ci"]),
+                                      runs.MONDAY_1500)
+            self.assertEqual((step["action"], step["pr"]), ("none", 302))
+            # The combined CLI's fallback opens new work, which still needs
+            # a free slot.
+            opened = Mock(return_value={"action": "implement", "pr": None,
+                                        "reason": "room"})
+            step = review_step.decide(full, runs.MONDAY_1500, fallback=opened)
+            self.assertEqual((step["action"], step["pr"]), ("none", 302))
+            opened.assert_not_called()
 
     def test_empty_review_never_fills_research_capacity(self):
         self.case.responses[github.BASE + "/pulls?state=open"] = []
@@ -267,6 +303,31 @@ class Coordinator(unittest.TestCase):
         for source in sources:
             for name in re.findall(r"\.claude/automation/[a-z_/-]+\.py", source.read_text()):
                 self.assertTrue((root / name).is_file(), f"{source.name} uses missing {name}")
+
+    def test_briefs_keep_the_routine_prompts_hard_rules(self):
+        # CLAUDE.md keeps the brief's hard rules in step with the routine
+        # prompt's while both exist; each names every rule below.
+        prompt = (Path(c.ROOT) / ".claude/automation/routine-prompt.md").read_text()
+        section = prompt.split("## Hard rules", 1)[1].split("\n## ", 1)[0]
+        def flat(text):
+            return " ".join(text.split()).lower()
+        rules = ("the owner merges", "never force-push", "touch a fork",
+                 "at most two open `auto/` pull requests",
+                 "not counting the ci fixes (`auto/fix-ci-…`, `auto/fix-flake-…`)",
+                 "one pull request per idea for its whole life: fixes, merges "
+                 "of main, and dropped commits happen on it",
+                 '"tried and rejected"', "the ledger",
+                 "an `auto/` pull request closed without merging",
+                 "closed on its `no-gain` verdict, unless the pull request "
+                 "states a new reason", "never commit notes, logs, or status files",
+                 "`claude.md` wins over this",
+                 "pull request state always comes from github, never from the notes",
+                 *(path.rsplit("/", 2)[-2] + "/" if path.endswith("/")
+                   else path.rsplit("/", 1)[-1] for path in c.PROTECTED))
+        for text in (c.HARD_RULES, section):
+            missing = [rule for rule in rules if rule.lower() not in flat(text)]
+            self.assertEqual(missing, [])
+        self.assertEqual(c.MAX_AUTO, 2)
 
     def test_entry_points_and_protected_files(self):
         workflows = Path(c.ROOT) / ".github/workflows"

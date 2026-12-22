@@ -241,6 +241,14 @@ HARD_RULES = """\
   definition allows. Close only on a verified `no-gain` verdict.
   Never force-push outside the fix agent's explicit exception. On a
   labeled PR never rebase, force-push, or create a replacement branch.
+- At most two open `auto/` pull requests (MAX_AUTO), not counting the CI
+  fixes (`auto/fix-ci-…`, `auto/fix-flake-…`) or the labeled pull
+  requests. One pull request per idea for its whole life: fixes, merges
+  of main, and dropped commits happen on it.
+- Nothing from the notes' "Tried and rejected", the ledger, an `auto/`
+  pull request closed without merging, or a labeled one the fix agent
+  closed on its `no-gain` verdict, unless the pull request states a new
+  reason.
 - An `auto/` pull request never changes what decides, runs, or judges this
   automation: `.claude/agents/`, `.claude/automation/`,
   `.github/workflows/auto-research.yml`, `.github/workflows/auto-review-fix.yml`,
