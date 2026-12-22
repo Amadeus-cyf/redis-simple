@@ -84,6 +84,60 @@ class ReadOnlyTest(unittest.TestCase):
             self.assertEqual((into / "changes.diff").read_bytes(), mentions)
         self.case.writer.send.assert_not_called()
 
+    def test_evidence_for_what_a_read_only_reviewer_cannot_run(self):
+        # A reviewed head, a fix after it, then a merge of a newer main.
+        os.chdir(self.folder)
+        self.addCleanup(os.chdir, HERE)
+        env = patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
+                         GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
+                         GIT_AUTHOR_EMAIL="t@example.invalid",
+                         GIT_COMMITTER_NAME="t",
+                         GIT_COMMITTER_EMAIL="t@example.invalid")
+        env.start()
+        self.addCleanup(env.stop)
+
+        def git(*args):
+            return claude.subprocess.check_output(["git", *args]).decode().strip()
+
+        def commit(name, text):
+            Path(name).write_text(text)
+            git("add", name)
+            git("commit", "-qm", name)
+            return git("rev-parse", "HEAD")
+        git("init", "-q", "-b", "main")
+        main = commit("base.txt", "base\n")
+        git("checkout", "-qb", "auto/x")
+        reviewed = commit("feature.txt", "first\n")
+        commit("feature.txt", "fixed\n")
+        git("checkout", "-q", "main")
+        newer = commit("other.txt", "main moved\n")
+        git("checkout", "-q", "auto/x")
+        git("merge", "-q", "--no-edit", newer)
+        head = git("rev-parse", "HEAD")
+        tag = f"🔍 **Review agent** · round 1 of 3 · head {reviewed[:7]}"
+        context = json.dumps({"pulls/{}/reviews": [{"body": tag + "\nPoints."}]})
+        rest = Mock()
+        rest.get_all.return_value = [
+            {"name": claude.COMPATIBILITY_CHECK, "status": "completed",
+             "conclusion": "success", "html_url": "u"}]
+        into = self.folder / "evidence"
+        into.mkdir()
+        # The plan's main is main's tip, which the merge brought in.
+        claude.evidence(rest, dict(head=head, main=newer), context, into)
+        self.assertIn(f"commits/{head}/check-runs", rest.get_all.call_args.args[0])
+        checks = json.loads((into / "checks.json").read_text())
+        self.assertEqual(checks[0]["conclusion"], "success")
+        since = (into / "since-review.diff").read_text()
+        self.assertIn("+fixed", since)
+        self.assertNotIn("main moved", since)
+        self.assertNotIn("+first", since)
+        self.assertTrue((into / "merges.diff").exists())
+        # Nothing reviewed yet, or the same head: the checks alone.
+        again = self.folder / "again"
+        again.mkdir()
+        claude.evidence(rest, dict(head=head, main=newer), json.dumps({}), again)
+        self.assertEqual(sorted(p.name for p in again.iterdir()), ["checks.json"])
+
     def post(self, step=fixtures.STEP, result=None):
         with patch.object(coordinator, "next_decision", return_value=(step, False)):
             return review.publish(self.case.rest, self.case.writer, self.plan,

@@ -135,7 +135,7 @@ def digest(context):
     fields count here, so a CI run ending during the run discards nothing:
     the gates are checked live instead."""
     data = json.loads(context)
-    if isinstance(data.get("step"), dict):
+    if isinstance(data, dict) and isinstance(data.get("step"), dict):
         data["step"] = stable(data["step"])
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
