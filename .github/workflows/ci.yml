@@ -121,7 +121,7 @@ jobs:
         run: |
           git fetch --quiet --depth=1 origin main
           if ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-review.md; then
-            command="gh workflow run review-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true"
+            command="gh workflow run review-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true -f attempts=3"
             echo "::notice title=The review agent changed::Score it before merging: ${command}"
             echo "This pull request changes the review agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
           fi

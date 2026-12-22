@@ -20,8 +20,9 @@ title and body its pull request carries, and the known answer (task.json):
 
 Any review that gives an LGTM with a must-fix open contradicts itself.
 
-review-eval.yml runs the agent once per task, with its definition from a
-given ref (and main's, to compare), in a checkout that holds only the base
+review-eval.yml runs the agent `attempts` times per task (and once more
+when a review gives no report), with its definition from a given ref (and
+main's, to compare), in a checkout that holds only the base
 commit and the change, never the answers. The agent has only the Read,
 Grep, and Glob tools, inside the checkout, since the job holds the model's
 token: the change's title, body, and diff are in .review/CHANGE.md.
@@ -213,12 +214,16 @@ def prepare(task, definition, into, folder=TASKS):
 
 def matrix(tasks, baseline=False, attempts=1):
     """review-eval.yml's runs: each task and attempt with the candidate
-    definition, and with main's too when comparing."""
+    definition, and with main's too when comparing. The jobs start in this
+    order, a few at a time: by attempt, then task, with the candidate's
+    review beside main's. A run the model's usage limit cuts short then
+    still holds both definitions' reviews of the same tasks; ordered by
+    definition, it lost only main's."""
     labels = ["candidate"] + (["main"] if baseline else [])
     return [{"task": t["name"], "base": t["base"], "label": label,
              "attempt": attempt}
-            for label in labels for t in tasks
-            for attempt in range(1, attempts + 1)]
+            for attempt in range(1, attempts + 1) for t in tasks
+            for label in labels]
 
 
 def said(value):

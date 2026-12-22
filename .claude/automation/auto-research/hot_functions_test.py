@@ -169,6 +169,36 @@ class HotFunctionsTest(unittest.TestCase):
             self.assertIn(": 1,000,000 instructions", output.getvalue())
         self.assertIn("lost track of returns", output.getvalue())
 
+    def test_the_text_names_only_the_shares_a_lost_return_hides(self):
+        def text(path, *wanted):
+            arguments = ["hot_functions.py", path]
+            for name in wanted:
+                arguments += ["--function", name]
+            with unittest.mock.patch.object(sys, "argv", arguments), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                hot_functions.main()
+            return output.getvalue()
+
+        lost = text(LOST_RETURNS, "steady_clock::now", "AppendBulkString")
+        # The banner stands above a table that shows the inclusive shares
+        # callgrind did track, and a verdict that uses one.
+        self.assertIn("show n/a and reach the gate only by their self "
+                      "share", lost)
+        self.assertNotIn("inclusive shares are not shown", lost)
+        self.assertIn("   3.00   50.00  redis_simple::reply::"
+                      "AppendBulkString(", lost)
+        self.assertIn("self 3.0%, inclusive 50.0%: can reach the 2.0% gate "
+                      "with a 4.0% cut of its cost", lost)
+        # now() is one of those the banner names: only its own verdict
+        # says its inclusive cost is missing.
+        self.assertIn("   0.30     n/a  " + NOW, lost)
+        self.assertIn("self 0.3%, inclusive n/a: unknown: its self share is "
+                      "below the 2.0% gate, and its inclusive cost is not "
+                      "usable (callgrind lost a return in it or below it)",
+                      lost)
+        self.assertNotIn("this profile's inclusive costs", lost)
+        self.assertNotIn("lost track of returns", text(PROFILE, "Visit"))
+
 
 if __name__ == "__main__":
     unittest.main()
