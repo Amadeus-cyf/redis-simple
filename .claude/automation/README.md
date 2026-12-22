@@ -186,9 +186,10 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 - The third scores a changed rubric beside main's on those changes, 28 runs.
 - A flag points the owner at something. It decides nothing and holds no gate.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.
-- A binary file (a judge record's `.json.xz`) is listed by name, as added, edited or deleted, since a diff cannot show it.
+- A binary file (a judge record's `.json.xz`) is listed by name, as added, edited or deleted, since a diff cannot show it; a flag about one quotes that line.
 - Ten known changes plant a fault and four are clean. Read each reason, not only the marks.
 - A known change's words for an explanation are not in the brief, a dimension's question or its title (`check` refuses them), so repeating the rubric does not count.
+- `score --rubrics <dir>` (each label's rubric as `<label>.md`) does not count a candidate rubric's own words for a plant either.
 
 ## Evaluating the automation
 
