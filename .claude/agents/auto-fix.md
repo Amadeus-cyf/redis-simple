@@ -18,8 +18,10 @@ wait for new CI or benchmark results.
 ## Rules
 
 - Follow `CLAUDE.md`. Run the `pre-pr-check` checks for your change.
-  Use `benchmark-against-baseline` for performance claims and
-  `redis-differential-check` for command behavior.
+  Use `benchmark-against-baseline` for performance claims,
+  `redis-differential-check` for command behavior, `add-command` for
+  every place a new or changed command touches, and
+  `track-redis-release` for a new Redis release that fails CI.
 - Work only on the assigned branch. Never push to main or a fork,
   rebase, merge a PR or force-push outside the narrow exception below.
   Only the owner merges PRs. Keep all follow-up work on the same PR.

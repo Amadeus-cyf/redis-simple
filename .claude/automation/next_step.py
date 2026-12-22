@@ -13,9 +13,11 @@ Without --loop, show the combined queue for older callers and diagnostics.
   fix-flake     instead of none or implement: a ci job failed and then
                 passed on a rerun, on main or on two branches, in the last
                 week: the fix agent looks for its cause
-  upgrade       no auto/ pull request is open, and a tracked dependency
+  upgrade       a research slot is free (fewer open auto/ pull requests
+                than --max-auto) and a tracked dependency
                 (check_upstream.py's --json, given with --upstream) is
-                behind: the research agent moves to it
+                behind: the research agent moves to it (with --loop
+                research, once CI passed on main's head, as for implement)
   implement     with capacity and green main CI, the research agent
                 can open one new PR for a feature or optimization
   fix           the open pull request needs its fix agent: CI
@@ -73,11 +75,14 @@ repository, and any other from this repository labeled
 ci_failures.OPT_IN_LABEL ("opted_in"): auto-loop.yml labels each once it is
 ready for review, and only the owner's side can add or remove the label.
 An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py) and an
-opted-in one do not count toward the one auto/ pull request below. They
-are handled first (fixes, then opted-in pull requests, oldest first),
-then the auto/ pull request, each when the ones before it have nothing to
-do; with no auto/ pull request open and nothing to do on them, the step
-is upgrade or implement.
+opted-in one do not count toward the --max-auto auto/ pull requests below.
+They are handled first (fixes, then opted-in pull requests, oldest first),
+then the auto/ ones, each when the ones before it have nothing to do.
+--loop review ends there, or at main's fix-ci when the CI scan could not
+read main (review_step.main_fix, at any number of open auto/ pull
+requests); --loop research reads none of them, and gives upgrade or
+implement whenever a research slot is free; without --loop, upgrade or
+implement follows when nothing else is due and a slot is free.
 
 A draft is the fix agent's turn, and a pull request ready for
 review the review agent's: review and final-check are only for one that
@@ -140,9 +145,9 @@ the routine for a pull request that needs a merge when main moves, and
 again when CI ends on a pull request it drives, so the merges a push to
 main calls for follow each other.
 
-At most one auto/ pull request is open at a time (--max-auto N allows N,
-as the coordinator does for research PRs); with
-more, the oldest are handled and the others are listed. --alternatives N
+At most --max-auto auto/ pull requests are open at a time (1 by default;
+the coordinator passes its MAX_AUTO, 2); with more, the oldest are handled
+and the others are listed. --alternatives N
 prints a list: the step, then the steps that would come next with each
 earlier step's pull request left out, from the state already gathered,
 for a second agent to take at the same time; --pr decides for one given pull request,
@@ -217,6 +222,23 @@ import research_step  # noqa: E402
 import review_step  # noqa: E402
 
 
+def main_ci(rest, repository):
+    """The conclusion, link, and head of main's latest finished ci run, which
+    both loops read: research waits for it to pass, and the review loop
+    falls back on it when the CI scan cannot read main (review_step.main_fix).
+    A newer push cancels an older run, so cancelled runs say nothing about
+    main."""
+    runs = rest.get(f"repos/{repository}/actions/workflows/ci.yml/runs"
+                    "?branch=main&event=push&per_page=10")["workflow_runs"]
+    done = [run for run in runs if run["status"] == "completed" and
+            run["conclusion"] != "cancelled"]
+    if not done:
+        return None
+    run = max(done, key=lambda r: r["created_at"])
+    return {"conclusion": run["conclusion"], "url": run.get("html_url"),
+            "head": run["head_sha"]}
+
+
 def gather(rest, repository, upstream=None, root=review_step.ROOT, sleep=time.sleep,
            number=None, max_auto=1, loop=None):
     """What the decision reads: the driven pull requests' states, in the
@@ -230,9 +252,9 @@ def gather(rest, repository, upstream=None, root=review_step.ROOT, sleep=time.sl
         # Research needs capacity, main's health and duplicate checks.
         # A large review queue or a broken PR API must not choose its task.
         order = []
-    # "auto" counts toward the one auto/ pull request; "prs" is the order
-    # the pull requests are handled in. With number, that pull request is
-    # both, alone, so no upgrade or implement step follows it.
+    # "auto" counts toward the --max-auto auto/ pull requests; "prs" is the
+    # order the pull requests are handled in. With number, that pull
+    # request is both, alone, so no upgrade or implement step follows it.
     counted = [p["number"] for p in auto]
     numbers = [p["number"] for p in order]
     if number is not None:
@@ -243,7 +265,7 @@ def gather(rest, repository, upstream=None, root=review_step.ROOT, sleep=time.sl
              "prs": [review_step.pr_state(rest, repository, n, root, sleep)
                      for n in numbers]}
     if loop != "review" and len(counted) < max_auto and number is None:
-        state["main_ci"] = research_step.main_ci(rest, repository)
+        state["main_ci"] = main_ci(rest, repository)
         if loop == "research":
             state["main_head"] = rest.get(
                 f"repos/{repository}/git/ref/heads/main")["object"]["sha"]
@@ -255,7 +277,7 @@ def gather(rest, repository, upstream=None, root=review_step.ROOT, sleep=time.sl
     if loop == "review" and number is None:
         # The CI scan reads main too; this read is what main_fix() falls
         # back on when it cannot.
-        state["main_ci"] = review_step.main_run(rest, repository)
+        state["main_ci"] = main_ci(rest, repository)
     if loop != "research":
         review_step.add_ci(state, rest, repository, pulls)
     return state
