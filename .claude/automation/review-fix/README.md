@@ -92,7 +92,9 @@ tests. A check without evidence must be reported as blocked.
 head, base and discussion, validates the body and posts a comment review.
 It can return the PR to draft and update its own review table. A changed
 judge goes to the owner. It cannot approve or merge. Changed context or
-a blocked verdict prevents publication. Use the [operator guide](../operations.md#review-publisher)
+a blocked verdict prevents publication: every check that can come before
+its first write does, and the posted text mentions no one (each `@login`
+in backticks). Use the [operator guide](../operations.md#review-publisher)
 for setup.
 
 When older inline findings exist, Claude supplies a check for each

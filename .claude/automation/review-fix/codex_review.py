@@ -168,7 +168,7 @@ def render(step, pull, result, *, provider="codex"):
         raise ValueError("invalid review report")
     if not isinstance(result["body"], str):
         raise ValueError("invalid review report")
-    text = result["body"].strip()
+    text = review_threads.quiet(result["body"].strip())
     if (not text or len(text) > 18000 or "<!--" in text or
             "🔍" in text or "**Conclusion:" in text or "\0" in text):
         raise ValueError("invalid review body")
@@ -227,7 +227,9 @@ def publish(rest, writer, plan, step, result, *, provider="codex",
         result, replies = review_threads.checked(context, result)
     remaining = current["open_threads"] - len(replies)
     body, comment = render(dict(current, open_threads=remaining), pull, result, provider=provider)
-    if comment:
+    if comment or result.get("verdict") == "clean":
+        # A clean final check that leaves a judge change to the owner
+        # accounts for the open body points too, LGTM or not.
         review_threads.require_checks(result["body"], json.loads(context)["required_checks"])
     number, head = plan["pr"], plan["head"]
     # Every check that can come before the first write does, so a refusal

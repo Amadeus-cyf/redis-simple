@@ -39,14 +39,24 @@ def assignment(folder):
     return selected
 
 
+def binary(span):
+    """Whether the change has a binary file: --numstat counts its lines as
+    "-". Matching the text "Binary files" in the diff would refuse any change
+    that mentions it, this file's included."""
+    numstat = subprocess.check_output(["git", "diff", "--no-ext-diff",
+                                       "--no-textconv", "--numstat", span, "--"])
+    return any(line.startswith(b"-\t-\t") for line in numstat.splitlines())
+
+
 def prepare(rest, plan, step, destination):
     current, pull = review.live(rest, plan, step, provider="claude")
     context = review.snapshot(rest, pull, current)
     # Never check out a PR tree, load PR settings or run its filters.
+    span = f"{plan['main']}...{plan['head']}"
     diff = subprocess.check_output([
         "git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U60",
-        f"{plan['main']}...{plan['head']}", "--"])
-    if not diff.strip() or len(diff) > 8 * 1024 * 1024 or b"Binary files " in diff:
+        span, "--"])
+    if not diff.strip() or len(diff) > 8 * 1024 * 1024 or binary(span):
         raise ValueError("review needs an inspectable text diff")
     destination.mkdir()
     (destination / "context.json").write_text(context)
@@ -90,12 +100,21 @@ def main():
                       properties=dict(review.SCHEMA["properties"], threads=review_threads.ANSWER))
         coordinator.write_output("schema", json.dumps(schema, separators=(",", ":")))
         return
-    task = assignment(args.folder)
     if args.action == "route":
+        # Inside Decide: an exception would fail the whole run, record
+        # nothing, and lose the other slot's fixer. A plan that moved (a push
+        # between next_step.py and the pull request read) gets no reviewer;
+        # Record logs the slot skipped, and the next run plans again.
+        try:
+            task = assignment(args.folder)
+        except ValueError as error:
+            print(f"::warning::no Claude review this run: {error}")
+            return
         if task:
             coordinator.write_output("review_slot", task[0])
             coordinator.write_output("review_hash", task[1])
         return
+    task = assignment(args.folder)
     if (not task or task[1] != os.environ["REVIEW_HASH"] or
             os.environ["GITHUB_REPOSITORY"] != review.REPO or
             os.environ["GITHUB_REF"] != "refs/heads/main" or
