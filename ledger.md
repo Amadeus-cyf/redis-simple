@@ -160,3 +160,5 @@
 - 2026-12-23 · #226 · round 2 answered in 8907793: a quote of a binary file's DESCRIPTION.md line now counts (change_of adds the lines; brief says so) · reviewer's case 0 of 1 (❔ unsupported) → ⚠️ 1 of 1; 635 automation tests pass, 3 new, all fail on d80ce7e
 - 2026-12-23 · #226 · score --rubrics drops signs a candidate rubric's brief holds (unconfirmed, named on the scorecard); workflow wiring left to owner · 2 new tests
 - 2026-12-23 · #226 · the Claude App token cannot push .github/workflows/* (no `workflows` permission): a fix that needs a workflow edit must hand the patch to the owner · push refused, rest pushed without it
+- 2026-12-23 · #227 · merged origin/agent-change-judge (8907793) in b609f99: eval_change.py conflicts were adjacent additions (--rubrics vs --transcripts, scorecard dropped vs use line), kept both · automation 660 tests OK, measure 77 OK
+- 2026-12-23 · #226 · `score --rubrics` exists but change-eval.yml's score step does not pass it yet · 0 call sites in the workflow
