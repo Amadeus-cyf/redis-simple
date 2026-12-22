@@ -217,6 +217,7 @@ void Server::RunHandedOverClients(
   // enough.
   const bool wait_for_aof = RepliesWaitForAof();
   const size_t returning_before = returning_clients_.size();
+  DiagTrace("main RunHandedOverClients: %zu handoffs", handoffs->size());
   for (const IoThread::Handoff& handoff : *handoffs) {
     if (handoff.closed) {
       thread->ClientFreed();
@@ -260,6 +261,7 @@ void Server::BeforeSleep() {
   // without a wakeup, as in Redis' beforeSleep. Their commands run now, so
   // the flush below covers them.
   const bool took_handoffs = TakeIoThreadHandoffs();
+  DiagTrace("main BeforeSleep: took_handoffs=%d", took_handoffs ? 1 : 0);
   active_expire_.RunFastCycle(db_.get());
   // One write, and one fsync with `always`, persists the commands of every
   // client that ran in this iteration, as Redis' beforeSleep does. Only then
@@ -279,6 +281,9 @@ void Server::BeforeSleep() {
     Stop();
     return;
   }
+  DiagTrace("main flushed: %zu held, %zu returning in %zu batches",
+            held_clients_.size(), returning_clients_.size(),
+            returning_batches_.size());
   ReleaseHeldReplies();
   if (io_threads_.empty()) {
     return;
@@ -292,6 +297,7 @@ void Server::BeforeSleep() {
   if (!dont_wait) {
     dont_wait =
         main_running_.SleepAndTake([this] { return TakeIoThreadHandoffs(); });
+    DiagTrace("main SleepAndTake: took=%d", dont_wait ? 1 : 0);
   }
   loop_->SetDontWait(dont_wait);
 }

@@ -74,14 +74,21 @@ class GatedFileOps final : public aof::FileOps {
       errno = EIO;
       return -1;
     }
+    const int call = sync_calls_;
+    DiagTrace("gate Sync %d: enters, hold_next=%d", call,
+              hold_next_sync_ ? 1 : 0);
     if (hold_next_sync_) {
       hold_next_sync_ = false;
       holding_ = true;
       changed_.notify_all();
       changed_.wait(lock, [this] { return !holding_; });
+      DiagTrace("gate Sync %d: released", call);
     }
     lock.unlock();
-    return real_->Sync(fd);
+    const int result = real_->Sync(fd);
+    DiagTrace("gate Sync %d: fsync returned %d, errno %d", call, result,
+              result < 0 ? errno : 0);
+    return result;
   }
   int Rename(const char* source, const char* destination) override {
     return real_->Rename(source, destination);
@@ -493,8 +500,27 @@ TEST_F(ServerTest, HoldsRepliesOfALargeHandoffUntilTheAofSyncs) {
   // The late clients' writes run after this sync, and the next one
   // persists them.
   HoldNextSync();
+  g_diag_trace = true;
+  DiagTrace("test: releases the first sync");
   ReleaseSync();
-  EXPECT_EQ(first.Receive(kOkReply.size()), kOkReply);
+  const std::string first_reply = first.Receive(kOkReply.size());
+  DiagTrace("test: the first client's Receive returned %zu bytes",
+            first_reply.size());
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
+  if (first_reply != kOkReply || std::getenv("DIAG_DUMP_ALWAYS") != nullptr) {
+    // DIAGNOSTIC ONLY: was the reply written, and can it be read now?
+    const bool readable = first.HasReply();
+    std::fprintf(stderr,
+                 "\nDIAG the first client got %zu bytes, errno %d; readable "
+                 "right after: %d; sync calls: %d\n",
+                 first_reply.size(), errno, readable ? 1 : 0, DiagSyncCalls());
+    std::fprintf(stderr, "DIAG read without blocking now: \"%s\"\n",
+                 first.ReceiveAvailable(std::chrono::seconds(2)).c_str());
+    g_diag_trace = false;
+    DiagDump();
+  }
+  g_diag_trace = false;
+  EXPECT_EQ(first_reply, kOkReply);
   ASSERT_TRUE(WaitForHeldSync());
   std::this_thread::sleep_for(kArrivalTime);
   EXPECT_EQ(

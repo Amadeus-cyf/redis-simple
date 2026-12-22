@@ -24,7 +24,7 @@ while [ "$run" -lt "$runs" ] && [ "$failures" -lt "$limit" ]; do
   if [ "$status" -ne 0 ] || ! grep -q 'PASSED  \] 1 test' "$out"; then
     failures=$((failures + 1))
     echo "=== failure $failures, in run $run, exit status $status"
-    grep -v '^\[ RUN\|^\[       OK\|^\[---\|^\[===\|^Note: \|^Running main' "$out" | head -150
+    grep -v '^\[ RUN\|^\[       OK\|^\[---\|^\[===\|^Note: \|^Running main' "$out" | head -400
   fi
 done
 rm -f "$out"

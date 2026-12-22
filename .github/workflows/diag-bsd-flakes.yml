@@ -25,24 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: OpenBSD release, main's background threads
-            system: openbsd
-            version: '8.0'
-            install: sudo pkg_add -I cmake-core
-            cc: cc
-            cxx: c++
-            ldflags: -lexecinfo
-            preset: release
-            fix: without
-          - name: OpenBSD release, threads started before Start returns
-            system: openbsd
-            version: '8.0'
-            install: sudo pkg_add -I cmake-core
-            cc: cc
-            cxx: c++
-            ldflags: -lexecinfo
-            preset: release
-            fix: with
           - name: DragonFly BSD debug, large handoff
             system: dragonflybsd
             version: '6.4.2'
@@ -91,7 +73,9 @@ jobs:
         run: |
           sysctl kern.ipc.somaxconn hw.ncpu || true
           netstat -s -p tcp > before.txt 2>&1 || true
-          sh diag/stress.sh build/${{ matrix.preset }}/redis_simple_tests 'ServerTest.HoldsRepliesOfALargeHandoffUntilTheAofSyncs' 600 6
+          echo "--- the trace of one run, for comparison:"
+          DIAG_DUMP_ALWAYS=1 build/${{ matrix.preset }}/redis_simple_tests --gtest_filter='ServerTest.HoldsRepliesOfALargeHandoffUntilTheAofSyncs' 2>&1 | grep 'DIAG\|OK \]\|FAILED' | head -60
+          sh diag/stress.sh build/${{ matrix.preset }}/redis_simple_tests 'ServerTest.HoldsRepliesOfALargeHandoffUntilTheAofSyncs' 1500 4
           netstat -s -p tcp > after.txt 2>&1 || true
           echo "--- TCP counters that changed during the runs:"
           diff before.txt after.txt | grep -i 'listen\|overflow\|drop\|retransmit\|timeout\|reset' || true

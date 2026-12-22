@@ -3,9 +3,14 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdarg>
+#include <cstdio>
+#include <ctime>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -183,6 +188,45 @@ void IoThread::Assign(Client* const client) {
 
 void IoThread::Return(std::span<Client* const> clients) { Send(clients, true); }
 
+// DIAGNOSTIC ONLY.
+std::atomic<bool> g_diag_trace{false};
+namespace {
+constexpr size_t kDiagSlots = 2048;
+constexpr size_t kDiagLine = 160;
+std::array<std::array<char, kDiagLine>, kDiagSlots> g_diag_lines;
+std::atomic<size_t> g_diag_next{0};
+}  // namespace
+
+void DiagTrace(const char* format, ...) {
+  if (!g_diag_trace.load(std::memory_order_relaxed)) {
+    return;
+  }
+  const size_t slot = g_diag_next.fetch_add(1);
+  if (slot >= kDiagSlots) {
+    return;
+  }
+  timespec now{};
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  char* const line = g_diag_lines[slot].data();
+  const int used = std::snprintf(
+      line, kDiagLine, "%lld.%06ld thread %04zu: ",
+      static_cast<long long>(now.tv_sec), static_cast<long>(now.tv_nsec / 1000),
+      std::hash<std::thread::id>()(std::this_thread::get_id()) % 10000);
+  va_list arguments;
+  va_start(arguments, format);
+  std::vsnprintf(line + used, kDiagLine - static_cast<size_t>(used), format,
+                 arguments);
+  va_end(arguments);
+}
+
+void DiagDump() {
+  const size_t count = std::min(g_diag_next.load(), kDiagSlots);
+  std::fprintf(stderr, "DIAG trace, %zu lines:\n", count);
+  for (size_t slot = 0; slot < count; ++slot) {
+    std::fprintf(stderr, "DIAG   %s\n", g_diag_lines[slot].data());
+  }
+}
+
 void IoThread::Send(std::span<Client* const> clients, bool returning) {
   if (clients.empty()) {
     return;
@@ -200,7 +244,11 @@ void IoThread::Send(std::span<Client* const> clients, bool returning) {
   // is asleep, as Redis' sendPendingClientsToIOThreads does. If it went to
   // sleep after this read of its flag, it took the inbox again after
   // saying so (BeforeSleep), and the lock orders that after the push.
-  if (was_empty && !running_.Running()) {
+  const bool io_running = running_.Running();
+  DiagTrace("main Send: %zu clients, returning=%d was_empty=%d io_running=%d",
+            clients.size(), returning ? 1 : 0, was_empty ? 1 : 0,
+            io_running ? 1 : 0);
+  if (was_empty && !io_running) {
     inbox_wakeup_->Signal();
   }
 }
@@ -249,6 +297,7 @@ IoThreadInfo IoThread::Info() const {
 void IoThread::Run() { loop_->Run(); }
 
 void IoThread::HandleInbox() {
+  DiagTrace("io HandleInbox: woken");
   inbox_wakeup_->Drain();
   {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -267,6 +316,7 @@ void IoThread::BeforeSleep() {
   // so poll without waiting and stay awake; the main thread then keeps
   // sending without wakeups.
   const bool took_messages = ProcessInbox();
+  DiagTrace("io BeforeSleep: took=%d", took_messages ? 1 : 0);
   if (!took_messages) {
     // A message sent before Send could see the flag cleared came without a
     // wakeup, so the inbox is taken again once it is. ProcessInbox finishes
@@ -285,6 +335,7 @@ bool IoThread::ProcessInbox() {
     }
     incoming_.swap(inbox_);
   }
+  DiagTrace("io ProcessInbox: %zu messages", incoming_.size());
   for (const Message& message : incoming_) {
     if (message.returning) {
       // Its commands ran: send the replies, then read again unless the
@@ -351,6 +402,9 @@ void IoThread::OnReadable(Client* const client) {
 void IoThread::WriteReplies(Client* const client) {
   connection::Connection* const connection = client->Connection();
   const ssize_t written = client_connection::WritePendingReplies(client);
+  DiagTrace("io WriteReplies: wrote %zd, errno %d, more pending=%d",
+            written, written < 0 ? errno : 0,
+            client->HasPendingReplies() ? 1 : 0);
   writes_processed_.fetch_add(1, std::memory_order_relaxed);
   if (written < 0 &&
       connection->State() != connection::ConnectionState::kConnected) {
@@ -411,6 +465,7 @@ void IoThread::HandToMain(Client* const client, bool closed) {
 }
 
 void IoThread::SendHandoffs() {
+  DiagTrace("io SendHandoffs: %zu clients", handoffs_.size());
   handoffs_scheduled_ = false;
   bool was_empty = false;
   {

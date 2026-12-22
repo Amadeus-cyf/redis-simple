@@ -19,6 +19,11 @@
 #include "utils/cache_line.h"
 
 namespace redis_simple {
+// DIAGNOSTIC ONLY: while `g_diag_trace` is set, DiagTrace keeps a line with
+// the time and the thread; DiagDump prints the lines kept.
+extern std::atomic<bool> g_diag_trace;
+void DiagTrace(const char* format, ...);
+void DiagDump();
 class Client;
 
 // A pipe that wakes an event loop; signalling it is safe from any thread.
