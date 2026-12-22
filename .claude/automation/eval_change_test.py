@@ -816,6 +816,27 @@ class WorkflowTest(unittest.TestCase):
                 if line.startswith(" " * 10) and
                 not line.strip().startswith("#")]
 
+    def test_no_expression_is_cut_short_by_a_yaml_comment(self):
+        # YAML ends a plain value at " #": the run-name
+        # `${{ ... format('change-eval #{0}', ...) }}` reached GitHub as
+        # half an expression. Such a value goes in a block (">-").
+        folder = os.path.join(ROOT, ".github", "workflows")
+        plain = re.compile(r"^\s*(?:- )?[\w-]+:\s+([^\s\"'|>].*)$")
+        for name in sorted(os.listdir(folder)):
+            for number, line in enumerate(
+                    read(folder, name).splitlines(), 1):
+                match = plain.match(line)
+                if not match or "${{" not in match[1]:
+                    continue
+                value = match[1].split(" #", 1)[0]
+                self.assertEqual(value.count("${{"), value.count("}}"),
+                                 f"{name}:{number}: {line.strip()}")
+
+    def test_its_run_name_names_the_pull_request(self):
+        block = self.text.split("\nrun-name: >-\n", 1)[1].split("\n\n")[0]
+        self.assertIn("format('change-eval #{0}', inputs.pr)", block)
+        self.assertTrue(block.rstrip().endswith("}}"))
+
     def test_only_the_judge_holds_the_models_token(self):
         self.assertEqual(list(self.jobs), ["plan", "judge", "score"])
         for name, job in self.jobs.items():

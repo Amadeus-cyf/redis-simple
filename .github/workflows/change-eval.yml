@@ -50,7 +50,10 @@ on:
         required: false
         default: ''
 
-run-name: ${{ inputs.pr != '' && format('change-eval #{0}', inputs.pr) || format('change-eval rubric {0}', inputs.rubric_ref) }}
+# A block: in a plain value, YAML ends the value at " #".
+run-name: >-
+  ${{ inputs.pr != '' && format('change-eval #{0}', inputs.pr) ||
+  format('change-eval rubric {0}', inputs.rubric_ref) }}
 
 permissions:
   contents: read
