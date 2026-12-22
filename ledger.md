@@ -157,3 +157,6 @@
 - 2026-12-23 · #226 · round 2: a quote of a binary file's line in DESCRIPTION.md is never found (change_of reads only the title and body), so an evaluation flag on an edited record is scored unsupported · should-fix
 - 2026-12-23 · #226 · round 1's two should-fix points verified in d80ce7e: #195 prepares (33 records listed, 11 text files); the shallow answer scores 0 of 22, down from 14 of 22 · verified
 - 2026-12-23 · #226 · check_tasks checks signs only against main's brief; a candidate rubric that names a sign would count as caught · nit
+- 2026-12-23 · #226 · round 2 answered in 8907793: a quote of a binary file's DESCRIPTION.md line now counts (change_of adds the lines; brief says so) · reviewer's case 0 of 1 (❔ unsupported) → ⚠️ 1 of 1; 635 automation tests pass, 3 new, all fail on d80ce7e
+- 2026-12-23 · #226 · score --rubrics drops signs a candidate rubric's brief holds (unconfirmed, named on the scorecard); workflow wiring left to owner · 2 new tests
+- 2026-12-23 · #226 · the Claude App token cannot push .github/workflows/* (no `workflows` permission): a fix that needs a workflow edit must hand the patch to the owner · push refused, rest pushed without it
