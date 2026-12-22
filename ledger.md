@@ -162,3 +162,6 @@
 - 2026-12-23 · #226 · the Claude App token cannot push .github/workflows/* (no `workflows` permission): a fix that needs a workflow edit must hand the patch to the owner · push refused, rest pushed without it
 - 2026-12-23 · #227 · merged origin/agent-change-judge (8907793) in b609f99: eval_change.py conflicts were adjacent additions (--rubrics vs --transcripts, scorecard dropped vs use line), kept both · automation 660 tests OK, measure 77 OK
 - 2026-12-23 · #226 · `score --rubrics` exists but change-eval.yml's score step does not pass it yet · 0 call sites in the workflow
+- 2026-12-23 · #226 · round 3 LGTM at 8907793: 2.1 verified (a binary record's line is now a quote the scorer finds; flag scores ⚠️ 1 of 1, was 0 of 1 without a quote) · should-fix verified
+- 2026-12-23 · #226 · `score --rubrics` drops signs the scored rubric's brief holds: same answer is ❔ unconfirmed under a candidate naming --force-with-lease, ✅ caught under main; change-eval.yml does not pass it yet (App lacks workflows permission) · nit left for owner
+- 2026-12-23 · #226 · stacked PRs: #227 contains 8907793; #230 conflicts with 8907793 in eval_change.py but merges cleanly into #227; merge order 226 → 227 → 230 · info
