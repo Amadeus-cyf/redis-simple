@@ -16,20 +16,23 @@ import datetime
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 import urllib.parse
 from unittest import mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import ci_failures  # noqa: E402
 import next_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
 REPOSITORY = "Amadeus-cyf/redis-simple"
 BASE = f"repos/{REPOSITORY}"
-ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 NOW = datetime.datetime(2026, 12, 3, 13, 30, tzinfo=datetime.timezone.utc)
 CI = ci_failures.CI_WORKFLOW
 BENCHMARK = ci_failures.BENCHMARK_WORKFLOW
@@ -70,6 +73,30 @@ VERDICT_RUN = 47099400803  # a dispatched benchmark: the verdict failed
 PR123_HEAD = "5505e7a95b77bf3657d794910ce6a542378b62e9"
 IMPLEMENT = {"action": "implement", "pr": None,
              "reason": "no auto/ pull request is open"}
+
+
+RERUN_SCRIPT = os.path.join(ROOT, "scripts", "rerun_unacquired_jobs.sh")
+# GitHub's annotation on a job it gave up finding a runner for.
+UNACQUIRED = ("The job was not acquired by Runner of type hosted even after "
+              "multiple attempts")
+# A gh for RerunUnacquiredJobsTest: "gh api PATH [--paginate] --jq FILTER"
+# prints the response recorded for PATH in $GH_RESPONSES through jq, as gh's
+# --jq does, and "gh api -X POST PATH" is noted in $GH_POSTS.
+FAKE_GH = """
+import json, os, subprocess, sys
+arguments = sys.argv[2:]
+if "-X" in arguments:
+    with open(os.environ["GH_POSTS"], "a") as posts:
+        posts.write(arguments[arguments.index("-X") + 2] + "\\n")
+    sys.exit(0)
+with open(os.environ["GH_RESPONSES"]) as file:
+    responses = json.load(file)
+if arguments[0] not in responses:
+    sys.exit("gh: Not Found (HTTP 404)")
+sys.exit(subprocess.run(
+    ["jq", "-r", arguments[arguments.index("--jq") + 1]],
+    input=json.dumps(responses[arguments[0]]), text=True).returncode)
+"""
 
 
 def testdata(name):
@@ -291,6 +318,24 @@ class ClassifyTest(CiCase):
         self.assertEqual((failure["step"], failure["deterministic"]),
                          ("startup", True))
 
+    def test_the_verdict_check_is_not_a_job(self):
+        # GitHub lists the check the Report job posts among the jobs of the
+        # run whose check suite it lands in, with no steps: red with a
+        # verdict against the change, as here, and neutral when the verdict
+        # is incomplete (run 50803078054's attempts). Without steps it
+        # looked like a job no runner took.
+        run = self.recorded(VERDICT_RUN)
+        check = {"id": 157264565144, "name": ci_failures.VERDICT_CHECK,
+                 "conclusion": "failure", "steps": []}
+        failed = ci_failures.run_failures(run, [*self.jobs(VERDICT_RUN),
+                                                check])
+        self.assertEqual([(f["job"], f["kind"]) for f in failed],
+                         [("Report", "verdict")])
+        # It may land in a ci run's check suite on that commit too.
+        self.assertEqual(ci_failures.failures([check]), [])
+        self.assertIsNone(ci_failures.classify(
+            {**check, "conclusion": "neutral"}, benchmark=True))
+
     def test_the_verdict_step_has_its_old_and_new_names(self):
         # The recorded run is from before the rename.
         jobs = self.jobs(VERDICT_RUN)
@@ -334,6 +379,129 @@ class ClassifyTest(CiCase):
         with open(os.path.join(ROOT, ".github", "workflows",
                                "benchmark.yml")) as file:
             self.assertIn(f'name: "{ci_failures.VERDICT_CHECK}"', file.read())
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq stands in for gh's --jq")
+class RerunUnacquiredJobsTest(unittest.TestCase):
+    """scripts/rerun_unacquired_jobs.sh, which rerun.yml runs on a failed ci
+    or benchmark run, with FAKE_GH as its gh."""
+
+    RUN = f"{BASE}/actions/runs/7"
+    BRANCH = f"{BASE}/git/ref/heads/feature"
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = directory.name
+        gh = os.path.join(self.directory, "gh")
+        with open(gh, "w") as file:
+            file.write(f"#!{sys.executable}{FAKE_GH}")
+        os.chmod(gh, 0o755)
+        self.responses = {
+            self.RUN: {"run_attempt": 1, "conclusion": "failure",
+                       "head_branch": "feature", "head_sha": "a" * 40,
+                       "head_repository": {"full_name": REPOSITORY}},
+            self.BRANCH: {"object": {"sha": "a" * 40}}}
+
+    def jobs(self, *jobs, attempt=1):
+        """Sets the attempt's jobs, each a name, a conclusion, and its
+        check run's annotation (None for none)."""
+        listed = []
+        for number, (name, conclusion, note) in enumerate(jobs, 1):
+            listed.append({"id": number, "name": name,
+                           "conclusion": conclusion})
+            self.responses[f"{BASE}/check-runs/{number}/annotations"] = (
+                [{"message": note}] if note else [])
+        self.responses[f"{self.RUN}/attempts/{attempt}/jobs"] = {
+            "jobs": listed}
+
+    def rerun(self, dry_run=True):
+        """The script's last line, and the paths it posted to."""
+        responses = os.path.join(self.directory, "responses.json")
+        with open(responses, "w") as file:
+            json.dump(self.responses, file)
+        posts = os.path.join(self.directory, "posts")
+        with open(posts, "w"):
+            pass
+        environment = {
+            "PATH": self.directory + os.pathsep + os.environ["PATH"],
+            "GITHUB_REPOSITORY": REPOSITORY, "GH_RESPONSES": responses,
+            "GH_POSTS": posts, "RERUN_DELAY": "0"}
+        if dry_run:
+            environment["DRY_RUN"] = "1"
+        done = subprocess.run([RERUN_SCRIPT, "7"], capture_output=True,
+                              text=True, check=True, env=environment)
+        with open(posts) as file:
+            return done.stdout.splitlines()[-1], file.read().split()
+
+    def test_a_job_no_runner_took_is_rerun(self):
+        self.jobs(("Build & Test / ubuntu-26.04", "success", None),
+                  ("Fuzz Smoke / Ubuntu", "skipped", None),
+                  ("Sanitizers / macos-latest", "cancelled", UNACQUIRED))
+        self.assertEqual(self.rerun(), (
+            "Would rerun 1 job(s) of run 7, attempt 1", []))
+        self.assertEqual(self.rerun(dry_run=False), (
+            "Rerunning 1 job(s) of run 7",
+            [f"{self.RUN}/rerun-failed-jobs"]))
+
+    def test_the_benchmarks_report_and_its_verdict_check_do_not_count(self):
+        # Run 50803078054's first two attempts: no runner took one Measure
+        # job, the Report job judged the rest, and GitHub listed the neutral
+        # "Benchmark verdict" check it posted among the run's jobs. That
+        # check has no annotation, so it stopped the rerun both times.
+        self.jobs(("Measure (macOS arm64, memory)", "success", None),
+                  ("Measure (macOS arm64, cpu)", "cancelled", UNACQUIRED),
+                  ("Report", "success", None),
+                  (ci_failures.VERDICT_CHECK, "neutral", None))
+        self.assertEqual(self.rerun()[0],
+                         "Would rerun 1 job(s) of run 7, attempt 1")
+        # A verdict against the change fails the Report job and its check.
+        self.jobs(("Measure (macOS arm64, cpu)", "cancelled", UNACQUIRED),
+                  ("Report", "failure", None),
+                  (ci_failures.VERDICT_CHECK, "failure", None))
+        self.assertEqual(self.rerun()[0],
+                         "Would rerun 1 job(s) of run 7, attempt 1")
+        # With every job run, the verdict is the benchmark's answer.
+        self.jobs(("Report", "failure", None),
+                  (ci_failures.VERDICT_CHECK, "failure", None))
+        self.assertEqual(self.rerun(dry_run=False),
+                         ("Every job ran; not rerunning", []))
+        with open(RERUN_SCRIPT) as file:
+            self.assertIn(f'.name != "{ci_failures.VERDICT_CHECK}"',
+                          file.read())
+
+    def test_a_job_that_failed_by_itself_stops_the_rerun(self):
+        self.jobs(("Sanitizers / macos-latest", "cancelled", UNACQUIRED),
+                  ("Build & Test / OpenBSD 8.0", "failure",
+                   "Process completed with exit code 8."))
+        self.assertEqual(self.rerun(dry_run=False), (
+            "Build & Test / OpenBSD 8.0 failed by itself; not rerunning",
+            []))
+
+    def test_what_is_never_rerun(self):
+        unacquired = ("Sanitizers / macos-latest", "cancelled", UNACQUIRED)
+        self.jobs(unacquired)
+        run = self.responses[self.RUN]
+        # A newer push: a rerun of the old head would cancel its run.
+        self.responses[self.BRANCH]["object"]["sha"] = "b" * 40
+        self.assertEqual(self.rerun(dry_run=False), (
+            "The branch has moved on; not rerunning", []))
+        del self.responses[self.BRANCH]
+        self.assertEqual(self.rerun(dry_run=False), (
+            "The branch has moved on; not rerunning", []))
+        run["head_repository"]["full_name"] = "someone/redis-simple"
+        self.assertEqual(self.rerun()[0], "Run 7 is a fork's")
+        run.update(conclusion="cancelled")
+        self.assertEqual(self.rerun()[0], "Run 7 did not fail")
+        # The fourth attempt is the last.
+        run.update(conclusion="failure", run_attempt=ci_failures.MAX_ATTEMPTS,
+                   head_repository={"full_name": REPOSITORY})
+        self.jobs(unacquired, attempt=ci_failures.MAX_ATTEMPTS)
+        self.assertEqual(self.rerun()[0], "Run 7 has had 4 attempts")
+        run.update(run_attempt=ci_failures.MAX_ATTEMPTS - 1)
+        self.jobs(unacquired, attempt=ci_failures.MAX_ATTEMPTS - 1)
+        self.assertEqual(self.rerun()[0],
+                         "Would rerun 1 job(s) of run 7, attempt 3")
 
 
 class MainTest(CiCase):
@@ -613,6 +781,12 @@ class PullRequestTest(CiCase):
         jobs = self.jobs(VERDICT_RUN)
         self.run_on(pull, jobs, path=BENCHMARK)
         # The verdict is next_step.py's.
+        self.assertEqual(self.gather()["pulls"], [])
+        # So it is with the verdict's check listed among the run's jobs: it
+        # is no job a runner did not take.
+        jobs.append({"id": 157264565144, "name": ci_failures.VERDICT_CHECK,
+                     "conclusion": "failure", "steps": []})
+        self.run_on(pull, jobs, path=BENCHMARK)
         self.assertEqual(self.gather()["pulls"], [])
         measure = next(j for j in jobs if j["name"].startswith("Measure"))
         measure.update(conclusion="failure", steps=[

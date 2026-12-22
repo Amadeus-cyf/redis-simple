@@ -15,14 +15,17 @@ import math
 import re
 import zipfile
 
+import loop_paths
+
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
 import ci_failures
 import coordinator
 import eval_idea
-import next_step
+import review_step
 import review_loop
 from gh_rest import RestError
 
-REPOSITORY = next_step.REPOSITORY
+REPOSITORY = review_step.REPOSITORY
 BASE = f"repos/{REPOSITORY}"
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens",
           "cache_read_input_tokens")
@@ -43,7 +46,7 @@ def recent(rest, limit):
             if not ci_failures.driven(pull, REPOSITORY):
                 continue
             numbers.append(pull["number"])
-            if pull["head"]["ref"].startswith(next_step.BRANCH_PREFIX):
+            if pull["head"]["ref"].startswith(review_step.BRANCH_PREFIX):
                 submissions += 1
                 if submissions == limit:
                     return numbers
@@ -107,24 +110,24 @@ def measure(rest, data, runs, targets, dispatches):
     """measurement(), and the target changes a trusted verdict measured."""
     pull = data["pull"]
     number = pull["number"]
-    comment = next_step.benchmark_comment(data["issue_comments"])
+    comment = review_step.benchmark_comment(data["issue_comments"])
     if (comment and comment["head"] and
             not pull["head"]["sha"].startswith(comment["head"])):
         return "missing", None, {}
-    state = next_step.benchmark_state(
+    state = review_step.benchmark_state(
         rest, REPOSITORY, number, pull["head"]["sha"], runs, dispatches,
         data["issue_comments"])
     status = state["status"]
     if status in ("pass", "no-gain", "regression"):
         if (state.get("source") != "artifact" or
-                next_step.judged_targets(state) != targets or
+                review_step.judged_targets(state) != targets or
                 state.get("missing")):
             status = "unverified"
         elif status == "pass" and (
                 state.get("regressions") or state.get("unclear") or
                 not all(t.get("met") is True for t in state["targets"])):
             status = "unverified"
-        elif status == "no-gain" and next_step.linux_only(
+        elif status == "no-gain" and review_step.linux_only(
                 rest, REPOSITORY, state["run"]):
             status = "partial"
     measured = (measured_targets(state) if status in
@@ -136,11 +139,11 @@ def job_runs(rest, data, runs, dispatches, benchmark_run):
     """Count the benchmark cited for this head even on a CI repair. A run
     dispatched from main has main's SHA, so head_runs cannot find it."""
     ids = {r["id"] for r in runs if r["path"] in (
-        next_step.CI_WORKFLOW, next_step.BENCHMARK_WORKFLOW)}
+        review_step.CI_WORKFLOW, review_step.BENCHMARK_WORKFLOW)}
     if benchmark_run:
         ids.add(benchmark_run)
     pull = data["pull"]
-    comment = next_step.benchmark_comment(data["issue_comments"])
+    comment = review_step.benchmark_comment(data["issue_comments"])
     if (not comment or not comment["run"] or comment["run"] in ids or
             not comment["head"] or
             not pull["head"]["sha"].startswith(comment["head"])):
@@ -150,9 +153,9 @@ def job_runs(rest, data, runs, dispatches, benchmark_run):
     # The workflow-specific list covers only the latest 100 dispatches.
     run = next((r for r in dispatches if r["id"] == run_id), None)
     if run is None:
-        matches = next_step.dispatched_for(rest, REPOSITORY, number, run_id)
+        matches = review_step.dispatched_for(rest, REPOSITORY, number, run_id)
     else:
-        matches = next_step.dispatched_from_main_for(run, number)
+        matches = review_step.dispatched_from_main_for(run, number)
     if matches:
         ids.add(run_id)
     return ids
@@ -177,8 +180,8 @@ def job_time(rest, run_ids):
             if not job.get("started_at") or not job.get("completed_at"):
                 incomplete += 1
                 continue
-            duration = (next_step.parse_time(job["completed_at"]) -
-                        next_step.parse_time(job["started_at"])).total_seconds()
+            duration = (review_step.parse_time(job["completed_at"]) -
+                        review_step.parse_time(job["started_at"])).total_seconds()
             if duration < 0:
                 incomplete += 1
                 continue
@@ -194,10 +197,10 @@ def observe(rest, number, now, dispatches):
     if (pull["head"].get("repo") or {}).get("full_name") != REPOSITORY:
         raise ValueError(f"#{number} is not from this repository")
     branch = pull["head"]["ref"]
-    auto = branch.startswith(next_step.BRANCH_PREFIX)
+    auto = branch.startswith(review_step.BRANCH_PREFIX)
     found = re.findall(r"^Benchmark-Targets:[ \t]*(.*)$", pull.get("body") or "",
                        re.MULTILINE)
-    targets = [t for line in found for t in next_step.claimed_targets(line)]
+    targets = [t for line in found for t in review_step.claimed_targets(line)]
     experiment = auto and not ci_failures.is_fix(branch) and bool(targets)
     # A labeled PR's author is not the agent: it counts for review only.
     labeled = not auto and ci_failures.opted_in(pull)
@@ -208,7 +211,7 @@ def observe(rest, number, now, dispatches):
     if not auto:
         return row
     runs = head_runs(rest, pull)
-    ci = max((run for run in runs if run["path"] == next_step.CI_WORKFLOW),
+    ci = max((run for run in runs if run["path"] == review_step.CI_WORKFLOW),
              key=lambda r: (r["created_at"], r["id"]), default=None)
     row["ci"] = (ci["conclusion"] if ci and ci["status"] == "completed"
                  else "pending" if ci else "missing")
@@ -298,6 +301,8 @@ def activity(rest, limit):
     log = coordinator.read_log(base64.b64decode(source["content"]).decode())
     records = {}
     ambiguous = set()
+    # Keep the original identity of historical runs.
+    agents = frozenset(coordinator.AGENTS.values()) | {"auto-implement"}
     for record in coordinator.own_log(log, "live", "main"):
         run, slot = record.get("run"), record.get("slot", 1)
         if not run or type(slot) is not int or slot not in (1, 2):
@@ -308,7 +313,7 @@ def activity(rest, limit):
         attempt = record.get("attempt", 1)
         if type(attempt) is not int or attempt != 1:
             ambiguous.add(key)
-        if (record.get("agent") in ("auto-implement", "auto-review") and
+        if (record.get("agent") in agents and
                 record.get("outcome") not in ("skipped", "none", "dry-run")):
             records.pop(key, None)
             records[key] = record
@@ -320,11 +325,14 @@ def activity(rest, limit):
         if (run, slot) not in ambiguous:
             row["started"] = started(rest, run, slot)
             row["usage"] = agent_usage(rest, run, slot)
-        if record["agent"] == "auto-implement" and record.get("action") == "implement":
+        if (record["agent"] in ("auto-research", "auto-implement")
+                and record.get("action") == "implement"):
             row.update(main=record.get("main"),
                        ideas=eval_idea.recorded(record.get("ideas")))
             if type(record.get("opened")) is int:
                 row["opened"] = record["opened"]
+        if record.get("loop") in ("research", "review"):
+            row["loop"] = record["loop"]
         if record.get("provider") == "codex":
             # No Claude transcript is expected for this run.
             row.update(provider="codex", started=record.get("model_started"),

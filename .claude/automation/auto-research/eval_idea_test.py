@@ -4,11 +4,14 @@ import base64
 import contextlib
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+DIRECTORY = Path(__file__).resolve().parent
+sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
 import agent_evidence
 import coordinator
 import eval_agent
@@ -113,7 +116,7 @@ class ScreenTest(unittest.TestCase):
 
 
 class ChoiceTest(unittest.TestCase):
-    plan = dict(action="implement", agent="auto-implement", mode="live",
+    plan = dict(action="implement", agent="auto-research", mode="live",
                 main="a" * 40, time="2026-12-17T00:00:00+00:00", ref="main")
 
     def log(self, ideas):

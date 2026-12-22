@@ -1,15 +1,15 @@
 """Track the review body points a clean verdict must address."""
 
-import next_step
 import review_body
 import review_loop
+import review_step
 
 
 def outstanding(reviews, comments):
     """Use the table's numbering. Inline points have their own reply path."""
     pending = {}
     for row in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        if not next_step.by_review_agent(row):
+        if not review_step.by_review_agent(row):
             continue
         body = row["body"]
         tag = review_loop.parse_tag(body)
@@ -28,10 +28,10 @@ def outstanding(reviews, comments):
         inline = []
         for item in comments:
             if (item.get("pull_request_review_id") == row["id"] and
-                    not item.get("in_reply_to_id") and next_step.by_review_agent(item)):
-                if point := next_step._POINT.match(next_step.first_line(item["body"])):
+                    not item.get("in_reply_to_id") and review_step.by_review_agent(item)):
+                if point := review_step._POINT.match(review_step.first_line(item["body"])):
                     inline.append(review_body.severity_name(point[1]))
-        points = next_step.review_points(body, inline)
+        points = review_step.review_points(body, inline)
         for idx in range(len(inline), len(points)):
             severity = points[idx]
             if severity != "nit":

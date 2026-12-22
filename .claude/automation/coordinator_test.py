@@ -176,6 +176,26 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(coordinator.runs_agent(
             make_plan(REVIEW, mode="dry-run")))
 
+    def test_a_flaky_test_fix_gets_one_attempt_a_day(self):
+        # The review loop takes it on any run, not three times a week.
+        step = {"action": "fix-flake", "pr": None,
+                "fix_branch": "auto/fix-flake-fe61283",
+                "reason": "a test failed and passed on a rerun"}
+        self.assertEqual(make_plan(step)["agent"], "auto-fix")
+        tried = record(MONDAY_1500, action="fix-flake", agent="auto-fix",
+                       outcome="no-progress")
+        held = make_plan(step, log=[tried])
+        self.assertIsNone(held["agent"])
+        self.assertIn("already ran today", held["why"])
+        # A run the usage limit stopped spent nothing, and tomorrow is new.
+        stopped = dict(tried, outcome="usage-limit")
+        self.assertEqual(make_plan(step, log=[stopped],
+                                   now=MONDAY_1500 + datetime.timedelta(
+                                       hours=1))["agent"], "auto-fix")
+        self.assertEqual(make_plan(step, log=[tried], now=MONDAY_1500 +
+                                   datetime.timedelta(days=1))["agent"],
+                         "auto-fix")
+
     def test_a_benchmark_run_step_is_started_by_the_coordinator(self):
         step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
                 "reason": "the benchmark verdict is unclear: dispatch a full "
@@ -253,7 +273,7 @@ class PlanTest(unittest.TestCase):
             self.assertIsNone(held["agent"], kind)
             self.assertIn("scheduled run", held["why"])
         due = make_plan(IMPLEMENT, kind="scheduled")
-        self.assertEqual(due["agent"], "auto-implement")
+        self.assertEqual(due["agent"], "auto-research")
         self.assertEqual(due["branch"], "auto/2026-12-14-implement-42")
 
     def test_an_auto_pull_request_that_changes_oversight_goes_to_the_owner(
@@ -650,12 +670,13 @@ class BriefTest(unittest.TestCase):
                                  notes="secret notes", run_url="https://run")
         self.assertTrue(text.startswith("You are the review agent."))
         self.assertIn("https://run", text)
-        self.assertIn("`feature`", text)
+        self.assertIn("Push nothing", text)
+        self.assertNotIn("Push only to", text)
         self.assertIn('"action": "review"', text)
         self.assertIn(coordinator.REVIEW_MARKER, text)
         for line in coordinator.ATTRIBUTION:
-            self.assertIn(line, text)
-        self.assertIn(coordinator.PR_FOOTER, text)
+            self.assertNotIn(line, text)
+        self.assertNotIn(coordinator.PR_FOOTER, text)
         self.assertNotIn("secret notes", text)
         self.assertIn("2026-12-14 15:00", text)
 
@@ -665,6 +686,9 @@ class BriefTest(unittest.TestCase):
                                           "- idea X: slower by 3%\n")
         text = coordinator.brief(plan_, IMPLEMENT, "You implement.",
                                  notes=notes)
+        for line in coordinator.ATTRIBUTION:
+            self.assertIn(line, text)
+        self.assertIn(coordinator.PR_FOOTER, text)
         self.assertIn("idea X", text)
         self.assertIn("- line 2", text)
         self.assertNotIn(coordinator.REVIEW_MARKER, text)
@@ -1456,7 +1480,7 @@ class ParallelTest(unittest.TestCase):
                 [REVIEW, self.FIX], REVIEW, first, kind="event", env=env,
                 log=[], now=MONDAY_1500)
             self.assertEqual((second["agent"], second["pr"], step),
-                             ("auto-implement", 179, self.FIX))
+                             ("auto-fix", 179, self.FIX))
             # With 11 agents started today, the first plan is the 12th:
             # the second waits.
             today = [record(MONDAY_1500, agent="auto-review",

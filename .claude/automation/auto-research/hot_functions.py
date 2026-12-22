@@ -33,7 +33,7 @@ share, which is always right.
 Usage:
   PROFILE_OUTPUT_DIR=/tmp/profile scripts/measure/profile_server.sh \\
       -w collections build/release/redis_simple
-  .claude/automation/hot_functions.py /tmp/profile \\
+  .claude/automation/auto-research/hot_functions.py /tmp/profile \\
       --function 'Listpack::Find'
 Exits 1 when --function is given and no match can reach the gate, and 2
 when none can by its self share and the profiles cannot tell more.
@@ -48,7 +48,7 @@ import re
 import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "measure"))
 from judge_benchmark import INSTRUCTION_GAIN  # noqa: E402
 
