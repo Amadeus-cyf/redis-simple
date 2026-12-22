@@ -1,12 +1,17 @@
 """Run the two entry points offline, including the recorded PR #123."""
 
 import base64
+import datetime
 import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import agent_evidence
 import eval_agent
@@ -16,6 +21,25 @@ import next_step
 import research_step
 import review_step
 import next_step_test as github
+
+
+# A gh for RelayTest: "gh api --paginate PATH --jq FILTER" prints the file
+# $GH_WORKFLOWS through jq, as gh's --jq does, and fails as gh does when
+# there is no such file; anything else is noted in $GH_CALLS.
+FAKE_GH = """
+import os, subprocess, sys
+arguments = sys.argv[1:]
+if arguments[0] != "api":
+    with open(os.environ["GH_CALLS"], "a") as calls:
+        calls.write(" ".join(arguments) + "\\n")
+    sys.exit(0)
+if not os.path.exists(os.environ["GH_WORKFLOWS"]):
+    sys.exit("gh: Server Error (HTTP 502)")
+with open(os.environ["GH_WORKFLOWS"]) as workflows:
+    sys.exit(subprocess.run(
+        ["jq", "-r", arguments[arguments.index("--jq") + 1]],
+        stdin=workflows).returncode)
+"""
 
 
 class Decisions(unittest.TestCase):
@@ -68,9 +92,20 @@ class Decisions(unittest.TestCase):
         with patch.object(review_step, "decide", side_effect=AssertionError):
             self.assertEqual(self.steps("research")[0]["action"], "implement")
         with patch.object(research_step, "choose", side_effect=AssertionError), \
-                patch.object(research_step, "main_ci", side_effect=AssertionError):
+                patch.object(research_step, "decide", side_effect=AssertionError):
             self.case.responses[github.BASE + "/pulls?state=open"] = []
             self.assertEqual(self.steps("review")[0]["action"], "none")
+
+    def test_both_loops_read_main_with_one_function(self):
+        # One copy of "main's latest finished ci run", so the loops cannot
+        # disagree on whether main is green.
+        self.assertFalse(hasattr(research_step, "main_ci"))
+        self.assertFalse(hasattr(review_step, "main_run"))
+        for loop in ("research", "review"):
+            with patch.object(next_step, "main_ci",
+                              wraps=next_step.main_ci) as read:
+                self.steps(loop)
+            read.assert_called_once_with(ANY, github.REPOSITORY)
 
     def test_a_red_main_the_ci_scan_missed_gets_a_fix(self):
         # scan_main() leaves main to this read when GitHub refused it, and
@@ -89,6 +124,31 @@ class Decisions(unittest.TestCase):
         green = dict(state, main_ci=dict(state["main_ci"], conclusion="success"))
         self.assertEqual(review_step.decide(green, runs.MONDAY_1500)["action"],
                          "none")
+        # The fix-ci pull request takes no research slot, so full research
+        # capacity, with every open pull request waiting, does not hold it.
+        with patch.object(review_step, "needs_merge", return_value=None), \
+                patch.object(review_step, "step_for_pr",
+                             side_effect=lambda _, pr, __: {
+                                 "action": "none", "pr": pr["number"],
+                                 "reason": "the benchmark is still running"}):
+            full = dict(state, auto=[301, 302],
+                        prs=[{"number": 301}, {"number": 302}])
+            step = review_step.decide(full, runs.MONDAY_1500)
+            self.assertEqual(step["action"], "fix-ci")
+            self.assertEqual(step["failure"]["fix_branch"],
+                             "auto/fix-ci-" + head[:7])
+            self.assertEqual([w["pr"] for w in step["prs_waiting"]], [301, 302])
+            # A green main keeps the last pull request's own reason.
+            step = review_step.decide(dict(full, main_ci=green["main_ci"]),
+                                      runs.MONDAY_1500)
+            self.assertEqual((step["action"], step["pr"]), ("none", 302))
+            # The combined CLI's fallback opens new work, which still needs
+            # a free slot.
+            opened = Mock(return_value={"action": "implement", "pr": None,
+                                        "reason": "room"})
+            step = review_step.decide(full, runs.MONDAY_1500, fallback=opened)
+            self.assertEqual((step["action"], step["pr"]), ("none", 302))
+            opened.assert_not_called()
 
     def test_empty_review_never_fills_research_capacity(self):
         self.case.responses[github.BASE + "/pulls?state=open"] = []
@@ -268,6 +328,54 @@ class Coordinator(unittest.TestCase):
             for name in re.findall(r"\.claude/automation/[a-z_/-]+\.py", source.read_text()):
                 self.assertTrue((root / name).is_file(), f"{source.name} uses missing {name}")
 
+    def test_briefs_keep_the_routine_prompts_hard_rules(self):
+        # CLAUDE.md keeps the brief's hard rules in step with the routine
+        # prompt's while both exist; each names every rule below.
+        prompt = (Path(c.ROOT) / ".claude/automation/routine-prompt.md").read_text()
+        section = prompt.split("## Hard rules", 1)[1].split("\n## ", 1)[0]
+        def flat(text):
+            return " ".join(text.split()).lower()
+        rules = ("the owner merges", "never force-push", "touch a fork",
+                 "at most two open `auto/` pull requests",
+                 "not counting the ci fixes (`auto/fix-ci-…`, `auto/fix-flake-…`)",
+                 "one pull request per idea for its whole life: fixes, merges "
+                 "of main, and dropped commits happen on it",
+                 '"tried and rejected"', "the ledger",
+                 "an `auto/` pull request closed without merging",
+                 "closed on its `no-gain` verdict, unless the pull request "
+                 "states a new reason", "never commit notes, logs, or status files",
+                 "`claude.md` wins over this",
+                 "pull request state always comes from github, never from the notes",
+                 *(path.rsplit("/", 2)[-2] + "/" if path.endswith("/")
+                   else path.rsplit("/", 1)[-1] for path in c.PROTECTED))
+        for text in (c.HARD_RULES, section):
+            missing = [rule for rule in rules if rule.lower() not in flat(text)]
+            self.assertEqual(missing, [])
+        self.assertEqual(c.MAX_AUTO, 2)
+
+    def test_research_fires_only_while_a_scheduled_turn_can_be_due(self):
+        # The research schedule fires hourly only in scheduled_due's Tokyo
+        # windows, so an idle fire never just logs a wait outside them.
+        text = (Path(c.ROOT) / ".github/workflows/auto-research.yml").read_text()
+        crons = re.findall(r"- cron: '([^']+)'", text)
+        def field(spec, value):
+            for part in spec.split(","):
+                low, _, high = part.partition("-")
+                if part == "*" or int(low) <= value <= int(high or low):
+                    return True
+            return False
+        def fires(moment):
+            return any(all(field(spec, value) for spec, value in zip(
+                cron.split(), (moment.minute, moment.hour, moment.day,
+                               moment.month, (moment.weekday() + 1) % 7)))
+                for cron in crons)
+        start = datetime.datetime(2026, 12, 14, 0, 7, tzinfo=datetime.timezone.utc)
+        for hours in range(7 * 24):
+            moment = start + datetime.timedelta(hours=hours)
+            self.assertEqual(fires(moment), c.scheduled_due(moment, []), moment)
+        self.assertEqual(sum(fires(start + datetime.timedelta(hours=h))
+                             for h in range(7 * 24)), 69)
+
     def test_entry_points_and_protected_files(self):
         workflows = Path(c.ROOT) / ".github/workflows"
         def read(name):
@@ -298,3 +406,68 @@ class Coordinator(unittest.TestCase):
         for caller in (research, review):
             self.assertIn("\nconcurrency:\n", caller)
         self.assertNotIn("secrets: inherit", review + research)
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq stands in for gh's --jq")
+class RelayTest(unittest.TestCase):
+    """auto-loop.yml's dispatch step, as a pull request's own copy of that
+    file runs it, with FAKE_GH as its gh."""
+
+    REVIEW = ".github/workflows/auto-review-fix.yml"
+    OTHERS = [".github/workflows/auto-loop.yml",
+              ".github/workflows/auto-research.yml"]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        gh = self.directory / "gh"
+        gh.write_text(f"#!{sys.executable}{FAKE_GH}")
+        gh.chmod(0o755)
+        relay = (Path(c.ROOT) / ".github/workflows/auto-loop.yml").read_text()
+        step = relay.split("- name: Dispatch auto-review-fix.yml on main\n")[1]
+        script = []
+        for line in step.split("        run: |\n")[1].splitlines():
+            if line.strip() and not line.startswith(" " * 10):
+                break
+            script.append(line[10:])
+        (self.directory / "step.sh").write_text("\n".join(script) + "\n")
+
+    def dispatch(self, known):
+        """The step's exit status, what it printed, and the gh calls it
+        made after asking which workflows GitHub knows: those at the paths
+        `known`, or with None the question fails."""
+        workflows, calls = self.directory / "known", self.directory / "calls"
+        calls.write_text("")
+        if known is not None:
+            workflows.write_text(json.dumps(
+                {"total_count": len(known),
+                 "workflows": [{"path": path, "state": "active"}
+                               for path in known]}))
+        done = subprocess.run(
+            ["bash", "-e", str(self.directory / "step.sh")],
+            capture_output=True, text=True, env={
+                "PATH": f"{self.directory}{os.pathsep}{os.environ['PATH']}",
+                "REPOSITORY": "owner/name", "NUMBER": "216",
+                "ACTION": "ready_for_review", "GH_CALLS": str(calls),
+                "GH_WORKFLOWS": str(workflows)})
+        return done.returncode, done.stdout, calls.read_text().splitlines()
+
+    def test_starts_the_review_loop_main_has(self):
+        status, _, calls = self.dispatch([*self.OTHERS, self.REVIEW])
+        self.assertEqual((status, calls), (0, [
+            "workflow run auto-review-fix.yml --repo owner/name --ref main "
+            "-f kind=auto -f hint=#216 ready_for_review"]))
+
+    def test_the_pull_request_adding_the_loop_passes_and_starts_nothing(self):
+        # Main has no auto-review-fix.yml until this pull request merges,
+        # and its "ready for review" runs this copy of auto-loop.yml.
+        status, printed, calls = self.dispatch(self.OTHERS)
+        self.assertEqual((status, calls), (0, []))
+        self.assertIn("::notice title=No review loop to start::", printed)
+        self.assertIn("#216", printed)
+
+    def test_a_question_github_does_not_answer_fails_the_step(self):
+        status, _, calls = self.dispatch(None)
+        self.assertNotEqual(status, 0)
+        self.assertEqual(calls, [])

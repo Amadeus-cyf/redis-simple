@@ -1329,26 +1329,12 @@ def step_for_pr(state, pr, now):
     return decision
 
 
-def main_run(rest, repository):
-    """main's latest finished ci run, read apart from the CI scan for
-    main_fix(). A newer push cancels an older run, so cancelled runs say
-    nothing about main."""
-    runs = rest.get(f"repos/{repository}/actions/workflows/ci.yml/runs"
-                    "?branch=main&event=push&per_page=10")["workflow_runs"]
-    done = [run for run in runs if run["status"] == "completed" and
-            run["conclusion"] != "cancelled"]
-    if not done:
-        return None
-    run = max(done, key=lambda r: r["created_at"])
-    return {"conclusion": run["conclusion"], "url": run.get("html_url"),
-            "head": run["head_sha"]}
-
-
 def main_fix(state):
-    """A fix-ci step for main from its latest finished run (main_ci) when
-    the CI scan could not read main, as scan_main() leaves it to: without
-    one, a red main would stall both loops, since research waits for green
-    CI. None when main is not known to fail."""
+    """A fix-ci step for main from its latest finished run (main_ci, which
+    next_step.main_ci reads apart from the CI scan) when the CI scan could
+    not read main, as scan_main() leaves it to: without one, a red main
+    would stall both loops, since research waits for green CI. None when
+    main is not known to fail."""
     main = state.get("main_ci")
     if not main or main["conclusion"] not in FAILED:
         return None
@@ -1379,12 +1365,20 @@ def decide(state, now, fallback=None):
         waiting.append({"pr": pr["number"], "reason": step["reason"]})
     if merging[1:]:
         step["merges_waiting"] = [pr["number"] for pr in merging[1:]]
-    if step is None or (step["action"] == "none" and
-                        len(state["auto"]) < state.get("max_auto", 1)):
-        step = (fallback(state) if fallback else main_fix(state) or
-                {"action": "none", "pr": None, "reason": "no review or repair is due"})
-        if waiting:
-            step["prs_waiting"] = waiting
+    if step is None or step["action"] == "none":
+        # Only the combined CLI's fallback opens new work, which needs a free
+        # research slot. main_fix's auto/fix-ci- pull request takes no slot,
+        # so it comes at any capacity.
+        room = len(state["auto"]) < state.get("max_auto", 1)
+        quiet = None if fallback else main_fix(state)
+        if quiet is None and (step is None or room):
+            quiet = (fallback(state) if fallback else
+                     {"action": "none", "pr": None,
+                      "reason": "no review or repair is due"})
+        if quiet is not None:
+            step = quiet
+            if waiting:
+                step["prs_waiting"] = waiting
     left = [number for number, whose in merges.items() if whose == "owner"]
     if left:
         step["merges_left"] = left

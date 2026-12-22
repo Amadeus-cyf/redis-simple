@@ -3,20 +3,6 @@
 import re
 
 
-def main_ci(rest, repository):
-    """The conclusion of main's latest finished ci run. A newer push cancels
-    an older run, so cancelled runs say nothing about main."""
-    runs = rest.get(f"repos/{repository}/actions/workflows/ci.yml/runs"
-                    "?branch=main&event=push&per_page=10")["workflow_runs"]
-    done = [run for run in runs if run["status"] == "completed" and
-            run["conclusion"] != "cancelled"]
-    if not done:
-        return None
-    run = max(done, key=lambda r: r["created_at"])
-    return {"conclusion": run["conclusion"], "url": run.get("html_url"),
-            "head": run["head_sha"]}
-
-
 def mark_covered(upstream, pulls):
     """Each item behind upstream, with the open pull request that already
     moves it (any branch's: the owner's and Dependabot's count)."""

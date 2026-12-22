@@ -121,7 +121,7 @@ jobs:
         run: |
           git fetch --quiet --depth=1 origin main
           if ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-review.md; then
-            command="gh workflow run review-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true"
+            command="gh workflow run review-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true -f attempts=3"
             echo "::notice title=The review agent changed::Score it before merging: ${command}"
             echo "This pull request changes the review agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -141,11 +141,21 @@ jobs:
             echo "::notice title=The agents' action changed::After merging, check it before the next scheduled run: ${command}"
             echo "This pull request moves the agents' action. After merging, check it before the next scheduled run: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if git cat-file -e FETCH_HEAD:.claude/agents/auto-research.md 2>/dev/null &&
-              ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-research.md; then
-            command="gh workflow run implementation-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true"
-            echo "::notice title=The research agent changed::Score it before merging: ${command}"
-            echo "This pull request changes the research agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
+          if git cat-file -e FETCH_HEAD:.claude/agents/auto-research.md 2>/dev/null; then
+            if ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-research.md; then
+              command="gh workflow run implementation-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true"
+              echo "::notice title=The research agent changed::Score it before merging: ${command}"
+              echo "This pull request changes the research agent. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif git cat-file -e FETCH_HEAD:.claude/agents/auto-implement.md 2>/dev/null &&
+              git cat-file -e HEAD:.claude/agents/auto-research.md 2>/dev/null; then
+            # main's implementation-eval.yml reads only auto-implement.md, so
+            # the definition that replaces it can be scored only once merged:
+            # main's new workflow then takes main's old commit as the candidate.
+            base="$(git rev-parse FETCH_HEAD)"
+            command="gh workflow run implementation-eval.yml -f definition_ref=${base} -f baseline=true"
+            echo "::notice title=The research agent replaces the implementation agent::main's implementation-eval.yml cannot read it. Right after merging, score it (as main) against the old definition (as candidate): ${command}"
+            echo "This pull request replaces the implementation agent with the research agent, which main's \`implementation-eval.yml\` cannot read. Right after merging, score it: \`${command}\` runs the new definition as \`main\` and the old one as \`candidate\`." >> "$GITHUB_STEP_SUMMARY"
           fi
       # eval_review_test.py and eval_implement_test.py apply each task's
       # change or plants to its base commit, and fail in CI when a base is

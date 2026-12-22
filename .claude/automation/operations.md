@@ -27,6 +27,11 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 2. **The GitHub App.** Use the [Claude GitHub App][app] for agent pushes
    that should start CI. Check that it is installed for this repository.
    Set up the [review publisher](#review-publisher) before live review.
+   The Agent jobs' checkouts keep no token (`persist-credentials: false`):
+   git would use the workflow's own first, and a push by
+   `github-actions[bot]` leaves its runs `action_required`. After a change
+   to an Agent job's checkout or action, the smoke run below shows whether
+   git still has only the App's token.
 3. **Dry run and a smoke test.** The smoke test starts Claude and
    uses model allowance even in dry-run mode. It checks the agent's tools
    without changing a PR.
@@ -99,6 +104,13 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   unknown reset causes a 30-minute wait. A confirmed reset at least an
   hour away triggers an alert. A due benchmark can run during the wait
   without using the scheduled turn.
+- The week's quota is paced ([model_quota.py](model_quota.py), `pace`):
+  20% as the week's window opens, rising evenly to all of it at the
+  reset. While the last reading runs ahead of that, every agent waits,
+  as after a limit. Decide reads it from the newest agent transcript,
+  only when an agent would start, and the run's summary and log line
+  show it (`weekly`). No reading holds nothing, and a PR the owner
+  released (`retry`) does not wait.
 
 ## Review publisher
 
