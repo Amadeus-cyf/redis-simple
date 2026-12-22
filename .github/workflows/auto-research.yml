@@ -364,6 +364,7 @@ jobs:
       answer: ${{ steps.review.outputs.final-message }}
       snapshot: ${{ steps.prepare.outputs.snapshot }}
       edit: ${{ steps.prepare.outputs.edit }}
+      stale: ${{ steps.prepare.outputs.stale }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -391,6 +392,7 @@ jobs:
           python3 .claude/automation/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
       - name: Run without publishing credentials
         id: review
+        if: steps.prepare.outputs.stale != 'true'
         uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11  # v1.16
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
@@ -419,7 +421,7 @@ jobs:
   publish:
     name: Publish Codex result
     needs: [decide, codex]
-    if: needs.codex.result == 'success' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: needs.codex.result == 'success' && needs.codex.outputs.stale != 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     timeout-minutes: 10
     environment: auto-research
     runs-on: ubuntu-26.04
@@ -498,7 +500,8 @@ jobs:
           AGENT_RESULT: ${{ needs.decide.outputs.codex == 'true' && needs.publish.result || needs.agent.result }}
           USAGE_LIMIT: ${{ needs.agent.outputs.usage_limit }}
           USAGE_RESET: ${{ needs.agent.outputs.usage_reset }}
-          AGENT_RAN: ${{ needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' && 'true' || needs.agent.outputs.ran }}
+          AGENT_RAN: ${{ needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' && needs.codex.outputs.stale != 'true' && 'true' || needs.agent.outputs.ran }}
+          CODEX_STALE: ${{ needs.codex.outputs.stale }}
           DISPATCHED: ${{ steps.dispatch.outcome }}
           REPORT: ${{ needs.publish.outputs.report || needs.agent.outputs.report }}
           REF: ${{ github.ref_name }}

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 import ci_failures
 import coordinator
@@ -23,6 +24,43 @@ from gh_rest import Rest
 
 REPO = coordinator.REPOSITORY
 PREFIX = "🔍 **Review agent** · "
+# The decision's fields that decide what a step does and where it lands.
+# Others (the reason, CI and benchmark states, mergeability) move on their
+# own during a run, and a gate that needs one checks it live.
+STABLE = ("action", "pr", "head", "branch", "base", "round", "max_rounds",
+          "draft", "approvable", "mark_ready", "reviews_used", "fixes_used",
+          "open_threads", "judge_changed", "failure", "flake", "fix_branch")
+
+
+class Stale(ValueError):
+    """The step moved on before the model started: nothing to report."""
+
+
+def stable(step):
+    """The step without its volatile fields (STABLE)."""
+    return {key: step[key] for key in STABLE if key in step}
+
+
+def trusted(row):
+    """A post from the owner's side or the agents' bot, not a stranger's,
+    and not the review loop's table, which its script edits in place."""
+    login = (row.get("user") or {}).get("login") or ""
+    return ((login == next_step.AGENT_BOT or
+             row.get("author_association") in next_step.TRUSTED) and
+            not review_loop.generated_table(row))
+
+
+def settle(rest, path, done, wait=time.sleep, tries=10):
+    """The resource at `path` once `done` holds for it: GitHub updates a
+    pull request's head and mergeability shortly after a change, not at
+    once. The last read when it never does."""
+    for attempt in range(tries):
+        current = rest.get(path)
+        if done(current) or attempt == tries - 1:
+            return current
+        wait(3)
+
+
 SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["verdict", "body"],
@@ -51,19 +89,23 @@ def live(rest, plan, step):
             any(current.get(key) != step.get(key) for key in
                 ("pr", "head", "action", "round", "max_rounds", "approvable",
                  "reviews_used", "fixes_used", "base", "branch"))):
-        raise ValueError("the review is no longer due")
+        raise Stale("the review is no longer due")
     pull = rest.get(f"repos/{REPO}/pulls/{number}")
     if (not ci_failures.driven(pull, REPO) or pull["state"] != "open" or
             pull["draft"] or pull["head"]["sha"] != head or
             pull["head"]["ref"] != step["branch"] or
             pull["base"]["ref"] != "main" or pull["base"]["sha"] != plan["main"]):
-        raise ValueError("pull request moved or left the loop")
+        raise Stale("pull request moved or left the loop")
     return current, pull
 
 
 def snapshot(rest, pull, step):
+    """What the model saw and the publisher checks again: the pull request's
+    text, the step's stable fields, and the trusted posts. A stranger's
+    comment or a CI state that moved during the run changes none of it."""
     number = step["pr"]
-    context = {"title": pull["title"], "body": pull["body"], "step": step}
+    context = {"title": pull["title"], "body": pull["body"],
+               "step": stable(step)}
     for resource in ("pulls/{}/reviews", "pulls/{}/comments", "issues/{}/comments"):
         rows = rest.get_all(f"repos/{REPO}/" + resource.format(number))
         if resource == "pulls/{}/reviews":
@@ -75,7 +117,7 @@ def snapshot(rest, pull, step):
              "association": row.get("author_association"),
              **{key: row.get(key) for key in ("id", "path", "line", "commit_id",
                                                 "state", "in_reply_to_id")}}
-            for row in rows]
+            for row in rows if trusted(row)]
     return json.dumps(context, sort_keys=True)
 
 
@@ -154,11 +196,15 @@ def render(step, pull, result):
             f"Head {head}, round {number} of {total}\n\n{text}\n\n{end}")
 
 
-def publish(rest, writer, plan, step, result):
+def publish(rest, writer, plan, step, result, wait=time.sleep):
     current, pull = live(rest, plan, step)
     context = snapshot(rest, pull, current)
     if digest(context) != os.environ["SNAPSHOT"]:
         raise ValueError("the review context changed")
+    if pull.get("mergeable") is None:
+        # null while GitHub computes it after a push or a change of main.
+        pull = settle(rest, f"repos/{REPO}/pulls/{plan['pr']}",
+                      lambda p: p.get("mergeable") is not None, wait)
     body, comment = render(current, pull, result)
     if comment:
         review_threads.require_checks(result["body"], json.loads(context)["required_checks"])
@@ -166,15 +212,17 @@ def publish(rest, writer, plan, step, result):
     # Only the trusted publisher gets a credential for the collaborator who
     # posts the tagged COMMENT. No approval event or branch writes.
     publisher = authenticate(rest)
-    review = writer.send("POST", f"repos/{REPO}/pulls/{number}/reviews",
-                         dict(event="COMMENT", commit_id=head, body=body))
-    if not next_step.by_review_agent(review):
-        raise ValueError("the publishing account is not a trusted collaborator")
+    # Every check before the first write, so a refusal posts nothing: a
+    # tagged review that lost its LGTM comment would read as one.
     current = rest.get(f"repos/{REPO}/pulls/{number}")
     if (current["head"]["sha"] != head or current["state"] != "open" or
             current["draft"] or current["base"]["sha"] != plan["main"] or
             not ci_failures.driven(current, REPO)):
         raise ValueError("pull request changed during publication")
+    review = writer.send("POST", f"repos/{REPO}/pulls/{number}/reviews",
+                         dict(event="COMMENT", commit_id=head, body=body))
+    if not next_step.by_review_agent(review):
+        raise ValueError("the publishing account is not a trusted collaborator")
     if comment:
         writer.send("POST", f"repos/{REPO}/issues/{number}/comments",
                     {"body": comment})
