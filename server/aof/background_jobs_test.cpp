@@ -1,11 +1,13 @@
 #include "server/aof/background_jobs.h"
 
 #include <fcntl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +18,7 @@
 
 #include "gtest/gtest.h"
 #include "server/aof/file_ops.h"
+#include "utils/posix.h"
 
 namespace redis_simple::aof {
 namespace {
@@ -302,6 +305,40 @@ TEST_F(BackgroundJobsTest, StopFinishesWhatIsQueued) {
   }
   EXPECT_FALSE(IsOpen(closed));
   EXPECT_FALSE(std::filesystem::exists(Path("history")));
+}
+
+// A rewrite or a background save can fork as soon as Start() returns, as the
+// first test of RdbBackgroundSaveTest does. On OpenBSD, libc++ starts a
+// process's first std::thread by initializing a function-local static under
+// libc++abi's single process-wide guard mutex, which fork does not release,
+// and a child forked while a thread held it waited forever at its own first
+// function-local static. CTest runs each suite in a process of its own, and
+// this suite has only this test, so its threads are the first the process
+// starts.
+TEST(BackgroundJobsForkTest, ChildForkedRightAfterStartDoesNotHang) {
+  SlowFileOps file_ops;
+  BackgroundJobs jobs(&file_ops);
+  ASSERT_TRUE(jobs.Start());
+  const pid_t child = fork();
+  if (child == 0) {
+    // Initialized only here, in the child, under the guard mutex.
+    static const pid_t kChild = getpid();
+    _exit(kChild > 0 ? 0 : 1);
+  }
+  ASSERT_GT(child, 0);
+  int wait_status = 0;
+  pid_t result = 0;
+  for (int attempt = 0; attempt < 1000 && result == 0; ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    result = utils::WaitForChild(child, &wait_status, WNOHANG);
+  }
+  if (result == 0) {
+    kill(child, SIGKILL);
+    utils::WaitForChild(child, &wait_status, 0);
+  }
+  ASSERT_EQ(result, child) << "the child forked right after Start() hung";
+  EXPECT_TRUE(WIFEXITED(wait_status));
+  EXPECT_EQ(WEXITSTATUS(wait_status), 0);
 }
 }  // namespace
 }  // namespace redis_simple::aof
