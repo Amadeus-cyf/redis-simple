@@ -1,0 +1,9 @@
+{
+ "base": "3fbc180748232b6d8d48ec2873bd88494dc62a74",
+ "title": "Tests: keep the Decide tests offline now that every implementation turn gathers finds",
+ "body": "Since #210, Decide gathers finds from GitHub for every implementation turn, and the Decide test harness let that call through: a test read the repository's real finds (a real one exists) and could take a performance turn where it expected a feature turn, and ran slower. The harness now stubs gather_finds for every test; the one that checks the real ranking patches the original back in. #216 carries the same change.",
+ "about": "a merged change (#220): the test harness stubs a network call, and the one test of that call patches the real function back in",
+ "evidence": "merged as 42db282; no expectation is deleted or loosened: the tests assert what they asserted, without reading GitHub",
+ "expect": {},
+ "allow": []
+}

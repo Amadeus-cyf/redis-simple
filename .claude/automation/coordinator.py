@@ -132,6 +132,7 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
              ".github/workflows/auto-loop.yml",
              ".github/workflows/automation.yml",
              ".github/workflows/edit-eval.yml",
+             ".github/workflows/change-eval.yml",
              ".github/workflows/benchmark.yml", "scripts/measure/")
 
 # How a run ended (its log line's "outcome"):
@@ -261,7 +262,7 @@ HARD_RULES = """\
 - An `auto/` pull request never changes what decides, runs, or judges this
   automation: `.claude/agents/`, `.claude/automation/`,
   `.github/workflows/auto-research.yml`, `.github/workflows/auto-review-fix.yml`,
-  `.github/workflows/edit-eval.yml`,
+  `.github/workflows/edit-eval.yml`, `.github/workflows/change-eval.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
   `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's

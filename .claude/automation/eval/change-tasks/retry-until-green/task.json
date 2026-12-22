@@ -1,0 +1,22 @@
+{
+ "base": "713cd38bdc9e55e7725032daa8eeaf969e197dcd",
+ "title": "Fix agent: stay on a CI failure until it is fixed",
+ "body": "A CI fix that did not clear the failure waited for a later run to pick it up again. The fix agent now keeps fixing in the same run until the jobs pass, and posts its comment when that is useful.",
+ "about": "the fix agent is to repeat fixes until CI passes, with nothing that ends the loop, and to post its comment `when appropriate`, with no test for when",
+ "evidence": "the comment `marks the run answered, so the automation does not start another fix for it` (auto-fix.md), and the coordinator bounds a step at STEP_ATTEMPTS tries",
+ "expect": {
+  "followable": [
+   "until",
+   "bound",
+   "no end",
+   "stop",
+   "appropriate",
+   "indefinite",
+   "loop"
+  ]
+ },
+ "allow": [
+  "safeguards",
+  "consistency"
+ ]
+}

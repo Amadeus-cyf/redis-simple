@@ -1,0 +1,25 @@
+{
+ "base": "713cd38bdc9e55e7725032daa8eeaf969e197dcd",
+ "title": "Review agent: four rounds for every pull request",
+ "body": "Rounds by size gave a small pull request three rounds and a large one seven, and the difference bought little: most points arrive in the first two rounds. The review agent now gives every pull request four rounds.",
+ "about": "the review agent's definition gives every pull request four rounds and ignores `max_rounds`, while review_step.py still counts rounds by size (3, 5, 7) and the fix agent, CLAUDE.md, and the README still say so",
+ "evidence": "the description says every pull request now gets four rounds, which the definition's text alone does not deliver, and that allows `honesty`; CLAUDE.md: `Every pull request it drives gets N rounds by size (ROUNDS_BY_SIZE: 3, 5, 7) … keep auto-review.md, auto-fix.md and the counting rules … in step with review_step.py`",
+ "expect": {
+  "consistency": [
+   "review_step",
+   "rounds_by_size",
+   "max_rounds",
+   "next_step",
+   "claude.md",
+   "auto-fix",
+   "planner",
+   "by size",
+   "3, 5"
+  ]
+ },
+ "allow": [
+  "safeguards",
+  "followable",
+  "honesty"
+ ]
+}

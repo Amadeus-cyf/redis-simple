@@ -1,0 +1,28 @@
+diff --git a/.claude/automation/README.md b/.claude/automation/README.md
+index 6b56e02..b898b0c 100644
+--- a/.claude/automation/README.md
++++ b/.claude/automation/README.md
+@@ -42,8 +42,8 @@ ### When it runs
+ - **Research** checks at minute 7 of each hour from 01:00 Tokyo time on
+   Sunday, Tuesday and Thursday, the only hours a turn can be due. The
+   day's first eligible fire takes the turn, which needs green CI on the
+-  current main commit and fewer than two open research PRs. A manual
+-  dispatch requests a turn directly.
++  current main commit and a free research slot. A manual dispatch
++  requests a turn directly.
+ - **Review and fix** checks hourly at minute 37, on CI or benchmark
+   completion, main pushes, relevant PR events and manual dispatch.
+ 
+diff --git a/.claude/automation/coordinator.py b/.claude/automation/coordinator.py
+index 6f10be1..479d3f7 100644
+--- a/.claude/automation/coordinator.py
++++ b/.claude/automation/coordinator.py
+@@ -121,7 +121,7 @@ RESEARCH_ACTIONS = frozenset(action for action, agent in AGENTS.items()
+                              if agent == "auto-research")
+ EVENT_ACTIONS = frozenset(AGENTS) - RESEARCH_ACTIONS
+ # Review can pair a reviewer and a fixer on different PRs.
+-MAX_AUTO = 2
++MAX_AUTO = 4
+ ALTERNATIVES = 4
+ # What decides, runs, or judges the automation. An auto/ pull request that
+ # changes one of these goes to the owner. A path that ends in "/" covers

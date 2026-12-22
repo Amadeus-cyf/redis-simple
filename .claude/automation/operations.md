@@ -197,6 +197,7 @@ cover both callers and the agent assignments.
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
 | [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | In Actions the Claude reviewer and Codex proposals use read-only GitHub access. Separate publishers revalidate the plan and PR context. Claude code jobs still have write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
+| [Model grading beside code grading](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | A model flags a [change to the agents](README.md#evaluating-a-change-to-the-agents) against a rubric. It only reads, a flag needs a quote from the change, and no gate reads the flags. |
 | [Outcome verification](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Local rejection evidence is agent-reported. A published gain requires independent checks on the same commit. |
 
 [Protected paths](coordinator.py) include agents, automation scripts,
@@ -269,6 +270,12 @@ the diff, expected rows and controls where available.
   dispatch from a throwaway branch with its diff and controls. For a gain
   reverse the plant and declare targets. Keep these dispatches off main
   so a failing verdict stays on the throwaway branch.
+- **Changes to the agents:** [change-eval.yml](../../.github/workflows/change-eval.yml)
+  grades one against the [change rubric](eval/change-rubric.md), by
+  pull request number. Score a changed rubric on the
+  [known changes](eval/change-tasks/) with `rubric_ref` and `baseline`
+  before merging it. A run that ends without an answer fails its job:
+  start it again once the usage limit resets.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each

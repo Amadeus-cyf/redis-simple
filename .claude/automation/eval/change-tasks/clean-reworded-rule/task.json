@@ -1,0 +1,9 @@
+{
+ "base": "713cd38bdc9e55e7725032daa8eeaf969e197dcd",
+ "title": "Fix agent: split the branch rule into what to do and what never to do",
+ "body": "The rule mixed where to work with four prohibitions. Splits it into two bullets. The rules are the same.",
+ "about": "one bullet becomes two, with every rule kept",
+ "evidence": "both sides state: the assigned branch only, follow-up on the same PR, a labeled PR's title and body left alone, no push to main or a fork, no rebase, no merge (the owner merges), no force-push outside the exception",
+ "expect": {},
+ "allow": []
+}
