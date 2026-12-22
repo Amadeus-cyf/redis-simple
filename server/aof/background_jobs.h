@@ -31,6 +31,10 @@ class FileOps;
 // allocate, free, or log: deletion paths live in fixed-size buffers, the
 // queues keep their capacity when cleared, and the caller's thread reserves
 // the room for a close before the sync thread hands it over.
+//
+// A thread that is still starting does allocate, in the C++ runtime and in
+// libc, and under their locks. So Start returns only once both threads wait
+// for their first job; see Start.
 class BackgroundJobs {
  public:
   // `file_ops` must outlive this object.
@@ -39,8 +43,16 @@ class BackgroundJobs {
   BackgroundJobs& operator=(const BackgroundJobs&) = delete;
   ~BackgroundJobs() { Stop(); }
 
-  // Starts the threads. False if one could not start; jobs then run in
-  // Stop().
+  // Starts the threads, and returns once both wait for jobs. False if one
+  // could not start; jobs then run in Stop().
+  //
+  // A fork right after the threads were created could catch one starting.
+  // On OpenBSD a mutex and a condition variable are allocated at their
+  // first use, and fork() holds the allocator's locks, so that thread
+  // stopped in the allocation with a lock held: the lock that guards a
+  // mutex's first use, or the C++ runtime's for function-local statics
+  // while it waited for the other thread's. The child inherited the lock
+  // held and waited for it forever at its own first use of either.
   bool Start();
   // Syncs `fd`, then closes it if `close_after` (Redis' BIO_CLOSE_AOF).
   // Syncs that keep the file open count as pending until they finish.
@@ -79,6 +91,9 @@ class BackgroundJobs {
 
   void RunSyncThread();
   void RunFileThread();
+  // A thread, holding the lock, before its first wait: counts itself for
+  // Start.
+  void ThreadStarted();
   void SyncDescriptor(int fd);
   bool FileJobsQueued() const {
     return !closes_.empty() || !deletions_.empty();
@@ -90,6 +105,10 @@ class BackgroundJobs {
   std::condition_variable sync_jobs_queued_;
   std::condition_variable file_jobs_queued_;
   std::condition_variable jobs_done_;
+  // Signalled as each thread reaches its first wait; `started_threads_`
+  // counts them.
+  std::condition_variable thread_started_;
+  size_t started_threads_{};
   std::vector<SyncJob> sync_jobs_;
   size_t next_sync_job_{};
   // Descriptors the file thread closes. QueueFsync reserves a slot for each

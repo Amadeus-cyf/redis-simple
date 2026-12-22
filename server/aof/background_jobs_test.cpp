@@ -1,14 +1,17 @@
 #include "server/aof/background_jobs.h"
 
 #include <fcntl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -16,6 +19,7 @@
 
 #include "gtest/gtest.h"
 #include "server/aof/file_ops.h"
+#include "utils/posix.h"
 
 namespace redis_simple::aof {
 namespace {
@@ -266,6 +270,46 @@ TEST_F(BackgroundJobsTest, DeletesFilesAndLongPathsAtOnce) {
   jobs.WaitUntilIdle();
   EXPECT_FALSE(std::filesystem::exists(Path("first")));
   EXPECT_FALSE(std::filesystem::exists(Path("second")));
+}
+
+// Whether `child` exits with status 0 before `timeout`. One that does not
+// is killed.
+bool ExitsCleanly(pid_t child, std::chrono::seconds timeout) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  int status = 0;
+  while (utils::WaitForChild(child, &status, WNOHANG) == 0) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      kill(child, SIGKILL);
+      utils::WaitForChild(child, &status, 0);
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+// A rewrite or a background save may fork as soon as Start returns. A
+// thread still starting then holds locks of libc or of the C++ runtime,
+// and the child, which has no such thread, waits for them forever. On
+// OpenBSD 8.0 that was the lock that guards a mutex's first use.
+TEST_F(BackgroundJobsTest, AChildForkedRightAfterStartCanTakeItsFirstLock) {
+  constexpr int kForks = 100;
+  for (int fork_number = 0; fork_number < kForks; ++fork_number) {
+    BackgroundJobs jobs(FileOps());
+    ASSERT_TRUE(jobs.Start());
+    const pid_t child = fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+      // As a saving child does first: allocate, and lock a mutex that no
+      // thread has locked.
+      const auto first_use = std::make_unique<std::mutex>();
+      first_use->lock();
+      first_use->unlock();
+      _exit(0);
+    }
+    ASSERT_TRUE(ExitsCleanly(child, std::chrono::seconds(10)))
+        << "the child of fork " << fork_number << " did not exit";
+  }
 }
 
 TEST_F(BackgroundJobsTest, StopRunsTheJobsWhenTheThreadsNeverStarted) {

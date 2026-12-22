@@ -63,7 +63,18 @@ bool BackgroundJobs::Start() {
   } catch (const std::system_error&) {
     return false;
   }
+  // Each thread counts itself with the lock held and gives the lock up only
+  // inside its first wait, after everything its start allocates. So once
+  // this thread has the lock back and both are counted, neither is still
+  // starting.
+  std::unique_lock<std::mutex> lock(mutex_);
+  thread_started_.wait(lock, [this] { return started_threads_ == 2; });
   return true;
+}
+
+void BackgroundJobs::ThreadStarted() {
+  ++started_threads_;
+  thread_started_.notify_all();
 }
 
 void BackgroundJobs::QueueFsync(int fd, bool close_after) {
@@ -117,6 +128,7 @@ void BackgroundJobs::SyncDescriptor(int fd) {
 
 void BackgroundJobs::RunSyncThread() {
   std::unique_lock<std::mutex> lock(mutex_);
+  ThreadStarted();
   while (true) {
     sync_jobs_queued_.wait(lock, [this] {
       return stopping_sync_thread_ || next_sync_job_ < sync_jobs_.size();
@@ -150,6 +162,7 @@ void BackgroundJobs::RunSyncThread() {
 
 void BackgroundJobs::RunFileThread() {
   std::unique_lock<std::mutex> lock(mutex_);
+  ThreadStarted();
   while (true) {
     file_jobs_queued_.wait(
         lock, [this] { return stopping_file_thread_ || FileJobsQueued(); });
