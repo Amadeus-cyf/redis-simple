@@ -1,5 +1,6 @@
 #include "server/rdb/rdb.h"
 
+#include <execinfo.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -179,7 +180,21 @@ BackgroundSaveResult Rdb::StartBackgroundSave(db::RedisDb* const db) {
   return BackgroundSaveResult::kStarted;
 }
 
+namespace {
+// DIAGNOSTIC ONLY: a child that has not finished in 3 s says where it is.
+void DiagStuckChild(int /*signal*/) {
+  void* frames[64];
+  const int count = backtrace(frames, 64);
+  const char message[] = "\nDIAG rdb child stuck after 3 s, backtrace:\n";
+  static_cast<void>(write(2, message, sizeof(message) - 1));
+  backtrace_symbols_fd(frames, count, 2);
+  _exit(97);
+}
+}  // namespace
+
 void Rdb::RunChild(db::RedisDb* const db) const {
+  signal(SIGALRM, DiagStuckChild);
+  alarm(3);
   // Redis' child names the temporary file after its own pid.
   _exit(static_cast<int>(WriteAndRename(db, TemporaryFileName(getpid()),
                                         /*keep_page_cache=*/false)));

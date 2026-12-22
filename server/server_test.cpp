@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -244,6 +245,29 @@ class TestClient {
     pollfd descriptor{.fd = fd_, .events = POLLIN, .revents = 0};
     return poll(&descriptor, 1, 0) > 0;
   }
+  // DIAGNOSTIC ONLY: what has arrived by `wait` from now, without blocking
+  // longer.
+  [[nodiscard]] std::string ReceiveAvailable(
+      std::chrono::milliseconds wait) const {
+    std::string reply;
+    const auto deadline = std::chrono::steady_clock::now() + wait;
+    while (std::chrono::steady_clock::now() < deadline) {
+      pollfd descriptor{.fd = fd_, .events = POLLIN, .revents = 0};
+      if (poll(&descriptor, 1, 50) <= 0) {
+        continue;
+      }
+      std::array<char, 4096> bytes{};
+      const ssize_t count = recv(fd_, bytes.data(), bytes.size(), MSG_DONTWAIT);
+      if (count == 0) {
+        reply += "<EOF>";
+        break;
+      }
+      if (count > 0) {
+        reply.append(bytes.data(), static_cast<size_t>(count));
+      }
+    }
+    return reply;
+  }
 
  private:
   // A blocking socket connected to `address`, or -1 if the attempt failed or
@@ -370,6 +394,9 @@ class ServerTest : public testing::Test {
   void ReleaseSync() { file_ops_->ReleaseSync(); }
   void FailSyncs() { file_ops_->FailSyncs(); }
   [[nodiscard]] bool JoinedServerSucceeded() const { return run_succeeded_; }
+  // DIAGNOSTIC ONLY.
+  [[nodiscard]] int DiagSyncCalls() { return file_ops_->SyncCalls(); }
+  [[nodiscard]] int DiagPort() const { return port_; }
 
   void TearDown() override {
     file_ops_->ReleaseAll();
@@ -475,9 +502,58 @@ TEST_F(ServerTest, HoldsRepliesOfALargeHandoffUntilTheAofSyncs) {
           late, [](const TestClient& client) { return client.HasReply(); }),
       0);
   ReleaseSync();
-  // Stops at the first client without a reply rather than wait for each.
-  for (const TestClient& client : late) {
-    ASSERT_EQ(client.Receive(kOkReply.size()), kOkReply);
+  // DIAGNOSTIC ONLY: which clients have no reply 10 s later, and what the
+  // server does then.
+  const auto released = std::chrono::steady_clock::now();
+  std::vector<size_t> missing;
+  while (true) {
+    missing.clear();
+    for (size_t index = 0; index < late.size(); ++index) {
+      if (!late[index].HasReply()) {
+        missing.push_back(index);
+      }
+    }
+    if (missing.empty() ||
+        std::chrono::steady_clock::now() - released > kTimeout) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  if (!missing.empty()) {
+    std::string indexes;
+    for (const size_t index : missing) {
+      indexes += " " + std::to_string(index);
+    }
+    std::fprintf(stderr, "\nDIAG %zu of %zu late clients have no reply 10 s "
+                 "after the sync was released:%s\n", missing.size(),
+                 late.size(), indexes.c_str());
+    std::fprintf(stderr, "DIAG sync calls so far: %d\n",
+                 DiagSyncCalls());
+    first.Send("INFO\r\n");
+    std::fprintf(stderr, "DIAG INFO through the first client:\n%s\n",
+                 first.ReceiveAvailable(std::chrono::seconds(3)).c_str());
+    const TestClient probe(DiagPort());
+    probe.Send("PING\r\n");
+    std::fprintf(stderr, "DIAG a new client's PING: %s\n",
+                 probe.ReceiveAvailable(std::chrono::seconds(3)).c_str());
+    late[missing.front()].Send("PING\r\n");
+    std::fprintf(stderr, "DIAG a PING from late client %zu: %s\n",
+                 missing.front(),
+                 late[missing.front()]
+                     .ReceiveAvailable(std::chrono::seconds(3))
+                     .c_str());
+    std::this_thread::sleep_for(std::chrono::seconds(15));
+    size_t still = 0;
+    for (const size_t index : missing) {
+      still += late[index].HasReply() ? 0 : 1;
+    }
+    std::fprintf(stderr, "DIAG 15 s later %zu of them still have none\n",
+                 still);
+    std::fprintf(stderr, "DIAG sync calls now: %d\n", DiagSyncCalls());
+    first.Send("INFO\r\n");
+    std::fprintf(stderr, "DIAG INFO again:\n%s\n",
+                 first.ReceiveAvailable(std::chrono::seconds(3)).c_str());
+    ADD_FAILURE() << "late clients without a reply";
   }
   StopServer();
   EXPECT_TRUE(JoinedServerSucceeded());

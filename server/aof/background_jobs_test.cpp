@@ -1,5 +1,6 @@
 #include "server/aof/background_jobs.h"
 
+#include <execinfo.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -272,6 +273,16 @@ TEST_F(BackgroundJobsTest, DeletesFilesAndLongPathsAtOnce) {
   EXPECT_FALSE(std::filesystem::exists(Path("second")));
 }
 
+// DIAGNOSTIC ONLY: a child that has not finished in 3 s says where it is.
+void DiagStuckChild(int /*signal*/) {
+  void* frames[64];
+  const int count = backtrace(frames, 64);
+  const char message[] = "\nDIAG fork-test child stuck after 3 s, backtrace:\n";
+  static_cast<void>(write(2, message, sizeof(message) - 1));
+  backtrace_symbols_fd(frames, count, 2);
+  _exit(97);
+}
+
 // Whether `child` exits with status 0 before `timeout`. One that does not
 // is killed.
 bool ExitsCleanly(pid_t child, std::chrono::seconds timeout) {
@@ -300,6 +311,8 @@ TEST_F(BackgroundJobsTest, AChildForkedRightAfterStartCanTakeItsFirstLock) {
     const pid_t child = fork();
     ASSERT_GE(child, 0);
     if (child == 0) {
+      signal(SIGALRM, DiagStuckChild);
+      alarm(3);
       // As a saving child does first: allocate, and lock a mutex that no
       // thread has locked.
       const auto first_use = std::make_unique<std::mutex>();
