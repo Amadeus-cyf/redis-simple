@@ -985,8 +985,10 @@ Before committing, run the relevant build and tests.
   unclear, and its measure job measures that workload again (the Confirm
   step); on both measurements' rounds together it is cleared within its
   tolerance, a `regression` with a change that counts or its whole interval
-  beyond it, and otherwise leaves the verdict `unclear`, which fails, and
-  `next_step.py` dispatches a full run. The verdict's "Guarantee" lines
+  beyond it, and otherwise, unless its workload's server CPU corroborates
+  a throughput or latency row (`scripts/measure/README.md`, step 6),
+  leaves the verdict `unclear`, which fails, and `next_step.py` dispatches
+  a full run. The verdict's "Guarantee" lines
   state each platform's tolerances.
   `scripts/measure/judge_benchmark.py` applies those rules to every metric
   the workflow measures (instructions, server CPU, throughput, p50 and p99

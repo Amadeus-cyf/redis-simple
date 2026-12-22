@@ -457,6 +457,48 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "unclear")
         self.assertEqual(verdict["corroborated"], [])
 
+    def one_workloads_p99(self, first, second):
+        """Judges Linux x86_64's p99 of "pipeline 16 / SET" slower by
+        `first` times its tolerance in its first measurement and `second`
+        times in its second, with rounds too spread for a change that
+        counts, as a stall in some rounds of one workload slows it. The
+        metric's other rows do not move, and the workload's server CPU is
+        within its tolerance."""
+        platform, label = "Linux x86_64", "pipeline 16 / SET"
+        tolerance = self.tolerance(platform, "latency-p99", label)
+        self.set_row(platform, "cpu", row("latency-p99", label,
+                                          first * tolerance, jitter=75.0))
+        self.confirm(platform, "cpu", row("latency-p99", label,
+                                          second * tolerance, jitter=75.0))
+        for other in ("no pipeline / SET", "no pipeline / GET",
+                      "pipeline 16 / GET"):
+            self.files[(platform, "cpu")]["rows"].append(
+                row("latency-p99", other))
+        self.add_cpu_row(platform, row("cpu", "pipeline 16"))
+        return judge_benchmark.judge(self.files, self.bands)
+
+    def test_a_slowdown_both_measurements_repeat_is_not_corroborated(self):
+        # A stall confined to one workload barely moves its metric's median
+        # and costs no CPU, but shows again when measured again.
+        limit = judge_benchmark.REPEAT_LIMIT
+        verdict = self.one_workloads_p99(limit + 0.5, limit + 0.5)
+        self.assertEqual(verdict["status"], "unclear")
+        self.assertEqual(verdict["corroborated"], [])
+        [found] = verdict["unclear"]
+        self.assertEqual((found["tool"], found["label"]),
+                         ("latency-p99", "pipeline 16 / SET"))
+
+    def test_a_slowdown_within_the_repeat_limit_is_corroborated(self):
+        limit = judge_benchmark.REPEAT_LIMIT
+        for first, second in ((limit - 0.5, limit - 0.5),
+                              (limit + 2, 0.0), (0.0, limit + 2)):
+            with self.subTest(first=first, second=second):
+                self.setUp()
+                verdict = self.one_workloads_p99(first, second)
+                self.assertEqual(verdict["status"], "pass")
+                [found] = verdict["corroborated"]
+                self.assertEqual(found["label"], "pipeline 16 / SET")
+
     def test_second_measurement_of_another_platform_does_not_count(self):
         label, _ = self.unclear_macos_drop()
         self.confirm("macOS x86_64", "cpu", row("throughput", label))

@@ -33,16 +33,19 @@ runner (benchmark.yml's "Confirm" step, which takes the workloads from
 again on both measurements' rounds together: within its tolerance, it is
 cleared; with the whole interval beyond it, or a change that counts, it is a
 regression; otherwise it stays unclear, unless it is a throughput or latency
-row whose workload's server CPU row is within its tolerance, and whose
-metric, across all the platform's rows, moved by at most half its tolerance
-(corroborate). Those rows are timed at the client, where a shared runner's
-other work moves a lone row's tail far more than it moves the server's own
-CPU time: ten of twelve benchmark runs of an unchanged commit were unclear
-on such rows alone. A slowdown the CPU does not show, such as a stall, moves
-the metric's rows together, and stays unclear. A row with no tolerance
-(macOS p99 latency, whose shared runners' tails move too much to bound) is
-shown, and only a change that counts fails it (scripts/measure/README.md,
-"Tolerances").
+row whose workload's server CPU row is within its tolerance, whose metric,
+across all the platform's rows, moved by at most half its tolerance, and
+whose slowdown does not repeat in each of its two measurements beyond 3.5
+times its tolerance (corroborate). Those rows are timed at the client, where
+a shared runner's other work moves a lone row's tail far more than it moves
+the server's own CPU time: ten of thirteen benchmark runs of an unchanged
+commit were unclear on such rows alone. A slowdown the CPU does not show,
+such as a stall, stays unclear when it moves the metric's rows together, or
+repeats in both of a row's measurements beyond that limit; a stall confined
+to one workload that stays within the limit in one of the two passes. A row
+with no tolerance (macOS p99 latency, whose shared runners' tails move too
+much to bound) is shown, and only a change that counts fails it
+(scripts/measure/README.md, "Tolerances").
 
 Statuses, the first that applies:
   judge-changed  the pull request edits the measurement scripts or workflow,
@@ -89,6 +92,15 @@ TIMED_TOOLS = LATENCY_TOOLS - {"cpu"}
 # recorded runs without a slowdown it stayed within 4.4% (p99, tolerance
 # 25%); a planted stall moved p99's by 206% and 305%.
 SHIFT_SHARE = 0.5
+# The most a timed row may be slower by in each of its two measurements on
+# its own, as a multiple of its tolerance, for it to be corroborated: a
+# runner's noise in one measurement seldom repeats in the next, and a
+# slowdown the change causes does. In 27 recorded runs without a slowdown,
+# the smaller of a corroborated row's two slowdowns reached 2.9 times its
+# tolerance; on the p99 rows a stall planted in one round of five showed in,
+# 4.3 to 18.3 times, but for one row at 1.2 (scripts/measure/README.md,
+# step 6).
+REPEAT_LIMIT = 3.5
 # Every job the workflow runs, and the tools whose rows each must report.
 EXPECTED = {
     ("Linux x86_64", "cpu"): {"instructions"} | LATENCY_TOOLS,
@@ -324,7 +336,8 @@ def settle(rows, sources, confirms, bands, tolerances):
     """Judges each unclear row again on both measurements' rounds, if its
     job measured it again: within its tolerance, it is cleared; with a
     change that counts, or the whole interval beyond the tolerance, it is a
-    regression (repeated); otherwise it stays unclear."""
+    regression (repeated); otherwise it stays unclear. It keeps the second
+    measurement's own change too ("second")."""
     for row, (part, source) in zip(rows, sources):
         if not row["unclear"]:
             continue
@@ -338,6 +351,8 @@ def settle(rows, sources, confirms, bands, tolerances):
                          together(source, again))
         row["both"] = {key: both[key] for key in (
             "change", "interval", "worse_bound", "within")}
+        row["both"]["second"] = judge_row(bands, tolerances,
+                                          row["platform"], again)["change"]
         row["repeated"] = is_regression(both) or (
             both["better_bound"] is not None and
             both["better_bound"] > row["tolerance"])
@@ -352,17 +367,25 @@ def proven_within(row):
     return bool(row["within"])
 
 
-def slowdown(row):
-    """The row's change in percent, positive when worse."""
-    return -row["change"] if row["tool"] in HIGHER_IS_BETTER \
-        else row["change"]
+def slowdown(tool, change):
+    """A change of the tool's in percent, positive when worse."""
+    return -change if tool in HIGHER_IS_BETTER else change
+
+
+def repeats(row):
+    """Whether each of the row's two measurements on its own shows it
+    slower by more than REPEAT_LIMIT times its tolerance."""
+    least = min(slowdown(row["tool"], row["change"]),
+                slowdown(row["tool"], row["both"]["second"]))
+    return least > REPEAT_LIMIT * row["tolerance"]
 
 
 def corroborate(rows, tolerances):
     """Clears each throughput or latency row still unclear after it was
     measured again when the server CPU row of its workload, on the same
-    platform, is shown within its tolerance, and the row's metric moved
-    little across the platform's rows (SHIFT_SHARE); such a row is
+    platform, is shown within its tolerance, the row's metric moved little
+    across the platform's rows (SHIFT_SHARE), and the row's own slowdown
+    does not repeat in both measurements (REPEAT_LIMIT); such a row is
     corroborated."""
     bounded = {(row["platform"], workload_of(row)) for row in rows
                if row["tool"] == "cpu" and row["tolerance"] is not None and
@@ -371,7 +394,7 @@ def corroborate(rows, tolerances):
     for row in rows:
         if row["tool"] in TIMED_TOOLS:
             shifts.setdefault((row["platform"], row["tool"]), []).append(
-                slowdown(row))
+                slowdown(row["tool"], row["change"]))
     steady = set()
     for (platform, tool), changes in shifts.items():
         tolerance = tolerances.get(platform, {}).get(tool)
@@ -382,7 +405,8 @@ def corroborate(rows, tolerances):
         if (row["unclear"] and row["tool"] in TIMED_TOOLS and
                 "both" in row and
                 (row["platform"], row["tool"]) in steady and
-                (row["platform"], workload_of(row)) in bounded):
+                (row["platform"], workload_of(row)) in bounded and
+                not repeats(row)):
             row["unclear"] = False
             row["corroborated"] = True
 
