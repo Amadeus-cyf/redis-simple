@@ -145,3 +145,5 @@
 - 2026-12-22 · #216 · auto-loop.yml relay passes with a notice while auto-review-fix.yml is not on main (owner's 24188cc); the workflow query works against GitHub, and none of the review workflow's triggers fire on a branch · verified
 - 2026-12-22 · #216 · the agents' token cannot push .github/workflows/ (POST git/trees 403); the ci.yml and cron patch waits for the owner and still applies on 24188cc (539 tests) · left for the owner
 - 2026-12-22 · #216 · benchmark judge-changed at 24188cc, 342 rows, no regression or unclear row, 5 cleared on the second measurement; Linux x86_64 instructions moved −0.14% to +0.08% (no server change) · runner noise
+- 2026-12-23 · #226 · change-eval cannot grade a PR that adds or edits a binary file under SUBJECT: prepare's `git apply --cached` refuses the `Binary files differ` hunk (reproduced on #195's .json.xz judge records) · should-fix
+- 2026-12-23 · #226 · change-task signs repeat the brief's own words: a flag that restates the rubric's question and quotes only the title scores `caught` on 7 of 11 expected flags · should-fix
