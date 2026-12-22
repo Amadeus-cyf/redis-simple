@@ -83,7 +83,10 @@ CI_FIX_POST = "🛠️ **Implementation agent** · CI fix:"
 VERDICT_STEP = "Fail on a verdict against the change"
 VERDICT_STEPS = frozenset({VERDICT_STEP, 'Fail unless the verdict is "pass"'})
 # The check the Report job posts on the head with the verdict. It is not a
-# job: GitHub may still list it in another run's check suite on that commit.
+# job, but GitHub lists it among the jobs of the run whose check suite it
+# lands in: its own benchmark run's, or another run's on that commit. It has
+# no steps, as a job no runner took has none, so classify() and
+# scripts/rerun_unacquired_jobs.sh both leave it out by this name.
 VERDICT_CHECK = "Benchmark verdict"
 # Steps whose outcome a rerun of the same commit does not change. A test
 # step is left out: a test can fail now and then. So is "Build Redis",
@@ -165,6 +168,9 @@ def classify(job, benchmark=False, timed_out=()):
     timed_out holds the ids of the jobs that ran out of time (timeouts());
     another job cancelled at a step was cancelled with its run."""
     if job.get("conclusion") not in ("failure", "timed_out", "cancelled"):
+        return None
+    # The verdict is the Report job's, which its own step classifies.
+    if job.get("name") == VERDICT_CHECK:
         return None
     failure = {"job": job["name"], "id": job["id"], "url": job.get("html_url"),
                "completed_at": job.get("completed_at")}
