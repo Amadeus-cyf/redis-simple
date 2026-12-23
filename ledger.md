@@ -256,3 +256,6 @@
 - 2026-12-24 · #239 · review round 1 answered in 95e5350: 10 of 10 points fixed, none declined · 828 automation tests pass, 13 new
 - 2026-12-24 · #239 · weekly report's API use cut by reading a PR's reviews first and listing transcripts once by name · six weeks: about 980 requests estimated before, 451 measured after, capped at about 600
 - 2026-12-24 · #239 · run-log records named auto-implement are mostly the review loop's fixes from before #216 split the loops, so count them by step, not by agent name · 31 of 32 runs are fix or fix-ci, 1 is upgrade
+- 2026-12-24 · #238 · a held improve/ PR with the retry label could stop every review-loop step while main is red; verified fixed in 418ad3a, and the new test fails without the fix · should-fix
+- 2026-12-24 · #238 · the PR description covers only the first commit; the fix agent leaves a labeled PR's text to its author, so it is left for the owner · nit
+- 2026-12-24 · #238 · LGTM at 418ad3a in the round 3 re-check, after 2 fixes; 811 automation tests pass, no benchmark needed · none
