@@ -253,3 +253,6 @@
 - 2026-12-24 · #238 · when a released merge waits for main's fix-ci, the skip list keeps the release, so a held improve/ settle step goes first and no agent starts while the label stays on · should-fix, 0 of 4 simulated runs started an agent, against 4 of 4 with skip = held_prs(log)
 - 2026-12-24 · #238 · the pull request's description covers only its first commit · nit
 - 2026-12-24 · #238 · review round 2 answered: a held improve/ pull request with the retry label, a merge due and main's fix-ci due stopped every step of the review loop, because `skip` still counted the dropped release; it is now worked out again without it · 1 should-fix fixed in 418ad3a, 1 nit (PR description) declined, 811 automation tests pass
+- 2026-12-24 · #239 · review round 1 answered in 95e5350: 10 of 10 points fixed, none declined · 828 automation tests pass, 13 new
+- 2026-12-24 · #239 · weekly report's API use cut by reading a PR's reviews first and listing transcripts once by name · six weeks: about 980 requests estimated before, 451 measured after, capped at about 600
+- 2026-12-24 · #239 · run-log records named auto-implement are mostly the review loop's fixes from before #216 split the loops, so count them by step, not by agent name · 31 of 32 runs are fix or fix-ci, 1 is upgrade
