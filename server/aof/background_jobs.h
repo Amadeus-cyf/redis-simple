@@ -30,7 +30,9 @@ class FileOps;
 // and the child must not inherit a held allocator lock. So the threads never
 // allocate, free, or log: deletion paths live in fixed-size buffers, the
 // queues keep their capacity when cleared, and the caller's thread reserves
-// the room for a close before the sync thread hands it over.
+// the room for a close before the sync thread hands it over. Nor may a fork
+// catch a thread starting up in the C++ runtime, which can hold a lock no
+// fork handler releases, so Start() returns only once both threads run.
 class BackgroundJobs {
  public:
   // `file_ops` must outlive this object.
@@ -39,8 +41,8 @@ class BackgroundJobs {
   BackgroundJobs& operator=(const BackgroundJobs&) = delete;
   ~BackgroundJobs() { Stop(); }
 
-  // Starts the threads. False if one could not start; jobs then run in
-  // Stop().
+  // Starts the threads and waits until both run this object's code, past
+  // their start-up. False if one could not start; jobs then run in Stop().
   bool Start();
   // Syncs `fd`, then closes it if `close_after` (Redis' BIO_CLOSE_AOF).
   // Syncs that keep the file open count as pending until they finish.
@@ -90,6 +92,9 @@ class BackgroundJobs {
   std::condition_variable sync_jobs_queued_;
   std::condition_variable file_jobs_queued_;
   std::condition_variable jobs_done_;
+  // Signaled as each thread starts running this object's code.
+  std::condition_variable thread_started_;
+  int started_threads_{0};
   std::vector<SyncJob> sync_jobs_;
   size_t next_sync_job_{};
   // Descriptors the file thread closes. QueueFsync reserves a slot for each

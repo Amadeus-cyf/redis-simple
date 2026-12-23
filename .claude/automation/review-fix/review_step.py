@@ -51,6 +51,16 @@ BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
 DISPATCH_TITLE = "Benchmark pull request #{}"
 DISPATCH_BRANCH = "main"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+# improve_step.BRANCH_PREFIX: the week's improvement to the agents, whose
+# evaluations check for harm after the LGTM (improve_evals.py).
+IMPROVE_PREFIX = "improve/"
+
+
+def next_after_lgtm(branch):
+    """What an LGTM says comes next, on a pull request of `branch`."""
+    return ("its evaluations come before the merge"
+            if branch.startswith(IMPROVE_PREFIX) else "ready to merge")
+
 # A run still pending this long after it started is stuck, not running.
 STALE_HOURS = 12
 # GitHub works out whether a pull request conflicts with its base only when
@@ -749,6 +759,9 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "branch": branch,
         "opted_in": (not branch.startswith(BRANCH_PREFIX) and
                      ci_failures.opted_in(pull)),
+        # Waits for its proofs, as proving_drafts says.
+        "proving": (improve_draft(pull, repository) and
+                    not review_events(reviews, review_comments)),
         "changed": (pull.get("additions") or 0) + (pull.get("deletions") or 0),
         "draft": pull["draft"],
         "head": head,
@@ -776,6 +789,28 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
                           if (c.get("body") or "").startswith(LOST_GAIN)),
                          default=None),
     }
+
+
+def improve_draft(pull, repository):
+    """Whether an open pull request is the week's improvement and was not
+    marked ready yet: a draft on an IMPROVE_PREFIX branch of this
+    repository, without the label auto-loop.yml gives a ready one."""
+    return (pull["head"]["ref"].startswith(IMPROVE_PREFIX) and
+            (pull["head"].get("repo") or {}).get("full_name") == repository and
+            bool(pull.get("draft")) and not ci_failures.opted_in(pull))
+
+
+def proving_drafts(rest, repository, pulls):
+    """The open improvements that wait for their proofs (improve_evals.py),
+    oldest first: an improve_draft without a review. With one, the owner
+    took the label off, and it is theirs. The loop does not drive them yet,
+    but it still merges their base: a conflict stops the CI that a script's
+    proof waits for."""
+    base = f"repos/{repository}"
+    return [pull for pull in sorted(pulls, key=lambda p: p["number"])
+            if improve_draft(pull, repository) and not review_events(
+                rest.get_all(f"{base}/pulls/{pull['number']}/reviews"),
+                rest.get_all(f"{base}/pulls/{pull['number']}/comments"))]
 
 
 def handled(pulls, repository, max_auto=1):
@@ -1123,8 +1158,9 @@ def decide_pr(pr, now):
     extra = {"approvable": approvable, "max_rounds": max_rounds,
              "max_reviews": max_rounds + 1, "max_fixes": max_rounds,
              "reviews_used": reviews, "fixes_used": fixes,
-             "mark_ready": (pr["draft"] and automation_draft(pr, max_rounds)
-                            and not review_capped(pr, max_rounds))}
+             "mark_ready": (pr["draft"] and not pr["proving"] and
+                            automation_draft(pr, max_rounds) and
+                            not review_capped(pr, max_rounds))}
     posts_by = last_posts(pr)
     events = pr["reviews"]
     last = events[-1] if events else None
@@ -1147,6 +1183,9 @@ def decide_pr(pr, now):
                             "to the owner"), extra
         return "fix", reason, {**extra, "merge": merge,
                                **({"also": also} if also else {})}
+    if pr["proving"]:
+        return ("none", "an improvement whose proofs come before its review "
+                "(improve_evals.py): only a merge comes before them", extra)
     if answer := owner_answer(posts_by):
         return "fix", answer, extra
     if ci["state"] == "failure":

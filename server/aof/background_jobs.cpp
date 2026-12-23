@@ -63,6 +63,15 @@ bool BackgroundJobs::Start() {
   } catch (const std::system_error&) {
     return false;
   }
+  // A rewrite or a background save can fork as soon as this returns. A
+  // thread still starting up in the C++ runtime may then hold a lock that
+  // no fork handler releases: on OpenBSD, a process's first std::thread
+  // initializes a function-local static in libc++ under libc++abi's single
+  // process-wide guard mutex, and a child forked meanwhile waits forever at
+  // its own first function-local static. Each thread checks in once it
+  // runs this object's code, which takes only `mutex_`.
+  std::unique_lock<std::mutex> lock(mutex_);
+  thread_started_.wait(lock, [this] { return started_threads_ == 2; });
   return true;
 }
 
@@ -117,6 +126,8 @@ void BackgroundJobs::SyncDescriptor(int fd) {
 
 void BackgroundJobs::RunSyncThread() {
   std::unique_lock<std::mutex> lock(mutex_);
+  ++started_threads_;
+  thread_started_.notify_all();
   while (true) {
     sync_jobs_queued_.wait(lock, [this] {
       return stopping_sync_thread_ || next_sync_job_ < sync_jobs_.size();
@@ -150,6 +161,8 @@ void BackgroundJobs::RunSyncThread() {
 
 void BackgroundJobs::RunFileThread() {
   std::unique_lock<std::mutex> lock(mutex_);
+  ++started_threads_;
+  thread_started_.notify_all();
   while (true) {
     file_jobs_queued_.wait(
         lock, [this] { return stopping_file_thread_ || FileJobsQueued(); });

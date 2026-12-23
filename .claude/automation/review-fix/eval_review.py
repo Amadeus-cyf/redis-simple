@@ -47,13 +47,28 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 TASKS = os.path.join(DIRECTORY, "eval", "review-tasks")
 TRUTHS = ("bug", "clean")
 SEVERITIES = ("must-fix", "should-fix", "nit")
+# What the agent's checkout leaves out, as patterns: every evaluation's
+# tasks and answers, its scripts and their tests, and the documents and
+# tests that name a task (HiddenAnswersTest finds a file missing here). A
+# task's base may be later than older tasks, whose answers it then carries,
+# in either layout of the folders.
+HIDDEN = (".claude/automation/**/eval",
+          ".claude/automation/**/eval_*.py",
+          ".claude/automation/**/README.md",
+          ".claude/automation/**/finds_test.py",
+          ".claude/automation/coordinator_test.py",
+          ".claude/automation/improve_evals_test.py",
+          ".claude/skills/evaluate-autoresearch",
+          ".github/workflows/review-eval.yml")
 # How far from a planted defect's lines a point may land and still be on
 # it: a reviewer often anchors on the line before or after.
 SLACK = 3
@@ -181,10 +196,17 @@ def brief(definition):
     return without_front_matter(definition).rstrip("\n") + "\n" + EVALUATION
 
 
+def hidden(into):
+    """The files and folders of the checkout `into` that HIDDEN names."""
+    return [path for pattern in HIDDEN
+            for path in sorted(Path(into).glob(pattern))]
+
+
 def prepare(task, definition, into, folder=TASKS):
     """Commits the task's change on top of its base in the checkout `into`
     (which must be at the base), with the pull request's title and body as
-    the message, and returns the brief."""
+    the message, removes the answers the base carries (HIDDEN), and returns
+    the brief."""
     head = subprocess.run(["git", "-C", into, "rev-parse", "HEAD"],
                           capture_output=True, text=True, check=True)
     if head.stdout.strip() != task["base"]:
@@ -195,6 +217,13 @@ def prepare(task, definition, into, folder=TASKS):
     subprocess.run(["git", "-C", into, "commit", "--quiet", "--no-verify",
                     "-m", task["title"], "-m", task["body"]],
                    env=dict(os.environ, **EVALUATOR), check=True)
+    # Not committed: the change stays the task's alone. The agent has no
+    # shell to read them back from git with.
+    for path in hidden(into):
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
     # The agent has no shell, so the change it reviews is written out for
     # it, read-only, and kept out of git's view.
     with open(diff, encoding="utf-8") as file:
@@ -388,6 +417,20 @@ def scorecard(tasks, columns):
     return "\n".join(lines) + "\n"
 
 
+def results(tasks, folder, labels, attempts):
+    """{task: {definition: [whether each review was right]}} for the review
+    loop (improve_evals.py). None stands for a review without a valid
+    report, which says nothing about the agent."""
+    def value(task, label, attempt):
+        found = score(task, read_findings(findings_file(
+            folder, label, task["name"], attempt)))
+        return None if found["outcome"] == "invalid" else found["right"]
+    return {"tasks": {task["name"]: {
+        label: [value(task, label, attempt)
+                for attempt in range(1, attempts + 1)]
+        for label in labels} for task in tasks}}
+
+
 def findings_file(folder, label, task, attempt=1):
     return os.path.join(folder, f"{label}--{task}--{attempt}.json")
 
@@ -419,6 +462,7 @@ def main(argv=None):
     grade.add_argument("--labels", nargs="*", default=["candidate"])
     grade.add_argument("--attempts", type=int, default=1)
     grade.add_argument("--tasks", nargs="*")
+    grade.add_argument("--results", help="save each review's outcome here")
     arguments = parser.parse_args(argv)
 
     tasks = load_tasks()
@@ -461,6 +505,10 @@ def main(argv=None):
                     findings_file(arguments.findings, label, t["name"],
                                   attempt))) for t in tasks}
         print(scorecard(tasks, columns))
+        if arguments.results:
+            with open(arguments.results, "w", encoding="utf-8") as file:
+                json.dump(results(tasks, arguments.findings, arguments.labels,
+                                  arguments.attempts), file)
         broken = [f"{label} on {name}" for label, results in columns.items()
                   for name, result in results.items()
                   if result["outcome"] == "invalid"]

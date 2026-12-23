@@ -15,11 +15,12 @@ case "$(uname -s)" in
     output_file=$(mktemp "${TMPDIR:-/tmp}/redis_simple_leaks.XXXXXX")
     trap 'rm -f "$output_file"' EXIT INT TERM
     # A forked child stalls under `leaks`: death tests fork children that
-    # abort on purpose, AofTest rewrites fork the snapshot writer, and
-    # RdbBackgroundSaveTest forks background saves. Skip them here; the Linux
-    # LeakSanitizer run still covers them.
+    # abort on purpose, AofTest rewrites fork the snapshot writer,
+    # RdbBackgroundSaveTest forks background saves, and
+    # BackgroundJobsForkTest forks right after its threads start. Skip them
+    # here; the Linux LeakSanitizer run still covers them.
     if ! MallocStackLogging=1 leaks --atExit -- "$test_binary" \
-        --gtest_filter='-*DeathTest.*:AofTest.*:RdbBackgroundSaveTest.*' \
+        --gtest_filter='-*DeathTest.*:AofTest.*:RdbBackgroundSaveTest.*:BackgroundJobsForkTest.*' \
         >"$output_file" 2>&1; then
       cat "$output_file"
       exit 1

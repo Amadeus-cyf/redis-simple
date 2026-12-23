@@ -97,6 +97,43 @@ A valid rejection consumes that turn and ends that experiment's retry
 history. Three stalls on the same step still trigger a hold. See
 [recovery and alerts](../operations.md#recovery-and-alerts).
 
+## Weekly improvement
+
+Sunday's turn goes to [auto-improve](../../agents/auto-improve.md) when
+[improve_step.py](../improve_step.py) finds an improvement due, and is
+research's otherwise. A dispatch with `improve` asks for one any day.
+
+- **Due:** no `improve/` PR is open or was opened in the last six days,
+  and main's CI passed on its head.
+- **What went wrong:** failed or held runs, repeated usage limits, the
+  owner's posts on driven PRs, and driven PRs closed unmerged, over 14
+  days. The agents' notes for the owner and the PRs merged by hand come
+  with it.
+- **Aim:** better agents in both loops (research, review, fix, and the
+  reviewers beside them), through their definitions, briefs and scripts.
+- **The PR:** a draft on an `improve/` branch with at most three changes,
+  a commit each. Its title and labels name why: `run issue`,
+  `agent knowledge`, `model`.
+- **Guidance:** what Anthropic's and OpenAI's latest agent posts show the
+  agents lack, each change citing its post (`improve_step.GUIDANCE`).
+- **Models:** a newer Claude model, by changing [models.json](../models.json).
+- **Proof:** real runs decide which changes stay, before the review and
+  again after it: [Proving an improvement](../README.md#proving-an-improvement).
+- **Real runs:** the next turns check each merged one's causes against
+  the runs since its merge whose agent did its work: `held`, `recurred`
+  (first in line), `too early`.
+- **Nothing left to change:** the turn completes as `rejected`, with a
+  ledger line per cause, one for the guidance and one for the models. The
+  next turn's brief carries those lines.
+- **Limits and the off switch:** [Safeguards](../operations.md#safeguards).
+
+```sh
+log=$(mktemp)
+git fetch origin auto-research-state && git show FETCH_HEAD:runs.jsonl > "$log"
+python3 .claude/automation/improve_step.py pending --log "$log" --asked
+python3 .claude/automation/improve_evals.py pending
+```
+
 ## Evaluating the research agent
 
 [implementation-eval.yml](../../../.github/workflows/implementation-eval.yml)

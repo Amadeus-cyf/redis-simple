@@ -83,6 +83,11 @@ jobs:
       branch_2: ${{ steps.plan.outputs.branch_2 }}
       label_2: ${{ steps.plan.outputs.label_2 }}
       schema_2: ${{ steps.plan.outputs.schema_2 }}
+      judge_pr: ${{ steps.plan.outputs.judge_pr }}
+      judge_key: ${{ steps.plan.outputs.judge_key }}
+      judge_attempts: ${{ steps.plan.outputs.judge_attempts }}
+      evals: ${{ steps.plan.outputs.evals }}
+      model: ${{ steps.plan.outputs.model }}
 
     steps:
       - uses: actions/checkout@v7
@@ -106,6 +111,15 @@ jobs:
           # The owner turns read-only reviews on once REVIEW_PUBLISH_TOKEN
           # exists; until then the review agent runs as an agent job.
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
+          # `off` keeps the review loop from starting the model judge.
+          CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}
+          # `off` keeps it from proving an improve pull request's changes
+          # and from dropping the unproven ones (improve_evals.py): its
+          # draft then waits for the owner.
+          IMPROVE_EVALS: ${{ vars.IMPROVE_EVALS }}
+          # `off` keeps the research loop from proposing the week's
+          # improvement to the automation (improve_step.py).
+          AUTO_IMPROVE: ${{ vars.AUTO_IMPROVE }}
           AUTOMATION_LOOP: ${{ inputs.loop }}
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
@@ -128,6 +142,77 @@ jobs:
           path: plan/
           retention-days: 90
 
+  # The model judge grades a pull request's change to the agents beside
+  # the run's step (change_judge.py). This job only starts change-eval.yml,
+  # whose own jobs hold the model's token; its flags are for the owner and
+  # decide nothing.
+  judge:
+    name: Start the model judge
+    needs: decide
+    if: >-
+      inputs.loop == 'review' && needs.decide.outputs.judge_pr != '' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # starts change-eval.yml
+    steps:
+      - name: Start change-eval.yml for the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.decide.outputs.judge_pr }}
+          KEY: ${{ needs.decide.outputs.judge_key }}
+          ATTEMPTS: ${{ needs.decide.outputs.judge_attempts }}
+        run: >-
+          gh workflow run change-eval.yml --repo "${GITHUB_REPOSITORY}"
+          --ref main -f "pr=${NUMBER}" -f "key=${KEY}"
+          -f "attempts=${ATTEMPTS}"
+
+  # The evaluations prove an improve pull request's changes before its
+  # review, and check at the loop's LGTM that nothing got worse
+  # (improve_evals.py). This job only starts them and posts what they say
+  # so far; their own jobs hold the model's token.
+  evals:
+    name: Start and report the evaluations
+    needs: decide
+    if: >-
+      inputs.loop == 'review' && needs.decide.outputs.evals == 'true' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # starts the evaluations' workflows
+      contents: read
+      pull-requests: write  # posts their comments
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - name: Start each evaluation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -c '.evals | .pr as $pr | .start[] |
+            {workflow, body: {ref: "main", inputs:
+              (.inputs + {pr: ($pr | tostring), key})}}' plan/plan.json > runs.jsonl
+          while read -r run; do
+            jq .body <<< "${run}" | gh api -X POST --input - --silent \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/$(jq -r .workflow <<< "${run}")/dispatches"
+          done < runs.jsonl
+      - name: Post or edit the comments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -c '.evals | .pr as $pr | .comments[] | {body: {body}, target:
+            (if .id then "PATCH issues/comments/\(.id)"
+             else "POST issues/\($pr)/comments" end)}' plan/plan.json > comments.jsonl
+          while read -r comment; do
+            target="$(jq -r .target <<< "${comment}")"
+            jq .body <<< "${comment}" | gh api -X "${target%% *}" --input - \
+              "repos/${GITHUB_REPOSITORY}/${target#* }" --jq .html_url
+          done < comments.jsonl
+
   agent:
     # A fixed name: GitHub shows a skipped job's name unevaluated. The
     # step it takes is in Decide's summary and the run log.
@@ -135,7 +220,7 @@ jobs:
     needs: decide
     if: >-
       needs.decide.outputs.run == 'true' &&
-      (contains(fromJSON('["auto-research", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
+      (contains(fromJSON('["auto-research", "auto-improve", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
       needs.decide.outputs.agent == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
@@ -220,7 +305,7 @@ jobs:
           # agents follow only the owner's and collaborators' posts
           # (review_step.TRUSTED), so a stranger's text directs nothing.
           claude_args: |
-            --model claude-opus-5-6
+            --model ${{ needs.decide.outputs.model }}
             --effort xhigh
             --max-turns 400
             --permission-mode auto
@@ -329,7 +414,7 @@ jobs:
           # agents follow only the owner's and collaborators' posts
           # (review_step.TRUSTED), so a stranger's text directs nothing.
           claude_args: |
-            --model claude-opus-5-6
+            --model ${{ needs.decide.outputs.model }}
             --effort xhigh
             --max-turns 400
             --permission-mode auto
@@ -430,7 +515,7 @@ jobs:
           allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-6
+            --model ${{ needs.decide.outputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
@@ -605,7 +690,10 @@ jobs:
 
   record:
     name: Record
-    needs: [decide, agent, agent_2, review_input, reviewer, review_post, codex, publish]
+    # After the judge's and the evaluations' dispatches too: runs of a loop
+    # are serialized, so the next one then finds those runs and never
+    # starts one twice.
+    needs: [decide, judge, evals, agent, agent_2, review_input, reviewer, review_post, codex, publish]
     if: always() && needs.decide.result == 'success'
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
@@ -803,18 +891,26 @@ jobs:
             gh issue close "${open}" --repo "${GITHUB_REPOSITORY}" --comment "Run ${RUN_URL} made progress again."
           fi
       # Every auto/ pull request carries one label for its kind; the
-      # agent gives it, and this labels one still without.
-      - name: Label auto/ pull requests by kind
+      # agent gives it, and this labels one still without. An improve/
+      # one's title and labels name the kinds of change left in it.
+      - name: Name and label the automation's pull requests by kind
         if: inputs.loop == 'review' && github.ref == 'refs/heads/main' && inputs.mode == 'live'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 .claude/automation/coordinator.py labels --out "${RUNNER_TEMP}/labels.tsv"
-          while IFS=$'\t' read -r number label color description; do
-            gh label create "${label}" --repo "${GITHUB_REPOSITORY}" --color "${color}" \
-              --description "${description}" 2> /dev/null || :
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" -f "labels[]=${label}" --silent
+          while IFS=$'\t' read -r change number text color description; do
+            case "${change}" in
+              add)
+                gh label create "${text}" --repo "${GITHUB_REPOSITORY}" --color "${color}" \
+                  --description "${description}" 2> /dev/null || :
+                gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" -f "labels[]=${text}" --silent ;;
+              remove)
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${number}/labels/$(jq -rn --arg name "${text}" '$name | @uri')" --silent ;;
+              title)
+                gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" -f "title=${text}" --silent ;;
+            esac
           done < "${RUNNER_TEMP}/labels.tsv"
       # The release is in the run log now, so the label that asked for it
       # comes off; until then, a later run would honor it again.

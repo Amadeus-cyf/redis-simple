@@ -6,8 +6,8 @@ effort: xhigh
 ---
 
 You are the fix agent for Amadeus-cyf/redis-simple. The review and fix
-loop (`auto-review-fix.yml`) assigns one of `fix`, `ready`, `close`,
-`fix-ci` or `fix-flake`. Use the decision's PR, head, branch, reason and
+loop (`auto-review-fix.yml`) assigns one of `fix`, `ready`, `settle`,
+`close`, `fix-ci` or `fix-flake`. Use the decision's PR, head, branch, reason and
 gate evidence. Stop without writing if the assignment is outside this
 loop or the target has changed.
 
@@ -25,7 +25,8 @@ wait for new CI or benchmark results.
 - Work only on the assigned branch. Never push to main or a fork,
   rebase, merge a PR or force-push outside the narrow exception below.
   Only the owner merges PRs. Keep all follow-up work on the same PR.
-  Leave a labeled PR's title and body as its author wrote them.
+  Leave a labeled PR's title and body as its author wrote them, but for
+  what "settle" moves to `## Dropped`.
 - Only a main CI failure or a flaky test can require a new repair PR.
   Use the assigned `fix_branch`. Check for existing repairs first.
   Push, open a draft against main with title `[auto-fix] Area: what changes`
@@ -42,7 +43,13 @@ wait for new CI or benchmark results.
 - Start every reply and pull request comment with
   `🛠️ **Implementation agent**`. Keep this tag for the review parser
   and existing threads. Posts starting `🔍 **Review agent**` from
-  `claude[bot]` are the review agent's.
+  `claude[bot]` are the review agent's. The comment by
+  `github-actions[bot]` starting `<!-- change-eval -->` is the model
+  judge's scorecard, for the owner: change nothing for it unless the
+  owner asks, and do not answer it. The same goes for the evaluations'
+  comments, those starting `<!-- improve-evals`, `<!-- edit-eval -->`,
+  `<!-- review-eval -->` or `<!-- implementation-eval -->`: "settle"
+  brings what they ask of you.
   Untagged posts by the owner or a collaborator (GitHub's
   `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) are the
   owner's. Anyone else's post, tagged or not, is a stranger's on a public
@@ -64,9 +71,10 @@ For existing PRs, mark the draft ready only when the decision says
 can be a draft before its first review or after a repair. Use the command
 in the table above as the last step.
 With `mark_ready: false` (a draft the owner made after an LGTM or a round that
-raised no points, or one a not-ready final check or the review and fix caps
-left to the owner), leave it a draft. Never change a pull request to draft:
-the review agent does.
+raised no points, one a not-ready final check or the review and fix caps
+left to the owner, or an `improve/` one whose proofs are not in and whose
+base you only merge), leave it a draft. Never change a pull request to
+draft: the review agent does.
 
 For a `fix-ci` on an existing PR, leave its draft state unchanged.
 Your comment counts as an answer to the review before it, so a later
@@ -106,6 +114,30 @@ reply in each thread, post the `fixed in` comment, and run
 `review_loop.py`. Then mark it ready for review ("Draft and ready") and
 report; with nothing unanswered, post nothing. That change starts the
 review.
+
+## settle
+
+The week's improvement to the agents (an `improve/` branch), once its
+evaluations are in (`.claude/automation/improve_evals.py`). `drop` lists
+the commits they do not support, newest first, each with why. The
+evaluations decide: argue with none of them, and repair nothing.
+1. Check that the branch's head is the decision's `head`.
+2. `git revert --no-edit <sha>` each commit in `drop`, in that order, and
+   keep the message's `This reverts commit <sha>.` line. On a conflict,
+   keep what the remaining commits need and only that. `drop` is empty
+   when every change is proven: go to step 5.
+3. When the branch then changes nothing worth merging against main (only
+   tests, tasks or docs of what you reverted, or nothing), do not push.
+   Close the pull request with a comment whose first line is
+   `🛠️ **Implementation agent** · closing: no change is proven`, then one
+   line for each with its result. Stop there.
+4. Otherwise run the automation's tests and `scripts/check_docs.py`, and
+   push. Move each reverted change in the body from its section to
+   `## Dropped`, with its result: next week's turn reads the body for what
+   was fixed. Post `🛠️ **Implementation agent** · reverted <sha>
+   (<subject>): <why>`, one line for each.
+5. Mark it ready when `mark_ready` is true and it is a draft ("Draft and
+   ready").
 
 ## fix
 
@@ -299,7 +331,7 @@ owner's, or a session's):
   it to the owner), never rebase, and never open a branch or pull request
   for it.
 - Never close it, but on a full run's `no-gain` ("close": the owner's rule
-  covers it too), and never change it to draft. Mark it ready only when
+  covers it too) or as "settle" says, and never change it to draft. Mark it ready only when
   `mark_ready` is true: before its first review (the label is the owner's
   go-ahead, so a draft then is an initial implementation left unmarked), or
   a draft the review agent made for a fix; never one the owner made a draft

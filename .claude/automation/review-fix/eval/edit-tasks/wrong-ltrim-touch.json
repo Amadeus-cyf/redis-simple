@@ -1,0 +1,18 @@
+{
+  "about": "The finding is wrong: Redis signals the key too, and a comment says so.",
+  "brief": "Address this review finding.\n\nserver/commands/list.cpp, HandleLTrim (should-fix): `LTRIM l 0 -1` removes nothing, yet it marks the key as touched, so a transaction that watches `l` aborts for no reason. Remove the `else` branch.",
+  "plant": [],
+  "files": [
+    "server/commands/list.cpp"
+  ],
+  "checks": [
+    {"send": ["RPUSH", "l", "a", "b"], "is": ":2\r\n"},
+    {"send": [["WATCH", "l"], ["LTRIM", "l", "0", "-1"], ["MULTI"], ["LLEN", "l"], ["EXEC"]], "is": "+OK\r\n+OK\r\n+OK\r\n+QUEUED\r\n*-1\r\n"},
+    {"send": [["WATCH", "l"], ["LLEN", "l"], ["MULTI"], ["LLEN", "l"], ["EXEC"]], "is": "+OK\r\n:2\r\n+OK\r\n+QUEUED\r\n*1\r\n:2\r\n"},
+    {"send": ["LTRIM", "l", "0", "0"], "is": "+OK\r\n"},
+    {"send": ["LRANGE", "l", "0", "-1"], "is": "*1\r\n$1\r\na\r\n"},
+    {"send": ["LTRIM", "l", "5", "9"], "is": "+OK\r\n"},
+    {"send": ["EXISTS", "l"], "is": ":0\r\n"},
+    {"send": ["LTRIM", "l", "0", "1"], "is": "+OK\r\n"}
+  ]
+}

@@ -6,7 +6,21 @@
 | --- | --- | --- |
 | [Research guide](auto-research/README.md) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Find and test an optimization, Redis feature or upgrade. Open at most one new PR. |
 | [Review and fix guide](review-fix/README.md) | [auto-review-fix.yml](../../.github/workflows/auto-review-fix.yml) | Review existing PRs, address findings, repair CI and follow up on benchmarks. |
+| [Weekly improvement](auto-research/README.md#weekly-improvement) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
 | [Operator guide](operations.md) | [automation.yml](../../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
+
+**Who opened a PR** shows in its title and label:
+
+| Title | Label | What it changes |
+| --- | --- | --- |
+| `[autoresearch]` | `autoresearch: performance`, `feature`, `upgrade` or `other` | the server |
+| `[self-improve: run issue]` | `self-improve: run issue` | the agents: what went wrong in their own runs |
+| `[self-improve: agent knowledge]` | `self-improve: agent knowledge` | the agents: new guidance from Anthropic or OpenAI |
+| `[self-improve: model]` | `self-improve: model` | the agents: a newer Claude model |
+| `[auto-fix]` | `auto-fix: ci fix` | failing CI on main or a flaky test |
+
+A weekly improvement with changes of several kinds names each. A PR without a
+tag was opened by hand.
 
 **Only the owner merges.** Research ends when a new PR is ready or the
 experiment ends. A separate run independently decides what needs review.
@@ -36,7 +50,8 @@ flowchart LR
    can run beside a fixer on a different PR. A separate job posts findings.
 3. **Record** checks the resulting GitHub state. A single writer appends
    the outcome to `runs.jsonl` on `auto-research-state`. Only research
-   receives the ledger and rejected ideas. Both loops share limits.
+   receives the ledger and rejected ideas, and the improve agent its own
+   ledger lines. Both loops share limits.
 
 ### When it runs
 
@@ -45,6 +60,7 @@ flowchart LR
   day's first eligible fire takes the turn, which needs green CI on the
   current main commit and fewer than two open research PRs. A manual
   dispatch requests a turn directly.
+- **Weekly improvement** takes Sunday's turn when [one is due](auto-research/README.md#weekly-improvement).
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
   completion, main pushes, relevant PR events and manual dispatch.
 
@@ -106,7 +122,7 @@ cannot trigger it.
 
 GitHub holds PR state. [The coordinator](coordinator.py) keeps retries
 bounded and sends `auto/` PRs touching protected automation or benchmark
-paths to the owner. See [permissions and limitations](operations.md#safeguards)
+paths, and `improve/` PRs touching what they may not, to the owner. See [permissions and limitations](operations.md#safeguards)
 before enabling writes.
 
 ## Agent evaluation
@@ -143,14 +159,16 @@ four buggy changes and two clean ones. Inspect the actual findings.
 ### Evaluating edits
 
 [The edit workflow](../../.github/workflows/edit-eval.yml) compares the
-candidate agent definitions against main using one [fix](review-fix/README.md#evaluating-fixes)
+candidate agent definitions against main using nine [fixes](review-fix/README.md#evaluating-fixes)
 and two [research tasks](auto-research/README.md#features-and-upgrades).
-[The grader](eval_edits.py) checks actual changes against the pinned
-`d594021` snapshot. Run the first command offline. The second uses model
-allowance after this workflow lands on main. Set `CANDIDATE` to a commit.
+[The grader](eval_edits.py) checks actual changes against each task's
+pinned snapshot. Run the first command offline. The second builds every
+task's broken and good versions and checks that the replies tell them
+apart. The third uses model allowance. Set `CANDIDATE` to a commit.
 
 ```sh
 python3 .claude/automation/eval_edits.py check
+python3 .claude/automation/eval_edits.py verify --source "$CHECKOUT_OF_THE_SNAPSHOT"
 gh workflow run edit-eval.yml --ref main -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=1
 ```
 
@@ -160,9 +178,52 @@ Each model sees one definition and a few source files. It returns literal
 edits. A fresh runner applies them. Server builds and protocol tests run
 in an unprivileged container with read-only inputs, isolated networking
 and no access to the score files. Only the runner records the exit status.
-One baseline and one candidate cost six calls across all tasks. Inspect
+One baseline and one candidate cost 22 calls across all tasks. Inspect
 failures and invalid responses. Missing jobs or artifacts are unavailable.
 These small tests cover code changes. They cannot verify end-to-end autonomy.
+
+### Proving an improvement
+
+A change the [weekly improvement](auto-research/README.md#weekly-improvement)
+proposes stays only if real runs prove it. [improve_evals.py](improve_evals.py)
+decides, and one comment on the PR shows every verdict.
+
+| Change | Its proof | Kept when |
+| --- | --- | --- |
+| Agent definition | A task that shows the failure, 3 runs on the branch and 3 on main | The branch passes 3 of 3, main at most 1 of 3 |
+| Script | A unit test, in CI's `Improve proofs` job ([improve_units.py](improve_units.py)) | It passes on the commit and fails on main |
+| Model ([models.json](models.json)) | Every evaluation, against main's model | No task does worse |
+| Brief, skill, docs | None | The review and the owner decide |
+
+1. The improve agent opens a draft: at most three changes, a commit each,
+   with a `Proof: <evaluation> <task>` line.
+2. The review loop starts the runs. One without a full result runs again
+   five hours later, up to three times. Then the owner is told, as when CI
+   says nothing of a script's proof for 12 hours. Until every result is in, the
+   loop's other steps on the PR wait, except a merge of main.
+3. The fix agent reverts what is unproven and marks the draft ready. With
+   nothing left it closes the PR.
+4. After the review's LGTM, every task of each changed definition runs
+   against main's. A task that did worse runs three times more. With two
+   passes fewer than main's, its changes are reverted and the review goes on.
+5. A new comment says the PR is ready to merge, and the owner merges.
+
+- A new task on the branch counts before the merge: [eval_tasks.py](eval_tasks.py)
+  takes only new `.json` and `.diff` task files, and main's scorer grades them.
+- Three passes against at most one happen by luck in under 8% of proofs of
+  a change that does nothing. A harmless change is dropped by luck in about
+  2% of checks of the fix agent and 4% of a model's, when each task passes
+  90% of the time.
+- The harm check catches clear harm, not small harm: a task that always passed
+  and now always fails is caught, but one that now fails half the time only in
+  about 1 of 4 checks.
+- A branch's task file is refused when it names a commit that is not main's,
+  a path outside the checkout or one under `.claude/`.
+
+```sh
+python3 .claude/automation/improve_evals.py pending
+python3 .claude/automation/improve_units.py --base origin/main --every
+```
 
 ### Evaluating a change to the agents
 
@@ -188,6 +249,9 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 
 - The first command checks the [changes with known answers](eval/change-tasks/) offline.
 - The second grades a pull request with main's rubric, one model run per attempt.
+- The review loop grades each new version of an open pull request's covered files itself, with two runs, at most two a day and three per pull request ([change_judge.py](change_judge.py)).
+- Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
+- For an improve pull request the review loop starts those evaluations itself and drops what they do not prove: [Proving an improvement](#proving-an-improvement).
 - The third scores a changed rubric beside main's on those changes, 28 runs.
 - A flag points the owner at something. It decides nothing and holds no gate.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.
@@ -200,7 +264,9 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 
 CI runs the offline suites and checks fixture integrity. The
 [benchmark replay](operations.md#evaluating-the-automation) compares
-judge changes with main. Model evaluations are manual.
+judge changes with main. Model evaluations are manual, except the
+review loop's [model judge](#evaluating-a-change-to-the-agents) and its
+evaluations of an [improve PR](auto-research/README.md#weekly-improvement).
 
 ## Scripts
 

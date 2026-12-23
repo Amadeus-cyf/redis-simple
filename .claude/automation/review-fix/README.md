@@ -24,6 +24,10 @@ research. Only the owner merges.
 - On a labeled PR, the fixer keeps the author's title, body and branch.
   It can merge the base into the branch, but never force-push, rebase or
   replace it. Closure requires a confirmed `no-gain` verdict.
+- A [weekly improvement](../auto-research/README.md#weekly-improvement)
+  PR is labeled like others, once its proofs mark it ready. Before that the
+  loop only merges its base into it. One that changes what it may not goes
+  to the owner before any agent's next step.
 - **CI-only exception.** An unlabeled same-repository PR may receive a
   CI repair after 30 quiet minutes if ready and below the two-fix daily
   limit. The fixer leaves review and draft state alone. Forks are excluded.
@@ -78,6 +82,8 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 - An LGTM leaves the PR ready. A final check that cannot clear it leaves
   the decision to the owner. A draft made by the owner after an LGTM
   or a round with no points remains theirs.
+- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment, for the owner. No round counts it, and neither agent acts on it.
+- An improve PR starts as a draft until [its proofs](../README.md#proving-an-improvement) are in. `settle` has the fix agent revert what they did not prove and mark it ready. After the LGTM the same step reverts what made a task worse. No round counts either.
 - [review_loop.py](review_loop.py) maintains one **Review loop** comment
   with each round, what happens next and the remaining allowance.
   [review_body.py](review_body.py) parses the tagged findings.
@@ -178,6 +184,8 @@ gh workflow run review-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true 
 ```
 
 - `-f model=<id>` runs it on another model: [Switching the model](../operations.md#switching-the-model).
+- The checkout leaves out every file that names an evaluation's task
+  (`HIDDEN` in [eval_review.py](eval_review.py)). A test finds a new one.
 
 The reviewer sees a read-only checkout and the PR in `.review/CHANGE.md`.
 Its tools are Read, Grep and Glob. A missing report gets one retry.
@@ -193,9 +201,21 @@ Use the [independent audit](../../skills/evaluate-autoresearch/SKILL.md#independ
 to record correctness or missed defects. Routing and publication tests
 check the automation.
 
-For a known defect, use the [MGET repair](eval/edit-tasks/mget-null.json).
-The snapshot always sends a RESP2 null. A separate job builds the proposed
-change and checks mixed keys and binary values in RESP2 and RESP3. Run
-the [comparison](../README.md#evaluating-edits) with `-f tasks=mget-null`.
+Nine [tasks with known answers](eval/edit-tasks/) give the agent review
+points on broken server code. A separate job builds its edits and compares
+the server's replies. Run the [comparison](../README.md#evaluating-edits)
+with `-f tasks=<name>`.
+
+| Task | Expected answer |
+| --- | --- |
+| `mget-null` | Send the null of the client's protocol |
+| `rename-ttl` | The renamed key does not keep the replaced key's TTL |
+| `range-clamp` | Fix both clamps of a range |
+| `expire-overflow` | Refuse a time that overflows, not a negative one |
+| `set-get` | Answer the old value, with NX, XX and wrong types unchanged |
+| `pop-count` | Fix the replies' order and the trim beside it |
+| `wrong-set-repeat`, `wrong-ltrim-touch` | Change nothing: the point is wrong |
+| `mixed-round` | Fix the right point and leave the wrong one |
+
 It tests the resulting behavior. Thread resolution and CI repair remain
 separate checks.

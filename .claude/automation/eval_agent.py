@@ -138,7 +138,8 @@ def costs(pulls, activity, rates):
                              f"{selected} | {opened} |")
     if any(r.get("agent") for r in activity):
         lines += ["", "| Agent | Completed steps |", "| --- | ---: |"]
-        for agent in ("auto-research", "auto-review", "auto-fix", "auto-implement"):
+        for agent in ("auto-research", "auto-improve", "auto-review",
+                      "auto-fix", "auto-implement"):
             rows = [r for r in activity if r.get("agent") == agent]
             if rows:
                 successes = sum(r["outcome"] in coordinator.COMPLETED for r in rows)
@@ -154,8 +155,10 @@ def costs(pulls, activity, rates):
     if activity:
         outcomes = collections.Counter(r["outcome"] for r in activity)
         if outcomes["rejected"]:
-            lines.append("Completed steps include measured rejections. "
-                         "These experiments opened no PR and earned no gain.")
+            lines.append("Completed steps include rejections: measured "
+                         "experiments, or weekly improvements that found "
+                         "nothing to change. They opened no PR and earned "
+                         "no gain.")
         # A run without a transcript stopped before the model started.
         # Snapshots saved before this field existed leave it out.
         stopped = collections.Counter(r["outcome"] for r in activity

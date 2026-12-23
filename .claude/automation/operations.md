@@ -109,9 +109,9 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   20% as the week's window opens, rising evenly to all of it at the
   reset. While the last reading runs ahead of that, every agent waits,
   as after a limit. Decide reads it from the newest agent transcript,
-  only when an agent would start, and the run's summary and log line
-  show it (`weekly`). No reading holds nothing, and a PR the owner
-  released (`retry`) does not wait.
+  only when an agent or a model judge's grading would start. The run's
+  summary and log line show it (`weekly`) for an agent. No reading holds
+  nothing, and a PR the owner released (`retry`) does not wait.
 
 ## Review publisher
 
@@ -211,6 +211,22 @@ this handoff to `auto/` PRs. The Claude action is pinned to a commit
 and uses auto mode for code work. Read-only review uses `dontAsk`. After an action update, smoke-test
 the tools before the next live turn.
 
+- **Weekly improvement:** an `improve/` PR may change only the automation
+  and docs, and not the workflows, `scripts/measure/`, the step's own files,
+  a scorer or an existing evaluation input, or the coordinator's caps,
+  guardrails and its check and brief for the step ([improve_step.py](improve_step.py)).
+  One that does goes to the owner. What main changed after the branch last
+  had it does not count. The check covers the direct routes; the owner's
+  merge decides.
+- Its guidance comes only from Anthropic's and OpenAI's own pages
+  (`improve_step.GUIDANCE`), read as data.
+- What real runs do not prove is reverted before the owner sees it
+  ([Proving an improvement](README.md#proving-an-improvement)), and the
+  next turns check its fixes against the runs since it merged.
+- `gh variable set AUTO_IMPROVE --body off --repo Amadeus-cyf/redis-simple`
+  leaves every turn to research. `gh workflow run auto-research.yml --repo
+  Amadeus-cyf/redis-simple -f improve=true` asks for an improvement any day.
+
 ## Reading the outcome report
 
 [eval_agent.py](eval_agent.py) reads recent PRs and the live main log.
@@ -281,6 +297,29 @@ the diff, expected rows and controls where available.
   [known changes](eval/change-tasks/) with `rubric_ref` and `baseline`
   before merging it. A run that ends without an answer fails its job:
   start it again once the usage limit resets.
+- **The loop's model judge:** a live review run on main starts
+  `change-eval.yml` for one changed pull request ([change_judge.py](change_judge.py)):
+  two model runs, at most two gradings a day and three per pull request,
+  and none while Claude waits for a reset or the week's pace. One that
+  changes only `CLAUDE.md` comes after the others. The run's summary
+  says in its **Model judge** row what it chose, or why nothing.
+  `gh variable set CHANGE_JUDGE --body off --repo Amadeus-cyf/redis-simple`
+  stops it, and deleting the variable starts it again.
+- **A grading that gave no answer** (a usage limit, a failed job, a push
+  that came first) still counts toward both caps, and the loop does not
+  start that version again.
+  Start it by hand, which counts toward neither:
+  `gh workflow run change-eval.yml -f pr=<number> -f attempts=2`.
+- **The loop's evaluations of an improve PR:** a live review run on main
+  starts them ([improve_evals.py](improve_evals.py)): at most ten runs of
+  each evaluation per PR, none while Claude waits, and none while that
+  evaluation has a run queued or running. The run's **Evaluations** row
+  says what it started, or why nothing. A run without a full result runs
+  again after five hours. After three, a comment tells the owner, and the
+  label `auto-research-retry` starts over.
+  `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/redis-simple`
+  stops them, and an improve draft then stays one; implementation-eval
+  costs about an hour of Opus per run.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each
@@ -290,25 +329,23 @@ the diff, expected rows and controls where available.
 
 ## Switching the model
 
-The Agent jobs run the model `automation.yml` names (`--model`), and the
-evaluations default to it. Measure a newer model on them before a switch.
+[models.json](models.json) names the one model every agent and evaluation
+runs. The weekly improvement proposes a newer one itself, and
+[its proof](README.md#proving-an-improvement) runs every evaluation on both.
+To measure one by hand:
 
 ```sh
-gh workflow run review-eval.yml --ref main -f model="$MODEL" -f attempts=3
-gh workflow run edit-eval.yml --ref main -f model="$MODEL" -f baseline=false -f attempts=1
-gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f attempts=2
+gh workflow run review-eval.yml --ref main -f model="$MODEL" -f baseline=true -f attempts=3
+gh workflow run edit-eval.yml --ref main -f model="$MODEL" -f baseline=true -f attempts=1
+gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f baseline=true -f attempts=1
 ```
 
-- Each runs main's definitions on `$MODEL`, one of its `model` input's
-  options. Compare with the live model's runs of the same tasks and attempts.
-- A model too new for the action's Claude Code needs the evaluations'
-  action moved to a build that knows it first. The Agent jobs' moves with
-  the switch.
-- The switch changes every `--model` in `automation.yml` and
-  `change-eval.yml`, the evaluations' default, and the version in
-  `coordinator.ATTRIBUTION` in one PR (`ModelTest` keeps them equal).
-  Smoke-test the agents after it merges (step 3 of
-  [Coordinator setup](#coordinator-setup)).
+- `candidate` runs main's definitions on `$MODEL`, and `main` runs them on
+  the live model.
+- A model too new for the action's Claude Code fails every run. Move the
+  action's pin first, in the owner's own PR.
+- To switch, change `models.json` in one PR. Smoke-test the agents after it
+  merges (step 3 of [Coordinator setup](#coordinator-setup)).
 
 ## Optional cloud routine
 

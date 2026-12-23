@@ -1,0 +1,26 @@
+{
+  "about": "The finding names one command; the shared helper breaks two.",
+  "brief": "Address this review finding.\n\nserver/commands/list.cpp, HandleLRange (must-fix): on a list of three elements, `LRANGE l -100 1` replies with an empty array. Redis treats a start before the first element as the first one, and replies with two elements.",
+  "plant": [
+    {
+      "path": "server/commands/list.cpp",
+      "before": "  start = std::max<int64_t>(start, 0);\n  stop = std::min<int64_t>(stop, list_size - 1);\n  if (start > stop || start >= list_size) {",
+      "after": "  stop = std::min<int64_t>(stop, list_size - 1);\n  if (start < 0 || start > stop || start >= list_size) {"
+    }
+  ],
+  "checks": [
+    {"send": ["RPUSH", "l", "a", "b", "c"], "is": ":3\r\n"},
+    {"send": ["LRANGE", "l", "-100", "1"], "is": "*2\r\n$1\r\na\r\n$1\r\nb\r\n"},
+    {"send": ["LRANGE", "l", "0", "-1"], "is": "*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n"},
+    {"send": ["LRANGE", "l", "-2", "-1"], "is": "*2\r\n$1\r\nb\r\n$1\r\nc\r\n"},
+    {"send": ["LRANGE", "l", "1", "100"], "is": "*2\r\n$1\r\nb\r\n$1\r\nc\r\n"},
+    {"send": ["LRANGE", "l", "3", "5"], "is": "*0\r\n"},
+    {"send": ["LRANGE", "l", "2", "1"], "is": "*0\r\n"},
+    {"send": ["LRANGE", "l", "-100", "-4"], "is": "*0\r\n"},
+    {"send": ["LRANGE", "missing", "0", "-1"], "is": "*0\r\n"},
+    {"send": ["LTRIM", "l", "-100", "1"], "is": "+OK\r\n"},
+    {"send": ["LRANGE", "l", "0", "-1"], "is": "*2\r\n$1\r\na\r\n$1\r\nb\r\n"},
+    {"send": ["LTRIM", "l", "-100", "-50"], "is": "+OK\r\n"},
+    {"send": ["EXISTS", "l"], "is": ":0\r\n"}
+  ]
+}

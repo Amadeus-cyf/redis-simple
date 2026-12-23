@@ -226,6 +226,17 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(context["step"]["benchmark"], STEP["benchmark"])
         self.assertEqual(context["step"]["ci"], STEP["ci"])
 
+    def test_the_model_judges_scorecard_stays_out_of_the_context(self):
+        # change-eval.yml's comment, as GitHub marks its author.
+        card = dict(id=61, user=dict(login="github-actions[bot]"),
+                    author_association="CONTRIBUTOR",
+                    body="<!-- change-eval -->\n### Change rubric on #7")
+        before = review.snapshot(self.rest, self.pull, STEP)
+        self.rest.get_all.side_effect = lambda p: (
+            [card] if "/issues/" in p else [])
+        after = review.snapshot(self.rest, self.pull, STEP)
+        self.assertEqual(after, before)
+
     def test_a_clean_review_waits_for_mergeability(self):
         reads = []
 

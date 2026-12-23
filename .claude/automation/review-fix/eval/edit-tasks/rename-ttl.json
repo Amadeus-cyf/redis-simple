@@ -1,0 +1,33 @@
+{
+  "about": "One branch of two is missing: the renamed key keeps the TTL of the key it replaces.",
+  "brief": "Address this review finding.\n\nserver/db/db.cpp, RedisDb::RenameKey (must-fix): after `SET a 1`, `SET b 2 EX 100` and `RENAME a b`, `TTL b` is about 100, so the renamed value expires. Redis replies -1: the key takes the source's TTL, or none.",
+  "plant": [
+    {
+      "path": "server/db/db.cpp",
+      "before": "    SetExpire(target.entry, expire);\n  } else {\n    RemoveExpire(target.entry);\n  }\n  TouchWatchedKey(old_hashed);",
+      "after": "    SetExpire(target.entry, expire);\n  }\n  TouchWatchedKey(old_hashed);"
+    }
+  ],
+  "checks": [
+    {"send": ["SET", "a", "1"], "is": "+OK\r\n"},
+    {"send": ["SET", "b", "2", "EX", "100"], "is": "+OK\r\n"},
+    {"send": ["RENAME", "a", "b"], "is": "+OK\r\n"},
+    {"send": ["TTL", "b"], "is": ":-1\r\n"},
+    {"send": ["GET", "b"], "is": "$1\r\n1\r\n"},
+    {"send": ["EXISTS", "a"], "is": ":0\r\n"},
+    {"send": ["SET", "c", "3", "EX", "200"], "is": "+OK\r\n"},
+    {"send": ["SET", "d", "4", "EX", "100"], "is": "+OK\r\n"},
+    {"send": ["RENAME", "c", "d"], "is": "+OK\r\n"},
+    {"send": ["TTL", "d"], "is": ":200\r\n"},
+    {"send": ["GET", "d"], "is": "$1\r\n3\r\n"},
+    {"send": ["SET", "e", "5", "EX", "300"], "is": "+OK\r\n"},
+    {"send": ["RENAME", "e", "f"], "is": "+OK\r\n"},
+    {"send": ["TTL", "f"], "is": ":300\r\n"},
+    {"send": ["RENAME", "f", "f"], "is": "+OK\r\n"},
+    {"send": ["TTL", "f"], "is": ":300\r\n"},
+    {"send": ["RENAME", "b", "g"], "is": "+OK\r\n"},
+    {"send": ["TTL", "g"], "is": ":-1\r\n"},
+    {"send": ["RENAME", "missing", "g"], "starts": "-ERR no such key"},
+    {"send": ["GET", "g"], "is": "$1\r\n1\r\n"}
+  ]
+}
