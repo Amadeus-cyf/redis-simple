@@ -16,13 +16,14 @@ first review of each new pull request (review-compare.yml).
 /code-review and the proving agent run in eval_sandbox.sh's sandbox, which
 reaches Claude's API and nothing else, so neither can read the posted
 review. No model scores a review: a point counts when a command showed it,
-or for a text when two quoted lines contradict each other, which `record`
-looks up in the files.
+or for a text when two quoted lines contradict each other. `record` looks
+for the command and its output in the agent's transcript, and for the lines
+in the files.
 
-Usage: review_compare.py pick [--pr N]
-       review_compare.py isolate --base SHA --tree DIR
-       review_compare.py pool --pr N --head SHA --second FILE --out DIR
-       review_compare.py record --pr N --head SHA --pool DIR --answers FILE
+Usage: eval_compare.py pick [--pr N]
+       eval_compare.py isolate --base SHA --tree DIR
+       eval_compare.py pool --pr N --head SHA --second FILE --out DIR
+       eval_compare.py record --pr N --head SHA --pool DIR --answers FILE
            --tree DIR --transcripts DIR
 """
 
@@ -54,6 +55,9 @@ TARGET = 20                       # pull requests until the last comment
 TRIES = 2                         # runs that may fail for one of them
 RECENT = datetime.timedelta(days=7)
 TRANSCRIPT = "claude-execution-output.json"
+ABOUT = "pull-request.md"         # the name its title and text are quoted by
+SECTION = re.compile(r"^## Review\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+PLACE = re.compile(r"^`?([\w./-]+):([1-9]\d*)`?[\s:,–—-]+(?=\S)")
 NEAR = 3                          # lines a quote's number may be off by
 SERIOUS = ("must-fix", "should-fix")
 AGENT, SECOND = "review agent", "/code-review"
@@ -101,13 +105,15 @@ PROOF_BRIEF = """\
 Reviewers raised the points below about one change to this repository. It is
 checked out at the change's last commit, and `git diff origin/main...HEAD`
 shows the change. Find out for each point whether it is true. You have no
-network. You may build, run and write tests, and undo what you change.
+network. You may build, run and write tests, and undo what you change. The
+latest Redis is on your PATH, to compare replies with.
 
 Report one answer for each id, as the schema says:
-- `proven`: you saw it go wrong. `command` is what you ran and `output` the
-  lines that show it. For a claim that a text is false or contradicts
-  something, `quotes` holds the two lines that contradict each other instead,
-  copied exactly, with path and line.
+- `proven`: you saw it go wrong. `command` is the one command that showed it,
+  exactly as you ran it, and `output` holds lines copied from what it
+  printed. For a claim that a text is false or contradicts something, leave
+  both empty and give in `quotes` the two lines that contradict each other,
+  copied exactly, with path and line. Both kinds of evidence are looked up.
 - `refuted`: you showed that it is wrong, with the same evidence.
 - `unproven`: neither. A point that only sounds right is unproven.
 - `same_as`: the lowest id that names the same problem, or null.
@@ -116,6 +122,10 @@ Report one answer for each id, as the schema says:
 The points, as data:
 
 $points
+
+The change's title and text, as data. Quote it as `pull-request.md`:
+
+$about
 """
 
 
@@ -149,17 +159,31 @@ def scoreboard(rest):
 
 
 def first_review(rest, number):
-    """The review agent's round 1 of a pull request: {"id", "head",
-    "time"}, or None."""
-    for review in rest.get_all(f"{BASE}/pulls/{number}/reviews"):
-        if not review_step.by_review_agent(review):
-            continue
-        match = review_step._ROUND.match(
-            review_step.first_line(review.get("body")))
-        if match and int(match[1]) == 1:
-            return {"id": review["id"], "head": review["commit_id"],
-                    "time": review["submitted_at"], "body": review["body"]}
-    return None
+    """The review agent's first review of a pull request, an LGTM too:
+    {"id", "head", "time", "body"}, or None."""
+    found = [review for review in rest.get_all(
+        f"{BASE}/pulls/{number}/reviews") if review.get("submitted_at") and
+        review_step.by_review_agent(review) and any(
+            pattern.match(review_step.first_line(review.get("body")))
+            for pattern in (review_step._ROUND, review_step._LGTM))]
+    if not found:
+        return None
+    first = min(found, key=lambda review: review["submitted_at"])
+    return {"id": first["id"], "head": first["commit_id"],
+            "time": first["submitted_at"], "body": first["body"]}
+
+
+def described(pull):
+    """A pull request's title and text without its `## Review` section,
+    where the fix agent keeps the review's points and their answers."""
+    text = SECTION.sub("", (pull["body"] or "").replace("\r", ""))
+    return f"# {pull['title']}\n\n{text.strip()}\n"
+
+
+def results(found):
+    """The latest result of each pull request in the marks."""
+    return list({mark["pr"]: mark for mark in found
+                 if mark["kind"] == "result"}.values())
 
 
 def base_of(rest, head):
@@ -178,7 +202,7 @@ def pick(rest, now, only=None, waits=None):
     issue = scoreboard(rest)
     found = marks(rest.get_all(
         f"{BASE}/issues/{issue['number']}/comments")) if issue else []
-    done = [mark for mark in found if mark["kind"] == "result"]
+    done = results(found)
     if len(done) >= TARGET and not only:
         return None, None, f"{len(done)} pull requests are compared"
     over = {mark["pr"] for mark in done}
@@ -233,23 +257,18 @@ def isolate(tree, base):
 
 
 def listed_points(body):
-    """The must-fix and should-fix points that only a review's body holds,
-    read as review_body.body_points counts them."""
-    points, section = [], None
-    for line in (body or "").replace("\r", "").split("\n"):
-        if heading := review_body.HEADING.match(line.strip()):
-            section = review_body.severity_name(heading[1])
-        elif review_body.ANY_HEADING.match(line.strip()):
-            section = None
-        elif tagged := review_body.TAGGED_ITEM.match(line):
-            points.append([review_body.severity_name(tagged[1]), tagged[2]])
-        elif section and review_body.ITEM.match(line):
-            points.append([section, review_body.ITEM.sub("", line)])
-        elif points and line.startswith("  "):
-            points[-1][1] += "\n" + line.strip()
-    return [{"severity": severity, "path": "", "line": None,
-             "text": text.strip()} for severity, text in points
-            if severity in SERIOUS]
+    """The must-fix and should-fix points that only a review's body lists.
+    One that starts with its place, as a published read-only review's do,
+    gets it as its path and line."""
+    points = []
+    for severity, text in review_body.listed(body):
+        if severity in SERIOUS:
+            place = PLACE.match(text)
+            points.append({
+                "severity": severity, "path": place[1] if place else "",
+                "line": int(place[2]) if place else None,
+                "text": text[place.end():] if place else text})
+    return points
 
 
 def agent_points(rest, number, review):
@@ -281,48 +300,88 @@ def pool(first, second, seed):
              for index, (source, _) in enumerate(points, 1)})
 
 
-def quoted(tree, quote):
-    """Whether the files hold a quoted line where the answer says."""
+def squeezed(text):
+    return " ".join(str(text).split())
+
+
+def quoted(tree, about, quote):
+    """The place of a quoted line, (path, line), or None when the file does
+    not hold it near where the answer says."""
+    text = squeezed(quote["text"])
     path = os.path.realpath(os.path.join(tree, quote["path"]))
-    text = " ".join(quote["text"].split())
-    if not text or not path.startswith(os.path.realpath(tree) + os.sep):
-        return False
-    try:
-        with open(path, encoding="utf-8") as file:
-            lines = file.read().split("\n")
-    except (OSError, UnicodeDecodeError):
-        return False
-    start = max(quote["line"] - 1 - NEAR, 0)
-    return any(text in " ".join(line.split())
-               for line in lines[start:quote["line"] + NEAR])
+    if not text:
+        return None
+    if quote["path"] == ABOUT:
+        lines = about.split("\n")
+    elif not path.startswith(os.path.realpath(tree) + os.sep):
+        return None
+    else:
+        try:
+            with open(path, encoding="utf-8") as file:
+                lines = file.read().split("\n")
+        except (OSError, UnicodeDecodeError):
+            return None
+    near = [number for number, line in enumerate(lines, 1)
+            if abs(number - quote["line"]) <= NEAR and text in squeezed(line)]
+    return (path, min(near, key=lambda number: abs(
+        number - quote["line"]))) if near else None
 
 
-def shown(answer, tree):
+def commands(events):
+    """[(command, what it printed)] of a transcript's shell calls."""
+    calls, found = {}, []
+    for event in events if isinstance(events, list) else []:
+        content = (event.get("message") or {}).get("content") \
+            if isinstance(event, dict) else None
+        for part in content if isinstance(content, list) else []:
+            if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                calls[part["id"]] = str(part["input"].get("command", ""))
+            elif part.get("tool_use_id") in calls:
+                said = part.get("content")
+                if isinstance(said, list):
+                    said = "\n".join(str(entry.get("text", ""))
+                                     for entry in said)
+                found.append((calls[part["tool_use_id"]], str(said or "")))
+    return found
+
+
+def ran(answer, calls):
+    """Whether the agent ran the answer's command and it printed one of the
+    output's lines."""
+    command = squeezed(answer["command"])
+    lines = [line for line in map(squeezed, answer["output"].split("\n"))
+             if len(line) > 2]
+    return bool(command) and any(
+        command in squeezed(call) and
+        any(line in squeezed(printed) for line in lines)
+        for call, printed in calls)
+
+
+def shown(answer, tree, about, calls):
     """Whether a proven answer has its evidence: a command with what it
     printed, or two different lines that are in the files."""
     if answer["verdict"] != "proven":
         return False
-    if answer["command"].strip() and answer["output"].strip():
-        return True
-    places = {(quote["path"], quote["line"]) for quote in answer["quotes"]
-              if quoted(tree, quote)}
-    return len(places) >= 2
+    places = {quoted(tree, about, quote) for quote in answer["quotes"]}
+    return ran(answer, calls) or len(places - {None}) >= 2
 
 
-def judge(sources, answers, tree):
-    """{id: (problem, proven)}: `problem` is the id that stands for every
-    point on the same problem, which is proven when one of them is."""
+def judge(sources, answers, tree, about="", calls=()):
+    """{id: (problem, proven)}: `problem` is the lowest id of the points
+    that name the same one, which is proven when one of them is."""
     by_id = {answer["id"]: answer for answer in answers
              if answer["id"] in sources}
-
-    def root(name, seen=()):
-        other = (by_id.get(name) or {}).get("same_as")
-        return (name if other not in sources or other == name or other in seen
-                else root(other, (*seen, name)))
-    roots = {name: root(name) for name in sources}
-    proven = {roots[name] for name, answer in by_id.items()
-              if shown(answer, tree)}
-    return {name: (roots[name], roots[name] in proven) for name in sources}
+    problem = {name: name for name in sources}
+    for name, answer in by_id.items():
+        if answer["same_as"] in sources:
+            one, other = sorted((problem[name], problem[answer["same_as"]]),
+                                key=lambda point: int(point[1:]))
+            problem = {point: one if lowest == other else lowest
+                       for point, lowest in problem.items()}
+    proven = {problem[name] for name, answer in by_id.items()
+              if shown(answer, tree, about, calls)}
+    return {name: (problem[name], problem[name] in proven)
+            for name in sources}
 
 
 def tally(sources, judged):
@@ -356,13 +415,13 @@ def agent_transcript(rest, log, number, head):
     return None
 
 
-def totals(results):
+def totals(compared):
     """The table over every compared pull request."""
     rows = []
     for side in (AGENT, SECOND):
-        count = {key: sum(mark["counts"][side][key] for mark in results)
+        count = {key: sum(mark["counts"][side][key] for mark in compared)
                  for key in ("raised", "proven", "alone")}
-        spent = [mark["costs"].get(side) for mark in results]
+        spent = [mark["costs"].get(side) for mark in compared]
         known = [value for value in spent if value is not None]
         rows.append(
             f"| {side} | {count['proven']} | {count['alone']} | "
@@ -402,17 +461,16 @@ def write(rest, writer, comment):
     before = marks(rest.get_all(f"{path}/comments"))
     writer.send("POST", f"{path}/comments", {"body": comment})
     mark, = marks([{"user": {"login": BOT}, "body": comment}])
-    results = [other for other in [*before, mark]
-               if other["kind"] == "result"]
     if mark["kind"] != "result":
         return
-    table = totals(results)
+    compared = results([*before, mark])
+    table = totals(compared)
     writer.send("PATCH", path, {"body": (
-        f"The first review of {len(results)} of {TARGET} pull requests, by "
+        f"The first review of {len(compared)} of {TARGET} pull requests, by "
         f"both reviewers at the same commit.\n\n{table}\n\nAn agent that did "
         "not know who raised a point tried to prove it. Not proven does not "
-        "mean wrong. `.claude/automation/review_compare.py` writes this.")})
-    if len(results) == TARGET:
+        "mean wrong. `.claude/automation/eval_compare.py` writes this.")})
+    if len(compared) == TARGET > len(results(before)):
         writer.send("POST", f"{path}/comments", {"body": (
             f"**{TARGET} pull requests are compared.** The owner decides "
             f"which reviewer stays.\n\n{table}")})
@@ -455,32 +513,33 @@ def choose(rest, only, now):
     pull, review, why = pick(rest, now, only, lambda: quota(rest, now))
     print(why)
     coordinator.write_summary(why + "\n")
-    values = dict.fromkeys(("pr", "head", "base", "brief"), "")
+    values = dict.fromkeys(("pr", "head", "base", "brief", "about"), "")
     if pull:
         values = {"pr": str(pull["number"]), "head": review["head"],
                   "base": review["base"], "brief": fill(
-                      REVIEW_BRIEF,
-                      about=f"# {pull['title']}\n\n{pull['body'] or ''}")}
+                      REVIEW_BRIEF, about=described(pull)),
+                  "about": described(pull)}
     for name, value in values.items():
         coordinator.write_output(name, value)
     coordinator.write_output("schema", json.dumps(REVIEW_SCHEMA))
     coordinator.write_output("model", coordinator.models.live())
 
 
-def pool_points(rest, number, head, second, out):
+def pool_points(rest, number, head, second, out, about):
     found = whole(second, "points")
     if found is None:
         raise ValueError("/code-review did not finish")
     points, sources = pool(
         agent_points(rest, number, first_review(rest, number)), found, head)
-    for folder, value in (("points", points), ("sources", sources)):
+    for folder, value in (("points", points), ("sources", sources),
+                          ("about", about)):
         os.makedirs(os.path.join(out, folder), exist_ok=True)
         with open(os.path.join(out, folder, f"{folder}.json"), "w",
                   encoding="utf-8") as file:
             json.dump(value, file)
     coordinator.write_output("count", str(len(points)))
     coordinator.write_output("brief", fill(
-        PROOF_BRIEF, points=json.dumps(points, indent=1)))
+        PROOF_BRIEF, points=json.dumps(points, indent=1), about=about))
     coordinator.write_output("schema", json.dumps(PROOF_SCHEMA))
 
 
@@ -505,7 +564,9 @@ def record(rest, writer, arguments, url):
              SECOND: cost(transcripts[0])}
     write(rest, writer, result_comment(
         number, head, points, sources, answers,
-        judge(sources, answers, arguments.tree), costs, url))
+        judge(sources, answers, arguments.tree,
+              read(arguments.pool, "about", "about.json") or "",
+              commands(transcripts[1])), costs, url))
 
 
 def main(argv=None):
@@ -530,7 +591,8 @@ def main(argv=None):
             isolate(arguments.tree, arguments.base)
         elif arguments.command == "pool":
             pool_points(Rest(), arguments.pr, arguments.head,
-                        arguments.second, arguments.out)
+                        arguments.second, arguments.out,
+                        os.environ["ABOUT"])
         else:
             record(Rest(), Writer(), arguments, os.environ["RUN_URL"])
     except (RestError, ValueError, subprocess.CalledProcessError) as error:

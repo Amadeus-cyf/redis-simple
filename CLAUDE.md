@@ -991,8 +991,8 @@ Before committing, run the relevant build and tests.
   the models, which the next turn's brief carries. An improve pull
   request changes only `.claude/agents/`, `.claude/automation/`,
   `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
-  and never the step's own files, an evaluation's scorer, sandbox or
-  existing inputs, or the coordinator's caps, guardrails, check of it and brief
+  and never `REVIEW.md`, the step's own files, an evaluation's scorer,
+  sandbox or existing inputs, or the coordinator's caps, guardrails, check of it and brief
   for it (`improve_step.forbidden`, which `coordinator.pull_facts`
   applies at every step: one that does goes to the owner). The variable
   `AUTO_IMPROVE` set to `off` leaves every turn to research. Keep

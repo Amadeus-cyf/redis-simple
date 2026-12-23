@@ -159,12 +159,14 @@ four buggy changes and two clean ones. Inspect the actual findings.
 **Against `/code-review`.** With the variable `REVIEW_COMPARE` at `on`,
 [review-compare.yml](../../.github/workflows/review-compare.yml) has Claude
 Code's own `/code-review` read the commit of each new pull request's first
-review too ([review_compare.py](review_compare.py)).
+review too ([eval_compare.py](eval_compare.py)).
 
-- It runs in [the sandbox](eval_sandbox.sh), without the posted review or
-  any later commit. The live loop does not wait for it.
+- It runs in [the sandbox](eval_sandbox.sh), without the posted review,
+  any later commit, or the pull request's `## Review` section. The live
+  loop does not wait for it.
 - Another agent, not told who raised which point, tries to prove each
-  must-fix and should-fix with a command or two quoted lines.
+  must-fix and should-fix with a command or two quoted lines. The script
+  looks both up, in that agent's transcript and in the files.
 - One issue lists what each reviewer proved, what only it found, and its
   cost. After 20 pull requests the owner decides which one stays.
 

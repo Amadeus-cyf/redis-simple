@@ -128,7 +128,7 @@ POSTED_ON = 15        # driven pull requests whose posts are read
 # What an improve pull request changes: the automation, and docs anywhere.
 ALLOWED = re.compile(r"\.claude/(?:agents|automation|skills)/.+|.+\.md")
 # What it may not change. A path that ends in "/" covers its folder.
-FORBIDDEN = (".github/", "scripts/measure/",
+FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              ".claude/agents/auto-improve.md",
              ".claude/automation/improve_step.py",
              ".claude/automation/change_judge.py",

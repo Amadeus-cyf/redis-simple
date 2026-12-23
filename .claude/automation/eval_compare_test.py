@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Tests of review_compare.py and its workflow. No network.
+"""Tests of eval_compare.py and its workflow. No network.
 
 Run: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -16,7 +18,8 @@ import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coordinator  # noqa: E402
-import review_compare as compare  # noqa: E402
+import eval_compare as compare  # noqa: E402
+import improve_step  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 28, 12, tzinfo=datetime.timezone.utc)
 HEAD = "a" * 40
@@ -48,6 +51,9 @@ def pull(number, **fields):
             "base": {"ref": "main"}, **fields}
 
 
+LGTM = f"🔍 **Review agent** · LGTM · head {HEAD[:7]}\n\nNothing found."
+
+
 def review(body=BODY, login="claude[bot]", when="2026-12-28T10:00:00Z"):
     return {"id": 7, "user": {"login": login}, "body": body,
             "author_association": "NONE",
@@ -66,8 +72,12 @@ def point(text="x", severity="must-fix", path="a.py", line=1):
     return {"severity": severity, "path": path, "line": line, "text": text}
 
 
+CALLS = [("cd build && run it", "one line\nit is  wrong\n"),
+         ("run that", "fine")]
+
+
 def answer(name, verdict="proven", same_as=None, command="run it",
-           output="wrong", quotes=()):
+           output="it is wrong", quotes=()):
     return {"id": name, "same_as": same_as, "verdict": verdict,
             "command": command, "output": output, "quotes": list(quotes),
             "why": "because"}
@@ -140,12 +150,29 @@ class PickTest(unittest.TestCase):
         self.assertEqual(self.pick(rest)[0], 9)
 
     def test_only_a_recent_first_review_by_the_review_agent_counts(self):
-        for entry in (review(login="someone"),
-                      review(BODY.replace("round 1", "round 2")),
+        for entry in (review(login="someone"), review("🔍 Untagged"),
                       review(when="2026-12-21T10:00:00Z")):
             self.assertIsNone(self.pick(FakeRest([pull(8)], {8: [entry]}))[0])
         fork = pull(8, head={"sha": HEAD, "repo": {"full_name": "x/y"}})
         self.assertIsNone(self.pick(FakeRest([fork], {8: [review()]}))[0])
+
+    def test_an_lgtm_is_a_first_review_and_the_earliest_one_counts(self):
+        rest = FakeRest([pull(8)], {8: [review(LGTM)]})
+        self.assertEqual(self.pick(rest)[1]["head"], HEAD)
+        later = {**review(LGTM, when="2026-12-28T11:00:00Z"), "id": 9}
+        rest = FakeRest([pull(8)], {8: [later, review()]})
+        self.assertEqual(self.pick(rest)[1]["id"], 7)
+
+    def test_the_text_leaves_out_what_the_review_said(self):
+        body = ("What\r\n\r\n## Review\r\n\r\n- 1.1: the leak\r\n\r\n"
+                "### Round 2\r\n- x\r\n\r\n## Checks\r\n\r\nAll pass.")
+        self.assertEqual(compare.described(pull(8, body=body)),
+                         "# A title\n\nWhat\n\n## Checks\n\nAll pass.\n")
+        self.assertEqual(compare.described(pull(8, body="A\n\n## Review")),
+                         "# A title\n\nA\n")
+        for body in (None, "## Reviewers\n\nstay"):
+            self.assertIn(body or "# A title",
+                          compare.described(pull(8, body=body)))
 
     def test_a_base_without_the_review_rules_is_left_out(self):
         rest = FakeRest([pull(8)], {8: [review()]}, files=["README.md"])
@@ -157,8 +184,11 @@ class PickTest(unittest.TestCase):
                          (None, None, "a limit"))
         # The owner's own start does not wait.
         self.assertEqual(self.pick(rest, 8, lambda: "a limit")[0], 8)
-        for number in range(100, 100 + compare.TARGET):
+        # One compared twice is one.
+        for number in (100, *range(100, 99 + compare.TARGET)):
             rest.mark(kind="result", pr=number, counts={}, costs={})
+        self.assertEqual(self.pick(rest)[0], 8)
+        rest.mark(kind="result", pr=200, counts={}, costs={})
         self.assertIsNone(self.pick(rest)[0])
 
     def test_a_mark_of_anyone_else_counts_for_nothing(self):
@@ -231,15 +261,32 @@ class PointsTest(unittest.TestCase):
             {"severity": "must-fix", "path": "a.py", "line": 12,
              "text": "It breaks."},
             {"severity": "should-fix", "path": "", "line": None,
-             "text": "The first line\nand its second."}])
+             "text": "The first line and its second."}])
 
-    def test_as_many_as_the_loop_counts(self):
-        for body in (BODY, "**must-fix**\n1. a\n2. b\n\n### Should-fix\n- c",
-                     "- **should-fix**, in the body: d\n- e", "No list."):
+    def test_a_point_ends_where_its_section_does(self):
+        for body, texts in (
+                ("**must-fix**\n1. a\n2. b\n\n### Should-fix\n- c",
+                 ["a", "b", "c"]),
+                ("**Should-fix**\n\n- a\n\n  more\n\nWhat I checked:\n\n"
+                 "- gate\n- tests", ["a more"]),
+                ("**Should-fix**\n- a\n\n**What I checked**\n\n- b:\n"
+                 "  - no branch check", ["a"]),
+                ("**Should-fix**\n- a\n**Checked**\n  not a", ["a"]),
+                ("- **nit** x\n  more\n- **must-fix** a", ["a"]),
+                ("No list.", [])):
+            self.assertEqual([p["text"] for p in compare.listed_points(body)],
+                             texts, body)
             counts = compare.review_body.body_points(body)
-            found = [p["severity"] for p in compare.listed_points(body)]
-            self.assertEqual([found.count(s) for s in compare.SERIOUS],
-                             [counts[s] for s in compare.SERIOUS], body)
+            self.assertEqual(sum(counts[s] for s in compare.SERIOUS),
+                             len(texts), body)
+
+    def test_a_points_place_does_not_tell_who_raised_it(self):
+        points = compare.listed_points(
+            "- **must-fix** server/a.cpp:12 It leaks.\n"
+            "- **should-fix** `b.py:3`: it\n- **must-fix** at 12:30 it")
+        self.assertEqual([(p["path"], p["line"], p["text"]) for p in points], [
+            ("server/a.cpp", 12, "It leaks."), ("b.py", 3, "it"),
+            ("", None, "at 12:30 it")])
 
     def test_the_pool_names_no_source(self):
         first = [point(f"a{n}") for n in range(6)]
@@ -256,7 +303,9 @@ class PointsTest(unittest.TestCase):
         self.assertEqual(compare.pool(first, second, HEAD), (points, sources))
 
 
-class ProofTest(unittest.TestCase):
+class TreeTest(unittest.TestCase):
+    """With the files of a reviewed commit."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -267,49 +316,91 @@ class ProofTest(unittest.TestCase):
         with open(os.path.join(folder.name, "outside"), "w") as file:
             file.write("line 1 says")
 
+
+class ProofTest(TreeTest):
     def quote(self, line, text=None, path="a.md"):
         return {"path": path, "line": line,
                 "text": f"line {line} says" if text is None else text}
 
-    def test_a_point_needs_a_command_or_two_real_quotes(self):
-        def shown(**fields):
-            return compare.shown(answer("P1", **fields), self.tree)
-        self.assertTrue(shown())
-        self.assertFalse(shown(output=" "))
-        self.assertFalse(shown(verdict="unproven"))
-        self.assertFalse(shown(verdict="refuted"))
-        two = [self.quote(2), self.quote(20)]
-        self.assertTrue(shown(command="", quotes=two))
-        self.assertTrue(shown(command="", quotes=[
-            self.quote(2), self.quote(20, "line  23 says")]))
+    def shown(self, **fields):
+        return compare.shown(answer("P1", **fields), self.tree,
+                             "# Title\n\nIt never fails.\n", CALLS)
+
+    def test_a_command_counts_when_it_ran_and_printed_that(self):
+        self.assertTrue(self.shown())
+        self.assertTrue(self.shown(output="…\none line"))
+        self.assertFalse(self.shown(verdict="unproven"))
+        self.assertFalse(self.shown(verdict="refuted"))
+        for fields in ({"output": " "}, {"output": "fine"}, {"output": "it"},
+                       {"output": "it was wrong"}, {"command": "run"
+                                                    " something"},
+                       {"command": " "}):
+            self.assertFalse(self.shown(**fields), fields)
+        # The other command printed it.
+        self.assertFalse(self.shown(command="run that"))
+
+    def test_two_different_lines_count_when_the_files_hold_them(self):
+        def two(*quotes):
+            return self.shown(command="", output="", quotes=quotes)
+        self.assertTrue(two(self.quote(2), self.quote(20)))
+        self.assertTrue(two(self.quote(2), self.quote(20, "line  23 says")))
+        self.assertTrue(two(self.quote(2), self.quote(
+            3, "It never fails.", "pull-request.md")))
         for wrong in (self.quote(20, "line 24 says"), self.quote(2),
-                      self.quote(20, ""), self.quote(1, path="../outside"),
-                      self.quote(1, path="none.md")):
-            self.assertFalse(shown(command="", quotes=[two[0], wrong]), wrong)
+                      self.quote(3, "line 2 says"), self.quote(20, ""),
+                      self.quote(1, path="../outside"),
+                      self.quote(1, path="none.md"),
+                      self.quote(3, "It fails.", "pull-request.md")):
+            self.assertFalse(two(self.quote(2), wrong), wrong)
+
+    def judge(self, sources, answers):
+        return compare.judge(sources, answers, self.tree, "", CALLS)
 
     def test_a_problem_both_found_counts_once_for_each(self):
         sources = {"P1": AGENT, "P2": SECOND, "P3": SECOND, "P4": AGENT,
                    "P5": SECOND}
-        judged = compare.judge(sources, [
+        judged = self.judge(sources, [
             answer("P1", "unproven"), answer("P2", same_as="P1"),
             answer("P3"), answer("P4", "refuted"),
             answer("P5", "unproven", same_as="P3"),
-            answer("P9")], self.tree)
+            answer("P9")])
         self.assertEqual(judged["P1"], ("P1", True))
         self.assertEqual(compare.tally(sources, judged), {
             AGENT: {"raised": 2, "proven": 1, "alone": 0},
             SECOND: {"raised": 2, "proven": 2, "alone": 1}})
 
-    def test_answers_in_a_circle_or_none_end(self):
-        sources = {"P1": AGENT, "P2": SECOND, "P3": AGENT}
-        judged = compare.judge(sources, [
-            answer("P1", same_as="P2"), answer("P2", same_as="P1")],
-            self.tree)
-        self.assertTrue(judged["P1"][1] and judged["P2"][1])
-        self.assertEqual(judged["P3"], ("P3", False))
+    def test_points_that_name_each_other_are_one_problem(self):
+        sources = {"P2": AGENT, "P10": SECOND, "P3": AGENT, "P4": SECOND}
+        judged = self.judge(sources, [
+            answer("P2", "unproven", same_as="P10"),
+            answer("P10", same_as="P2"),
+            answer("P3", same_as="P3"), answer("P4", same_as="P7")])
+        self.assertEqual(judged, {"P2": ("P2", True), "P10": ("P2", True),
+                                  "P3": ("P3", True), "P4": ("P4", True)})
+        self.assertEqual(compare.tally(sources, judged), {
+            side: {"raised": 2, "proven": 2, "alone": 1}
+            for side in (AGENT, SECOND)})
+
+    def test_a_transcripts_commands(self):
+        def call(number, name="Bash"):
+            return {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "x"},
+                {"type": "tool_use", "id": number, "name": name,
+                 "input": {"command": f"run {number}"}}]}}
+
+        def result(number, content):
+            return {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": number,
+                 "content": content}]}}
+        self.assertEqual(compare.commands([
+            {"type": "system"}, call(1), call(2, "Read"), call(3),
+            result(3, [{"type": "text", "text": "b"}]), result(2, "no"),
+            result(1, "a"), {"type": "user", "message": {"content": "y"}},
+            {"type": "result"}]), [("run 3", "b"), ("run 1", "a")])
+        self.assertEqual(compare.commands(None), [])
 
 
-class RecordTest(ProofTest):
+class RecordTest(TreeTest):
     def record(self, rest, answers, points=("x",), second=None, proof=None):
         folder = os.path.join(os.path.dirname(self.tree), "results")
         pooled, sources = compare.pool(
@@ -317,18 +408,27 @@ class RecordTest(ProofTest):
         for name, value in (
                 ("pool/points/points", pooled), ("pool/sources/sources",
                                                  sources),
+                ("pool/about/about", "# A title"),
                 ("proof/report", {"finished": answers is not None,
                                   "answers": answers or []}),
                 ("second/claude-execution-output",
                  second or [{"type": "result", "is_error": False,
                              "total_cost_usd": 2.5}]),
-                ("proof/claude-execution-output", proof or [])):
+                ("proof/claude-execution-output", proof or [
+                    {"type": "assistant", "message": {"content": [
+                        {"type": "tool_use", "id": "1", "name": "Bash",
+                         "input": {"command": "run it"}}]}},
+                    {"type": "user", "message": {"content": [
+                        {"type": "tool_result", "tool_use_id": "1",
+                         "content": "it is wrong"}]}},
+                    {"type": "result", "is_error": False}])):
             path = os.path.join(folder, f"{name}.json")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as file:
                 json.dump(value, file)
         with unittest.mock.patch.object(
-                compare, "run_log", return_value=[]):
+                compare, "run_log", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
             compare.record(rest, rest, unittest.mock.Mock(
                 pr=8, head=HEAD, pool=os.path.join(folder, "pool"),
                 answers=os.path.join(folder, "proof", "report.json"),
@@ -368,10 +468,20 @@ class RecordTest(ProofTest):
         for number in range(100, 98 + compare.TARGET):
             rest.mark(kind="result", pr=number, counts=counts,
                       costs={AGENT: 0.5})
-        self.record(rest, [answer("P1")])
-        self.assertNotIn("owner decides", rest.notes[-1]["body"])
+        # The same one again, started by hand, is still one.
+        for _ in range(2):
+            self.record(rest, [answer("P1")])
+            self.assertNotIn("owner decides", rest.notes[-1]["body"])
+            self.assertIn(f"The first review of {compare.TARGET - 1} of ",
+                          rest.issue["body"])
+        rest.mark(kind="result", pr=99, counts=counts, costs={})
+        rest.notes.pop(-3)  # the first of the two
+        rest.notes.pop(-2)  # and the second
         self.record(rest, [answer("P1")])
         self.assertIn("The owner decides", rest.notes[-1]["body"])
+        count = len(rest.notes)
+        self.record(rest, [answer("P1")])
+        self.assertEqual(len(rest.notes), count + 1)
 
     def test_an_agents_text_reaches_no_one(self):
         rest = FakeRest()
@@ -406,6 +516,21 @@ class WorkflowTest(unittest.TestCase):
                 "path_to_claude_code_executable: "
                 "${{ runner.temp }}/sandbox/claude")]
             self.assertEqual(places, sorted(places))
+
+    def test_the_agents_have_the_latest_redis(self):
+        for name in ("second", "proof"):
+            text = self.jobs[name]
+            self.assertLess(text.index("build_latest_redis.sh \"$"),
+                            text.index("eval_sandbox.sh"))
+
+    def test_only_the_owner_changes_what_compares(self):
+        names = [".github/workflows/review-compare.yml", "REVIEW.md",
+                 ".claude/automation/eval_compare.py"]
+        self.assertEqual(coordinator.protected_paths(names), [
+            ".claude/automation/", names[0], "REVIEW.md"])
+        self.assertEqual(improve_step.forbidden(
+            [{"filename": name, "status": "modified"} for name in names]),
+            [names[2], ".github/", "REVIEW.md"])
 
     def test_no_agent_can_write_or_learns_the_sources(self):
         for name in ("second", "proof"):
