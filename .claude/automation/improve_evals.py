@@ -43,6 +43,11 @@ The order:
      runs once on both. A task that only main passes runs AGAIN_ATTEMPTS
      more times on both. If the branch then passes WORSE_BY times less,
      `settle` reverts what changed that definition.
+  4. With the variable HIDDEN_CHECK on, a comment asks for the hidden
+     check of the changed definitions: a private repository runs tasks that
+     no improve agent has seen, and answers with one commit status by the
+     owner's account. A definition that fails is reverted like one that did
+     worse. After HIDDEN_WAIT without an answer the comment says so.
 
 An attempt that left no result (a usage limit, a lost job) says nothing
 about the agent: only its tasks run again, RETRY_AFTER later, TRIES runs in
@@ -125,6 +130,14 @@ TAG = re.compile(r"^\[(?:self-)?improve[^\]]*\] *")
 MARKER = "<!-- improve-evals -->"
 DONE = "<!-- improve-evals done {} -->"
 UNCHECKED = "<!-- improve-evals unchecked {} -->"
+# Asks for the hidden check, which looks for this comment by the loop's bot.
+ASKED = "<!-- improve-evals hidden {} -->"
+HIDDEN = "hidden-check"           # the context of its commit status
+HIDDEN_AGENTS = {"review": REVIEW, "fix": FIX, "research": RESEARCH}
+HIDDEN_VERDICT = re.compile(rf"\b({'|'.join(HIDDEN_AGENTS)}): "
+                            r"(fail|better|no clear harm found)\b")
+HIDDEN_WAIT = datetime.timedelta(hours=72)
+NOT_HIDDEN = "the hidden check gave no result"
 BOT = "github-actions[bot]"
 UNMEASURED = "not measured"
 MARKS = {"proven": "✅", "unproven": "❌", "worse": "❌", "running": "⏳",
@@ -436,6 +449,47 @@ class Evaluations:
         return "proven", f"{name}: no task worse than main's{apart}"
 
 
+def read_hidden(rest, repository, head, comments, now=None):
+    """What the hidden check says of `head`: a function from a definition
+    to its (verdict, why). Only the owner's account counts: the agents can
+    post a status too, under another one."""
+    owner = repository.split("/")[0]
+    status = next((entry for entry in rest.get(
+        f"repos/{repository}/commits/{head}/statuses?per_page=100")
+        if entry.get("context") == HIDDEN and
+        (entry.get("creator") or {}).get("login") == owner), {})
+    found = {HIDDEN_AGENTS[agent]: verdict for agent, verdict in
+             HIDDEN_VERDICT.findall(status.get("description") or "")
+             } if status.get("state") in ("success", "failure") else None
+    asked = next((entry["created_at"] for entry in comments if
+                  (entry.get("user") or {}).get("login") == BOT and
+                  (entry.get("body") or "").startswith(
+                      ASKED.format(head[:12]))), None)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    late = asked and now - review_step.parse_time(asked) > HIDDEN_WAIT
+
+    def verdict(path):
+        if found is None:
+            return ("missing", f"{NOT_HIDDEN} in 72 hours") if late else (
+                "running", "waits for the hidden check")
+        if path not in found:
+            return "missing", f"{NOT_HIDDEN} for it"
+        return ("worse" if found[path] == "fail" else "proven",
+                "hidden check: " + found[path].replace("fail", "worse"))
+    return verdict
+
+
+def add_hidden(verdicts, hidden):
+    """The verdicts with what the hidden check says of each definition."""
+    result = []
+    for part in verdicts:
+        state, why = combine([("proven", part["why"])] + [
+            hidden(path) for path in part["definitions"]])
+        result.append(dict(part, state=state, why=why)
+                      if part["definitions"] else part)
+    return result
+
+
 def combine(verdicts):
     """One verdict from several: the first of these any of them has."""
     for state in ("worse", "unproven", "missing", "running", "proven",
@@ -654,12 +708,13 @@ def report(verdicts, approved):
         (["", " ".join(notes)] if notes else [])) + "\n"
 
 
-def to_post(verdicts, approved, head, issue_comments):
+def to_post(verdicts, approved, head, issue_comments, asks=False):
     """The comments to post, [{"id", "body"}] (id None: a new one): the
     one with every verdict, edited in place, and once a head has the LGTM
     and nothing left to wait for, a new one that says so, since an edit
     tells nobody. The LGTM announces that one, so it also comes when nothing
-    needed a proof, what did was reverted, or a check left no result."""
+    needed a proof, what did was reverted, or a check left no result.
+    `asks`: the hidden check comes next, which one more comment asks for."""
     mine = [entry for entry in issue_comments
             if (entry.get("user") or {}).get("login") == BOT]
 
@@ -671,16 +726,24 @@ def to_post(verdicts, approved, head, issue_comments):
     if (old["body"].replace("\r", "").strip() != body.strip() if old
             else verdicts):
         posts.append({"id": old["id"] if old else None, "body": body})
+    if asks and not find(ASKED.format(head[:12])):
+        posts.append({"id": None, "body": (
+            f"{ASKED.format(head[:12])}\n**Evaluations: the hidden check "
+            f"comes next.** At {head[:7]} no public task did clearly worse "
+            "than on main. Tasks that are not public now run against the "
+            f"changed definitions, and `{HIDDEN}` on this commit says how "
+            "they went. Do not merge yet.\n")})
     states = {part["state"] for part in verdicts}
     marker = (UNCHECKED if "missing" in states else DONE).format(head[:12])
     if (approved and states <= {"proven", "missing", UNMEASURED} and
             not find(marker)):
         if "missing" in states:
+            why = "; ".join(sorted({part["why"] for part in verdicts
+                                    if part["state"] == "missing"}))
             text = ("ready for the owner.** At {} the review gave its LGTM, "
-                    "but the check for harm did not run: " + "; ".join(sorted(
-                        {part["why"] for part in verdicts
-                         if part["state"] == "missing"})) +
-                    ". The label `auto-research-retry` runs it again.")
+                    f"but the check for harm did not run: {why}. " +
+                    ("A later result gets a comment." if NOT_HIDDEN in why
+                     else "The label `auto-research-retry` runs it again."))
         else:
             text = "ready to merge.** At {} " + (
                 "no task did clearly worse than on main"
@@ -693,14 +756,14 @@ def to_post(verdicts, approved, head, issue_comments):
 
 
 def pending(rest, waits=None, released=None, repository=REPOSITORY,
-            root=models.ROOT):
+            root=models.ROOT, hidden=False):
     """(What the open improve pull request needs now, why): {"pr", "head",
     "start", "step", "comments", "holds"}, or None. `waits()` says why
     Claude waits, or None: reading the week's quota downloads a transcript,
     so it is asked only when a run would start. `released` maps a pull
-    request to when the owner last released it. `holds`: its proofs come
-    before its review,
-    so the loop's other steps on it wait. On an error "pr" is None and
+    request to when the owner last released it. `hidden`: the hidden check
+    has to pass too. `holds`: its proofs come before its review, so the
+    loop's other steps on it wait. On an error "pr" is None and
     nothing starts: an evaluation never fails a run of the loop, and one
     unread page does not let a review come before the proofs."""
     base = f"repos/{repository}"
@@ -750,6 +813,14 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
                                          rest, repository, head,
                                          commits[-1]["commit"].get(
                                              "committer", {}).get("date")))
+        asks = (hidden and approved and
+                {part["state"] for part in verdicts} <=
+                {"proven", UNMEASURED} and
+                any(part["definitions"] for part in verdicts))
+        if asks:
+            verdicts = add_hidden(verdicts, read_hidden(
+                rest, repository, head, comments))
+            asks = any(part["state"] == "running" for part in verdicts)
         said = (", ".join(f"{part['sha'][:7]} {part['state']}"
                           for part in verdicts) or "nothing needs a proof")
         waiting = waits() if start and waits else None
@@ -758,7 +829,8 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
             part["state"] == "running" for part in verdicts))
         return {"pr": number, "head": head, "start": [] if waiting else start,
                 "waits": waiting, "step": step, "holds": holds,
-                "comments": to_post(verdicts, approved, head, comments)
+                "comments": to_post(verdicts, approved, head, comments,
+                                    asks)
                 }, f"#{number}: {said}" + (
                     f"; Claude waits: {waiting}" if waiting else "")
     except (RestError, KeyError, TypeError, ValueError, OSError) as error:

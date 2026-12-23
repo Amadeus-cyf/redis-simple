@@ -1006,6 +1006,8 @@ class JudgeJobTest(unittest.TestCase):
                       self.jobs["decide"])
         self.assertIn("IMPROVE_EVALS: ${{ vars.IMPROVE_EVALS }}",
                       self.jobs["decide"])
+        self.assertIn("HIDDEN_CHECK: ${{ vars.HIDDEN_CHECK }}",
+                      self.jobs["decide"])
         needs = self.jobs["record"].split("    needs: [", 1)[1].split("]")[0]
         self.assertIn("evals", [name.strip() for name in needs.split(",")])
 
