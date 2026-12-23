@@ -288,8 +288,8 @@ def started(rest, run, slot=1):
     return any(a.get("name") == transcript_name(slot) for a in artifacts)
 
 
-def activity(rest, limit):
-    """Latest live agents on main, once per run and slot, including failures."""
+def run_log(rest):
+    """The live runs on main that the coordinator recorded, oldest first."""
     source = rest.get(f"{BASE}/contents/runs.jsonl"
                       f"?ref={coordinator.STATE_BRANCH}")
     # With proposals the 90-day log can outgrow the Contents API's inline
@@ -299,11 +299,16 @@ def activity(rest, limit):
     if source.get("encoding") != "base64":
         raise ValueError("cannot read the coordinator log")
     log = coordinator.read_log(base64.b64decode(source["content"]).decode())
+    return coordinator.own_log(log, "live", "main")
+
+
+def activity(rest, limit):
+    """Latest live agents on main, once per run and slot, including failures."""
     records = {}
     ambiguous = set()
     # Keep the original identity of historical runs.
     agents = frozenset(coordinator.AGENTS.values()) | {"auto-implement"}
-    for record in coordinator.own_log(log, "live", "main"):
+    for record in run_log(rest):
         run, slot = record.get("run"), record.get("slot", 1)
         if not run or type(slot) is not int or slot not in (1, 2):
             continue

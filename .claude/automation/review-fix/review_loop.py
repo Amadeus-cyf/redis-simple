@@ -625,9 +625,10 @@ class Loop:
                     return point
         return {"severity": "nit"}
 
-    def fix_row(self, index):
-        """The row after event `index`: what was pushed and answered before
-        the next event (or now), or None when nothing was."""
+    def fix(self, index):
+        """What was pushed and answered after event `index`, before the next
+        event (or now): {"answers", "pushed", "following", "statuses"}, the
+        last one the status of each point's label. None when nothing was."""
         event = self.events[index]
         following = (self.events[index + 1] if index + 1 < len(self.events)
                      else None)
@@ -664,6 +665,16 @@ class Loop:
         if event["kind"] != "lgtm":
             for point in event["points"]:
                 statuses.setdefault(point["label"], "no reply")
+        return {"answers": answers, "pushed": pushed, "following": following,
+                "statuses": statuses}
+
+    def fix_row(self, index):
+        """The row after event `index`, or None when nothing was pushed or
+        answered."""
+        found = self.fix(index)
+        if not found:
+            return None
+        pushed, following = found["pushed"], found["following"]
         if pushed is None:
             verdict = "rewrote the branch"
             head = following["head"] if following else self.head
@@ -673,9 +684,9 @@ class Loop:
             head = pushed[-1]
         else:
             verdict, head = "answered, no push", None
-        return ["fix" if answers else "push",
+        return ["fix" if found["answers"] else "push",
                 self.commit_link(head) if head else "", verdict,
-                by_status(self._sorted(statuses), ANSWERS), ""]
+                by_status(self._sorted(found["statuses"]), ANSWERS), ""]
 
     def _order(self, label):
         for i, event in enumerate(self.events):
