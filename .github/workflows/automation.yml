@@ -183,7 +183,7 @@ jobs:
     permissions:
       actions: write        # starts the evaluations' workflows
       contents: read
-      pull-requests: write  # posts their one comment
+      pull-requests: write  # posts their comments
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -200,16 +200,18 @@ jobs:
             jq .body <<< "${run}" | gh api -X POST --input - --silent \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/$(jq -r .workflow <<< "${run}")/dispatches"
           done < runs.jsonl
-      - name: Post or edit the comment
+      - name: Post or edit the comments
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          jq '.evals.comment // empty | {body}' plan/plan.json > comment.json
-          [[ -s comment.json ]] || exit 0
-          target="$(jq -r '.evals | if .comment.id then "PATCH issues/comments/\(.comment.id)"
-            else "POST issues/\(.pr)/comments" end' plan/plan.json)"
-          gh api -X "${target%% *}" "repos/${GITHUB_REPOSITORY}/${target#* }" \
-            --input comment.json --jq .html_url
+          jq -c '.evals | .pr as $pr | .comments[] | {body: {body}, target:
+            (if .id then "PATCH issues/comments/\(.id)"
+             else "POST issues/\($pr)/comments" end)}' plan/plan.json > comments.jsonl
+          while read -r comment; do
+            target="$(jq -r .target <<< "${comment}")"
+            jq .body <<< "${comment}" | gh api -X "${target%% *}" --input - \
+              "repos/${GITHUB_REPOSITORY}/${target#* }" --jq .html_url
+          done < comments.jsonl
 
   agent:
     # A fixed name: GitHub shows a skipped job's name unevaluated. The

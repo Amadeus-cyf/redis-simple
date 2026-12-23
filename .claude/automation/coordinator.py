@@ -637,6 +637,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold(f"#{pr} changes {what} ({', '.join(protected)}), so the "
                     "owner reviews it before any agent takes another step",
                     needs_owner=True)
+    if decision.get("owner"):
+        return hold(decision["owner"], needs_owner=True)
     history = [] if pr and retry == pr else since_retry(log, pr)
     tries = 0
     for record in reversed(history):
@@ -1820,9 +1822,20 @@ def command_decide(arguments, now=None):
     waits = claude_waits(log, now, weekly) if beside else ""
     evals, evals_why = None, ""
     if beside and os.environ.get("IMPROVE_EVALS", "") != "off":
-        evals, evals_why = improve_evals.pending(Rest(), waits=waits)
+        released = {row["retry"]: parse_time(row["time"])
+                    for row in log if row.get("retry")}
+        if retry:
+            released[retry] = now
+        evals, evals_why = improve_evals.pending(Rest(), waits=waits,
+                                                 released=released)
         settle = (evals or {}).pop("step", None)
-        if settle and settle["pr"] not in skip and not retry and not failed:
+        if (evals or {}).pop("holds", False) and not failed:
+            steps = [step for step in steps
+                     if step.get("pr") != evals["pr"]] or [
+                {"action": "none", "reason": evals_why}]
+        held = settle and {str(settle["pr"]),
+                           f"{settle['pr']}@{settle['head'][:12]}"} & set(skip)
+        if settle and not held and not retry and not failed:
             steps = [settle] + [step for step in steps
                                 if step["action"] != "none" and
                                 step.get("pr") != settle["pr"]]
@@ -1951,7 +1964,7 @@ def command_decide(arguments, now=None):
     write_output("judge_attempts", str(judge.get("attempts") or ""))
     # The evals job reads what to start and to post from plan.json.
     write_output("evals", "true" if evals and (
-        evals["start"] or evals["comment"]) else "")
+        evals["start"] or evals["comments"]) else "")
     write_output("model", models.live())
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     plan_2 = second[0] if second else None

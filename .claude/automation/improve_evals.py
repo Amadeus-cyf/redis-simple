@@ -25,20 +25,22 @@ Briefs, skills and docs need no proof: the review loop checks them.
 
 The order:
 
-  1. The pull request is a draft. Each proof runs. Then the `settle` step
-     has the fix agent revert every commit that is not proven and mark the
-     pull request ready, or close it when nothing is left.
+  1. The pull request is a draft, and the loop's other steps on it wait,
+     also when it was marked ready too early. Each proof runs. Then the
+     `settle` step has the fix agent revert every commit that is not proven
+     and mark the pull request ready, or close it when nothing is left.
   2. The review loop reviews what is left.
   3. At the loop's LGTM, the proofs run again if the review changed a
      definition, and every task of each changed definition's evaluations
      runs once on both. A task that only main passes runs AGAIN_ATTEMPTS
-     more times on both. If the branch still passes less often, `settle`
-     reverts what changed that definition.
+     more times on both. If the branch then passes WORSE_BY times less,
+     `settle` reverts what changed that definition.
 
 An attempt that left no result (a usage limit, a lost job) says nothing
-about the agent: only its tasks run again, TRIES runs in all, and then the
-owner decides. No run starts while Claude waits for a usage limit or the
-week's pace, or while that evaluation has one queued or running, since its
+about the agent: only its tasks run again, RETRY_AFTER later, TRIES runs in
+all. Then the coordinator tells the owner, whose retry label starts the
+count over. No run starts while Claude waits for a usage limit or the week's
+pace, or while that evaluation has one queued or running, since its
 concurrency group would cancel the waiting one.
 
 GitHub holds the state: each run's name carries the pull request, the
@@ -51,6 +53,7 @@ Usage:
 
 import argparse
 import base64
+import datetime
 import hashlib
 import io
 import json
@@ -93,9 +96,14 @@ PROOF_ATTEMPTS = 3
 MAIN_MAY_PASS = 1
 AGAIN_ATTEMPTS = 3
 TRIES = 3             # runs of one evaluation for one version
+# A run that left no full result most likely met the usage limit, whose
+# window is five hours: the next one waits that long.
+RETRY_AFTER = datetime.timedelta(hours=5)
+WORSE_BY = 2          # passes fewer than main's, of AGAIN_ATTEMPTS
 PER_PULL = 10         # and for one pull request in all
 LABELS = ("candidate", "main")
 MARKER = "<!-- improve-evals -->"
+DONE = "<!-- improve-evals done {} -->"
 BOT = "github-actions[bot]"
 MARKS = {"proven": "✅", "unproven": "❌", "worse": "❌", "running": "⏳",
          "owner": "❔"}
@@ -173,20 +181,21 @@ def tasks_of(workflow, definitions, files, root=models.ROOT):
     return tuple(sorted(names))
 
 
-def version(workflow, files, tasks=()):
-    """What a run of `workflow` scores: the changed definitions, and the
-    files of `tasks`, by their content."""
+def version(workflow, files, definition, tasks=()):
+    """What a run of `workflow` scores: the changed `definition`, and the
+    files of `tasks`, by their content. Each definition has runs of its
+    own, so a push that changes one keeps the other's results."""
     paths = tuple(path for task in tasks
                   for path in task_paths(workflow, task))
     return digest(workflow, sorted(tasks), sorted(
         [entry["filename"], entry.get("status"), entry.get("sha")]
-        for entry in files if entry["filename"] in EVALUATIONS[workflow] or
+        for entry in files if entry["filename"] == definition or
         (paths and entry["filename"].startswith(paths))))
 
 
 def pool(results):
-    """{task: {definition: [passed, ...]}} over several runs, without the
-    attempts that left no result."""
+    """{task: {definition: [passed, ...]}} over several runs, oldest first,
+    without the attempts that left no result."""
     pooled = {}
     for tasks in results:
         for task, rows in (tasks or {}).items():
@@ -200,13 +209,16 @@ def pool(results):
 class Runs:
     """The runs the loop started for one pull request, and their results.
     `listed` maps each evaluation to its latest runs dispatched from main,
-    and `read` gives a finished run's results, or None."""
+    newest first, and `read` gives a finished run's results, or None.
+    `released` is when the owner last released the pull request: the runs
+    before it no longer count as tries."""
 
-    def __init__(self, number, listed, read):
+    def __init__(self, number, listed, read, now=None, released=None):
         self.busy = {name for name, runs in listed.items()
                      if any(run.get("status") != "completed" for run in runs)}
         self.mine = {name: [] for name in listed}
-        self.read = read
+        self.read, self.released = read, released
+        self.now = now or datetime.datetime.now(datetime.timezone.utc)
         for name, runs in listed.items():
             title = re.compile(re.escape(name) + r" #([1-9][0-9]*) "
                                r"([a-z]+-[0-9a-f]{12})(?: on .+)?")
@@ -217,30 +229,45 @@ class Runs:
                         run.get("head_branch") == "main"):
                     self.mine[name].append((match[2], run))
 
+    def tried(self, runs):
+        """Those of `runs` since the owner last released the pull request."""
+        return [run for run in runs if self.released is None or
+                review_step.parse_time(run["created_at"]) > self.released]
+
     def state(self, name, key, tasks, attempts):
         """(state, value) of what `key` names, from all of its runs:
-        ("done", results), ("running", None), ("start", the tasks to run),
-        or ("owner", why)."""
+        ("done", results), ("running", None), ("waits", until when),
+        ("start", the tasks to run), or ("owner", why). A task keeps its
+        first `attempts` results: one attempt lost on one side runs the
+        task again on both, which must not make a proof harder."""
         runs = [run for found, run in self.mine[name] if found == key]
         if any(run.get("status") != "completed" for run in runs):
             return "running", None
-        results = pool(self.read(run) for run in runs)
+        results = pool(self.read(run) for run in reversed(runs))
         short = [task for task in tasks
                  if any(len(results.get(task, {}).get(label, ())) < attempts
                         for label in LABELS)]
         if not short:
-            return "done", {task: results[task] for task in tasks}
-        if len(runs) >= TRIES:
-            return "owner", (f"{name} left no full result in {len(runs)} "
+            return "done", {task: {label: results[task][label][:attempts]
+                                   for label in LABELS} for task in tasks}
+        tried = self.tried(runs)
+        if len(tried) >= TRIES:
+            return "owner", (f"{name} left no full result in {len(tried)} "
                              "runs")
-        if len(self.mine[name]) >= PER_PULL:
+        if len(self.tried(run for _, run in self.mine[name])) >= PER_PULL:
             return "owner", f"{name} already ran {PER_PULL} times for it"
+        if tried:
+            until = RETRY_AFTER + max(review_step.parse_time(
+                run["updated_at"]) for run in tried)
+            if self.now < until:
+                return "waits", until
         return "start", short
 
 
 def read_results(rest, repository, run):
     """A finished run's `results` artifact, {task: {definition: [passed,
-    or None, ...]}}, or None when it has none that reads."""
+    or None, ...]}}, or None when it has none that reads. RestError when
+    GitHub cannot say, which is no reason to run it again."""
     base = f"repos/{repository}/actions"
     try:
         listed = rest.get(f"{base}/runs/{run['id']}/artifacts?per_page=100"
@@ -258,7 +285,7 @@ def read_results(rest, repository, run):
             tasks = json.loads(archive.read(info))["tasks"]
         return tasks if all(isinstance(rows, dict)
                             for rows in tasks.values()) else None
-    except (RestError, AttributeError, KeyError, TypeError, ValueError,
+    except (AttributeError, KeyError, TypeError, ValueError,
             zipfile.BadZipFile):
         return None
 
@@ -271,12 +298,12 @@ def judge_proof(rows):
             f"{sum(mains)} of {len(mains)}")
 
 
-def worse(results):
-    """The tasks the candidate passes less often than main."""
+def worse(results, by=1):
+    """The tasks the candidate passes at least `by` times less than main,
+    of as many attempts."""
     return tuple(sorted(
         task for task, rows in results.items()
-        if sum(rows["candidate"]) * len(rows["main"]) <
-        sum(rows["main"]) * len(rows["candidate"])))
+        if sum(rows["candidate"]) + by <= sum(rows["main"])))
 
 
 class Evaluations:
@@ -296,13 +323,17 @@ class Evaluations:
                 "inputs": {"definition_ref": ref, "tasks": " ".join(found),
                            "attempts": str(attempts), "baseline": "true",
                            "model": model}})
+        if state == "waits":
+            return "running", (f"{name} left no full result, and runs again "
+                               f"after {found:%H:%M} UTC")
         if state in ("start", "running"):
             return "running", f"{name} runs {', '.join(tasks)}"
         return state, found
 
     def no_worse(self, name, purpose, version_, tasks, **where):
-        """(verdict, why): each of `tasks` once, and again what only main
-        passes."""
+        """(verdict, why): each of `tasks` once, and AGAIN_ATTEMPTS times
+        what only main passes. Agents pass a task now and then by luck, so
+        a task is worse only WORSE_BY passes below main's."""
         state, found = self.ask(name, f"{purpose}-{version_}", tasks, 1,
                                 **where)
         if state != "done":
@@ -314,7 +345,7 @@ class Evaluations:
                 AGAIN_ATTEMPTS, **where)
             if state != "done":
                 return state, found
-            tasks = worse(found)
+            tasks = worse(found, WORSE_BY)
         if tasks:
             return "worse", "; ".join(f"{name} {task}: "
                                       f"{judge_proof(found[task])[1]}"
@@ -340,14 +371,12 @@ def read_units(rest, repository, head):
                       )["check_runs"]
     if not checks or checks[0]["status"] != "completed":
         return lambda sha: ("running", "CI checks its unit test")
-    if checks[0]["conclusion"] == "success":
-        marked = {}
-    else:
-        marked = {match[1]: entry.get("message") for entry in rest.get_all(
-            f"{base}/check-runs/{checks[0]['id']}/annotations")
-            if (match := UNPROVEN.fullmatch(entry.get("title") or ""))}
-        if not marked:
-            return lambda sha: ("owner", f"CI's {UNITS} job broke off")
+    # A pull request the loop already has passes with warnings alone.
+    marked = {match[1]: entry.get("message") for entry in rest.get_all(
+        f"{base}/check-runs/{checks[0]['id']}/annotations")
+        if (match := UNPROVEN.fullmatch(entry.get("title") or ""))}
+    if checks[0]["conclusion"] != "success" and not marked:
+        return lambda sha: ("owner", f"CI's {UNITS} job broke off")
     return lambda sha: (("unproven", marked[sha]) if sha in marked else
                         ("proven", "CI: its unit test fails on main, or it "
                          "only changes text"))
@@ -363,46 +392,46 @@ def assess(pull, found, files, runs, *, model, live, approved, units=None,
     evaluations, head = Evaluations(runs), pull["head"]["sha"]
 
     def proofs_of(part):
-        """The proofs it names that can prove it."""
-        return [(name, task) for name, task in part["proofs"]
-                if task in tasks_of(name, part["definitions"], files, root)
-                and set(EVALUATIONS[name]) & set(part["definitions"])]
+        """The proofs it names that can prove it: (evaluation, definition,
+        task)."""
+        return [(name, path, task) for name, task in part["proofs"]
+                for path in part["definitions"] if path in EVALUATIONS[name]
+                and task in tasks_of(name, {path}, files, root)]
 
     named = {}
     for part in found:
-        for name, task in proofs_of(part):
-            named.setdefault(name, set()).add(task)
-    proofs = {name: evaluations.ask(
-        name, f"proof-{version(name, files, tasks)}", tuple(sorted(tasks)),
-        PROOF_ATTEMPTS, ref=head) for name, tasks in sorted(named.items())}
+        for name, path, task in proofs_of(part):
+            named.setdefault((name, path), set()).add(task)
+    proofs = {(name, path): evaluations.ask(
+        name, f"proof-{version(name, files, path, tasks)}",
+        tuple(sorted(tasks)), PROOF_ATTEMPTS, ref=head)
+        for (name, path), tasks in sorted(named.items())}
     changed = {path for part in found for path in part["definitions"]}
-    harm = {name: evaluations.no_worse(
-        name, "harm", version(name, files),
-        tasks_of(name, changed, files, root), ref=head,
+    harm = {(name, path): evaluations.no_worse(
+        name, "harm", version(name, files, path),
+        tasks_of(name, {path}, files, root), ref=head,
         model=model if model and model != live else "")
-        for name, scored in EVALUATIONS.items()
-        if approved and changed & set(scored)}
+        for name, scored in EVALUATIONS.items() for path in scored
+        if approved and path in changed}
 
     def definition_verdicts(part):
         mine = proofs_of(part)
-        covered = {path for path in part["definitions"]
-                   if any(task in tasks_of(name, {path}, files, root) and
-                          path in EVALUATIONS[name] for name, task in mine)}
         # After the review, a commit without a proof is an answer to it:
         # the ones the agent proposed were settled before.
-        if not approved and not set(part["definitions"]) <= covered:
+        if not approved and (set(part["definitions"]) !=
+                             {path for _, path, _ in mine}):
             yield "unproven", ("no `Proof:` line names a task that scores "
                                "each definition it changes")
-        for name, task in mine:
-            state, found = proofs[name]
+        for name, path, task in mine:
+            state, found = proofs[name, path]
             if state == "done":
                 good, text = judge_proof(found[task])
                 yield ("proven" if good else "unproven",
                        f"{name} {task}: {text}")
             else:
                 yield state, found
-        yield from (harm[name] for name in harm
-                    if set(part["definitions"]) & set(EVALUATIONS[name]))
+        yield from (verdict for (_, path), verdict in harm.items()
+                    if path in part["definitions"])
 
     def model_verdicts():
         if model is None:
@@ -447,24 +476,31 @@ def lgtm(pull, reviews, review_comments, issue_comments):
 
 def settle_step(pull, verdicts, approved):
     """The `settle` step once every verdict is in, or None. Without
-    verdicts, nothing needs a proof, and a draft only becomes ready."""
+    verdicts, nothing needs a proof, and a draft only becomes ready. With a
+    result nobody could get, the step's `owner` says why it is the owner's:
+    the coordinator starts no agent for it and tells them."""
     states = {part["state"] for part in verdicts}
+    step = {"action": "settle", "pr": pull["number"],
+            "url": pull.get("html_url"), "title": pull.get("title"),
+            "branch": pull["head"]["ref"], "head": pull["head"]["sha"],
+            "draft": bool(pull.get("draft")), "mark_ready": not approved}
+    if "running" in states:
+        return None
+    if "owner" in states:
+        why = "; ".join(sorted({part["why"] for part in verdicts
+                                if part["state"] == "owner"}))
+        return dict(step, owner=why, reason=f"no result to settle by: {why}")
     drop = [part for part in verdicts
             if part["state"] in ("unproven", "worse")]
-    # A result nobody could get is the owner's to weigh: the pull request
-    # stays as it is, and its comment says why.
-    if states & {"running", "owner"} or approved and not drop:
+    if not drop and (approved or not pull.get("draft")):
         return None
     what = (f"the evaluations do not support {len(drop)} of "
             f"{len(verdicts)} changes: revert them" if drop else
             "every change that needs a proof has one")
-    return {"action": "settle", "pr": pull["number"],
-            "reason": what + ("" if approved else ", then mark it ready"),
-            "url": pull.get("html_url"), "title": pull.get("title"),
-            "branch": pull["head"]["ref"], "head": pull["head"]["sha"],
-            "draft": bool(pull.get("draft")), "mark_ready": not approved,
-            "drop": [{key: part[key] for key in ("sha", "subject", "why")}
-                     for part in reversed(drop)]}
+    return dict(
+        step, reason=what + ("" if approved else ", then mark it ready"),
+        drop=[{key: part[key] for key in ("sha", "subject", "why")}
+              for part in reversed(drop)])
 
 
 def settled(rest, plan, repository=REPOSITORY):
@@ -483,13 +519,13 @@ def report(verdicts, approved):
 
     states = {part["state"] for part in verdicts}
     if "owner" in states:
-        now = "An evaluation left no full result, so the owner decides."
+        now = "Not ready to merge: a result is missing, so the owner decides."
     elif "running" in states:
         now = "Not ready to merge: evaluations are running."
     elif states & {"unproven", "worse"}:
         now = "Not ready to merge: the ❌ changes are reverted next."
     elif approved:
-        now = "Every change is proven, and no task got worse."
+        now = "Ready to merge: every change is proven, and no task got worse."
     else:
         now = "Every change is proven. The review comes next."
     return "\n".join(
@@ -500,22 +536,39 @@ def report(verdicts, approved):
          for part in verdicts]) + "\n"
 
 
-def to_post(body, issue_comments):
-    """{"id", "body"} of the comment to edit (id None: a new one), or None
-    when it already says this."""
-    mine = next((entry for entry in issue_comments
-                 if (entry.get("user") or {}).get("login") == BOT and
-                 (entry.get("body") or "").startswith(MARKER)), None)
-    if mine and mine["body"].replace("\r", "").strip() == body.strip():
-        return None
-    return {"id": mine["id"] if mine else None, "body": body}
+def to_post(verdicts, approved, head, issue_comments):
+    """The comments to post, [{"id", "body"}] (id None: a new one): the
+    one with every verdict, edited in place, and once a head has the LGTM
+    and every result, a new one that says so, since an edit tells nobody."""
+    if not verdicts:
+        return []
+    mine = [entry for entry in issue_comments
+            if (entry.get("user") or {}).get("login") == BOT]
+
+    def find(marker):
+        return next((entry for entry in mine if
+                     (entry.get("body") or "").startswith(marker)), None)
+
+    posts, body, old = [], report(verdicts, approved), find(MARKER)
+    if not old or old["body"].replace("\r", "").strip() != body.strip():
+        posts.append({"id": old["id"] if old else None, "body": body})
+    done = DONE.format(head[:12])
+    if (approved and {part["state"] for part in verdicts} == {"proven"} and
+            not find(done)):
+        posts.append({"id": None, "body": (
+            f"{done}\n**Evaluations: ready to merge.** At {head[:7]} every "
+            "change is proven, and no task got worse than on main.\n")})
+    return posts
 
 
-def pending(rest, waits=None, repository=REPOSITORY, root=models.ROOT):
+def pending(rest, waits=None, released=None, repository=REPOSITORY,
+            root=models.ROOT):
     """(What the open improve pull request needs now, why): {"pr", "head",
-    "start", "step", "comment"}, or None. `waits` says why Claude waits,
-    which starts no run. None on any error: an evaluation never fails a
-    run of the loop."""
+    "start", "step", "comments", "holds"}, or None. `waits` says why Claude
+    waits, which starts no run, and `released` maps a pull request to when
+    the owner last released it. `holds`: its proofs come before its review,
+    so the loop's other steps on it wait. None on any error: an evaluation
+    never fails a run of the loop."""
     base = f"repos/{repository}"
     try:
         pulls = [pull for pull in rest.get_all(f"{base}/pulls?state=open")
@@ -531,10 +584,10 @@ def pending(rest, waits=None, repository=REPOSITORY, root=models.ROOT):
         inline = rest.get_all(f"{base}/pulls/{number}/comments")
         comments = rest.get_all(f"{base}/issues/{number}/comments")
         approved = lgtm(pull, reviews, inline, comments)
-        # A draft the review agent made is the fix agent's turn, and a
-        # ready one without the LGTM the reviewer's.
-        if not approved and (not pull.get("draft") or
-                             review_step.review_events(reviews, inline)):
+        # The proofs come before the first review, also when it was marked
+        # ready too early. After that a draft is the fix agent's turn, and
+        # a ready one without the LGTM the reviewer's.
+        if not approved and review_step.review_events(reviews, inline):
             return None, f"#{number} is in review"
         found = parts([rest.get(f"{base}/commits/{commit['sha']}")
                        for commit in rest.get_all(
@@ -554,7 +607,8 @@ def pending(rest, waits=None, repository=REPOSITORY, root=models.ROOT):
                 "workflow_dispatch&branch=main&per_page=100"
             )["workflow_runs"] for name in EVALUATIONS}
             runs = Runs(number, listed,
-                        lambda run: read_results(rest, repository, run))
+                        lambda run: read_results(rest, repository, run),
+                        released=(released or {}).get(number))
             verdicts, start = assess(pull, found, files, runs, model=model,
                                      live=models.live(root),
                                      approved=approved, root=root,
@@ -562,10 +616,13 @@ def pending(rest, waits=None, repository=REPOSITORY, root=models.ROOT):
                                      read_units(rest, repository, head))
         said = (", ".join(f"{part['sha'][:7]} {part['state']}"
                           for part in verdicts) or "nothing needs a proof")
+        step = settle_step(pull, verdicts, approved)
+        holds = not approved and (step is not None or any(
+            part["state"] == "running" for part in verdicts))
         return {"pr": number, "head": head, "start": [] if waits else start,
-                "step": settle_step(pull, verdicts, approved),
-                "comment": to_post(report(verdicts, approved), comments)
-                if verdicts else None}, f"#{number}: {said}" + (
+                "step": step, "holds": holds,
+                "comments": to_post(verdicts, approved, head, comments)
+                }, f"#{number}: {said}" + (
                     f"; Claude waits: {waits}" if waits and start else "")
     except (RestError, KeyError, TypeError, ValueError, OSError) as error:
         return None, f"GitHub could not say: {error}"

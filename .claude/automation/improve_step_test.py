@@ -32,6 +32,7 @@ HEAD = f"{BASE}/git/ref/heads/main"
 with open(os.path.join(coordinator.ROOT, improve_step.GUARDED),
           encoding="utf-8") as file:
     COORDINATOR = file.read()
+CAP = f"DAILY_AGENT_CAP = {coordinator.DAILY_AGENT_CAP}\n"
 
 
 def ago(days=0, hours=0, now=SUNDAY):
@@ -144,14 +145,12 @@ class ForbiddenTest(unittest.TestCase):
         same = COORDINATOR.replace("def plan(", "def plan_(")
         self.assertEqual(improve_step.forbidden(files, same, COORDINATOR),
                          [])
-        raised = COORDINATOR.replace("DAILY_AGENT_CAP = 12",
-                                     "DAILY_AGENT_CAP = 40")
+        raised = COORDINATOR.replace(CAP, "DAILY_AGENT_CAP = 40\n")
         self.assertNotEqual(raised, COORDINATOR)
         self.assertEqual(improve_step.forbidden(files, raised, COORDINATOR),
                          ["coordinator.DAILY_AGENT_CAP"])
         # A value that is no longer a literal counts as changed too.
-        computed = COORDINATOR.replace("DAILY_AGENT_CAP = 12",
-                                       "DAILY_AGENT_CAP = 6 * 2")
+        computed = COORDINATOR.replace(CAP, "DAILY_AGENT_CAP = 6 * 2\n")
         self.assertEqual(improve_step.forbidden(files, computed, COORDINATOR),
                          ["coordinator.DAILY_AGENT_CAP"])
         loosened = COORDINATOR.replace("- The owner merges.", "- Merge.")
@@ -179,8 +178,7 @@ class ForbiddenTest(unittest.TestCase):
         self.assertEqual(improve_step.forbidden(files, looser, COORDINATOR),
                          ["coordinator.improve_brief"])
         # Nothing is evaluated: a value that would raise is just different.
-        broken = COORDINATOR.replace("DAILY_AGENT_CAP = 12",
-                                     "DAILY_AGENT_CAP = {[1]: 2}")
+        broken = COORDINATOR.replace(CAP, "DAILY_AGENT_CAP = {[1]: 2}\n")
         self.assertEqual(improve_step.forbidden(files, broken, COORDINATOR),
                          ["coordinator.DAILY_AGENT_CAP"])
         # A file that does not parse, or is gone, keeps none of them.

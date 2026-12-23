@@ -37,8 +37,9 @@ the rest (`improve_evals.py`):
    A change that makes a task worse is reverted.
 
 The owner merges it or not. Never review, repair, close or otherwise
-change an existing PR, and never mark yours ready. Never wait for CI, poll
-for results or start another agent.
+change an existing PR, and never mark yours ready: `CLAUDE.md` makes this
+exception, since the proofs come first. Never wait for CI, poll for
+results or start another agent.
 
 ## Proofs
 
@@ -72,7 +73,10 @@ How to add a task:
 | `review-eval` | `review-fix/eval/review-tasks/<task>/task.json` and `change.diff` | `eval_review.py check` |
 | `edit-eval`, fix agent | `review-fix/eval/edit-tasks/<task>.json` | `eval_edits.py check`, then `verify` |
 | `edit-eval`, research agent | `auto-research/eval/edit-tasks/<task>.json` | the same |
-| `implementation-eval` | `auto-research/eval/implement-tasks/<task>/task.json` | `eval_implement.py check` |
+| `implementation-eval` | `auto-research/eval/implement-tasks/<task>/task.json`; a new slowdown also `plants/<name>.json` and `plants/<name>.diff` | `eval_implement.py check` |
+
+A task's `base` is a commit of main, and it names only plain files of the
+repository, none under `.claude/`: `eval_tasks.py` refuses any other.
 
 ## Rules
 

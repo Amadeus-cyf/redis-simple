@@ -79,7 +79,7 @@ class EditEvaluation(unittest.TestCase):
             self.assertIn(f"name: {name}", brief)
             self.assertIn(case["brief"], brief)
             self.assertEqual(sorted(f.name for f in folder.iterdir()),
-                             ["brief.md", "schema.json", "source"])
+                             ["brief.md", "source"])
             files = {f.relative_to(folder / "source").as_posix(): f.read_text()
                      for f in (folder / "source").rglob("*") if f.is_file()}
             self.assertEqual(files, edits.planted(case))
@@ -206,6 +206,9 @@ class EditEvaluation(unittest.TestCase):
         self.assertIn("--permission-mode dontAsk", agent)
         self.assertNotIn("actions/checkout", agent)
         self.assertIn("ref: ${{ matrix.base }}", grade)
+        # The schema goes into the arguments, so it is main's code's.
+        self.assertIn("--json-schema '${{ needs.plan.outputs.schema }}'", agent)
+        self.assertIn("--restricted", agent)
         self.assertIn("if: matrix.build", grade)
         self.assertIn("path: scores/${{ matrix.key }}.txt", grade)
         self.assertNotIn("path: scores/\n", grade)

@@ -113,10 +113,11 @@ def passes(tree, test):
     return False
 
 
-def check(base, head, every, cwd="."):
-    """{commit: why it is unproven}."""
+def check(base, head, cwd="."):
+    """Two {commit: why}: the commits whose named test does not prove them,
+    and those that name none and need one."""
     start = git("merge-base", base, head, cwd=cwd).strip()
-    wrong = {}
+    wrong, missing = {}, {}
     with tempfile.TemporaryDirectory() as folder:
         trees = {}
         for name, commit in (("main", start), ("head", head)):
@@ -135,8 +136,8 @@ def check(base, head, every, cwd="."):
                     *tests, cwd=trees["main"])
             for commit in improve_evals.effective(commits(start, head, cwd)):
                 named = PROOF.findall(commit["commit"]["message"])
-                if not named and every and needs_test(commit, cwd):
-                    wrong[commit["sha"]] = (
+                if not named and needs_test(commit, cwd):
+                    missing[commit["sha"]] = (
                         "no `Proof: unit` line names a test of its change")
                 for test in named:
                     if not passes(trees["head"], test):
@@ -146,7 +147,7 @@ def check(base, head, every, cwd="."):
         finally:
             for tree in trees.values():
                 git("worktree", "remove", "--force", tree, cwd=cwd)
-    return wrong
+    return wrong, missing
 
 
 def main(argv=None):
@@ -155,12 +156,15 @@ def main(argv=None):
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--every", action="store_true")
     arguments = parser.parse_args(argv)
-    wrong = check(arguments.base, arguments.head, arguments.every)
-    for sha, why in wrong.items():
-        print(f"::error title={TITLE} {sha}::{why}")
+    wrong, missing = check(arguments.base, arguments.head)
+    if arguments.every:
+        wrong, missing = {**missing, **wrong}, {}
+    for kind, found in (("error", wrong), ("warning", missing)):
+        for sha, why in found.items():
+            print(f"::{kind} title={TITLE} {sha}::{why}")
     if wrong:
         print("Revert each of these commits, or prove it in a new one.")
-    else:
+    elif not missing:
         print("Every change to a script that needs a proof has one.")
     return int(bool(wrong))
 

@@ -15,6 +15,8 @@ import unittest.mock
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_review  # noqa: E402
+import improve_step  # noqa: E402
+import review_step  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 BUG = {"name": "bug", "truth": "bug", "ci_catches": False,
@@ -330,6 +332,17 @@ class WorkflowTest(unittest.TestCase):
                       if line.strip().startswith("if:")]
         self.assertEqual(
             conditions, ["if: steps.claude.outputs.structured_output == ''"])
+
+
+class LgtmWordsTest(unittest.TestCase):
+    def test_an_improvement_is_not_ready_to_merge_yet(self):
+        # Its evaluations check for harm after the LGTM.
+        self.assertEqual(review_step.IMPROVE_PREFIX,
+                         improve_step.BRANCH_PREFIX)
+        self.assertEqual(review_step.next_after_lgtm("auto/x"),
+                         "ready to merge")
+        self.assertNotIn("ready to merge",
+                         review_step.next_after_lgtm("improve/x"))
 
 
 class ResultsTest(unittest.TestCase):

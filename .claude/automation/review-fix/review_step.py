@@ -51,6 +51,16 @@ BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
 DISPATCH_TITLE = "Benchmark pull request #{}"
 DISPATCH_BRANCH = "main"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+# improve_step.BRANCH_PREFIX: the week's improvement to the agents, whose
+# evaluations check for harm after the LGTM (improve_evals.py).
+IMPROVE_PREFIX = "improve/"
+
+
+def next_after_lgtm(branch):
+    """What an LGTM says comes next, on a pull request of `branch`."""
+    return ("its evaluations come before the merge"
+            if branch.startswith(IMPROVE_PREFIX) else "ready to merge")
+
 # A run still pending this long after it started is stuck, not running.
 STALE_HOURS = 12
 # GitHub works out whether a pull request conflicts with its base only when

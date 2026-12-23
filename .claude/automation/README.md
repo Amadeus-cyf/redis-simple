@@ -181,18 +181,23 @@ decides, and one comment on the PR shows every verdict.
 
 1. The improve agent opens a draft: at most three changes, a commit each,
    with a `Proof: <evaluation> <task>` line.
-2. The review loop starts the runs. An attempt without a result runs again.
+2. The review loop starts the runs. One without a full result runs again
+   five hours later, up to three times. Then the owner is told.
 3. The fix agent reverts what is unproven and marks the draft ready. With
    nothing left it closes the PR.
 4. After the review's LGTM, every task of each changed definition runs
-   against main's. A task that did worse runs three times more. Worse
-   again, its changes are reverted and the review goes on.
-5. The owner merges.
+   against main's. A task that did worse runs three times more. With two
+   passes fewer than main's, its changes are reverted and the review goes on.
+5. A new comment says the PR is ready to merge, and the owner merges.
 
 - A new task on the branch counts before the merge: [eval_tasks.py](eval_tasks.py)
   takes only new `.json` and `.diff` task files, and main's scorer grades them.
 - Three passes against at most one happen by luck in under 8% of proofs of
-  a change that does nothing.
+  a change that does nothing. A harmless change is dropped by luck in about
+  2% of checks of the fix agent and 4% of a model's, when each task passes
+  90% of the time.
+- A branch's task file is refused when it names a commit that is not main's,
+  a path outside the checkout or one under `.claude/`.
 
 ```sh
 python3 .claude/automation/improve_evals.py pending

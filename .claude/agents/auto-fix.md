@@ -25,7 +25,8 @@ wait for new CI or benchmark results.
 - Work only on the assigned branch. Never push to main or a fork,
   rebase, merge a PR or force-push outside the narrow exception below.
   Only the owner merges PRs. Keep all follow-up work on the same PR.
-  Leave a labeled PR's title and body as its author wrote them.
+  Leave a labeled PR's title and body as its author wrote them, but for
+  what "settle" moves to `## Dropped`.
 - Only a main CI failure or a flaky test can require a new repair PR.
   Use the assigned `fix_branch`. Check for existing repairs first.
   Push, open a draft against main with title `[autoresearch] Area: what changes`
@@ -128,7 +129,8 @@ evaluations decide: argue with none of them, and repair nothing.
    `## Dropped`, with its result: next week's turn reads the body for what
    was fixed. Post `🛠️ **Implementation agent** · reverted <sha>
    (<subject>): <why>`, one line for each.
-5. Mark it ready when `mark_ready` is true ("Draft and ready").
+5. Mark it ready when `mark_ready` is true and it is a draft ("Draft and
+   ready").
 
 ## fix
 

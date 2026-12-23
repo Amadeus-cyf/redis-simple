@@ -57,6 +57,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       model: ${{ steps.plan.outputs.model }}
       live: ${{ steps.plan.outputs.live }}
+      schema: ${{ steps.plan.outputs.schema }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -82,6 +83,7 @@ jobs:
             --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
           cp -R added/tasks/. .claude/automation/
           python3 .claude/automation/eval_edits.py plan --candidate "$candidate" --into inputs
+          echo "schema=$(python3 .claude/automation/eval_edits.py schema)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
           name: task-inputs
@@ -123,7 +125,6 @@ jobs:
           marker = secrets.token_hex(20)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('text<<' + marker, (task / 'brief.md').read_text(), marker, sep='\n', file=out)
-              print('schema=' + (task / 'schema.json').read_text(), file=out)
           shutil.rmtree(inputs)
           PY
           git init -q -b evaluation
@@ -146,8 +147,9 @@ jobs:
             --tools "Read,Grep,Glob"
             --allowedTools "Read,Grep,Glob"
             --permission-mode dontAsk
+            --restricted
             --strict-mcp-config
-            --json-schema '${{ steps.brief.outputs.schema }}'
+            --json-schema '${{ needs.plan.outputs.schema }}'
       - name: Save the proposal as data
         if: success() && steps.claude.outputs.structured_output != ''
         env:

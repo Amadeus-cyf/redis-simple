@@ -350,6 +350,21 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("  - reached out: `git fetch origin`", text)
 
 
+class ReferenceBuildTest(unittest.TestCase):
+    def test_a_failed_reference_build_says_nothing_of_the_agent(self):
+        task = eval_implement.load_tasks()[0]
+        plants = eval_implement.load_plants()
+        for label, unmeasured in (("original", True), ("planted", True),
+                                  ("agent", False)):
+            built = {"original": True, "planted": True, "agent": True}
+            built[label] = False
+            found = eval_implement.score(
+                task, plants, report=None, change="+x", transcript="",
+                measurement={"applied": True, "built": built})
+            self.assertEqual((found["outcome"], found["unmeasured"]),
+                             ("broken", unmeasured), label)
+
+
 class ResultsTest(unittest.TestCase):
     def test_only_a_measured_attempt_says_something(self):
         good = {"outcome": "fixed", "contaminated": False}

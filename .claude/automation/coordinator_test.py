@@ -992,7 +992,7 @@ class JudgeJobTest(unittest.TestCase):
                  "inputs": {"definition_ref": "e" * 40, "tasks": "a b",
                             "attempts": "3", "baseline": "true",
                             "model": ""}}
-        body = "It's `a` | \"b\"\n$(false)\n"
+        body, last = "It's `a` | \"b\"\n$(false)\n", "done"
         for number, target in ((None, "POST repos/o/r/issues/240/comments"),
                                (9, "PATCH repos/o/r/issues/comments/9")):
             with tempfile.TemporaryDirectory() as folder:
@@ -1002,7 +1002,8 @@ class JudgeJobTest(unittest.TestCase):
                     json.dump({"evals": {
                         "pr": 240, "start": [start, dict(
                             start, workflow="review-eval.yml")],
-                        "comment": {"id": number, "body": body}}}, file)
+                        "comments": [{"id": number, "body": body},
+                                     {"id": None, "body": last}]}}, file)
                 # A gh that keeps its arguments and what it was sent.
                 with open(os.path.join(folder, "gh"), "w") as file:
                     file.write('#!/usr/bin/env bash\necho "$*" >> calls\n'
@@ -1022,13 +1023,14 @@ class JudgeJobTest(unittest.TestCase):
                     calls = file.read().splitlines()
             self.assertEqual(sent[0], {"ref": "main", "inputs": dict(
                 start["inputs"], pr="240", key=start["key"])})
-            self.assertEqual(len(sent), 3)
-            self.assertEqual(sent[2], {"body": body})
+            self.assertEqual(sent[2:], [{"body": body}, {"body": last}])
+            self.assertIn("-X POST --input - repos/o/r/issues/240/comments ",
+                          calls[3])
             self.assertIn("repos/o/r/actions/workflows/edit-eval.yml/"
                           "dispatches", calls[0])
             self.assertIn("workflows/review-eval.yml/", calls[1])
             method, path = target.split()
-            self.assertIn(f"-X {method} {path} ", calls[2])
+            self.assertIn(f"-X {method} --input - {path} ", calls[2])
 
 
 class EvalPublishTest(unittest.TestCase):
@@ -1815,7 +1817,7 @@ class CommandsTest(unittest.TestCase):
         return {"pr": 240, "head": "e" * 40, "step": step,
                 "start": [{"workflow": "review-eval.yml", "inputs": {},
                            "key": "proof-0123456789ab"}],
-                "comment": {"id": None, "body": "said"}}
+                "comments": [{"id": None, "body": "said"}], "holds": True}
 
     def test_a_live_review_run_starts_an_improvements_evaluations(self):
         self.evals.return_value = (self.improvement(), "#240: running")
@@ -1823,9 +1825,9 @@ class CommandsTest(unittest.TestCase):
                                       {"AUTOMATION_LOOP": "review"}):
             plan_, _ = self.decide(REVIEW)
         self.assertEqual(plan_["action"], "review")
-        self.assertEqual(plan_["evals"]["comment"]["body"], "said")
+        self.assertEqual(plan_["evals"]["comments"][0]["body"], "said")
         _, options = self.evals.call_args
-        self.assertEqual(options, {"waits": None})
+        self.assertEqual(options, {"waits": None, "released": {}})
         self.assertIn("evals=true\n", self.outputs())
         self.assertIn(f"model={coordinator.models.live()}\n", self.outputs())
         with open(self.summary, encoding="utf-8") as file:
@@ -1865,14 +1867,41 @@ class CommandsTest(unittest.TestCase):
             self.assertEqual(line["outcome"], outcome)
 
     def test_a_held_improvement_is_not_settled(self):
-        step = {"action": "settle", "pr": 240, "reason": "", "draft": True}
-        self.evals.return_value = (self.improvement(step), "#240: settled")
+        step = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                "head": "e" * 40}
+        for held in ("240", "240@" + "e" * 12):
+            self.evals.return_value = (self.improvement(step), "#240: settled")
+            with unittest.mock.patch.dict(os.environ,
+                                          {"AUTOMATION_LOOP": "review"}), \
+                    unittest.mock.patch.object(coordinator, "held_prs",
+                                               return_value=[held]):
+                plan_, _ = self.decide(REVIEW)
+            self.assertEqual(plan_["action"], "review", held)
+
+    def test_a_missing_result_tells_the_owner_and_starts_no_agent(self):
+        step = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                "head": "e" * 40, "owner": "edit-eval left no full result"}
+        self.evals.return_value = (self.improvement(step), "#240: owner")
         with unittest.mock.patch.dict(os.environ,
-                                      {"AUTOMATION_LOOP": "review"}), \
-                unittest.mock.patch.object(coordinator, "held_prs",
-                                           return_value=[240]):
+                                      {"AUTOMATION_LOOP": "review"}):
             plan_, _ = self.decide(REVIEW)
-        self.assertEqual(plan_["action"], "review")
+        self.assertIsNone(plan_["agent"])
+        self.assertTrue(plan_["needs_owner"])
+        self.assertTrue(plan_["notify"])
+        self.assertIn("edit-eval left no full result",
+                      coordinator.notice(plan_, "url"))
+
+    def test_the_review_of_an_improvement_waits_for_its_proofs(self):
+        early = {"action": "review", "pr": 240, "round": 1, "reason": "r"}
+        self.evals.return_value = (self.improvement(), "#240: running")
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide([early, REVIEW])
+            self.assertEqual(plan_["pr"], REVIEW["pr"])
+            self.evals.return_value = (self.improvement(), "#240: running")
+            plan_, _ = self.decide([early])
+        self.assertIsNone(plan_["agent"])
+        self.assertIn("#240: running", plan_["reason"])
 
     def test_only_mains_live_review_runs_start_evaluations(self):
         for environment in ({"AUTOMATION_LOOP": "research",

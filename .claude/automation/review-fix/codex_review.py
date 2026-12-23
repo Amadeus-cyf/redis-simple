@@ -212,9 +212,10 @@ def render(step, pull, result, *, provider="codex"):
             step["benchmark"]["status"] not in ("pass", "not-needed") or
             pull.get("mergeable") is not True or pull.get("mergeable_state") == "dirty"):
         raise ValueError("cannot verify a clean review")
-    end = "**Conclusion: ✅ LGTM, ready to merge**"
+    then = review_step.next_after_lgtm(pull["head"]["ref"])
+    end = f"**Conclusion: ✅ LGTM, {then}**"
     return (f"{PREFIX}LGTM · head {head[:7]}\n{contents}\n\n{end}",
-            f"{review_step.LGTM_COMMENT} — ready to merge\n{marker}\n\n"
+            f"{review_step.LGTM_COMMENT} — {then}\n{marker}\n\n"
             f"Head {head}, round {number} of {total}\n\n{text}\n\n{end}")
 
 

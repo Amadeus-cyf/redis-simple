@@ -512,8 +512,11 @@ def score(task, plants, report, change, measurement, transcript=None):
         return result
     if not valid_report(report):
         result["no_report"] = True
-    result["unmeasured"] = not measurement
     measurement = measurement or {}
+    # Without both reference builds, nothing was measured about the agent.
+    built = measurement.get("built") or {}
+    result["unmeasured"] = not (built.get("original") and
+                                built.get("planted"))
     tests = measurement.get("tests") or {}
     if (not measurement.get("applied") or
             not all((measurement.get("built") or {}).get(label)

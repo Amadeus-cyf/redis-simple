@@ -6,6 +6,7 @@ Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
 import base64
+import datetime
 import io
 import json
 import os
@@ -27,6 +28,7 @@ from gh_rest import RestError  # noqa: E402
 BASE = f"repos/{evals.REPOSITORY}"
 TASKS = ".claude/automation/review-fix/eval/"
 NEWER = "claude-opus-9-1"
+UTC = datetime.timezone.utc
 
 
 def sha(digit):
@@ -73,7 +75,9 @@ def run(start, number=240, status="completed", results=None, **fields):
     return dict({"display_title": f"{name} #{number} {start['key']} on "
                  f"{start['inputs']['model'] or 'the live model'}",
                  "event": "workflow_dispatch", "head_branch": "main",
-                 "status": status, "results": results}, **fields)
+                 "status": status, "results": results,
+                 "created_at": "2026-12-20T01:00:00Z",
+                 "updated_at": "2026-12-20T02:00:00Z"}, **fields)
 
 
 class PartsTest(unittest.TestCase):
@@ -142,26 +146,29 @@ class TasksTest(unittest.TestCase):
     def test_a_version_is_what_the_run_scores(self):
         task = changed(TASKS + "edit-tasks/new-case.json", status="added")
         fix = changed(evals.FIX)
-        key = evals.version("edit-eval", [fix, task], ("new-case",))
+        key = evals.version("edit-eval", [fix, task], evals.FIX,
+                            ("new-case",))
         self.assertRegex(key, "^[0-9a-f]{12}$")
         # A push that changes something else keeps the results.
         self.assertEqual(evals.version("edit-eval", [
-            task, changed("CLAUDE.md"), changed(evals.REVIEW), fix],
-            ("new-case",)), key)
+            task, changed("CLAUDE.md"), changed(evals.RESEARCH), fix],
+            evals.FIX, ("new-case",)), key)
         for files in ([changed(evals.FIX, "2"), task],
                       [fix, dict(task, sha=sha("2"))]):
             self.assertNotEqual(
-                evals.version("edit-eval", files, ("new-case",)), key)
+                evals.version("edit-eval", files, evals.FIX,
+                              ("new-case",)), key)
 
 
 class RunsTest(unittest.TestCase):
     START = {"workflow": "edit-eval.yml", "key": "proof-0123456789ab",
              "inputs": {"model": ""}}
 
-    def state(self, *runs, tasks=("x", "y"), attempts=1):
+    def state(self, *runs, tasks=("x", "y"), attempts=1, **options):
+        """`runs` newest first, as GitHub lists them."""
         listed = {name: [] for name in evals.EVALUATIONS}
         listed["edit-eval"] = list(runs)
-        found = evals.Runs(240, listed, lambda one: one["results"])
+        found = evals.Runs(240, listed, lambda one: one["results"], **options)
         return found.state("edit-eval", self.START["key"], tasks, attempts)
 
     def test_an_attempt_without_a_result_runs_again_and_no_other(self):
@@ -170,18 +177,44 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(self.state(first), ("start", ["y"]))
         self.assertEqual(self.state(run(self.START)), ("start", ["x", "y"]))
         second = run(self.START, results={"y": rows([True], [False])})
+        # Main's lost nothing: its first result stands.
         self.assertEqual(self.state(second, first), ("done", {
-            "x": rows([True], [False]), "y": rows([True], [False, True])}))
+            "x": rows([True], [False]), "y": rows([True], [True])}))
 
-    def test_a_run_that_keeps_failing_is_the_owners(self):
+    def test_a_lost_attempt_makes_a_proof_no_harder(self):
+        first = run(self.START, results={
+            "x": rows([True] * 3, [False, True, None])})
+        second = run(self.START, results={
+            "x": rows([False] * 3, [False, True, True])})
+        state, found = self.state(second, first, tasks=("x",), attempts=3)
+        self.assertEqual((state, found["x"]), (
+            "done", rows([True] * 3, [False, True, False])))
+        self.assertTrue(evals.judge_proof(found["x"])[0])
+
+    def test_the_next_try_waits_for_a_usage_limit_to_pass(self):
+        # Hourly tries would all meet the same limit.
+        ended = datetime.datetime(2026, 12, 20, 2, tzinfo=UTC)
+        for hours, state in ((1, "waits"), (4.9, "waits"), (5, "start")):
+            self.assertEqual(self.state(
+                run(self.START), now=ended + datetime.timedelta(
+                    hours=hours))[0], state)
+
+    def test_a_run_that_keeps_failing_is_the_owners_until_a_release(self):
         failed = run(self.START, conclusion="failure")
         self.assertEqual(self.state(failed, failed)[0], "start")
         state, why = self.state(failed, failed, failed)
         self.assertEqual(state, "owner")
         self.assertIn("left no full result in 3 runs", why)
         other = dict(self.START, key="harm-0123456789ab")
-        self.assertEqual(self.state(*[run(other)] * evals.PER_PULL)[0],
-                         "owner")
+        many = [run(other)] * evals.PER_PULL
+        self.assertEqual(self.state(*many)[0], "owner")
+        # The retry label counts from zero, and keeps the results.
+        released = datetime.datetime(2026, 12, 20, 3, tzinfo=UTC)
+        for runs in ([failed] * 3, many):
+            self.assertEqual(self.state(*runs, released=released)[0], "start")
+        half = run(self.START, results={"x": rows([True], [False])})
+        self.assertEqual(self.state(failed, failed, half, released=released),
+                         ("start", ["y"]))
 
     def test_only_the_loops_own_runs_from_main_count(self):
         full = {"x": rows([True], [False]), "y": rows([True], [False])}
@@ -204,12 +237,13 @@ class JudgeTest(unittest.TestCase):
                                   ([True, True, False], [False] * 3, False)):
             self.assertEqual(evals.judge_proof(rows(ours, mains))[0], good)
 
-    def test_worse_compares_shares_and_a_tie_is_not_worse(self):
-        self.assertEqual(evals.worse({
-            "a": rows([False], [True]), "b": rows([True], [True]),
-            "c": rows([True, True, False], [True]),
-            "d": rows([False], [False]), "e": rows([True], [False])}),
-            ("a", "c"))
+    def test_worse_needs_two_passes_fewer_of_three(self):
+        found = {"a": rows([False], [True]), "b": rows([True], [True]),
+                 "d": rows([False], [False]), "e": rows([True], [False])}
+        self.assertEqual(evals.worse(found), ("a",))
+        again = {"luck": rows([True, True, False], [True] * 3),
+                 "harm": rows([True, False, False], [True] * 3)}
+        self.assertEqual(evals.worse(again, evals.WORSE_BY), ("harm",))
 
 
 class LgtmTest(unittest.TestCase):
@@ -323,8 +357,12 @@ class LifeTest(unittest.TestCase):
                         model)
 
     def states(self, choice):
-        return re.findall(r"^\| \S+ (\w+) \| (\w)", choice["comment"]["body"],
-                          re.MULTILINE)
+        return re.findall(r"^\| \S+ (\w+) \| (\w)",
+                          self.table(choice)["body"], re.MULTILINE)
+
+    def table(self, choice):
+        """The comment with every verdict: posted now, or as it stands."""
+        return choice["comments"][0]
 
     def test_a_proven_change_stays_and_an_unproven_one_goes(self):
         rest = self.fake(
@@ -369,9 +407,9 @@ class LifeTest(unittest.TestCase):
         choice, _ = evals.pending(rest)
         self.assertEqual(choice["step"]["drop"], [])
         self.assertIn("then mark it ready", choice["step"]["reason"])
+        self.assertTrue(choice["holds"])
         # In review the loop leaves it alone.
         rest.item["draft"] = False
-        self.assertEqual(evals.pending(rest), (None, "#240 is in review"))
         rest.reviews = [review(rest.item["head"]["sha"], tag="round")]
         rest.item["draft"] = True
         self.assertEqual(evals.pending(rest), (None, "#240 is in review"))
@@ -413,14 +451,89 @@ class LifeTest(unittest.TestCase):
         choice, _ = evals.pending(rest)
         self.assertIsNone(choice["step"])
         self.assertEqual(choice["start"], [])
-        self.assertIn("Every change is proven, and no task got worse.",
-                      choice["comment"]["body"])
-        # Once posted, it is not posted again.
-        rest.comments.append({"id": 9, "user": {"login": evals.BOT},
-                              "body": choice["comment"]["body"].strip()})
-        self.assertIsNone(evals.pending(rest)[0]["comment"])
-        rest.comments[-1]["body"] = evals.MARKER + " old"
-        self.assertEqual(evals.pending(rest)[0]["comment"]["id"], 9)
+        self.assertFalse(choice["holds"])
+        table, done = choice["comments"]
+        self.assertIn("every change is proven, and no task got worse",
+                      table["body"])
+        # An edit tells nobody, so the end is a comment of its own.
+        self.assertIsNone(done["id"])
+        self.assertIn("**Evaluations: ready to merge.**", done["body"])
+        # Once posted, neither is posted again.
+        for number, post in ((9, table), (10, done)):
+            rest.comments.append({"id": number, "user": {"login": evals.BOT},
+                                  "body": post["body"].strip()})
+        self.assertEqual(evals.pending(rest)[0]["comments"], [])
+        rest.comments[-2]["body"] = evals.MARKER + " old"
+        self.assertEqual([post["id"] for post in
+                          evals.pending(rest)[0]["comments"]], [9])
+
+    def test_marked_ready_too_early_it_still_needs_its_proofs(self):
+        rest = self.fake(commit("a", "No proof named", evals.FIX),
+                         commit("b", "X\n\nProof: edit-eval mget-null",
+                                evals.FIX), files=[changed(evals.FIX)])
+        rest.item["draft"] = False
+        choice, _ = evals.pending(rest)
+        self.assertTrue(choice["holds"])
+        rest.finish(choice["start"][0], lambda _, label, __:
+                    label == "candidate")
+        choice, _ = evals.pending(rest)
+        self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
+                         ["a"])
+        # With everything proven there is nothing to settle: its review.
+        del rest.commits[0]
+        rest.files = [changed(evals.FIX)]
+        choice, _ = evals.pending(rest)
+        self.assertEqual((choice["step"], choice["holds"]), (None, False))
+
+    def test_a_result_nobody_can_get_is_the_owners(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX)])
+        start, = evals.pending(rest)[0]["start"]
+        for _ in range(evals.TRIES):
+            rest.finish(start, lambda *_: None)
+        choice, _ = evals.pending(rest)
+        self.assertIn("left no full result in 3 runs",
+                      choice["step"]["owner"])
+        self.assertNotIn("drop", choice["step"])
+        self.assertTrue(choice["holds"])
+        self.assertIn("the owner decides", self.table(choice)["body"])
+        released = {240: datetime.datetime(2026, 12, 21, tzinfo=UTC)}
+        choice, _ = evals.pending(rest, released=released)
+        self.assertEqual(choice["start"], [start])
+        self.assertIsNone(choice["step"])
+
+    def test_one_definitions_push_keeps_the_others_results(self):
+        rest = self.fake(
+            commit("a", "Fix\n\nProof: edit-eval mget-null", evals.FIX),
+            commit("b", "Research\n\nProof: edit-eval strlen",
+                   evals.RESEARCH),
+            files=[changed(evals.FIX), changed(evals.RESEARCH)])
+        keys = set()
+        for _ in range(2):       # one run of an evaluation at a time
+            start, = evals.pending(rest)[0]["start"]
+            keys.add(start["key"])
+            rest.finish(start, lambda task, label, _: (
+                label == "candidate" or task == "strlen"))
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(self.states(evals.pending(rest)[0]),
+                         [("proven", "a"), ("unproven", "b")])
+        # The fix's proof stands once the research change is gone.
+        del rest.commits[1]
+        rest.files = [changed(evals.FIX)]
+        choice, _ = evals.pending(rest)
+        self.assertEqual(choice["start"], [])
+        self.assertEqual(self.states(choice), [("proven", "a")])
+
+    def test_a_download_github_refuses_starts_nothing_again(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX)])
+        rest.finish(evals.pending(rest)[0]["start"][0], lambda *_: True)
+        rest.download = unittest.mock.Mock(side_effect=RestError("HTTP 502"))
+        choice, why = evals.pending(rest)
+        self.assertIsNone(choice)
+        self.assertIn("HTTP 502", why)
 
     def test_a_newer_model_runs_every_evaluation_against_mains(self):
         rest = self.fake(commit("a", "Opus 9.1", models.FILE),
@@ -469,13 +582,16 @@ class LifeTest(unittest.TestCase):
         self.assertEqual(choice["step"]["drop"][0]["why"],
                          "it passes on main too")
         self.assertEqual(choice["start"], [])
+        # Under the loop's label CI only warns, and they count as well.
         rest.checks[0]["conclusion"] = "success"
+        self.assertEqual(len(evals.pending(rest)[0]["step"]["drop"]), 1)
+        rest.annotations = []
         self.assertEqual(evals.pending(rest)[0]["step"]["drop"], [])
 
     def test_briefs_skills_and_docs_go_straight_to_the_review(self):
         rest = self.fake(commit("a", "Docs", "CLAUDE.md"))
         choice, why = evals.pending(rest)
-        self.assertEqual((choice["start"], choice["comment"]), ([], None))
+        self.assertEqual((choice["start"], choice["comments"]), ([], []))
         self.assertEqual(choice["step"]["drop"], [])
         self.assertTrue(choice["step"]["mark_ready"])
         self.assertEqual(why, "#240: nothing needs a proof")

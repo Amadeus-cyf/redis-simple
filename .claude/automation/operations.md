@@ -306,9 +306,11 @@ the diff, expected rows and controls where available.
   starts them ([improve_evals.py](improve_evals.py)): at most ten runs of
   each evaluation per PR, none while Claude waits, and none while that
   evaluation has a run queued or running. The run's **Evaluations** row
-  says what it started, or why nothing.
+  says what it started, or why nothing. A run without a full result runs
+  again after five hours. After three, a comment tells the owner, and the
+  label `auto-research-retry` starts over.
   `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/redis-simple`
-  stops them, and an improve PR then stays a draft; implementation-eval
+  stops them, and an improve draft then stays one; implementation-eval
   costs about an hour of Opus per run.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or

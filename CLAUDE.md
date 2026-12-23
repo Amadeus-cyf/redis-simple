@@ -835,7 +835,8 @@ Before committing, run the relevant build and tests.
   draft and marks it ready for review as soon as the initial
   implementation is done: pushed, the `pre-pr-check` checks passed, and
   the body complete, never waiting for CI, and never leaving finished work
-  a draft for the owner to mark unless the owner asked for one. The
+  a draft for the owner to mark unless the owner asked for one. An
+  `improve/` pull request stays a draft until its proofs are in (below). The
   fix agent marks it ready again after each fix (`ready`,
   `mark_ready`, which every draft before its first review gets, an
   opted-in one's too). The review agent reviews only ready pull requests
@@ -928,14 +929,16 @@ Before committing, run the relevant build and tests.
     and docs need none.
   - Harm: at the head the review loop gave an LGTM, every task of each
     changed definition runs against main's. A task that did worse runs
-    three times more, and worse again counts.
+    three times more, and two passes fewer than main's counts as worse:
+    one fewer is often luck.
   - A newer model runs every evaluation against main's model, and a tie
     keeps it.
   - What is unproven or worse is reverted by the fix agent (`settle`),
     commit by commit. When nothing is left, it closes the pull request.
     The owner merges what remains.
-  - An attempt without a result runs again, up to three runs, and then
-    goes to the owner. Nothing starts while Claude waits, while that
+  - A run without a full result runs again after five hours (a usage
+    limit's window), up to three runs. Then the owner is told, and the
+    label `auto-research-retry` counts the tries from zero. Nothing starts while Claude waits, while that
     evaluation has a run queued or running (a new one would cancel the
     waiting one), or when the variable `IMPROVE_EVALS` is `off`.
   - A branch supplies data only: definitions, a model's name and new
@@ -972,11 +975,12 @@ Before committing, run the relevant build and tests.
   An evaluation never publishes anything itself: a real gain it finds goes
   to the live loop's next implementation run as a find (`finds.py`), which
   re-measures it on main and opens the pull request through every gate.
-- Measure a newer model on the evaluations before the Agent jobs switch to
-  it: each takes a `model` input, a choice whose default is the model
-  `automation.yml` runs (`coordinator_test.py`'s `ModelTest` keeps them
-  equal). A switch changes both in one pull request, and the agents are
-  smoke-tested after it merges (`operations.md`, "Switching the model").
+- Measure a newer model on the evaluations before the agents switch to it:
+  `.claude/automation/models.json` names the one model every agent and
+  evaluation runs, and each evaluation takes a newer one in its `model`
+  input. A switch changes that file, and the agents are smoke-tested after
+  it merges (`operations.md`, "Switching the model"). Every job pins one
+  build of the action (`coordinator_test.py`'s `ModelTest`).
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

@@ -213,7 +213,9 @@ GitHub shows no conflict (`mergeable` is not false, `mergeable_state` not
 1. A review whose first line is `🔍 **Review agent** · LGTM · head <sha7>`,
    summing up what you checked and the gain per platform with numbers (or
    that nothing regresses), its last line
-   `**Conclusion: ✅ LGTM, ready to merge**`.
+   `**Conclusion: ✅ LGTM, ready to merge**`. On an `improve/` branch, here
+   and in the comment, write `its evaluations come before the merge` in
+   place of `ready to merge`: they check for harm after your LGTM.
 2. A comment (`POST issues/<n>/comments`) whose first line is
    `🔍 **Review agent: LGTM** — ready to merge`, then the full head SHA, the
    rounds it took, the confirmed gain per platform with numbers (or that
