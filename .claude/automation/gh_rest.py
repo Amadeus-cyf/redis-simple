@@ -27,13 +27,20 @@ class RestError(Exception):
     pass
 
 
+class RateLimitError(RestError):
+    """GitHub refuses the token's requests until its limit resets."""
+
+
 class Rest:
-    """GET requests to api.github.com, authenticated by `gh`."""
+    """GET requests to api.github.com, authenticated by `gh`. `requests`
+    counts them, each page and each retry included."""
 
     def __init__(self, sleep=time.sleep):
         self._sleep = sleep
+        self.requests = 0
 
     def _run_once(self, path):
+        self.requests += 1
         try:
             result = subprocess.run(
                 ["gh", "api", "-H", "Accept: application/vnd.github+json",
@@ -46,8 +53,10 @@ class Rest:
                             f"{TIMEOUT_SECONDS} seconds (timeout)") from error
         if result.returncode != 0:
             lines = result.stderr.decode(errors="replace").strip().splitlines()
-            raise RestError(f"gh api {path}: "
-                            f"{lines[-1] if lines else 'failed'}")
+            message = lines[-1] if lines else "failed"
+            refused = "rate limit" in message.lower()
+            raise (RateLimitError if refused else RestError)(
+                f"gh api {path}: {message}")
         return result.stdout
 
     def _run(self, path):

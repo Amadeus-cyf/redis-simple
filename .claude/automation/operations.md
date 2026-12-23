@@ -232,7 +232,8 @@ the tools before the next live turn.
 writes the review and fix agents' rounds, points, cost, stops and later
 corrections in its run's summary every Monday ([eval_trend.py](eval_trend.py)).
 No model runs. `gh workflow run agent-report.yml -f weeks=8` starts it by
-hand.
+hand. A Monday's report ends with the week before. It makes at most 600
+GitHub requests, so the loops keep the rest of the hour's 1,000.
 
 **One set of pull requests:**
 [eval_agent.py](eval_agent.py) reads recent PRs and the live main log.

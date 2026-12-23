@@ -63,6 +63,25 @@ class RestTest(unittest.TestCase):
             self.rest.get("repos/a/b")
         self.assertEqual(run.call_count, 1)
 
+    def test_a_rate_limit_is_told_from_other_refusals(self):
+        run = self.run_with(answer(error=(
+            "gh: API rate limit exceeded for installation. (HTTP 403)")))
+        with self.assertRaises(gh_rest.RateLimitError):
+            self.rest.get("repos/a/b")
+        self.assertEqual(run.call_count, 1)
+        self.run_with(answer(error="gh: Not Found (HTTP 404)"))
+        with self.assertRaises(gh_rest.RestError) as raised:
+            self.rest.get("repos/a/b")
+        self.assertNotIsInstance(raised.exception, gh_rest.RateLimitError)
+
+    def test_every_request_is_counted(self):
+        full = [{"number": n} for n in range(gh_rest.PAGE_SIZE)]
+        self.run_with(answer(error="gh: Bad Gateway (HTTP 502)"),
+                      answer(full), answer([]), answer("zip"))
+        self.rest.get_all("repos/a/b/pulls")
+        self.rest.download("repos/a/b/zip")
+        self.assertEqual(self.rest.requests, 4)
+
     def test_failure_that_may_pass_is_tried_again(self):
         run = self.run_with(
             answer(error="gh: Bad Gateway (HTTP 502)"),

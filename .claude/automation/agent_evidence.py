@@ -29,6 +29,8 @@ REPOSITORY = review_step.REPOSITORY
 BASE = f"repos/{REPOSITORY}"
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens",
           "cache_read_input_tokens")
+# What reading a transcript can raise.
+UNREADABLE = (RestError, zipfile.BadZipFile, KeyError, ValueError, OSError)
 
 
 def recent(rest, limit):
@@ -258,20 +260,26 @@ def transcript_name(slot):
 
 
 def agent_usage(rest, run, slot=1):
-    """A transcript belongs to a run and slot. Skip ambiguous attempts."""
+    """A transcript belongs to a run and slot."""
     try:
         artifacts = rest.get_all(f"{BASE}/actions/runs/{run}/artifacts",
                                  key="artifacts")
-        files = [a for a in artifacts if a["name"] == transcript_name(slot)]
-        if len(files) != 1 or files[0].get("expired"):
-            return None
-        artifact = files[0]
-        if artifact.get("size_in_bytes", 0) > 32 * 1024 * 1024:
-            return None
-        return usage(rest.download(
-            f"{BASE}/actions/artifacts/{artifact['id']}/zip"))
-    except (RestError, zipfile.BadZipFile, KeyError, ValueError, OSError):
+        return transcript_usage(rest, [
+            a for a in artifacts if a["name"] == transcript_name(slot)])
+    except UNREADABLE:
         return None
+
+
+def transcript_usage(rest, files):
+    """The usage in a slot's transcript, from the artifacts with its name in
+    its run. Skip ambiguous attempts."""
+    if len(files) != 1 or files[0].get("expired"):
+        return None
+    artifact = files[0]
+    if artifact.get("size_in_bytes", 0) > 32 * 1024 * 1024:
+        return None
+    return usage(rest.download(
+        f"{BASE}/actions/artifacts/{artifact['id']}/zip"))
 
 
 def started(rest, run, slot=1):

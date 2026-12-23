@@ -907,11 +907,14 @@ class Writer:
         return json.loads(result.stdout)
 
 
-def gather(rest, repository, number):
+def gather(rest, repository, number, reviews=None):
+    """What Loop reads of a pull request. `reviews` are its reviews, when
+    the caller has read them."""
     base = f"repos/{repository}"
     return {
         "pull": rest.get(f"{base}/pulls/{number}"),
-        "reviews": rest.get_all(f"{base}/pulls/{number}/reviews"),
+        "reviews": (rest.get_all(f"{base}/pulls/{number}/reviews")
+                    if reviews is None else reviews),
         "review_comments": rest.get_all(f"{base}/pulls/{number}/comments"),
         "issue_comments": rest.get_all(f"{base}/issues/{number}/comments"),
         "commits": rest.get_all(f"{base}/pulls/{number}/commits"),
