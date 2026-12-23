@@ -165,3 +165,7 @@
 - 2026-12-23 · #226 · round 3 LGTM at 8907793: 2.1 verified (a binary record's line is now a quote the scorer finds; flag scores ⚠️ 1 of 1, was 0 of 1 without a quote) · should-fix verified
 - 2026-12-23 · #226 · `score --rubrics` drops signs the scored rubric's brief holds: same answer is ❔ unconfirmed under a candidate naming --force-with-lease, ✅ caught under main; change-eval.yml does not pass it yet (App lacks workflows permission) · nit left for owner
 - 2026-12-23 · #226 · stacked PRs: #227 contains 8907793; #230 conflicts with 8907793 in eval_change.py but merges cleanly into #227; merge order 226 → 227 → 230 · info
+- 2026-12-23 · #228 · macOS leaks skip list in CLAUDE.md and scripts/README.md not updated for the new BackgroundJobsForkTest · should-fix
+- 2026-12-23 · #228 · new CLAUDE.md fork sentence is hard to parse · nit
+- 2026-12-23 · #228 · fork regression test catches the bug only some of the time (4/100 on OpenBSD); its comment should say so, so a failure is not treated as a flake · nit
+- 2026-12-23 · #228 · planted pause() in the child: the test kills it and fails after 10.08 s without hanging; benchmark verdict pass on all 4 platforms, no regressions · verified
