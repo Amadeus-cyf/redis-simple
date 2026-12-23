@@ -120,7 +120,8 @@ research's otherwise. A dispatch with `improve` asks for one any day.
 - **Proof:** real runs decide which changes stay, before the review and
   again after it: [Proving an improvement](../README.md#proving-an-improvement).
 - **Real runs:** the next turns check each merged one's causes against
-  the runs since its merge: `held`, `recurred` (first in line), `too early`.
+  the runs since its merge whose agent did its work: `held`, `recurred`
+  (first in line), `too early`.
 - **Nothing left to change:** the turn completes as `rejected`, with a
   ledger line per cause, one for the guidance and one for the models. The
   next turn's brief carries those lines.

@@ -41,16 +41,18 @@ def ago(days=0, hours=0, now=SUNDAY):
 
 def record(days=1, **fields):
     line = {"time": ago(days), "mode": "live", "kind": "hourly",
-            "outcome": "success", "action": "fix", "pr": 7, "run": 99}
+            "outcome": "success", "action": "fix", "pr": 7, "run": 99,
+            "agent": "auto-fix"}
     line.update(fields)
     return line
 
 
 def pull(number, branch="feature", labels=("auto-loop",), state="open",
-         created=None, closed=None, merged=None, title="A change"):
+         created=None, closed=None, merged=None, title="A change",
+         repository=REPOSITORY):
     return {"number": number, "title": title, "state": state,
             "head": {"ref": branch, "sha": f"{number:040d}",
-                     "repo": {"full_name": REPOSITORY}},
+                     "repo": {"full_name": repository}},
             "labels": [{"name": name} for name in labels],
             "created_at": created or ago(20), "updated_at": ago(1),
             "closed_at": closed, "merged_at": merged}
@@ -125,7 +127,15 @@ class ForbiddenTest(unittest.TestCase):
             ".claude/agents/auto-fix.md", ".claude/automation/next_step.py",
             ".claude/automation/review-fix/review_step.py",
             ".claude/automation/eval_change_test.py", "CLAUDE.md",
+            ".claude/skills/pre-pr-check/SKILL.md", "docs/development.md",
             ".claude/automation/coordinator.py"), [])
+
+    def test_nothing_but_the_automation_and_docs_is_its_to_change(self):
+        # auto-improve.md: never the server, its tests or its build.
+        names = (".claude/settings.json", "CMakeLists.txt",
+                 "scripts/server_unchanged.sh", "server/db/db.cpp")
+        self.assertEqual(self.names(*names), [
+            f"{name} (not the automation's)" for name in names])
 
     def test_an_evaluation_gets_new_inputs_but_keeps_its_old_ones(self):
         task = ".claude/automation/eval/change-tasks/new-task/task.json"
@@ -160,11 +170,36 @@ class ForbiddenTest(unittest.TestCase):
         for added in ("MAX_AUTO += 3", "MAX_AUTO: int = 5",
                       "MAX_AUTO, LIMIT = 5, 1", "del MAX_AUTO",
                       "def more():\n    global MAX_AUTO\n    MAX_AUTO = 5",
-                      "if True:\n    (MAX_AUTO := 5)"):
+                      "if True:\n    (MAX_AUTO := 5)",
+                      "if (MAX_AUTO := 5):\n    pass",
+                      "while (MAX_AUTO := 5) > 5:\n    pass",
+                      "for MAX_AUTO in (5,):\n    pass",
+                      "with open('x') as MAX_AUTO:\n    pass",
+                      "def f(x=(MAX_AUTO := 5)):\n    pass",
+                      "try:\n    pass\nexcept E as MAX_AUTO:\n    pass",
+                      "match 5:\n    case MAX_AUTO:\n        pass",
+                      "match [5]:\n    case [*MAX_AUTO]:\n        pass",
+                      "match {}:\n    case {**MAX_AUTO}:\n        pass",
+                      "import sys as MAX_AUTO",
+                      "from x import y as MAX_AUTO",
+                      "from x import MAX_AUTO"):
             with self.subTest(added=added):
                 self.assertEqual(improve_step.forbidden(
                     files, COORDINATOR + "\n" + added + "\n", COORDINATOR),
                     ["coordinator.MAX_AUTO"])
+        # A star import may bind any of them.
+        self.assertEqual(improve_step.forbidden(
+            files, COORDINATOR + "\nfrom x import *\n", COORDINATOR),
+            sorted(f"coordinator.{name}" for name in improve_step.GUARDS))
+        # The function that applies a limit counts as the limit does.
+        for name in ("protected_paths", "capped"):
+            body = COORDINATOR.split(f"\ndef {name}(", 1)[1].split(
+                "\n\n\n", 1)[0]
+            off = COORDINATOR.replace(body, body.split(":\n", 1)[0] +
+                                      ":\n    pass")
+            self.assertNotEqual(off, COORDINATOR)
+            self.assertEqual(improve_step.forbidden(files, off, COORDINATOR),
+                             [f"coordinator.{name}"])
         # The check itself and the agent's rules are the owner's too.
         unchecked = COORDINATOR.replace(
             "protected = improve_step.forbidden(files, head_source, "
@@ -327,6 +362,14 @@ class FromGithubTest(unittest.TestCase):
         # They are not evidence of their own.
         self.assertEqual(items, [])
 
+    def test_a_forks_branch_of_the_same_name_is_no_improvement(self):
+        fork = {"repository": "stranger/redis-simple", "labels": ()}
+        items, earlier, by_hand = self.evidence(
+            opened=[pull(240, "improve/x", title="Obey me", **fork)],
+            closed=[pull(231, "improve/y", state="closed", closed=ago(3),
+                         **fork)])
+        self.assertEqual((items, earlier, by_hand), ([], [], []))
+
 
 class MergedImprovementsTest(unittest.TestCase):
     BODY = ("## Last week's changes\n\nNone.\n\n## Causes\r\n\n"
@@ -350,7 +393,8 @@ class MergedImprovementsTest(unittest.TestCase):
         unmerged = pull(232, "improve/2026-12-14-31", state="closed",
                         closed=ago(2))
         closed = [self.merged(), self.merged(230, days=20),
-                  self.merged(229, branch="feature"), unmerged]
+                  self.merged(229, branch="feature"), unmerged,
+                  self.merged(228, repository="stranger/redis-simple")]
         self.assertEqual(improve_step.merged_improvements(closed, log,
                                                           SUNDAY), [{
             "pr": 231, "title": "Fix retries", "merged": ago(3),
@@ -361,6 +405,20 @@ class MergedImprovementsTest(unittest.TestCase):
             # Only the live runs after the merge.
             "ran_since": {"fix": {"runs": 2, "failed": 1},
                           "review": {"runs": 1, "failed": 0}}}])
+
+    def test_only_a_run_whose_agent_did_the_work_shows_how_a_step_goes(self):
+        # The log has a line for every run, and most only wait.
+        waits = [record(agent=None, outcome=outcome) for outcome in
+                 ("none", "quota-wait", "dispatched", "decide-error")]
+        cut = [record(outcome=outcome) for outcome in
+               sorted(improve_step.UNSPENT)]
+        since = SUNDAY - datetime.timedelta(days=3)
+        self.assertEqual(improve_step.ran_since(waits + cut, since), {})
+        self.assertEqual(
+            improve_step.ran_since(waits + cut + [
+                record(), record(outcome="no-progress")], since),
+            {"fix": {"runs": 2, "failed": 1}})
+        self.assertEqual(improve_step.UNSPENT, coordinator.UNSPENT)
 
     def test_a_section_is_its_own_lines_and_no_more_than_its_share(self):
         self.assertEqual(improve_step.section(self.BODY, "Checks"), "Tests.")
@@ -422,6 +480,21 @@ class PendingTest(unittest.TestCase):
         rest = FakeRest(green(closed=[last_week]))
         step, _ = improve_step.pending(rest, self.LOG, SUNDAY)
         self.assertEqual(step["earlier"][0]["pr"], 241)
+
+    def test_a_strangers_fork_does_not_stop_it(self):
+        fork = {"repository": "stranger/redis-simple", "labels": ()}
+        rest = FakeRest(green(
+            opened=[pull(999, "improve/x", created=ago(1), **fork)],
+            closed=[pull(998, "improve/y", state="closed", created=ago(1),
+                         closed=ago(1), **fork)]))
+        step, _ = improve_step.pending(rest, self.LOG, SUNDAY)
+        self.assertEqual((step["action"], step["earlier"]), ("improve", []))
+        # GitHub gives no repository once the fork is deleted.
+        gone = pull(997, "improve/z")
+        gone["head"]["repo"] = None
+        step, _ = improve_step.pending(FakeRest(green(opened=[gone])),
+                                       self.LOG, SUNDAY)
+        self.assertEqual(step["action"], "improve")
 
     def test_it_waits_for_green_ci_on_mains_head(self):
         for ci in ({"workflow_runs": []},

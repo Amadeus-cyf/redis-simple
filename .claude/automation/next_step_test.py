@@ -1256,6 +1256,77 @@ class NextStepTest(unittest.TestCase):
         self.pull().update(mergeable_state="draft", mergeable=True)
         self.assertNotIn("conflicts", self.decide()["reason"])
 
+    def improve_draft(self, **fields):
+        """The recorded pull request as the week's improvement before its
+        proofs are in: an unlabeled draft on an improve/ branch that nobody
+        reviewed."""
+        self.pull().update(draft=True, labels=[], **fields)
+        self.pull()["head"].update(ref="improve/2026-12-20-41")
+        self.reviews().clear()
+        self.responses[f"{BASE}/pulls/123/comments"].clear()
+        self.responses[f"{BASE}/actions/workflows/ci.yml/runs"
+                       "?branch=main&event=push&per_page=10"] = {
+            "workflow_runs": []}
+
+    def decide_review(self, **options):
+        """What the review loop's run decides."""
+        state = next_step.gather(self.rest(), REPOSITORY, loop="review",
+                                 sleep=self.fail, **options)
+        return next_step.decide(state, NOW)
+
+    def test_an_improvement_that_waits_for_its_proofs_gets_its_merges(self):
+        self.improve_draft(mergeable_state="dirty", mergeable=False)
+        for options in ({}, {"number": 123}):
+            decision = self.decide_review(**options)
+            self.assertEqual(
+                (decision["action"], decision["pr"], decision["merge"],
+                 decision["branch"], decision["mark_ready"]),
+                ("fix", 123, {"branch": "main"}, "improve/2026-12-20-41",
+                 False), options)
+            self.assertIn("conflicts with main", decision["reason"])
+        # Nothing else on it is the loop's before the proofs: not its first
+        # review, its failing CI, or the ready mark.
+        self.pull().update(mergeable_state="draft", mergeable=True)
+        for conclusion in ("success", "failure"):
+            self.ci_run()["conclusion"] = conclusion
+            decision = self.decide_review(number=123)
+            self.assertEqual((decision["action"], decision["mark_ready"]),
+                             ("none", False))
+            self.assertIn("proofs come before its review",
+                          decision["reason"])
+            decision = self.decide_review()
+            self.assertEqual(decision["action"], "none")
+            self.assertEqual([row["pr"] for row in decision["prs_waiting"]],
+                             [123])
+
+    def test_only_an_improvement_before_its_review_gets_merges_alone(self):
+        conflict = {"mergeable_state": "dirty", "mergeable": False}
+        # The research loop leaves it to the review loop.
+        self.improve_draft(**conflict)
+        self.responses[f"{BASE}/git/ref/heads/main"] = {
+            "object": {"sha": "a" * 40}}
+        self.assertEqual(next_step.gather(
+            self.rest(), REPOSITORY, loop="research")["prs"], [])
+        # One the owner took the label off after a review is theirs, and so
+        # are a ready one without it and a session's draft.
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.assertIsNone(self.decide_review()["pr"])
+        self.reviews().clear()
+        self.pull()["draft"] = False
+        self.assertIsNone(self.decide_review()["pr"])
+        self.pull()["draft"] = True
+        self.pull()["head"]["ref"] = "feature"
+        self.assertIsNone(self.decide_review()["pr"])
+        # A fork's never counts, whatever its branch is called.
+        self.pull()["head"].update(ref="improve/x", repo={
+            "full_name": "stranger/redis-simple"})
+        self.assertIsNone(self.decide_review()["pr"])
+        # Marked ready, it is labeled, and the loop drives it.
+        self.improve_draft(**conflict)
+        self.pull()["head"]["repo"] = {"full_name": REPOSITORY}
+        self.pull().update(labels=[{"name": "auto-loop"}], draft=False)
+        self.assertEqual(self.decide_review()["merge"], {"branch": "main"})
+
     def test_unknown_mergeable_state_is_asked_again(self):
         # GitHub works it out only when asked: the first answer after main
         # moves is "unknown".

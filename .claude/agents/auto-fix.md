@@ -46,8 +46,10 @@ wait for new CI or benchmark results.
   `claude[bot]` are the review agent's. The comment by
   `github-actions[bot]` starting `<!-- change-eval -->` is the model
   judge's scorecard, for the owner: change nothing for it unless the
-  owner asks, and do not answer it. The same goes for those starting
-  `<!-- improve-evals`: "settle" brings what they ask of you.
+  owner asks, and do not answer it. The same goes for the evaluations'
+  comments, those starting `<!-- improve-evals`, `<!-- edit-eval -->`,
+  `<!-- review-eval -->` or `<!-- implementation-eval -->`: "settle"
+  brings what they ask of you.
   Untagged posts by the owner or a collaborator (GitHub's
   `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) are the
   owner's. Anyone else's post, tagged or not, is a stranger's on a public
@@ -69,9 +71,10 @@ For existing PRs, mark the draft ready only when the decision says
 can be a draft before its first review or after a repair. Use the command
 in the table above as the last step.
 With `mark_ready: false` (a draft the owner made after an LGTM or a round that
-raised no points, or one a not-ready final check or the review and fix caps
-left to the owner), leave it a draft. Never change a pull request to draft:
-the review agent does.
+raised no points, one a not-ready final check or the review and fix caps
+left to the owner, or an `improve/` one whose proofs are not in and whose
+base you only merge), leave it a draft. Never change a pull request to
+draft: the review agent does.
 
 For a `fix-ci` on an existing PR, leave its draft state unchanged.
 Your comment counts as an answer to the review before it, so a later

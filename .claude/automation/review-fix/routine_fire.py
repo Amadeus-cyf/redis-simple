@@ -546,16 +546,18 @@ def decide_post(rest, repository, event_name, event, sleep=time.sleep):
 
 
 def merge_scan(rest, repository, sleep):
-    """The open pull requests next_step.py handles that need a merge its
-    fix agent makes, in next_step.py's order, as next_step.py
-    checks them: one that conflicts with its base, drafts included, or
-    whose base branch's pull request merged (review_step.merge_needed), and
-    not one whose merge the agent left to the owner (review_step.MERGE_LEFT:
-    then next_step.py's whole state for it decides). Also the pull requests
-    GitHub has not said yet whether they conflict."""
+    """The open pull requests next_step.py handles, an improvement that
+    waits for its proofs included, that need a merge its fix agent makes,
+    in next_step.py's order, as next_step.py checks them: one that
+    conflicts with its base, drafts included, or whose base branch's pull
+    request merged (review_step.merge_needed), and not one whose merge the
+    agent left to the owner (review_step.MERGE_LEFT: then next_step.py's
+    whole state for it decides). Also the pull requests GitHub has not said
+    yet whether they conflict."""
     base = f"repos/{repository}"
-    order, _ = review_step.handled(rest.get_all(f"{base}/pulls?state=open"),
-                                 repository)
+    pulls = rest.get_all(f"{base}/pulls?state=open")
+    order, _ = review_step.handled(pulls, repository)
+    order += review_step.proving_drafts(rest, repository, pulls)
     merges, unknown = [], []
     for listed in order:
         number = int(listed["number"])

@@ -747,7 +747,9 @@ Before committing, run the relevant build and tests.
   commit fixes a bug; keep `auto-fix.md`'s `close` and `fix` in step
   with it. Merges are found by `next_step.py` from GitHub (a conflict from
   `mergeable`, drafts too, or a base branch whose pull request merged) and
-  come before every other pull request's step. The fix agent merges the
+  come before every other pull request's step. An improvement that waits
+  for its proofs gets merges and nothing else from it
+  (`review_step.proving_drafts`). The fix agent merges the
   base and the reviewer checks only the resolution. Keep `auto-fix.md`'s
   and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
@@ -899,8 +901,9 @@ Before committing, run the relevant build and tests.
   decides nothing, and no gate or planner reads it. A read-only review's
   context leaves the comment out (`codex_review.trusted`). An agent that
   reads the comments itself still sees it, so `auto-review.md` and
-  `auto-fix.md` say it is the owner's and not theirs to act on: keep
-  that line in both.
+  `auto-fix.md` say it is the owner's and not theirs to act on, and the
+  same of the evaluations' comments: keep that line in both, with every
+  comment marker a `publish` job writes.
   The job that holds the model's token only reads, and only its
   checkout (`--restricted`, and no allow rule, which would cover every
   path on the runner). That checkout is the change's base, and the
@@ -957,19 +960,21 @@ Before committing, run the relevant build and tests.
     task files (`eval_tasks.py`). Main's workflows and scorers run them.
 - Each later improve turn gets the improve pull requests merged in the
   last two weeks (`improve_step.merged_improvements`), with how each step
-  ran since, and gives each of their causes a verdict from the runs:
-  held, recurred (a cause again, first in line), or too early. When
-  nothing is left to change, the turn completes as `rejected` with a
+  ran since (only the runs whose agent did its work), and gives each of
+  their causes a verdict from the runs: held, recurred (a cause again,
+  first in line), or too early. When nothing is left to change, the turn
+  completes as `rejected` with a
   ledger line per cause, per verdict, one for the guidance and one for
   the models, which the next turn's brief carries. An improve pull
-  request never changes the workflows, `scripts/measure/`, the step's
-  own files, an evaluation's scorer or existing inputs, or the
-  coordinator's caps, guardrails, check of it and brief for it
-  (`improve_step.forbidden`, which `coordinator.pull_facts` applies at
-  every step: one that does goes to the owner). The variable
+  request changes only `.claude/agents/`, `.claude/automation/`,
+  `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
+  and never the step's own files, an evaluation's scorer or existing
+  inputs, or the coordinator's caps, guardrails, check of it and brief
+  for it (`improve_step.forbidden`, which `coordinator.pull_facts`
+  applies at every step: one that does goes to the owner). The variable
   `AUTO_IMPROVE` set to `off` leaves every turn to research. Keep
-  `improve_step.FORBIDDEN` and `GUARDS`, `coordinator.improve_brief`,
-  and `auto-improve.md` in step.
+  `improve_step.ALLOWED`, `FORBIDDEN` and `GUARDS`,
+  `coordinator.improve_brief`, and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:
   `review-eval.yml` runs it on changes with known answers
   (`.claude/automation/review-fix/eval/review-tasks/`), always with `main`'s tasks and

@@ -78,6 +78,10 @@ An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py) and an
 opted-in one do not count toward the --max-auto auto/ pull requests below.
 They are handled first (fixes, then opted-in pull requests, oldest first),
 then the auto/ ones, each when the ones before it have nothing to do.
+--loop review also reads the week's improvement while it waits for its
+proofs (an unlabeled improve/ draft with no review,
+review_step.proving_drafts), only to merge its base: a conflict stops the
+CI a proof waits for. Its other steps wait for improve_evals.py.
 --loop review ends there, or at main's fix-ci when the CI scan could not
 read main (review_step.main_fix, at any number of open auto/ pull
 requests); --loop research reads none of them, and gives upgrade or
@@ -243,12 +247,15 @@ def main_ci(rest, repository):
 def gather(rest, repository, upstream=None, root=review_step.ROOT, sleep=time.sleep,
            number=None, max_auto=1, loop=None):
     """What the decision reads: the driven pull requests' states, in the
-    order they are handled (review_step.handled()), or with number, that pull
-    request's alone (any branch's)."""
+    order they are handled (review_step.handled(), and with loop "review"
+    the improvement that waits for its proofs after them), or with number,
+    that pull request's alone (any branch's)."""
     pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
     order, auto = review_step.handled(pulls, repository, max_auto)
     if loop == "review":
         upstream = None
+        if number is None:
+            order += review_step.proving_drafts(rest, repository, pulls)
     if loop == "research":
         # Research needs capacity, main's health and duplicate checks.
         # A large review queue or a broken PR API must not choose its task.

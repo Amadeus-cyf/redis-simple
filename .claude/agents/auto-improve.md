@@ -125,14 +125,16 @@ repository, none under `.claude/`: `eval_tasks.py` refuses any other.
    pull request's body, diff and discussion.
 2. **Check the improvements merged lately** against the runs since
    (`merged_improvements`: what each one's `## Causes` and `## From the
-   guidance` say, when it merged, and how each step ran since, in
-   `ran_since`). Give each of its causes a verdict:
+   guidance` say, when it merged, and in `ran_since` how many runs of
+   each step had an agent do its work since, and how many of those
+   failed). Give each of its causes a verdict:
    - `held`: the step it concerns ran since the merge, and no item of the
      evidence newer than the merge is that cause;
    - `recurred`: one is. It is a cause again, first in line, and its
      section says why the earlier fix missed it;
-   - `too early`: that step has not run since the merge, or too rarely to
-     tell. Next week's turn checks it again.
+   - `too early`: that step has not run since the merge (`ran_since`
+     leaves it out), or too rarely to tell. Next week's turn checks it
+     again.
    A failure since the merge that one of its changes caused, a practice
    it adopted included, is a cause too, before every other: repair or
    revert that change.

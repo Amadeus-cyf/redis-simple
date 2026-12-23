@@ -41,16 +41,17 @@ the last WINDOW come with what their bodies say they fixed and adopted,
 and how each step ran since their merge (merged_improvements()): the
 agent checks against the runs whether each fix held.
 
-An improve pull request may not change the workflows, the benchmark
-judge, what the model judge and the evaluations take up and prove, how
-the model is read (a new one goes in models.json), this file, the
-improve agent's own
-definition, an evaluation's scorer or its existing inputs (new inputs
-are welcome), the coordinator's caps and guardrails, or the
-coordinator's check of such a pull request and its brief for the agent
-(forbidden()). The coordinator hands one that does to the owner before
-any agent takes another step on it (coordinator.pull_facts). The check
-covers the direct routes, not every one: the owner's merge decides.
+An improve pull request may change only the automation's definitions,
+scripts and skills, and docs (ALLOWED). It may not change the workflows,
+the benchmark judge, what the model judge and the evaluations take up and
+prove, how the model is read (a new one goes in models.json), this file,
+the improve agent's own definition, an evaluation's scorer or its
+existing inputs (new inputs are welcome), the coordinator's caps and
+guardrails, or the coordinator's check of such a pull request and its
+brief for the agent (forbidden()). The coordinator hands one that does to
+the owner before any agent takes another step on it
+(coordinator.pull_facts). The check covers the direct routes, not every
+one: the owner's merge decides.
 
 Usage:
   improve_step.py pending --log FILE [--asked]   (reads GitHub)
@@ -100,6 +101,10 @@ SPACING = datetime.timedelta(days=6)
 # that could not plan or whose fallback could not finish).
 FAILED = frozenset({"failure", "cancelled", "no-progress", "unverified",
                     "decide-error", "fallback-unavailable"})
+# Outcomes of a run whose agent never did the step's work
+# (coordinator.UNSPENT), so they say nothing of how the step goes.
+UNSPENT = frozenset({"usage-limit", "skipped", "none", "dry-run",
+                     "quota-wait", "fallback-stale"})
 REPEATED = 2          # usage limits on one step before it counts
 # The agents' notes for the owner: they explain what went wrong, but most
 # are routine (a merge to make), so alone they make nothing due.
@@ -111,8 +116,9 @@ TEXT = 300            # characters of each item's text
 SECTION = 2000        # characters of each section of a merged one's body
 POSTED_ON = 15        # driven pull requests whose posts are read
 
-# What an improve pull request may not change. A path that ends in "/"
-# covers its folder.
+# What an improve pull request changes: the automation, and docs anywhere.
+ALLOWED = re.compile(r"\.claude/(?:agents|automation|skills)/.+|.+\.md")
+# What it may not change. A path that ends in "/" covers its folder.
 FORBIDDEN = (".github/", "scripts/measure/",
              ".claude/agents/auto-improve.md",
              ".claude/automation/improve_step.py",
@@ -133,7 +139,7 @@ GUARDED = ".claude/automation/coordinator.py"
 # that defines or binds them (bindings()).
 GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
           "STEP_ATTEMPTS", "DISPATCH_LIMIT", "MAX_AUTO", "ALERT_STREAK",
-          "pull_facts", "improve_brief")
+          "capped", "protected_paths", "pull_facts", "improve_brief")
 
 
 def clip(text, limit=TEXT):
@@ -151,6 +157,13 @@ def moment(text):
     return value if value.tzinfo else None
 
 
+def improves(pull, repository=REPOSITORY):
+    """Whether a pull request is the improve agent's: from an improve/
+    branch of this repository. Anyone may name a fork's branch so."""
+    return (pull["head"]["ref"].startswith(BRANCH_PREFIX) and
+            (pull["head"].get("repo") or {}).get("full_name") == repository)
+
+
 def section(body, heading, limit=SECTION):
     """The text under `## <heading>` in a pull request's body, up to the
     next `## ` heading, with its lines kept, clipped to `limit`
@@ -165,11 +178,14 @@ def section(body, heading, limit=SECTION):
 def ran_since(log, since):
     """How each step ran in the live run log after `since`, as {action:
     {"runs": n, "failed": n}}: a fix whose step has not run since its
-    merge has not been shown to hold."""
+    merge has not been shown to hold. A run counts only when its agent
+    did the step's work: one that waited, started a benchmark, or stopped
+    on a usage limit shows nothing."""
     runs, failed = collections.Counter(), collections.Counter()
     for record in log:
         when = moment(record.get("time"))
-        if not when or when <= since or record.get("mode") != "live":
+        if (not when or when <= since or record.get("mode") != "live" or
+                not record.get("agent") or record.get("outcome") in UNSPENT):
             continue
         action = record.get("action") or "none"
         runs[action] += 1
@@ -178,7 +194,7 @@ def ran_since(log, since):
             for action in sorted(runs)}
 
 
-def merged_improvements(closed, log, now):
+def merged_improvements(closed, log, now, repository=REPOSITORY):
     """The improve pull requests merged in the last WINDOW, newest first:
     what each body's `## Causes` and `## From the guidance` say it fixed
     and adopted, and how each step ran since its merge, so the agent can
@@ -188,7 +204,7 @@ def merged_improvements(closed, log, now):
     for pull in closed:
         merged = moment(pull.get("merged_at"))
         if (not merged or merged < now - WINDOW or
-                not pull["head"]["ref"].startswith(BRANCH_PREFIX)):
+                not improves(pull, repository)):
             continue
         found.append({"pr": pull["number"], "title": clip(pull["title"]),
                       "merged": pull["merged_at"],
@@ -200,32 +216,51 @@ def merged_improvements(closed, log, now):
     return found[:EARLIER]
 
 
+def own_nodes(statement):
+    """A statement and what it holds outside the statements nested in it:
+    the header of an `if`, a `for`, a `with` or a `def`, not its body."""
+    todo = [statement]
+    while todo:
+        node = todo.pop()
+        yield node
+        todo += [child for child in ast.iter_child_nodes(node)
+                 if not isinstance(child, ast.stmt)]
+
+
+def bound(node):
+    """The names one node of a source binds or deletes, whichever syntax
+    does it. A star import may bind any of them."""
+    if isinstance(node, ast.Name):
+        return {node.id} if isinstance(node.ctx, (ast.Store, ast.Del)) else ()
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return node.names
+    if isinstance(node, ast.alias):
+        return (GUARDS if node.name == "*" else
+                {(node.asname or node.name).split(".")[0]})
+    if isinstance(node, ast.MatchMapping):
+        return {node.rest}
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                         ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        return {node.name}
+    return ()
+
+
 def bindings(source):
     """Each guard's bindings in a Python source, read with ast so that
-    nothing in it runs: every function or class of its name, every simple
-    statement anywhere in the file that assigns or deletes the name (a
-    tuple's element, `+=`, or an annotated assignment too), and every
-    `global` declaration of it, as text. A source that does not parse
-    gives none."""
+    nothing in it runs: every statement anywhere in the file that defines,
+    assigns, imports, deletes or declares global a name of GUARDS, as text
+    (bound()). A source that does not parse gives none."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return {}
     found = {}
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Global, ast.Nonlocal)):
-            names = set(node.names)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                               ast.ClassDef)):
-            names = {node.name}
-        elif isinstance(node, ast.stmt) and not hasattr(node, "body"):
-            names = {name.id for name in ast.walk(node)
-                     if isinstance(name, ast.Name) and
-                     isinstance(name.ctx, (ast.Store, ast.Del))}
-        else:
+    for statement in ast.walk(tree):
+        if not isinstance(statement, ast.stmt):
             continue
+        names = {name for node in own_nodes(statement) for name in bound(node)}
         for name in names & set(GUARDS):
-            found.setdefault(name, []).append(ast.dump(node))
+            found.setdefault(name, []).append(ast.dump(statement))
     return {name: sorted(dumps) for name, dumps in found.items()}
 
 
@@ -244,6 +279,8 @@ def forbidden(files, head_source=None, main_source=None):
                     found.add(path)
             if SCORER.fullmatch(name) and not name.endswith("_test.py"):
                 found.add(name)
+            if not ALLOWED.fullmatch(name) and not name.startswith(FORBIDDEN):
+                found.add(f"{name} (not the automation's)")
             if status != "added" and name.startswith(EVAL_INPUTS):
                 found.add(f"{name} ({status})")
     if head_source is not None and main_source is not None:
@@ -306,7 +343,7 @@ def from_github(rest, now, opened, closed, repository=REPOSITORY):
     start = now - WINDOW
     items, earlier, by_hand = [], [], []
     for pull in opened + closed:
-        if pull["head"]["ref"].startswith(BRANCH_PREFIX):
+        if improves(pull, repository):
             state = ("merged" if pull.get("merged_at") else
                      pull.get("state") or "open")
             earlier.append({"pr": pull["number"], "title": clip(pull["title"]),
@@ -314,7 +351,7 @@ def from_github(rest, now, opened, closed, repository=REPOSITORY):
     for pull in closed:
         when = moment(pull.get("closed_at"))
         branch = pull["head"]["ref"]
-        if not when or when < start or branch.startswith(BRANCH_PREFIX):
+        if not when or when < start or improves(pull, repository):
             continue
         if pull.get("merged_at") and not branch.startswith("auto/"):
             files = rest.get_all(f"repos/{repository}/pulls/"
@@ -364,13 +401,13 @@ def pending(rest, log, now, repository=REPOSITORY, asked=False):
     try:
         opened = rest.get_all(f"repos/{repository}/pulls?state=open")
         mine = [pull["number"] for pull in opened
-                if pull["head"]["ref"].startswith(BRANCH_PREFIX)]
+                if improves(pull, repository)]
         if mine:
             return None, f"#{mine[0]} is still open"
         closed = rest.get(f"repos/{repository}/pulls?state=closed"
                           "&sort=updated&direction=desc&per_page=100")
         recent = [pull["number"] for pull in closed
-                  if pull["head"]["ref"].startswith(BRANCH_PREFIX) and
+                  if improves(pull, repository) and
                   (moment(pull.get("created_at")) or now) > now - SPACING]
         if recent:
             return None, f"#{recent[0]} was opened this week"
@@ -391,7 +428,7 @@ def pending(rest, log, now, repository=REPOSITORY, asked=False):
 
     wrong = newest(item for item in found if item["kind"] != NOTES)
     notes = newest(item for item in found if item["kind"] == NOTES)
-    merged = merged_improvements(closed, log, now)
+    merged = merged_improvements(closed, log, now, repository)
     since = (now - WINDOW).astimezone(TOKYO).date().isoformat()
     if wrong:
         count = f"{len(wrong)} sign{'s' if len(wrong) != 1 else ''}"

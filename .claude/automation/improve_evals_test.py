@@ -189,6 +189,23 @@ class TasksTest(unittest.TestCase):
                 evals.version("edit-eval", files, evals.FIX,
                               ("new-case",)), key)
 
+    def test_a_corrected_slowdown_is_another_version(self):
+        # A plant's file is named for the slowdown, not for its task.
+        folder = ".claude/automation/auto-research/eval/implement-tasks/"
+        research = changed(evals.RESEARCH)
+        files = [research] + [changed(folder + name, status="added") for name
+                              in ("new-case/task.json", "plants/slow.json",
+                                  "plants/slow.diff")]
+        def key(files, tasks=("new-case",)):
+            return evals.version("implementation-eval", files, evals.RESEARCH,
+                                 tasks)
+        for index in (1, 2, 3):
+            corrected = list(files)
+            corrected[index] = dict(files[index], sha=sha("2"))
+            self.assertNotEqual(key(corrected), key(files), index)
+        # Without a task of its own, only the definition is scored.
+        self.assertEqual(key(files, ()), key([research], ()))
+
 
 class RunsTest(unittest.TestCase):
     START = {"workflow": "edit-eval.yml", "key": "proof-0123456789ab",

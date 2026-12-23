@@ -44,10 +44,12 @@ A run's rules (README.md, "Coordinator"):
   the agents for change-eval.yml to grade (change_judge.py), which the
   worker's judge job starts. It waits while Claude waits, and its grade
   decides nothing.
-- Evaluations: such a run also starts, for an improve pull request whose
-  head has the review loop's LGTM, the evaluations of each definition it
-  changes against main's (improve_evals.py), through the worker's evals
-  job. They wait while Claude waits, and their scores decide nothing.
+- Evaluations: such a run also starts an improve pull request's
+  evaluations (improve_evals.py), through the worker's evals job: on its
+  draft, before any review, the ones that prove its changes, and at the
+  review loop's LGTM those of each definition it changes against main's.
+  They wait while Claude waits. The `settle` step has the fix agent revert
+  the changes they do not support.
 
 Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
@@ -297,11 +299,15 @@ def report_schema(plan_):
 HARD_RULES = """\
 - The owner merges. Never push to main or touch a fork. Work only on
   the assigned target. Existing PRs must be on same-repository `auto/`
-  branches or labeled `auto-loop`, except for a CI-only repair assigned
-  under the fix agent's `fix-ci` rules. Change draft state only as your
-  definition allows. Close only on a verified `no-gain` verdict.
+  branches or labeled `auto-loop`, with two exceptions: a CI-only repair
+  assigned under the fix agent's `fix-ci` rules, and the week's
+  improvement on a same-repository `improve/` branch, which gets `settle`
+  and merges of its base before it has the label. Change draft state only
+  as your definition allows. Close only on a verified `no-gain` verdict,
+  or in `settle` an `improve/` PR with no proven change left.
   Never force-push outside the fix agent's explicit exception. On a
-  labeled PR never rebase, force-push, or create a replacement branch.
+  labeled or `improve/` PR never rebase, force-push, or create a
+  replacement branch.
 - At most two open `auto/` pull requests (MAX_AUTO), not counting the CI
   fixes (`auto/fix-ci-…`, `auto/fix-flake-…`) or the labeled pull
   requests. One pull request per idea for its whole life: fixes, merges
@@ -876,8 +882,10 @@ never changes what decides, runs, or judges it does not apply. These do:
 - The agents run `{models.live()}` (`{models.FILE}`, which you may
   change). For a newer Codex or claude-code-action, which the workflows
   pin, put the exact lines to change in `left_for_owner`.
-- It never changes {kept}, an evaluation's scorer (`eval_*.py`), an
-  existing file under {inputs} (a new one is welcome), or the
+- It changes only files under `.claude/agents/`, `.claude/automation/`
+  and `.claude/skills/`, and docs (`*.md`). It never changes {kept}, an
+  evaluation's scorer (`eval_*.py`), an existing file under {inputs} (a
+  new one is welcome), or the
   coordinator's {guards}. The coordinator hands a pull request that does
   to the owner before any agent takes another step on it. Put such a
   change in your report's `left_for_owner` instead.
@@ -1615,9 +1623,7 @@ def improve_names(rest, repository=REPOSITORY):
     ours = {name for name, _, _ in IMPROVE_LABELS.values()}
     found = []
     for pull in rest.get_all(f"repos/{repository}/pulls?state=open"):
-        if (not pull["head"]["ref"].startswith(improve_step.BRANCH_PREFIX) or
-                (pull["head"].get("repo") or {}).get("full_name") !=
-                repository):
+        if not improve_step.improves(pull, repository):
             continue
         number = pull["number"]
         kinds = improve_evals.kinds([

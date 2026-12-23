@@ -210,10 +210,10 @@ this handoff to `auto/` PRs. The Claude action is pinned to a commit
 and uses auto mode for code work. Read-only review uses `dontAsk`. After an action update, smoke-test
 the tools before the next live turn.
 
-- **Weekly improvement:** an `improve/` PR may change the automation, but
-  not the workflows, `scripts/measure/`, the step's own files, a scorer or
-  an existing evaluation input, or the coordinator's caps, guardrails and
-  its check and brief for the step ([improve_step.py](improve_step.py)).
+- **Weekly improvement:** an `improve/` PR may change only the automation
+  and docs, and not the workflows, `scripts/measure/`, the step's own files,
+  a scorer or an existing evaluation input, or the coordinator's caps,
+  guardrails and its check and brief for the step ([improve_step.py](improve_step.py)).
   One that does goes to the owner. The check covers the direct routes; the
   owner's merge decides.
 - Its guidance comes only from Anthropic's and OpenAI's own pages

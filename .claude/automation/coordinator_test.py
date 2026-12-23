@@ -1145,6 +1145,16 @@ class EvalPublishTest(unittest.TestCase):
             self.assertIn(f'marker="<!-- {name} -->"', job, name)
             self.assertIn('[[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]', job, name)
 
+    def test_the_agents_know_whose_the_evaluations_comments_are(self):
+        markers = [f"<!-- {name} -->" for name in self.SCORERS] + [
+            improve_evals.MARKER.removesuffix(" -->")]
+        for agent in ("auto-fix", "auto-review"):
+            text = " ".join(coordinator.agent_definition(agent).split())
+            rule = text.split("The same goes for the evaluations' comments",
+                              1)[1].split(" Untagged posts", 1)[0]
+            for marker in markers:
+                self.assertIn(f"`{marker}`", rule, agent)
+
 
 class ImproveTest(unittest.TestCase):
     """The week's improvement to the automation (improve_step.py), as the
@@ -1232,7 +1242,7 @@ class ImproveTest(unittest.TestCase):
         self.assertEqual(self.facts(
             [{"filename": guarded, "status": "removed"}]), (every, 1))
         self.assertEqual(self.facts(
-            [{"filename": "old/coordinator.py", "status": "renamed",
+            [{"filename": ".claude/automation/old.py", "status": "renamed",
               "previous_filename": guarded}]), (every, 1))
         # Without the coordinator, only the paths count.
         self.assertEqual(self.facts(
@@ -1285,6 +1295,26 @@ class ImproveTest(unittest.TestCase):
         self.assertIn("- 2026-12-06 · improve · retries · added a test", text)
         self.assertNotIn("a finding", text)
         self.assertNotIn("an optimization, Redis feature", text)
+
+    def test_the_hard_rules_allow_the_step_that_settles_it(self):
+        # An improvement's draft is on no auto/ branch and has no label yet,
+        # and settle closes it without a benchmark verdict.
+        step = {"action": "settle", "pr": 240, "reason": "revert them",
+                "head": "b" * 40, "draft": True, "mark_ready": True,
+                "branch": "improve/2026-12-13-42", "drop": []}
+        plan_ = make_plan(step, head="b" * 40, pr_branch=step["branch"])
+        self.assertEqual(plan_["agent"], "auto-fix")
+        text = " ".join(coordinator.brief(
+            plan_, step, coordinator.agent_definition("auto-fix")).split())
+        rules = text.split("## Hard rules", 1)[1]
+        self.assertIn("with two exceptions: a CI-only repair assigned under "
+                      "the fix agent's `fix-ci` rules, and the week's "
+                      "improvement on a same-repository `improve/` branch, "
+                      "which gets `settle` and merges of its base before it "
+                      "has the label.", rules)
+        self.assertIn("Close only on a verified `no-gain` verdict, or in "
+                      "`settle` an `improve/` PR with no proven change left.",
+                      rules)
 
     def test_its_definition_aims_at_every_other_agent(self):
         # A new agent's definition joins the improve agent's aim.

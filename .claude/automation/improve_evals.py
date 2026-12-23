@@ -178,10 +178,15 @@ def parts(commits):
     return found
 
 
-def task_paths(workflow, task):
-    """Where the task's file, or its folder, would be."""
+def task_paths(workflow, tasks):
+    """Where the files of `tasks` would be: each one's file, or its folder,
+    and for implementation-eval every plant's, since a plant's file is
+    named for the slowdown, not for the tasks that use it."""
     end = ".json" if workflow == "edit-eval" else "/"
-    return tuple(f"{AUTOMATION}{folder}{task}{end}"
+    names = [name + end for name in tasks]
+    if tasks and workflow == "implementation-eval":
+        names.append("plants/")
+    return tuple(f"{AUTOMATION}{folder}{name}" for name in names
                  for folder in eval_tasks.FOLDERS[workflow])
 
 
@@ -213,8 +218,7 @@ def version(workflow, files, definition, tasks=()):
     """What a run of `workflow` scores: the changed `definition`, and the
     files of `tasks`, by their content. Each definition has runs of its
     own, so a push that changes one keeps the other's results."""
-    paths = tuple(path for task in tasks
-                  for path in task_paths(workflow, task))
+    paths = task_paths(workflow, tasks)
     return digest(workflow, sorted(tasks), sorted(
         [entry["filename"], entry.get("status"), entry.get("sha")]
         for entry in files if entry["filename"] == definition or
@@ -618,9 +622,7 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
     base = f"repos/{repository}"
     try:
         pulls = [pull for pull in rest.get_all(f"{base}/pulls?state=open")
-                 if pull["head"]["ref"].startswith(improve_step.BRANCH_PREFIX)
-                 and (pull["head"].get("repo") or {}).get("full_name") ==
-                 repository]
+                 if improve_step.improves(pull, repository)]
         if not pulls:
             return None, "no improve pull request is open"
         # One is open at a time (improve_step.pending).
