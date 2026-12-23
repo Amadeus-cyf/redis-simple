@@ -190,3 +190,9 @@
 - 2026-12-23 · #228 · Round 2 LGTM at 43fccba: round 1's should-fix (docs listing the suites the leaks run skips) and two nits verified and resolved · verdict pass, 342 rows, 0 regressions
 - 2026-12-23 · #228 · Linux x86_64 instructions/collections rise is alignment padding in reply::AppendBulkString (1 nop in base, 4 in head), not work; it can appear in any PR that shifts code layout · +0.97% (43fccba), +0.98% (2c076f0), +1.0% local, limit 1%; arm64 +0.00%
 - 2026-12-23 · #228 · The fix-flake candidate for Release / OpenBSD 8.0 unit suites (auto/fix-flake-ae14ef7) is the RdbBackgroundSaveTest hang #228 fixes; do not open a second PR · 3 of 3 cited jobs fail at the same rdb_test.cpp lines after about 10.1 s
+- 2026-12-23 · #230 · the settle brief's hard rules forbid the settle step (unlabeled improve/ draft, close without a no-gain verdict) · must-fix
+- 2026-12-23 · #230 · a fork's PR from an improve/ branch blocks the weekly improve step while open or for six days after it was opened · should-fix
+- 2026-12-23 · #230 · ran_since counts runs where no agent started: fix 60 counted, 12 with an agent; fix-flake 28 and 1 · should-fix
+- 2026-12-23 · #230 · no step merges main into a conflicting improve draft, since next_step.py drives only auto/ or labeled PRs · should-fix
+- 2026-12-23 · #230 · improve_step.GUARDS leaves out coordinator.protected_paths, so forbidden() misses a change that disables it · should-fix
+- 2026-12-23 · #230 · improve_evals.version ignores a changed plants/ diff, so an implementation-eval proof would be reused · nit
