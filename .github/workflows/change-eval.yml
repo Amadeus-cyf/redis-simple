@@ -318,7 +318,8 @@ jobs:
         with:
           name: inputs
           path: ${{ runner.temp }}/inputs
-      # One folder per transcript, for what the runs used.
+      # For what the runs used: one folder per transcript, or the file itself
+      # in `path` when the run has only one. eval_change.model_use reads both.
       - uses: actions/download-artifact@v8
         with:
           pattern: transcript-*
