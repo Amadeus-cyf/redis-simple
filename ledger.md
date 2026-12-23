@@ -187,3 +187,6 @@
 - 2026-12-23 · #227 · actions/download-artifact@v8 makes no folder when a pattern matches a single artifact, so a `*/*.json` glob misses it; fixed with a recursive glob · should-fix
 - 2026-12-23 · #227 · the week's quota was read (a transcript download) on every live review run on main, even with nothing to grade; now read only for a version to grade · should-fix
 - 2026-12-23 · #227 · review-eval and edit-eval have not run on 27bad1c, which changes auto-review.md and auto-fix.md; left for the owner before merging · owner step
+- 2026-12-23 · #228 · Round 2 LGTM at 43fccba: round 1's should-fix (docs listing the suites the leaks run skips) and two nits verified and resolved · verdict pass, 342 rows, 0 regressions
+- 2026-12-23 · #228 · Linux x86_64 instructions/collections rise is alignment padding in reply::AppendBulkString (1 nop in base, 4 in head), not work; it can appear in any PR that shifts code layout · +0.97% (43fccba), +0.98% (2c076f0), +1.0% local, limit 1%; arm64 +0.00%
+- 2026-12-23 · #228 · The fix-flake candidate for Release / OpenBSD 8.0 unit suites (auto/fix-flake-ae14ef7) is the RdbBackgroundSaveTest hang #228 fixes; do not open a second PR · 3 of 3 cited jobs fail at the same rdb_test.cpp lines after about 10.1 s
