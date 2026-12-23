@@ -196,3 +196,7 @@
 - 2026-12-23 · #230 · no step merges main into a conflicting improve draft, since next_step.py drives only auto/ or labeled PRs · should-fix
 - 2026-12-23 · #230 · improve_step.GUARDS leaves out coordinator.protected_paths, so forbidden() misses a change that disables it · should-fix
 - 2026-12-23 · #230 · improve_evals.version ignores a changed plants/ diff, so an implementation-eval proof would be reused · nit
+- 2026-12-23 · #230 · review round 1 answered in 8a60734 · 1 must-fix, 4 should-fix, 3 nits, all fixed; 799 automation tests pass, 10 new
+- 2026-12-23 · #230 · cause: the run log has a line for every run, so counting lines overstates how often a step ran; count records with an agent and an outcome outside UNSPENT · since 2026-12-20: fix 60 to 11, fix-flake 28 to 1, review 31 to 11, final-check 27 to 6
+- 2026-12-23 · #230 · cause: next_step.py reads only driven PRs, so an unlabeled improve/ draft that conflicted with main never got its merge and its script proofs waited for CI that could not run · fixed with review_step.proving_drafts
+- 2026-12-23 · #230 · cause: a step added to an agent's definition can contradict coordinator.HARD_RULES, which every brief carries after it · settle was forbidden twice (branch, close); now checked on the rendered brief
