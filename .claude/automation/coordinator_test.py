@@ -801,6 +801,21 @@ class ModelTest(unittest.TestCase):
                                name)) as file:
             return file.read()
 
+    def test_the_model_judge_runs_the_agents_model(self):
+        # On the same build of the action, which knows the model.
+        for pattern in (r"--model (\S+)", r"claude-code-action@(\w+)"):
+            live = set(re.findall(pattern, self.read("automation.yml")))
+            self.assertEqual(len(live), 1, live)
+            self.assertEqual(
+                set(re.findall(pattern, self.read("change-eval.yml"))), live)
+
+    def test_the_commit_credit_names_the_agents_model(self):
+        family, major, minor = re.search(
+            r"--model claude-(\w+)-(\d+)-(\d+)\n",
+            self.read("automation.yml")).groups()
+        self.assertIn(f"Claude {family.capitalize()} {major}.{minor} <",
+                      coordinator.ATTRIBUTION[0])
+
     def test_the_evaluations_default_to_the_agents_model(self):
         # An evaluation measures a newer model only when asked: by
         # default it scores the model the live agents run.
