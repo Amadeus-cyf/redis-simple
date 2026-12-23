@@ -224,3 +224,7 @@
 - 2026-12-24 · #234 · LGTM at 152c034 in round 2 of 3; round 1's must-fix, should-fix and nit verified · 806 automation tests pass, 15 of 15 planted mistakes caught
 - 2026-12-24 · #234 · test_no_file_left_names_a_task searches the whole repository, so an unrelated file that uses a task's name (list-range) fails CI's Quality job · nit, left for the owner
 - 2026-12-24 · #234 · review-eval.yml's comment on the first checkout is wrong for a base that carries answers, and the agents' app cannot push workflow files · nit, left for the owner
+- 2026-12-24 · #236 · review round 1 answered in 13ade9a: 1 must-fix, 3 should-fix and 2 nits fixed, none declined · 831 automation tests on the branch, 835 on a trial merge with main
+- 2026-12-24 · #236 · cause: a refused task is in no check for harm, so refusing a name that main has let one extra file hide main's own task; main's names are now left out, never refused · 3 of 3 evaluations affected
+- 2026-12-24 · #236 · usage limits are too frequent to restart a 72-hour count, so the hours in which Claude waited are subtracted instead · a limit on 7 of 7 days, 2026-12-17 to 2026-12-23
+- 2026-12-24 · #236 · planted mistakes show what the tests miss: the reviewer's five survived the 823 tests before this fix · 23 of 23 caught after it
