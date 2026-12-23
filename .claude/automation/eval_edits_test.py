@@ -155,8 +155,17 @@ class EditEvaluation(unittest.TestCase):
     def test_only_the_manual_model_job_uses_credentials(self):
         workflow = (edits.HERE.parents[1] / ".github/workflows/edit-eval.yml").read_text()
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
-        self.assertNotIn(": write", workflow)
         self.assertNotIn("pull_request:", workflow)
+        # Only the job that posts the scorecard on a pull request writes,
+        # and only there: it runs no repository code and holds no token of
+        # the model's.
+        workflow, publish = workflow.split("\n  publish:\n")
+        self.assertNotIn(": write", workflow)
+        self.assertEqual(publish.count(": write"), 1)
+        self.assertIn("\n      pull-requests: write\n", publish)
+        for held in ("secrets.", "environment:", "actions/checkout",
+                     "python3"):
+            self.assertNotIn(held, publish)
         plan, rest = workflow.split("\n  edit:\n")
         agent, grade = rest.split("\n  grade:\n")
         self.assertNotIn("secrets.", plan + grade)

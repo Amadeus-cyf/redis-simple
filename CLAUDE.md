@@ -918,10 +918,28 @@ Before committing, run the relevant build and tests.
   what a newer Claude or OpenAI model needs. Switching the workflows'
   model stays the owner's: the agent names the lines to change and the
   evaluations to run first. The review loop, the model judge, and the
-  owner take it from there.
+  owner take it from there. Each change in its body ends proven (its
+  case fails on main and passes on the branch) or unproven, and
+  `## Checks` lists the unproven ones with their commits, so the owner
+  can merge the rest. Once the review loop has given its head an LGTM,
+  the loop starts the evaluation of each definition it changes against
+  main's, on main's tasks (`improve_evals.py`, from a live Decide on
+  `main`, and the worker's `evals` job, which may only start
+  workflows): once for each version of those definitions, at most two
+  runs of each per pull request, never while Claude waits or while that
+  evaluation has a run queued or running (a new one would cancel the
+  waiting one), and never when the variable `IMPROVE_EVALS` is `off`.
+  Each evaluation's `publish` job, which holds no model token and checks
+  out nothing, keeps one comment with its scorecard on the pull
+  request. The scores decide nothing. Each later turn gets the improve
+  pull requests merged in the last two weeks
+  (`improve_step.merged_improvements`), with how each step ran since,
+  and gives each of their causes a verdict from the runs: held,
+  recurred (a cause again, first in line), or too early.
   When nothing is left to change, the turn completes as `rejected` with
-  a ledger line per cause, one for the guidance and one for the models,
-  which the next turn's brief carries. Such a pull request never
+  a ledger line per cause, per verdict, one for the guidance and one
+  for the models, which the next turn's brief carries. Such a pull
+  request never
   changes the workflows, `scripts/measure/`, the step's own files, an
   evaluation's scorer or existing inputs, or the coordinator's caps,
   guardrails, check of it and brief for it (`improve_step.forbidden`,

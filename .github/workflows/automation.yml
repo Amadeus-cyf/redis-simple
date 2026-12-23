@@ -86,6 +86,10 @@ jobs:
       judge_pr: ${{ steps.plan.outputs.judge_pr }}
       judge_key: ${{ steps.plan.outputs.judge_key }}
       judge_attempts: ${{ steps.plan.outputs.judge_attempts }}
+      evals: ${{ steps.plan.outputs.evals }}
+      evals_pr: ${{ steps.plan.outputs.evals_pr }}
+      evals_head: ${{ steps.plan.outputs.evals_head }}
+      evals_attempts: ${{ steps.plan.outputs.evals_attempts }}
 
     steps:
       - uses: actions/checkout@v7
@@ -111,6 +115,9 @@ jobs:
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
           # `off` keeps the review loop from starting the model judge.
           CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}
+          # `off` keeps it from starting the evaluations of an improve
+          # pull request at the head it gave an LGTM (improve_evals.py).
+          IMPROVE_EVALS: ${{ vars.IMPROVE_EVALS }}
           # `off` keeps the research loop from proposing the week's
           # improvement to the automation (improve_step.py).
           AUTO_IMPROVE: ${{ vars.AUTO_IMPROVE }}
@@ -161,6 +168,39 @@ jobs:
           gh workflow run change-eval.yml --repo "${GITHUB_REPOSITORY}"
           --ref main -f "pr=${NUMBER}" -f "key=${KEY}"
           -f "attempts=${ATTEMPTS}"
+
+  # The evaluations score an improve pull request's definitions against
+  # main's once the review loop has given its head an LGTM
+  # (improve_evals.py). This job only starts them; their own jobs hold the
+  # model's token, and each posts its scorecard on the pull request for
+  # the owner. The scores decide nothing.
+  evals:
+    name: Start the evaluations
+    needs: decide
+    if: >-
+      inputs.loop == 'review' && needs.decide.outputs.evals != '' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # starts the evaluations' workflows
+    steps:
+      - name: Start each evaluation for the pull request's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.decide.outputs.evals_pr }}
+          HEAD: ${{ needs.decide.outputs.evals_head }}
+          ATTEMPTS: ${{ needs.decide.outputs.evals_attempts }}
+          EVALS: ${{ needs.decide.outputs.evals }}
+        run: |
+          # Each item is <workflow>:<key>, with no spaces, so word
+          # splitting is wanted.
+          # shellcheck disable=SC2086
+          for item in ${EVALS}; do
+            gh workflow run "${item%%:*}" --repo "${GITHUB_REPOSITORY}" \
+              --ref main -f "definition_ref=${HEAD}" -f baseline=true \
+              -f "attempts=${ATTEMPTS}" -f "pr=${NUMBER}" -f "key=${item#*:}"
+          done
 
   agent:
     # A fixed name: GitHub shows a skipped job's name unevaluated. The
@@ -635,9 +675,10 @@ jobs:
 
   record:
     name: Record
-    # After the judge's dispatch too: runs of a loop are serialized, so the
-    # next one then finds that grading and never starts it twice.
-    needs: [decide, judge, agent, agent_2, review_input, reviewer, review_post, codex, publish]
+    # After the judge's and the evaluations' dispatches too: runs of a loop
+    # are serialized, so the next one then finds those runs and never
+    # starts one twice.
+    needs: [decide, judge, evals, agent, agent_2, review_input, reviewer, review_post, codex, publish]
     if: always() && needs.decide.result == 'success'
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}

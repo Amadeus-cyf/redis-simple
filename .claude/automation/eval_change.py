@@ -104,7 +104,8 @@ QUESTIONS = {
 VERDICTS = ("ok", "flag")
 # What scores a changed file against main's version on known answers, and
 # how the owner starts it for a pull request's head: each runs an agent or
-# a model on every task, so the review loop starts none of them itself.
+# a model on every task, so the review loop starts them itself only for an
+# improve pull request, at the head it gave an LGTM (improve_evals.py).
 EVALUATIONS = (
     (".claude/agents/auto-review.md", "review-eval.yml",
      "-f definition_ref={head} -f baseline=true"),

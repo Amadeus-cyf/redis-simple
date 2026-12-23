@@ -43,6 +43,10 @@ A run's rules (README.md, "Coordinator"):
   the agents for change-eval.yml to grade (change_judge.py), which the
   worker's judge job starts. It waits while Claude waits, and its grade
   decides nothing.
+- Evaluations: such a run also starts, for an improve pull request whose
+  head has the review loop's LGTM, the evaluations of each definition it
+  changes against main's (improve_evals.py), through the worker's evals
+  job. They wait while Claude waits, and their scores decide nothing.
 
 Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
@@ -56,8 +60,10 @@ dispatch's kind input), HINT, RETRY (the dispatch's retry input: a held
 pull request to release, refused with kind smoke or anything but a
 number), REF (the run's branch: main, or one a feature
 test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, RUN_URL, and
-CHANGE_JUDGE (the repository variable: "off" starts no model judge), and
-AUTO_IMPROVE (the repository variable: "off" proposes no improvement).
+CHANGE_JUDGE (the repository variable: "off" starts no model judge),
+IMPROVE_EVALS (the repository variable: "off" starts no evaluation of an
+improve pull request), and AUTO_IMPROVE (the repository variable: "off"
+proposes no improvement).
 record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
 when claude-code-action started Claude, which it skips for a workflow file
 that differs from main's), USAGE_LIMIT ("true" when the transcript shows
@@ -85,6 +91,7 @@ import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.RESEARCH)
 import change_judge  # noqa: E402
+import improve_evals  # noqa: E402
 import improve_step  # noqa: E402
 import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
@@ -151,6 +158,8 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
              ".github/workflows/automation.yml",
              ".github/workflows/edit-eval.yml",
              ".github/workflows/change-eval.yml",
+             ".github/workflows/review-eval.yml",
+             ".github/workflows/implementation-eval.yml",
              ".github/workflows/benchmark.yml", "scripts/measure/")
 
 # How a run ended (its log line's "outcome"):
@@ -281,6 +290,8 @@ HARD_RULES = """\
   automation: `.claude/agents/`, `.claude/automation/`,
   `.github/workflows/auto-research.yml`, `.github/workflows/auto-review-fix.yml`,
   `.github/workflows/edit-eval.yml`, `.github/workflows/change-eval.yml`,
+  `.github/workflows/review-eval.yml`,
+  `.github/workflows/implementation-eval.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
   `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's
@@ -829,8 +840,8 @@ never changes what decides, runs, or judges it does not apply. These do:
   automation: a cap, a wait, a rule, a test, or a gate.
 - When nothing needs a change, open nothing: report `done` true and
   `pr` null, say what you checked in `summary`, and give one ledger line
-  for each cause you looked at, one for the guidance, and one for the
-  models."""
+  for each cause you looked at, one for each verdict on the improvements
+  merged lately, one for the guidance, and one for the models."""
 
 
 def brief(plan_, decision, definition, *, notes="", run_url="",
@@ -1065,6 +1076,10 @@ def log_line(plan_, outcome, *, run, report, after):
         line["retry"] = plan_["retry"]
     if plan_.get("judge"):
         line["judge"] = {key: plan_["judge"][key] for key in ("pr", "key")}
+    if plan_.get("evals"):
+        line["evals"] = {"pr": plan_["evals"]["pr"],
+                         "head": plan_["evals"]["head"],
+                         "runs": plan_["evals"]["runs"]}
     line.update(run)
     line["outcome"] = outcome
     if line["action"] == "implement" and line["agent"] == "auto-research":
@@ -1386,6 +1401,14 @@ def summary_markdown(plan_, outcome=None, line=None):
                      f"`{judge['key']}`, {judge['attempts']} runs)"))
     elif plan_.get("judge_why"):
         rows.append(("Model judge", f"none: {plan_['judge_why']}"))
+    if plan_.get("evals"):
+        evals = plan_["evals"]
+        runs = ", ".join(f"{run['workflow'].removesuffix('.yml')} "
+                         f"(`{run['key']}`)" for run in evals["runs"])
+        rows.append(("Evaluations", f"score #{evals['pr']} at "
+                     f"`{evals['head'][:7]}` against main: {runs}"))
+    elif plan_.get("evals_why"):
+        rows.append(("Evaluations", f"none: {plan_['evals_why']}"))
     due = due_notice(plan_)
     if due:
         rows.append(("Owner notice", f"on #{due['pr']}, for `{due['key']}`"))
@@ -1850,14 +1873,19 @@ def command_decide(arguments, now=None):
         second = None
     relay(result, env["event"])
     relay(second[0] if second else None, env["event"])
-    # Beside the run's step, the model judge may grade a pull request's
-    # change to the agents (change_judge.py), on main's live review runs.
+    # Beside the run's step, on main's live review runs, the model judge
+    # may grade a pull request's change to the agents (change_judge.py),
+    # and the evaluations may score an improve pull request's definitions
+    # at the head the loop gave an LGTM (improve_evals.py).
     if (loop == "review" and env["mode"] == "live" and
-            env["ref"] == "main" and kind != "smoke" and
-            os.environ.get("CHANGE_JUDGE", "") != "off"):
-        result["judge"], result["judge_why"] = change_judge.pending(
-            Rest(), now, waits=claude_waits(log, now, weekly),
-            max_auto=MAX_AUTO)
+            env["ref"] == "main" and kind != "smoke"):
+        waits = claude_waits(log, now, weekly)
+        if os.environ.get("CHANGE_JUDGE", "") != "off":
+            result["judge"], result["judge_why"] = change_judge.pending(
+                Rest(), now, waits=waits, max_auto=MAX_AUTO)
+        if os.environ.get("IMPROVE_EVALS", "") != "off":
+            result["evals"], result["evals_why"] = improve_evals.pending(
+                Rest(), waits=waits)
     ledger = read_text(os.path.join(arguments.state, "ledger.md"))
     rejected = read_text(os.path.join(arguments.state,
                                       "tried-and-rejected.md"))
@@ -1908,6 +1936,13 @@ def command_decide(arguments, now=None):
     write_output("judge_pr", str(judge.get("pr") or ""))
     write_output("judge_key", judge.get("key") or "")
     write_output("judge_attempts", str(judge.get("attempts") or ""))
+    evals = result.get("evals") or {}
+    write_output("evals_pr", str(evals.get("pr") or ""))
+    write_output("evals_head", evals.get("head") or "")
+    write_output("evals_attempts", str(evals.get("attempts") or ""))
+    # workflow:key items, one for each evaluation to start.
+    write_output("evals", " ".join(f"{run['workflow']}:{run['key']}"
+                                   for run in evals.get("runs") or ()))
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     plan_2 = second[0] if second else None
     write_output("agent_2", (plan_2["agent"] or "") if plan_2 else "")

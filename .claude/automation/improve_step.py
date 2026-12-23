@@ -13,8 +13,10 @@ evaluation task; it adopts what Anthropic's and OpenAI's latest agent
 guidance shows they lack (GUIDANCE); and it adapts them to newer models,
 leaving the workflows' model lines to the owner. The review
 loop reviews and fixes it like any pull request labeled auto-loop, the
-model judge grades it (change_judge.py), and the owner merges it or not.
-When the step is not due, the turn is research's.
+model judge grades it (change_judge.py), the evaluations score each
+definition it changes against main's once its head has the loop's LGTM
+(improve_evals.py), and the owner merges it or not. When the step is not
+due, the turn is research's.
 
 pending() says whether it is due. All of these must hold:
 - it is Sunday in Asia/Tokyo, or a dispatch asks for the step;
@@ -33,10 +35,14 @@ What went wrong, from the run log and GitHub over the last WINDOW:
 The notes the agents left for the owner follow it, to explain it. The
 pull requests merged by hand that changed what decides, briefs, runs, or
 judges the automation come with it, and so do earlier improve pull
-requests, so that nothing they fixed is proposed again.
+requests, so that nothing they fixed is proposed again. Those merged in
+the last WINDOW come with what their bodies say they fixed and adopted,
+and how each step ran since their merge (merged_improvements()): the
+agent checks against the runs whether each fix held.
 
 An improve pull request may not change the workflows, the benchmark
-judge, the model judge's choice, this file, the improve agent's own
+judge, what the model judge and the evaluations take up, this file, the
+improve agent's own
 definition, an evaluation's scorer or its existing inputs (new inputs
 are welcome), the coordinator's caps and guardrails, or the
 coordinator's check of such a pull request and its brief for the agent
@@ -100,6 +106,7 @@ ITEMS = 50            # items of evidence the agent gets
 EARLIER = 10          # earlier improve pull requests it gets
 BY_HAND = 20          # pull requests merged by hand it gets
 TEXT = 300            # characters of each item's text
+SECTION = 2000        # characters of each section of a merged one's body
 POSTED_ON = 15        # driven pull requests whose posts are read
 
 # What an improve pull request may not change. A path that ends in "/"
@@ -107,7 +114,8 @@ POSTED_ON = 15        # driven pull requests whose posts are read
 FORBIDDEN = (".github/", "scripts/measure/",
              ".claude/agents/auto-improve.md",
              ".claude/automation/improve_step.py",
-             ".claude/automation/change_judge.py")
+             ".claude/automation/change_judge.py",
+             ".claude/automation/improve_evals.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.
 EVAL_INPUTS = (".claude/automation/eval/",
@@ -137,6 +145,55 @@ def moment(text):
     except ValueError:
         return None
     return value if value.tzinfo else None
+
+
+def section(body, heading, limit=SECTION):
+    """The text under `## <heading>` in a pull request's body, up to the
+    next `## ` heading, with its lines kept, clipped to `limit`
+    characters ('' when there is none)."""
+    text = str(body or "").replace("\r", "")
+    match = re.search(rf"^## {re.escape(heading)}[ \t]*\n(.*?)(?=^## |\Z)",
+                      text, re.MULTILINE | re.DOTALL)
+    found = match[1].strip() if match else ""
+    return found[:limit] + "…" if len(found) > limit else found
+
+
+def ran_since(log, since):
+    """How each step ran in the live run log after `since`, as {action:
+    {"runs": n, "failed": n}}: a fix whose step has not run since its
+    merge has not been shown to hold."""
+    runs, failed = collections.Counter(), collections.Counter()
+    for record in log:
+        when = moment(record.get("time"))
+        if not when or when <= since or record.get("mode") != "live":
+            continue
+        action = record.get("action") or "none"
+        runs[action] += 1
+        failed[action] += record.get("outcome") in FAILED
+    return {action: {"runs": runs[action], "failed": failed[action]}
+            for action in sorted(runs)}
+
+
+def merged_improvements(closed, log, now):
+    """The improve pull requests merged in the last WINDOW, newest first:
+    what each body's `## Causes` and `## From the guidance` say it fixed
+    and adopted, and how each step ran since its merge, so the agent can
+    tell a fix that held from one that did not, or that has not been
+    tried yet."""
+    found = []
+    for pull in closed:
+        merged = moment(pull.get("merged_at"))
+        if (not merged or merged < now - WINDOW or
+                not pull["head"]["ref"].startswith(BRANCH_PREFIX)):
+            continue
+        found.append({"pr": pull["number"], "title": clip(pull["title"]),
+                      "merged": pull["merged_at"],
+                      "causes": section(pull.get("body"), "Causes"),
+                      "guidance": section(pull.get("body"),
+                                          "From the guidance"),
+                      "ran_since": ran_since(log, merged)})
+    found.sort(key=lambda item: moment(item["merged"]), reverse=True)
+    return found[:EARLIER]
 
 
 def bindings(source):
@@ -330,17 +387,21 @@ def pending(rest, log, now, repository=REPOSITORY, asked=False):
 
     wrong = newest(item for item in found if item["kind"] != NOTES)
     notes = newest(item for item in found if item["kind"] == NOTES)
+    merged = merged_improvements(closed, log, now)
     since = (now - WINDOW).astimezone(TOKYO).date().isoformat()
     if wrong:
         count = f"{len(wrong)} sign{'s' if len(wrong) != 1 else ''}"
         signs = f"{count} since {since} that the automation could do better"
     else:
         signs = f"nothing went wrong since {since}"
+    held = ("whether " + " and ".join(f"#{item['pr']}'s" for item in merged)
+            + " changes held, " if merged else "")
     step = {"action": "improve", "pr": None,
-            "reason": f"{signs}, and the week's agent guidance and models",
+            "reason": (f"{signs}, {held}and the week's agent guidance and "
+                       "models"),
             "research_base": head, "evidence": (wrong + notes)[:ITEMS],
             "changed_by_hand": by_hand[:BY_HAND],
-            "earlier": earlier[:EARLIER]}
+            "earlier": earlier[:EARLIER], "merged_improvements": merged}
     return step, step["reason"]
 
 

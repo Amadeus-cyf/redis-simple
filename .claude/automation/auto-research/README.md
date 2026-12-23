@@ -116,6 +116,13 @@ research's otherwise. A dispatch with `improve` asks for one any day.
   the model judge and the owner take it like any labeled PR.
 - **Guidance:** what Anthropic's and OpenAI's latest agent posts show the
   agents lack, a commit each citing its post (`improve_step.GUIDANCE`).
+- **Proof:** each change ends `✅ Proven` (its case fails on main) or
+  `❔ Unproven`; `## Checks` lists the unproven ones with their commits.
+- **Evaluations:** at the head the review loop gives an LGTM, each
+  evaluation of a changed definition runs it against main's and posts its
+  scorecard on the PR ([improve_evals.py](../improve_evals.py)).
+- **Real runs:** the next turns check each merged one's causes against
+  the runs since its merge: `held`, `recurred` (first in line), `too early`.
 - **Models:** what a newer Claude or OpenAI model needs in the agents. The
   owner switches the workflows' `--model` after the evaluations.
 - **Nothing left to change:** the turn completes as `rejected`, with a
@@ -127,6 +134,7 @@ research's otherwise. A dispatch with `improve` asks for one any day.
 log=$(mktemp)
 git fetch origin auto-research-state && git show FETCH_HEAD:runs.jsonl > "$log"
 python3 .claude/automation/improve_step.py pending --log "$log" --asked
+python3 .claude/automation/improve_evals.py pending
 ```
 
 ## Evaluating the research agent

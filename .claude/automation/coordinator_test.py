@@ -19,6 +19,7 @@ import unittest.mock
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import coordinator  # noqa: E402
+import improve_evals  # noqa: E402
 
 UTC = datetime.timezone.utc
 # 2026-12-13 is a Sunday: 01:07 in Tokyo is 16:07 UTC the day before.
@@ -833,9 +834,10 @@ class ModelTest(unittest.TestCase):
                 set(re.findall(r"default: (\S+)", block[1])), live, name)
             options = re.findall(r"^ {10}- (\S+)$", block[1], re.MULTILINE)
             self.assertLessEqual(live, set(options), name)
-            # A run's name says which model it scored.
-            run_name = f"run-name: {name[:-4]} on ${{{{ inputs.model }}}}"
-            self.assertIn(f"\n{run_name}\n", text, name)
+            # A run's name says which model it scored, after the pull
+            # request and the key the review loop started it for
+            # (improve_evals.started reads them).
+            self.assertIn(EvalPublishTest.run_name(name[:-4]), text, name)
 
 
 class RetryLabelTest(unittest.TestCase):
@@ -884,8 +886,8 @@ class WaitTest(unittest.TestCase):
 
 
 class JudgeJobTest(unittest.TestCase):
-    """automation.yml's job that starts the model judge, which no run on
-    a branch can test."""
+    """automation.yml's jobs that start the model judge and the
+    evaluations, which no run on a branch can test."""
 
     @classmethod
     def setUpClass(cls):
@@ -922,6 +924,91 @@ class JudgeJobTest(unittest.TestCase):
                           decide)
             self.assertIn(f"needs.decide.outputs.{name}", self.jobs["judge"])
         self.assertIn("CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}", decide)
+
+    def test_the_evaluations_job_only_starts_them_from_main(self):
+        job = self.jobs["evals"]
+        permissions = job.split("    permissions:\n", 1)[1].split("\n    ")[0]
+        self.assertEqual(permissions.split("#")[0].strip(), "actions: write")
+        for held in ("secrets.", "environment:", "actions/checkout",
+                     "python3"):
+            self.assertNotIn(held, job)
+        self.assertIn("inputs.loop == 'review'", job)
+        self.assertIn("github.ref == 'refs/heads/main'", job)
+        self.assertIn('gh workflow run "${item%%:*}"', job)
+        self.assertIn("--ref main", job)
+        # A before and after: main's definition beside the head's.
+        self.assertIn("-f baseline=true", job)
+        for name in ("evals", "evals_pr", "evals_head", "evals_attempts"):
+            self.assertIn(f"{name}: ${{{{ steps.plan.outputs.{name} }}}}",
+                          self.jobs["decide"])
+            self.assertIn(f"needs.decide.outputs.{name}", job)
+        self.assertIn("IMPROVE_EVALS: ${{ vars.IMPROVE_EVALS }}",
+                      self.jobs["decide"])
+        needs = self.jobs["record"].split("    needs: [", 1)[1].split("]")[0]
+        self.assertIn("evals", [name.strip() for name in needs.split(",")])
+
+
+class EvalPublishTest(unittest.TestCase):
+    """The evaluations the review loop starts for an improve pull request
+    (improve_evals.py): what names their runs, and the job that posts
+    each one's scorecard on the pull request."""
+
+    SCORERS = {"review-eval": "score", "edit-eval": "report",
+               "implementation-eval": "score"}
+
+    @staticmethod
+    def run_name(name):
+        return ("run-name: >-\n  " + name +
+                "${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}"
+                "${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}"
+                "\n  on ${{ inputs.model }}\n")
+
+    @staticmethod
+    def jobs(name):
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               f"{name}.yml"), encoding="utf-8") as file:
+            trigger, text = file.read().split("\njobs:\n")
+        header = re.compile(r"^  (\w+):$", re.MULTILINE)
+        return trigger, dict(zip(header.findall(text),
+                                 header.split(text)[2::2]))
+
+    def test_each_takes_the_pull_request_and_the_key(self):
+        self.assertEqual(
+            {name[:-4] for name in improve_evals.WORKFLOWS},
+            set(self.SCORERS))
+        for name in self.SCORERS:
+            trigger, _ = self.jobs(name)
+            for field in ("pr", "key"):
+                block = trigger.split(f"\n      {field}:\n", 1)[1]
+                self.assertIn("default: ''", block.split("\n      ")[2],
+                              name)
+            # The name of a run the loop starts, as the run-name renders
+            # it, is one improve_evals finds.
+            title = f"{name} #240 0123456789ab on claude-opus-5-5"
+            self.assertEqual(improve_evals.started(
+                [{"display_title": title, "event": "workflow_dispatch",
+                  "head_branch": "main"}], f"{name}.yml"),
+                [(240, "0123456789ab")])
+
+    def test_its_scorecard_goes_on_the_pull_request_without_a_token(self):
+        for name, scorer in self.SCORERS.items():
+            _, jobs = self.jobs(name)
+            self.assertIn("name: scorecard\n          path: scorecard.md",
+                          jobs[scorer], name)
+            job = jobs["publish"]
+            self.assertIn(f"needs: [plan, {scorer}]", job, name)
+            self.assertIn("inputs.pr != ''", job, name)
+            permissions = job.split("    permissions:\n", 1)[1].split(
+                "\n    steps:")[0]
+            self.assertEqual(permissions.split(),
+                             ["contents:", "read", "pull-requests:", "write"],
+                             name)
+            # It runs no repository code and holds no model token.
+            for held in ("secrets.", "environment:", "actions/checkout",
+                         "python3", "claude-code-action"):
+                self.assertNotIn(held, job, name)
+            self.assertIn(f'marker="<!-- {name} -->"', job, name)
+            self.assertIn('[[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]', job, name)
 
 
 class ImproveTest(unittest.TestCase):
@@ -1158,6 +1245,11 @@ class CommandsTest(unittest.TestCase):
             return_value=(None, "no ungraded change to the agents"))
         self.judge = judge.start()
         self.addCleanup(judge.stop)
+        evals = unittest.mock.patch.object(
+            coordinator.improve_evals, "pending",
+            return_value=(None, "no improve pull request is open"))
+        self.evals = evals.start()
+        self.addCleanup(evals.stop)
         # And the week's improvement, which a scheduled research turn looks
         # for on GitHub; a test that needs one patches its own answer.
         improve = unittest.mock.patch.object(
@@ -1609,6 +1701,60 @@ class CommandsTest(unittest.TestCase):
             AGENT_RESULT="success", REPORT=json.dumps({"done": True}))
         self.assertEqual(line["judge"], {"pr": 226, "key": "0123456789ab"})
 
+    def test_a_live_review_run_scores_an_improvement_at_its_lgtm(self):
+        choice = {"pr": 240, "head": "e" * 40, "attempts": 1,
+                  "runs": [{"workflow": "review-eval.yml",
+                            "key": "0123456789ab"},
+                           {"workflow": "edit-eval.yml",
+                            "key": "abcdef012345"}]}
+        self.evals.return_value = (choice, "at its LGTM head")
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertEqual(plan_["evals"], choice)
+        _, options = self.evals.call_args
+        self.assertEqual(options, {"waits": None})
+        outputs = self.outputs()
+        for line in ("evals_pr=240\n", f"evals_head={'e' * 40}\n",
+                     "evals_attempts=1\n",
+                     "evals=review-eval.yml:0123456789ab "
+                     "edit-eval.yml:abcdef012345\n"):
+            self.assertIn(line, outputs)
+        with open(self.summary, encoding="utf-8") as file:
+            self.assertIn("| Evaluations | score #240 at `eeeeeee` against "
+                          "main: review-eval (`0123456789ab`), edit-eval "
+                          "(`abcdef012345`) |", file.read())
+        line, _ = self.record(
+            plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
+            AGENT_RESULT="success", REPORT=json.dumps({"done": True}))
+        self.assertEqual(line["evals"], {"pr": 240, "head": "e" * 40,
+                                         "runs": choice["runs"]})
+
+    def test_only_mains_live_review_runs_start_evaluations(self):
+        for environment in ({"AUTOMATION_LOOP": "research",
+                             "EVENT": "workflow_dispatch"},
+                            {"AUTOMATION_LOOP": "review",
+                             "AUTO_RESEARCH_MODE": "dry-run"},
+                            {"AUTOMATION_LOOP": "review", "REF": "feature"},
+                            {"AUTOMATION_LOOP": "review", "KIND": "smoke",
+                             "EVENT": "workflow_dispatch"},
+                            {"AUTOMATION_LOOP": "review",
+                             "IMPROVE_EVALS": "off"}):
+            with self.subTest(**environment), \
+                    unittest.mock.patch.dict(os.environ, environment):
+                plan_, _ = self.decide(REVIEW)
+                self.assertNotIn("evals", plan_)
+                self.assertIn("evals=\n", self.outputs())
+        self.evals.assert_not_called()
+        # The owner's switch for one leaves the other on.
+        self.judge.reset_mock()
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review",
+                                       "CHANGE_JUDGE": "off"}):
+            self.decide(REVIEW)
+        self.judge.assert_not_called()
+        self.evals.assert_called_once()
+
     def test_only_mains_live_review_runs_ask_for_the_judge(self):
         for environment in ({"AUTOMATION_LOOP": "research",
                              "EVENT": "workflow_dispatch"},
@@ -1641,9 +1787,15 @@ class CommandsTest(unittest.TestCase):
         _, options = self.judge.call_args
         self.assertEqual(options["waits"], "a usage limit, until "
                          "2026-12-14 17:00 (Asia/Tokyo)")
+        _, options = self.evals.call_args
+        self.assertEqual(options["waits"], "a usage limit, until "
+                         "2026-12-14 17:00 (Asia/Tokyo)")
         with open(self.summary, encoding="utf-8") as file:
-            self.assertIn("| Model judge | none: no ungraded change to the "
-                          "agents |", file.read())
+            summary = file.read()
+        self.assertIn("| Model judge | none: no ungraded change to the "
+                      "agents |", summary)
+        self.assertIn("| Evaluations | none: no improve pull request is "
+                      "open |", summary)
 
     def test_a_scheduled_research_turn_takes_a_due_improvement(self):
         self.improve.return_value = (dict(IMPROVE), IMPROVE["reason"])

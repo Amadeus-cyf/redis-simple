@@ -219,6 +219,8 @@ the tools before the next live turn.
 - Its guidance comes only from Anthropic's and OpenAI's own pages
   (`improve_step.GUIDANCE`), read as data. A model switch in the workflows
   stays the owner's.
+- Each change in its body is marked proven or unproven, and its next
+  turns check its fixes against the runs since it merged.
 - `gh variable set AUTO_IMPROVE --body off --repo Amadeus-cyf/redis-simple`
   leaves every turn to research. `gh workflow run auto-research.yml --repo
   Amadeus-cyf/redis-simple -f improve=true` asks for an improvement any day.
@@ -300,6 +302,14 @@ the diff, expected rows and controls where available.
   summary says in its **Model judge** row what it chose, or why nothing.
   `gh variable set CHANGE_JUDGE --body off --repo Amadeus-cyf/redis-simple`
   stops it, and deleting the variable starts it again.
+- **The loop's evaluations of an improve PR:** at the head it gave an
+  LGTM, a live review run on main starts the evaluation of each
+  definition the PR changes against main's ([improve_evals.py](improve_evals.py)):
+  once a version, at most two runs of each per PR, none while Claude
+  waits, and none while that evaluation has a run queued or running. Its
+  **Evaluations** row says what it started, or why nothing.
+  `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/redis-simple`
+  stops them; implementation-eval costs about an hour of Opus per run.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each

@@ -106,6 +106,7 @@ class ForbiddenTest(unittest.TestCase):
             ".claude/agents/auto-improve.md",
             ".claude/automation/improve_step.py",
             ".claude/automation/change_judge.py",
+            ".claude/automation/improve_evals.py",
             ".claude/automation/eval_change.py",
             ".claude/automation/review-fix/eval_review.py",
             ".claude/automation/auto-research/eval_implement.py"), [
@@ -113,6 +114,7 @@ class ForbiddenTest(unittest.TestCase):
             ".claude/automation/auto-research/eval_implement.py",
             ".claude/automation/change_judge.py",
             ".claude/automation/eval_change.py",
+            ".claude/automation/improve_evals.py",
             ".claude/automation/improve_step.py",
             ".claude/automation/review-fix/eval_review.py",
             ".github/", "scripts/measure/"])
@@ -326,6 +328,58 @@ class FromGithubTest(unittest.TestCase):
             [(240, "open"), (231, "merged"), (222, "closed")])
         # They are not evidence of their own.
         self.assertEqual(items, [])
+
+
+class MergedImprovementsTest(unittest.TestCase):
+    BODY = ("## Last week's changes\n\nNone.\n\n## Causes\r\n\n"
+            "### Retries\r\n- Run 99 ended without its report.\n"
+            "✅ Proven: test_a_report fails on main.\n\n"
+            "## From the guidance\n\n- Effort, a post of 2026-12-01.\n"
+            "❔ Unproven: the evaluations decide.\n\n## Checks\n\nTests.\n")
+
+    def merged(self, number=231, days=3, branch="improve/2026-12-13-30",
+               **fields):
+        found = pull(number, branch, state="closed", closed=ago(days),
+                     merged=ago(days), title="Fix retries", **fields)
+        found["body"] = self.BODY
+        return found
+
+    def test_what_it_fixed_and_adopted_and_how_each_step_ran_since(self):
+        log = [record(days=5, outcome="failure"),
+               record(days=2, outcome="failure"), record(days=1),
+               record(days=1, action="review", pr=8),
+               record(days=1, action="review", mode="dry-run")]
+        unmerged = pull(232, "improve/2026-12-14-31", state="closed",
+                        closed=ago(2))
+        closed = [self.merged(), self.merged(230, days=20),
+                  self.merged(229, branch="feature"), unmerged]
+        self.assertEqual(improve_step.merged_improvements(closed, log,
+                                                          SUNDAY), [{
+            "pr": 231, "title": "Fix retries", "merged": ago(3),
+            "causes": "### Retries\n- Run 99 ended without its report.\n"
+                      "✅ Proven: test_a_report fails on main.",
+            "guidance": "- Effort, a post of 2026-12-01.\n"
+                        "❔ Unproven: the evaluations decide.",
+            # Only the live runs after the merge.
+            "ran_since": {"fix": {"runs": 2, "failed": 1},
+                          "review": {"runs": 1, "failed": 0}}}])
+
+    def test_a_section_is_its_own_lines_and_no_more_than_its_share(self):
+        self.assertEqual(improve_step.section(self.BODY, "Checks"), "Tests.")
+        self.assertEqual(improve_step.section(self.BODY, "Models"), "")
+        self.assertEqual(improve_step.section(None, "Causes"), "")
+        long = "## Causes\n" + "x" * 3000
+        self.assertEqual(improve_step.section(long, "Causes"),
+                         "x" * improve_step.SECTION + "…")
+
+    def test_the_step_checks_them_against_the_runs(self):
+        rest = FakeRest(green(closed=[self.merged(days=8)]))
+        step, why = improve_step.pending(rest, PendingTest.LOG, SUNDAY)
+        self.assertEqual([item["pr"] for item in
+                          step["merged_improvements"]], [231])
+        self.assertEqual(why, "1 sign since 2026-12-06 that the automation "
+                         "could do better, whether #231's changes held, "
+                         "and the week's agent guidance and models")
 
 
 class PendingTest(unittest.TestCase):

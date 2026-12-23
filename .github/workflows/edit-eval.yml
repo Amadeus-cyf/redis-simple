@@ -1,7 +1,14 @@
 name: edit-eval
-run-name: edit-eval on ${{ inputs.model }}
+run-name: >-
+  edit-eval${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}
+  on ${{ inputs.model }}
 
 # The owner dispatches from main. Only the definition text can come from a PR.
+# The review loop dispatches it too, with `pr` and `key`, for an improve
+# pull request at the head it gave an LGTM (improve_evals.py), once for
+# each version of the definitions: on a pull request, a job that runs no
+# repository code and holds no model token posts the scorecard as one
+# comment, edited in place.
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +34,14 @@ on:
           - claude-opus-5-5
           - claude-opus-5-6
         default: claude-opus-5-5
+      pr:
+        description: "Post the scorecard on this pull request (the review loop sets it for an improve pull request at the head it gave an LGTM, improve_evals.py)"
+        required: false
+        default: ''
+      key:
+        description: "With pr: the version of the definitions the review loop asked for (empty for the owner's runs)"
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -200,4 +215,74 @@ jobs:
         env:
           MATRIX: ${{ needs.plan.outputs.matrix }}
         shell: bash
-        run: python3 .claude/automation/eval_edits.py score --into scores | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 .claude/automation/eval_edits.py score --into scores | tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: scorecard
+          path: scorecard.md
+          retention-days: 90
+
+  # On a pull request (`pr`), a job that runs no repository code and holds
+  # no model token posts the scorecard as one comment, edited in place.
+  publish:
+    name: Post the scorecard
+    needs: [plan, report]
+    if: >-
+      always() && inputs.pr != '' && needs.plan.result == 'success' &&
+      (needs.report.result == 'success' || needs.report.result == 'failure')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # A scorer that failed may have left no scorecard; the comment says so.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: scorecard
+          path: scorecard
+      - name: Post or edit the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          KEY: ${{ inputs.key }}
+          REF: ${{ inputs.definition_ref }}
+          BASELINE: ${{ inputs.baseline }}
+          MODEL: ${{ inputs.model }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::pr must be a pull request number"
+            exit 1
+          fi
+          marker="<!-- edit-eval -->"
+          against="alone"
+          [[ "${BASELINE}" == true ]] && against="against main's"
+          {
+            echo "${marker}"
+            echo "**edit-eval** ran the fix and research agents' definitions at \`${REF}\` ${against}, on main's tasks and grader, on \`${MODEL}\`."
+            echo
+            if [[ ! -s scorecard/scorecard.md ]]; then
+              echo "No scorecard: the scoring job failed. See the run."
+            elif (( $(wc -c < scorecard/scorecard.md) > 60000 )); then
+              echo "The scorecard is too long for a comment: read it in the run's summary."
+            else
+              cat scorecard/scorecard.md
+            fi
+            echo
+            started="by the owner"
+            [[ -n "${KEY}" ]] && started="by the review loop, for version \`${KEY}\` of the definitions it scores"
+            echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}), started ${started}, $(date -u '+%Y-%m-%d %H:%M UTC'). Edited in place on every run. A task the pull request adds runs once it merges.</sub>"
+          } > comment.md
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and
+              (.body | startswith(\"${marker}\"))) | .id" | head -n 1)"
+          if [[ -n "${id}" ]]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" \
+              -F body=@comment.md --jq .html_url
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
+              -F body=@comment.md --jq .html_url
+          fi
