@@ -26,7 +26,7 @@ on:
         options:
           - claude-opus-5-5
           - claude-opus-5-6
-        default: claude-opus-5-5
+        default: claude-opus-5-6
 
 permissions:
   contents: read
