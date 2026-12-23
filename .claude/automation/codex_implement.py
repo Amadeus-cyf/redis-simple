@@ -24,6 +24,11 @@ import model_quota
 
 BASE = "repos/" + coordinator.REPOSITORY
 EDIT = {"implement", "fix", "fix-ci", "fix-flake"}
+# A CI or flaky-test fix opens a pull request of the fix agent's, and any
+# other step that opens one, research's: each title starts with its
+# agent's tag (auto-fix.md, auto-research.md), as auto-review.md checks.
+FIXES = {"fix-ci", "fix-flake"}
+FIX_TAG, RESEARCH_TAG = "[auto-fix] ", "[autoresearch] "
 FIELDS = {
     "result": {"type": "string", "enum": ["done", "blocked"]},
     "title": {"type": "string"}, "body": {"type": "string"},
@@ -199,6 +204,14 @@ test "$sha" = '{commit}' && test "$ref" = '{target}' && test "$before" = '{old}'
     return commit
 
 
+def opened_title(action, title):
+    """The title of the pull request `action` opens: `title` under the
+    step's tag, without a tag the model put there itself."""
+    for tag in (FIX_TAG, RESEARCH_TAG):
+        title = title.removeprefix(tag)
+    return (FIX_TAG if action in FIXES else RESEARCH_TAG) + title
+
+
 def publish(rest, writer, plan, step, answer, folder, patch, wait=time.sleep):
     fields = schema(plan)["properties"]
     if (not isinstance(answer, dict) or set(answer) != set(fields) or
@@ -239,10 +252,11 @@ def publish(rest, writer, plan, step, answer, folder, patch, wait=time.sleep):
     if tree:
         head = push(plan, tree, title)
     if not number:
+        opener = "auto-fix" if action in FIXES else "auto-research"
         pull = writer.send("POST", BASE + "/pulls", {
             "head": plan["branch"], "base": "main", "draft": True,
-            "title": "[autoresearch] " + title.removeprefix("[autoresearch] "),
-            "body": body + "\n\nOpened by auto-research with Codex."})
+            "title": opened_title(action, title),
+            "body": body + f"\n\nOpened by {opener} with Codex."})
         number = pull["number"]
     current = review.settle(rest, f"{BASE}/pulls/{number}",
                             lambda p: p["head"]["sha"] == head, wait)

@@ -29,8 +29,8 @@ wait for new CI or benchmark results.
   what "settle" moves to `## Dropped`.
 - Only a main CI failure or a flaky test can require a new repair PR.
   Use the assigned `fix_branch`. Check for existing repairs first.
-  Push, open a draft against main with title `[autoresearch] Area: what changes`
-  and label `autoresearch: ci fix`. Include the failing run, cause, change,
+  Push, open a draft against main with title `[auto-fix] Area: what changes`
+  and label `auto-fix: ci fix`. Include the failing run, cause, change,
   evidence, checks and supplied footer. Mark the new PR ready after local
   checks pass and the body is complete.
 - Work in a separate worktree with submodules initialized. Include

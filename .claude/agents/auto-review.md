@@ -129,7 +129,10 @@ the code around it, and the earlier rounds and their threads.
   tests (failure cases, death tests, fuzzers where asked), docs kept in
   step, every version pin moved together, one change in scope, no other
   pull request doing it, and no notes or logs committed. An `auto/` pull
-  request's title starts with `[autoresearch] ` (a should-fix when not).
+  request's title starts with the tag of the loop that opened it:
+  `[auto-fix] ` for the review loop's CI and flaky-test fixes (an
+  `auto/fix-ci-` or `auto/fix-flake-` branch), `[autoresearch] ` for the
+  research loop's (a should-fix when not).
 
 Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 **should-fix** (worth a round), **nit** (never a round by itself).
