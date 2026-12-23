@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Puts implementation-eval's agent in a sandbox that reaches Claude's API
+# and nothing else, on a Linux runner with sudo.
+#
+# The agent has a shell, and what it is scored on is public: the plants and
+# the scorer are on GitHub. The brief forbids the network and the scorer
+# leaves out a run whose transcript names it, but neither stops anyone. So
+# Claude Code itself runs in Anthropic's sandbox runtime (bubblewrap, a
+# network namespace of its own, a seccomp filter), and with it all that the
+# agent starts. It can write to the checkout, /tmp and Claude's own files.
+#
+# Usage: eval_sandbox.sh DIRECTORY CHECKOUT
+#
+# Writes DIRECTORY/claude, for claude-code-action's
+# path_to_claude_code_executable, and fails unless GitHub answers outside
+# the sandbox and nothing but Claude's API does inside.
+set -euo pipefail
+
+readonly RUNTIME="@anthropic-ai/sandbox-runtime@0.0.84"
+# The version claude-code-action installs, which its pin in
+# implementation-eval.yml names.
+readonly CLAUDE="@anthropic-ai/claude-code@2.1.356"
+readonly ALLOWED='["api.anthropic.com", "claude.ai", "platform.claude.com"]'
+
+directory="$(realpath -m "$1")"
+checkout="$(realpath "$2")"
+
+sudo apt-get install -y -q bubblewrap socat ripgrep > /dev/null
+npm install --global --silent --prefix "${directory}/npm" "${RUNTIME}" "${CLAUDE}"
+# Ubuntu lets no unprivileged program use a user namespace fully, and its
+# profile for bwrap takes the capabilities away from what bwrap starts: the
+# runtime needs both to build its sandbox.
+sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+profile=/etc/apparmor.d/bwrap-userns-restrict
+[[ ! -f "${profile}" ]] || sudo apparmor_parser -R "${profile}"
+
+# What Claude Code keeps, which has to exist to be writable. The runtime
+# sets TMPDIR to /tmp/claude and does not create it.
+mkdir -p "${HOME}/.claude" /tmp/claude
+[[ -f "${HOME}/.claude.json" ]] || echo '{}' > "${HOME}/.claude.json"
+cat > "${directory}/settings.json" << JSON
+{"network": {"allowedDomains": ${ALLOWED}, "deniedDomains": []},
+ "filesystem": {"denyRead": [], "allowRead": [], "denyWrite": [],
+   "allowWrite": ["${checkout}", "${HOME}/.claude", "${HOME}/.claude.json", "/tmp"]}}
+JSON
+cat > "${directory}/run" << SH
+#!/usr/bin/env bash
+exec "${directory}/npm/bin/srt" --settings "${directory}/settings.json" -- "\$@"
+SH
+cat > "${directory}/claude" << SH
+#!/usr/bin/env bash
+exec "${directory}/run" "${directory}/npm/bin/claude" "\$@"
+SH
+chmod +x "${directory}/run" "${directory}/claude"
+
+# The answer's HTTP status, 000 for none.
+status() {
+  "$@" curl --silent --output /dev/null --max-time 20 \
+    --write-out '%{http_code}' "${url}" || true
+}
+for url in https://github.com https://raw.githubusercontent.com \
+  https://api.github.com https://example.com; do
+  outside="$(status env)"
+  inside="$(status "${directory}/run")"
+  direct="$(status "${directory}/run" env -u HTTPS_PROXY -u https_proxy \
+    -u ALL_PROXY -u all_proxy)"
+  echo "${url}: ${outside} outside, ${inside} and ${direct} inside"
+  if [[ "${outside}" == 000 || "${inside}" != 000 || "${direct}" != 000 ]]; then
+    echo "::error::the sandbox does not hold ${url}, or the check saw nothing"
+    exit 1
+  fi
+done
+url=https://api.anthropic.com/v1/models
+if [[ "$(status "${directory}/run")" != 401 ]]; then
+  echo "::error::Claude's API is not reachable from the sandbox"
+  exit 1
+fi
+if "${directory}/run" sudo -n true 2> /dev/null ||
+  "${directory}/run" docker ps > /dev/null 2>&1; then
+  echo "::error::sudo or Docker works in the sandbox, which leads out of it"
+  exit 1
+fi
+version="$("${directory}/claude" --version)"
+echo "Claude Code ${version} runs in the sandbox"
