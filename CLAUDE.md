@@ -907,45 +907,52 @@ Before committing, run the relevant build and tests.
   (failed or held runs, repeated usage limits, the owner's posts on
   driven pull requests, and driven ones closed unmerged), with the
   agents' notes for the owner and the pull requests merged by hand that
-  changed the automation. It opens one pull request on an `improve/`
-  branch, in either loop's agents or what drives them (definitions,
-  briefs, skills, and the scripts that plan and check their steps), with
-  a commit of its own for each change: a fix for every cause it finds,
-  with a failing case (a unit test or a new evaluation task) that shows
-  the failure it would have prevented; each practice that Anthropic's
-  and OpenAI's latest agent guidance, read on their own pages
-  (`improve_step.GUIDANCE`), shows the agents lack, citing its post; and
-  what a newer Claude or OpenAI model needs. Switching the workflows'
-  model stays the owner's: the agent names the lines to change and the
-  evaluations to run first. The review loop, the model judge, and the
-  owner take it from there. Each change in its body ends proven (its
-  case fails on main and passes on the branch) or unproven, and
-  `## Checks` lists the unproven ones with their commits, so the owner
-  can merge the rest. Once the review loop has given its head an LGTM,
-  the loop starts the evaluation of each definition it changes against
-  main's, on main's tasks (`improve_evals.py`, from a live Decide on
-  `main`, and the worker's `evals` job, which may only start
-  workflows): once for each version of those definitions, at most two
-  runs of each per pull request, never while Claude waits or while that
-  evaluation has a run queued or running (a new one would cancel the
-  waiting one), and never when the variable `IMPROVE_EVALS` is `off`.
-  Each evaluation's `publish` job, which holds no model token and checks
-  out nothing, keeps one comment with its scorecard on the pull
-  request. The scores decide nothing. Each later turn gets the improve
-  pull requests merged in the last two weeks
-  (`improve_step.merged_improvements`), with how each step ran since,
-  and gives each of their causes a verdict from the runs: held,
-  recurred (a cause again, first in line), or too early.
-  When nothing is left to change, the turn completes as `rejected` with
-  a ledger line per cause, per verdict, one for the guidance and one
-  for the models, which the next turn's brief carries. Such a pull
-  request never
-  changes the workflows, `scripts/measure/`, the step's own files, an
-  evaluation's scorer or existing inputs, or the coordinator's caps,
-  guardrails, check of it and brief for it (`improve_step.forbidden`,
-  which `coordinator.pull_facts` applies at every step: one that does
-  goes to the owner). The variable `AUTO_IMPROVE` set to `off` leaves
-  every turn to research. Keep
+  changed the automation. It opens one draft pull request on an
+  `improve/` branch, in either loop's agents or what drives them
+  (definitions, briefs, skills, the scripts that plan and check their
+  steps, and the model in `.claude/automation/models.json`), with at
+  most three changes, a commit each: fixes for causes it finds,
+  practices that Anthropic's and OpenAI's latest agent guidance, read
+  on their own pages (`improve_step.GUIDANCE`), shows the agents lack,
+  citing the post, and a newer Claude model.
+- A change to the automation's agents that the improve agent proposes
+  stays only if real runs prove it (`improve_evals.py`, from a live
+  Decide on `main`, and the worker's `evals` job, which starts the
+  evaluations and keeps one comment with the verdicts). No other pull
+  request gets these runs.
+  - Proof: the commit's `Proof:` line names the evaluation task it
+    fixes. That task runs three times on the branch and three on main:
+    proven is 3 of 3 on the branch and at most 1 of 3 on main. A script
+    change names a unit test instead, which CI's `Improve proofs` job
+    runs on the commit and on main (`improve_units.py`). Briefs, skills
+    and docs need none.
+  - Harm: at the head the review loop gave an LGTM, every task of each
+    changed definition runs against main's. A task that did worse runs
+    three times more, and worse again counts.
+  - A newer model runs every evaluation against main's model, and a tie
+    keeps it.
+  - What is unproven or worse is reverted by the fix agent (`settle`),
+    commit by commit. When nothing is left, it closes the pull request.
+    The owner merges what remains.
+  - An attempt without a result runs again, up to three runs, and then
+    goes to the owner. Nothing starts while Claude waits, while that
+    evaluation has a run queued or running (a new one would cancel the
+    waiting one), or when the variable `IMPROVE_EVALS` is `off`.
+  - A branch supplies data only: definitions, a model's name and new
+    task files (`eval_tasks.py`). Main's workflows and scorers run them.
+- Each later improve turn gets the improve pull requests merged in the
+  last two weeks (`improve_step.merged_improvements`), with how each step
+  ran since, and gives each of their causes a verdict from the runs:
+  held, recurred (a cause again, first in line), or too early. When
+  nothing is left to change, the turn completes as `rejected` with a
+  ledger line per cause, per verdict, one for the guidance and one for
+  the models, which the next turn's brief carries. An improve pull
+  request never changes the workflows, `scripts/measure/`, the step's
+  own files, an evaluation's scorer or existing inputs, or the
+  coordinator's caps, guardrails, check of it and brief for it
+  (`improve_step.forbidden`, which `coordinator.pull_facts` applies at
+  every step: one that does goes to the owner). The variable
+  `AUTO_IMPROVE` set to `off` leaves every turn to research. Keep
   `improve_step.FORBIDDEN` and `GUARDS`, `coordinator.improve_brief`,
   and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:

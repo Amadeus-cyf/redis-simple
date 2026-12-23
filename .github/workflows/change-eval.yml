@@ -88,6 +88,7 @@ jobs:
       labels: ${{ steps.plan.outputs.labels }}
       attempts: ${{ steps.plan.outputs.attempts }}
       subject: ${{ steps.plan.outputs.subject }}
+      model: ${{ steps.plan.outputs.live }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -109,6 +110,7 @@ jobs:
             exit 1
           fi
           echo "attempts=${ATTEMPTS}" >> "$GITHUB_OUTPUT"
+          python3 .claude/automation/models.py >> "$GITHUB_OUTPUT"
           rubric=.claude/automation/eval/change-rubric.md
           mkdir -p inputs/rubrics inputs/subject
           cp "${rubric}" inputs/rubrics/main.md
@@ -236,7 +238,7 @@ jobs:
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-5
+            --model ${{ needs.plan.outputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
@@ -258,7 +260,7 @@ jobs:
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-5
+            --model ${{ needs.plan.outputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"

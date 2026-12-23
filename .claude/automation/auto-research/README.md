@@ -111,20 +111,15 @@ research's otherwise. A dispatch with `improve` asks for one any day.
   with it.
 - **Aim:** better agents in both loops (research, review, fix, and the
   reviewers beside them), through their definitions, briefs and scripts.
-- **The PR:** every cause it finds, a commit each with its failing case (a
-  unit test or a new evaluation task), on an `improve/` branch. Review,
-  the model judge and the owner take it like any labeled PR.
+- **The PR:** a draft on an `improve/` branch with at most three changes,
+  a commit each.
 - **Guidance:** what Anthropic's and OpenAI's latest agent posts show the
-  agents lack, a commit each citing its post (`improve_step.GUIDANCE`).
-- **Proof:** each change ends `✅ Proven` (its case fails on main) or
-  `❔ Unproven`; `## Checks` lists the unproven ones with their commits.
-- **Evaluations:** at the head the review loop gives an LGTM, each
-  evaluation of a changed definition runs it against main's and posts its
-  scorecard on the PR ([improve_evals.py](../improve_evals.py)).
+  agents lack, each change citing its post (`improve_step.GUIDANCE`).
+- **Models:** a newer Claude model, by changing [models.json](../models.json).
+- **Proof:** real runs decide which changes stay, before the review and
+  again after it: [Proving an improvement](../README.md#proving-an-improvement).
 - **Real runs:** the next turns check each merged one's causes against
   the runs since its merge: `held`, `recurred` (first in line), `too early`.
-- **Models:** what a newer Claude or OpenAI model needs in the agents. The
-  owner switches the workflows' `--model` after the evaluations.
 - **Nothing left to change:** the turn completes as `rejected`, with a
   ledger line per cause, one for the guidance and one for the models. The
   next turn's brief carries those lines.

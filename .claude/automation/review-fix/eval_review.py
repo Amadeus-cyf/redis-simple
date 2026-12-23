@@ -388,6 +388,20 @@ def scorecard(tasks, columns):
     return "\n".join(lines) + "\n"
 
 
+def results(tasks, folder, labels, attempts):
+    """{task: {definition: [whether each review was right]}} for the review
+    loop (improve_evals.py). None stands for a review without a valid
+    report, which says nothing about the agent."""
+    def value(task, label, attempt):
+        found = score(task, read_findings(findings_file(
+            folder, label, task["name"], attempt)))
+        return None if found["outcome"] == "invalid" else found["right"]
+    return {"tasks": {task["name"]: {
+        label: [value(task, label, attempt)
+                for attempt in range(1, attempts + 1)]
+        for label in labels} for task in tasks}}
+
+
 def findings_file(folder, label, task, attempt=1):
     return os.path.join(folder, f"{label}--{task}--{attempt}.json")
 
@@ -419,6 +433,7 @@ def main(argv=None):
     grade.add_argument("--labels", nargs="*", default=["candidate"])
     grade.add_argument("--attempts", type=int, default=1)
     grade.add_argument("--tasks", nargs="*")
+    grade.add_argument("--results", help="save each review's outcome here")
     arguments = parser.parse_args(argv)
 
     tasks = load_tasks()
@@ -461,6 +476,10 @@ def main(argv=None):
                     findings_file(arguments.findings, label, t["name"],
                                   attempt))) for t in tasks}
         print(scorecard(tasks, columns))
+        if arguments.results:
+            with open(arguments.results, "w", encoding="utf-8") as file:
+                json.dump(results(tasks, arguments.findings, arguments.labels,
+                                  arguments.attempts), file)
         broken = [f"{label} on {name}" for label, results in columns.items()
                   for name, result in results.items()
                   if result["outcome"] == "invalid"]

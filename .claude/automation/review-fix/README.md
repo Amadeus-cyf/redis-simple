@@ -80,7 +80,7 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
   the decision to the owner. A draft made by the owner after an LGTM
   or a round with no points remains theirs.
 - A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment, for the owner. No round counts it.
-- An improve PR also gets each changed definition's evaluation, against main's, once its head has the LGTM ([improve_evals.py](../improve_evals.py)). No round counts those either.
+- An improve PR starts as a draft until [its proofs](../README.md#proving-an-improvement) are in. `settle` has the fix agent revert what they did not prove and mark it ready. After the LGTM the same step reverts what made a task worse. No round counts either.
 - [review_loop.py](review_loop.py) maintains one **Review loop** comment
   with each round, what happens next and the remaining allowance.
   [review_body.py](review_body.py) parses the tagged findings.
@@ -196,9 +196,21 @@ Use the [independent audit](../../skills/evaluate-autoresearch/SKILL.md#independ
 to record correctness or missed defects. Routing and publication tests
 check the automation.
 
-For a known defect, use the [MGET repair](eval/edit-tasks/mget-null.json).
-The snapshot always sends a RESP2 null. A separate job builds the proposed
-change and checks mixed keys and binary values in RESP2 and RESP3. Run
-the [comparison](../README.md#evaluating-edits) with `-f tasks=mget-null`.
+Nine [tasks with known answers](eval/edit-tasks/) give the agent review
+points on broken server code. A separate job builds its edits and compares
+the server's replies. Run the [comparison](../README.md#evaluating-edits)
+with `-f tasks=<name>`.
+
+| Task | Expected answer |
+| --- | --- |
+| `mget-null` | Send the null of the client's protocol |
+| `rename-ttl` | The renamed key does not keep the replaced key's TTL |
+| `range-clamp` | Fix both clamps of a range |
+| `expire-overflow` | Refuse a time that overflows, not a negative one |
+| `set-get` | Answer the old value, with NX, XX and wrong types unchanged |
+| `pop-count` | Fix the replies' order and the trim beside it |
+| `wrong-set-repeat`, `wrong-ltrim-touch` | Change nothing: the point is wrong |
+| `mixed-round` | Fix the right point and leave the wrong one |
+
 It tests the resulting behavior. Thread resolution and CI repair remain
 separate checks.

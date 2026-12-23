@@ -254,7 +254,8 @@ class Coordinator(unittest.TestCase):
         roles = {"auto-research": ("implement", "upgrade"),
                  "auto-improve": ("improve",),
                  "auto-review": ("review", "final-check"),
-                 "auto-fix": ("fix", "fix-ci", "fix-flake", "ready", "close")}
+                 "auto-fix": ("fix", "fix-ci", "fix-flake", "ready",
+                              "settle", "close")}
         self.assertEqual(c.AGENTS, {step: role for role, steps in roles.items()
                                    for step in steps})
         for role, steps in roles.items():

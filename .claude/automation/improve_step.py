@@ -8,15 +8,16 @@ itself. On Sunday's scheduled research turn, or a research dispatch with
 the agents (the research agent, the review and fix agents, and those
 beside them) and what drives them, in one pull request on an improve/
 branch: it fixes every cause of what went wrong in either loop's runs of
-the last WINDOW, each with its case as a failing test or a new
-evaluation task; it adopts what Anthropic's and OpenAI's latest agent
-guidance shows they lack (GUIDANCE); and it adapts them to newer models,
-leaving the workflows' model lines to the owner. The review
-loop reviews and fixes it like any pull request labeled auto-loop, the
-model judge grades it (change_judge.py), the evaluations score each
-definition it changes against main's once its head has the loop's LGTM
-(improve_evals.py), and the owner merges it or not. When the step is not
-due, the turn is research's.
+the last WINDOW; it adopts what Anthropic's and OpenAI's latest agent
+guidance shows they lack (GUIDANCE); and it moves them to a newer model
+(models.json). Each change that needs a proof names the test or the
+evaluation task that main fails. The pull request stays a draft until
+those have run: what they do not prove is reverted (improve_evals.py,
+improve_units.py). Then the review loop reviews and fixes it like any
+pull request labeled auto-loop, the model judge grades it
+(change_judge.py), the evaluations check at the loop's LGTM that nothing
+got worse, and the owner merges it or not. When the step is not due, the
+turn is research's.
 
 pending() says whether it is due. All of these must hold:
 - it is Sunday in Asia/Tokyo, or a dispatch asks for the step;
@@ -41,7 +42,8 @@ and how each step ran since their merge (merged_improvements()): the
 agent checks against the runs whether each fix held.
 
 An improve pull request may not change the workflows, the benchmark
-judge, what the model judge and the evaluations take up, this file, the
+judge, what the model judge and the evaluations take up and prove, how
+the model is read (a new one goes in models.json), this file, the
 improve agent's own
 definition, an evaluation's scorer or its existing inputs (new inputs
 are welcome), the coordinator's caps and guardrails, or the
@@ -115,7 +117,9 @@ FORBIDDEN = (".github/", "scripts/measure/",
              ".claude/agents/auto-improve.md",
              ".claude/automation/improve_step.py",
              ".claude/automation/change_judge.py",
-             ".claude/automation/improve_evals.py")
+             ".claude/automation/improve_evals.py",
+             ".claude/automation/improve_units.py",
+             ".claude/automation/models.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.
 EVAL_INPUTS = (".claude/automation/eval/",

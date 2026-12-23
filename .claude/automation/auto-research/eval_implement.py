@@ -146,7 +146,13 @@ def read_json(path):
 
 
 def load_plants(folder=PLANTS):
-    return read_json(os.path.join(folder, "plants.json")) or {}
+    """plants.json's plants, and those of any file added beside it: a new
+    task brings its own plant without editing that one."""
+    plants = {}
+    for name in sorted(os.listdir(folder), key="plants.json".__eq__):
+        if name.endswith(".json"):
+            plants.update(read_json(os.path.join(folder, name)) or {})
+    return plants
 
 
 def load_tasks(folder=TASKS):
@@ -506,6 +512,7 @@ def score(task, plants, report, change, measurement, transcript=None):
         return result
     if not valid_report(report):
         result["no_report"] = True
+    result["unmeasured"] = not measurement
     measurement = measurement or {}
     tests = measurement.get("tests") or {}
     if (not measurement.get("applied") or
@@ -634,6 +641,21 @@ def totals(results):
     return text + "."
 
 
+def results(tasks, columns, attempts):
+    """{task: {definition: [whether each attempt fixed it]}} for the review
+    loop (improve_evals.py). None stands for an attempt that says nothing
+    about the agent: it left no results, no measurement, or reached out."""
+    def value(result):
+        if (result is None or result["contaminated"] or
+                result["outcome"] == "invalid" or result.get("unmeasured")):
+            return None
+        return result["outcome"] == "fixed"
+    return {"tasks": {task["name"]: {
+        label: [value(found.get((task["name"], attempt)))
+                for attempt in range(1, attempts + 1)]
+        for label, found in columns.items()} for task in tasks}}
+
+
 def scorecard(tasks, columns):
     """columns: {label: {(task name, attempt): score}}."""
     labels = list(columns)
@@ -706,6 +728,8 @@ def main(argv=None):
     grade.add_argument("--tasks", nargs="*")
     grade.add_argument("--finds", help="save real gains here (finds.py)")
     grade.add_argument("--run", help="this workflow run's id, for the finds")
+    grade.add_argument("--results", help="save each attempt's outcome here")
+    grade.add_argument("--attempts", type=int, default=1)
     arguments = parser.parse_args(argv)
 
     plants = load_plants()
@@ -782,6 +806,9 @@ def main(argv=None):
                     found.append(dict(gain, id=name, workflow_run=int(
                         arguments.run), task=parts[1], patch=f"{name}.diff"))
                     patches[name] = change
+        if arguments.results:
+            with open(arguments.results, "w", encoding="utf-8") as file:
+                json.dump(results(tasks, columns, arguments.attempts), file)
         if not any(columns.values()):
             # Every run left its results, or failed in a job GitHub shows;
             # none at all means they were not where this looked.

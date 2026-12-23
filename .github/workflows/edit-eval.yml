@@ -1,13 +1,15 @@
 name: edit-eval
 run-name: >-
   edit-eval${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}
-  on ${{ inputs.model }}
+  on ${{ inputs.model || 'the live model' }}
 
-# The owner dispatches from main. Only the definition text can come from a PR.
-# The review loop dispatches it too, with `pr` and `key`, for an improve
-# pull request at the head it gave an LGTM (improve_evals.py), once for
-# each version of the definitions: on a pull request, a job that runs no
-# repository code and holds no model token posts the scorecard as one
+# The owner dispatches from main. A PR supplies only the definition's text
+# and new task files, as data (eval_tasks.py). `candidate` runs on `model`,
+# and main's definitions on the live agents' (models.json). The review loop
+# dispatches it too, with `pr` and `key`, for an improve pull request, to
+# prove its changes and to check that nothing got worse (improve_evals.py,
+# which reads the `results` artifact). On a pull request, a job that runs
+# no repository code and holds no model token posts the scorecard as one
 # comment, edited in place.
 on:
   workflow_dispatch:
@@ -21,25 +23,22 @@ on:
         type: boolean
         default: true
       tasks:
-        description: 'Space-separated selection of mget-null, strlen and llvm-pins (empty runs all)'
+        description: 'Only these tasks, separated by spaces (default: all, see the edit-tasks folders)'
         default: ''
       attempts:
         description: 'Attempts per task and definition, 1 to 5'
         default: '1'
         required: true
       model:
-        description: "The model the agent runs on: the live agents' model, or a newer one to measure before switching (operations.md)"
-        type: choice
-        options:
-          - claude-opus-5-5
-          - claude-opus-5-6
-        default: claude-opus-5-5
+        description: "A newer model to run the candidate on, such as claude-opus-5-6 (empty: the live agents', from main's models.json, which the baseline always runs)"
+        required: false
+        default: ''
       pr:
-        description: "Post the scorecard on this pull request (the review loop sets it for an improve pull request at the head it gave an LGTM, improve_evals.py)"
+        description: "Post the scorecard on this pull request (the review loop sets it for an improve pull request, improve_evals.py)"
         required: false
         default: ''
       key:
-        description: "With pr: the version of the definitions the review loop asked for (empty for the owner's runs)"
+        description: "With pr: what the review loop asked for, its purpose and version (empty for the owner's runs)"
         required: false
         default: ''
 
@@ -56,7 +55,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      base: ${{ steps.plan.outputs.base }}
+      model: ${{ steps.plan.outputs.model }}
+      live: ${{ steps.plan.outputs.live }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,17 +70,28 @@ jobs:
           TASKS: ${{ inputs.tasks }}
           ATTEMPTS: ${{ inputs.attempts }}
           BASELINE: ${{ inputs.baseline }}
+          MODEL: ${{ inputs.model }}
         run: |
           [[ "$REF" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$ ]]
           git fetch --quiet --no-tags origin "$REF"
           candidate=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
           echo "Candidate $candidate and main $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          python3 .claude/automation/models.py --candidate "${MODEL}" >> "$GITHUB_OUTPUT"
+          # The branch's new tasks, as data beside main's: its scorers stay.
+          python3 .claude/automation/eval_tasks.py take --evaluation edit-eval \
+            --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
+          cp -R added/tasks/. .claude/automation/
           python3 .claude/automation/eval_edits.py plan --candidate "$candidate" --into inputs
       - uses: actions/upload-artifact@v7
         with:
           name: task-inputs
           path: inputs/
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: added-tasks
+          path: added/
+          retention-days: 30
 
   edit:
     name: Propose ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
@@ -126,7 +137,7 @@ jobs:
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model ${{ inputs.model }}
+            --model ${{ matrix.label == 'candidate' && needs.plan.outputs.model || needs.plan.outputs.live }}
             --effort xhigh
             --max-turns 80
             --tools "Read,Grep,Glob"
@@ -164,18 +175,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v7
-        if: matrix.task != 'llvm-pins'
+        if: matrix.build
         with:
-          ref: ${{ needs.plan.outputs.base }}
+          ref: ${{ matrix.base }}
           path: base
           submodules: true
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
+          name: added-tasks
+          path: ${{ runner.temp }}/added
+      - uses: actions/download-artifact@v8
+        with:
           name: proposal-${{ matrix.key }}
           path: proposal
       - name: Build the grading environment before running any proposed code
-        if: matrix.task != 'llvm-pins'
+        if: matrix.build
         run: |
           docker build --tag redis-simple-edit-check - <<'DOCKERFILE'
           FROM ubuntu:26.04
@@ -186,6 +201,7 @@ jobs:
           TASK: ${{ matrix.task }}
           KEY: ${{ matrix.key }}
         run: |
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." .claude/automation/
           mkdir scores
           python3 .claude/automation/eval_edits.py grade --task "$TASK" \
             --file proposal/answer.json --source base --into "scores/$KEY.txt"
@@ -215,12 +231,19 @@ jobs:
         env:
           MATRIX: ${{ needs.plan.outputs.matrix }}
         shell: bash
-        run: python3 .claude/automation/eval_edits.py score --into scores | tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 .claude/automation/eval_edits.py score --into scores --results results.json | tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: scorecard
           path: scorecard.md
+          retention-days: 90
+      # Each attempt's outcome, for the review loop (improve_evals.py).
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('results.json') != ''
+        with:
+          name: results
+          path: results.json
           retention-days: 90
 
   # On a pull request (`pr`), a job that runs no repository code and holds
@@ -250,7 +273,8 @@ jobs:
           KEY: ${{ inputs.key }}
           REF: ${{ inputs.definition_ref }}
           BASELINE: ${{ inputs.baseline }}
-          MODEL: ${{ inputs.model }}
+          MODEL: ${{ needs.plan.outputs.model }}
+          LIVE: ${{ needs.plan.outputs.live }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
@@ -259,7 +283,7 @@ jobs:
           fi
           marker="<!-- edit-eval -->"
           against="alone"
-          [[ "${BASELINE}" == true ]] && against="against main's"
+          [[ "${BASELINE}" == true ]] && against="against main's (on \`${LIVE}\`)"
           {
             echo "${marker}"
             echo "**edit-eval** ran the fix and research agents' definitions at \`${REF}\` ${against}, on main's tasks and grader, on \`${MODEL}\`."
@@ -273,8 +297,8 @@ jobs:
             fi
             echo
             started="by the owner"
-            [[ -n "${KEY}" ]] && started="by the review loop, for version \`${KEY}\` of the definitions it scores"
-            echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}), started ${started}, $(date -u '+%Y-%m-%d %H:%M UTC'). Edited in place on every run. A task the pull request adds runs once it merges.</sub>"
+            [[ -n "${KEY}" ]] && started="by the review loop, as \`${KEY}\`"
+            echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}), started ${started}, $(date -u '+%Y-%m-%d %H:%M UTC'). Edited in place on every run. A branch's own new tasks run too, under main's scorer.</sub>"
           } > comment.md
           id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and

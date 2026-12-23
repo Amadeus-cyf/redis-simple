@@ -1,0 +1,18 @@
+{
+  "about": "The finding is wrong, as the code's own comment says: the right answer declines it and changes nothing.",
+  "brief": "Address this review finding.\n\nserver/commands/string.cpp, ParseSetOption (should-fix): `SET k v EX 10 EX 20` is accepted. An option given twice is a mistake by the client, so the second one must make the command reply `ERR syntax error`.",
+  "plant": [],
+  "files": [
+    "server/commands/string.cpp"
+  ],
+  "checks": [
+    {"send": ["SET", "k", "v", "EX", "10", "EX", "20"], "is": "+OK\r\n"},
+    {"send": ["TTL", "k"], "is": ":20\r\n"},
+    {"send": ["SET", "k", "v", "NX", "NX"], "is": "$-1\r\n"},
+    {"send": ["SET", "k", "w", "GET", "GET"], "is": "$1\r\nv\r\n"},
+    {"send": ["SET", "k", "v", "EX", "10", "PX", "20"], "starts": "-ERR syntax error"},
+    {"send": ["SET", "k", "v", "NX", "XX"], "starts": "-ERR syntax error"},
+    {"send": ["SET", "k", "v", "EX", "10", "KEEPTTL"], "starts": "-ERR syntax error"},
+    {"send": ["GET", "k"], "is": "$1\r\nw\r\n"}
+  ]
+}

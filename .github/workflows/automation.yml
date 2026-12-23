@@ -87,9 +87,7 @@ jobs:
       judge_key: ${{ steps.plan.outputs.judge_key }}
       judge_attempts: ${{ steps.plan.outputs.judge_attempts }}
       evals: ${{ steps.plan.outputs.evals }}
-      evals_pr: ${{ steps.plan.outputs.evals_pr }}
-      evals_head: ${{ steps.plan.outputs.evals_head }}
-      evals_attempts: ${{ steps.plan.outputs.evals_attempts }}
+      model: ${{ steps.plan.outputs.model }}
 
     steps:
       - uses: actions/checkout@v7
@@ -115,8 +113,9 @@ jobs:
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
           # `off` keeps the review loop from starting the model judge.
           CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}
-          # `off` keeps it from starting the evaluations of an improve
-          # pull request at the head it gave an LGTM (improve_evals.py).
+          # `off` keeps it from proving an improve pull request's changes
+          # and from dropping the unproven ones (improve_evals.py): its
+          # draft then waits for the owner.
           IMPROVE_EVALS: ${{ vars.IMPROVE_EVALS }}
           # `off` keeps the research loop from proposing the week's
           # improvement to the automation (improve_step.py).
@@ -169,38 +168,48 @@ jobs:
           --ref main -f "pr=${NUMBER}" -f "key=${KEY}"
           -f "attempts=${ATTEMPTS}"
 
-  # The evaluations score an improve pull request's definitions against
-  # main's once the review loop has given its head an LGTM
-  # (improve_evals.py). This job only starts them; their own jobs hold the
-  # model's token, and each posts its scorecard on the pull request for
-  # the owner. The scores decide nothing.
+  # The evaluations prove an improve pull request's changes before its
+  # review, and check at the loop's LGTM that nothing got worse
+  # (improve_evals.py). This job only starts them and posts what they say
+  # so far; their own jobs hold the model's token.
   evals:
-    name: Start the evaluations
+    name: Start and report the evaluations
     needs: decide
     if: >-
-      inputs.loop == 'review' && needs.decide.outputs.evals != '' &&
+      inputs.loop == 'review' && needs.decide.outputs.evals == 'true' &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       actions: write        # starts the evaluations' workflows
+      contents: read
+      pull-requests: write  # posts their one comment
     steps:
-      - name: Start each evaluation for the pull request's head
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - name: Start each evaluation
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ needs.decide.outputs.evals_pr }}
-          HEAD: ${{ needs.decide.outputs.evals_head }}
-          ATTEMPTS: ${{ needs.decide.outputs.evals_attempts }}
-          EVALS: ${{ needs.decide.outputs.evals }}
         run: |
-          # Each item is <workflow>:<key>, with no spaces, so word
-          # splitting is wanted.
-          # shellcheck disable=SC2086
-          for item in ${EVALS}; do
-            gh workflow run "${item%%:*}" --repo "${GITHUB_REPOSITORY}" \
-              --ref main -f "definition_ref=${HEAD}" -f baseline=true \
-              -f "attempts=${ATTEMPTS}" -f "pr=${NUMBER}" -f "key=${item#*:}"
-          done
+          jq -c '.evals | .pr as $pr | .start[] |
+            {workflow, body: {ref: "main", inputs:
+              (.inputs + {pr: ($pr | tostring), key})}}' plan/plan.json > runs.jsonl
+          while read -r run; do
+            jq .body <<< "${run}" | gh api -X POST --input - --silent \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/$(jq -r .workflow <<< "${run}")/dispatches"
+          done < runs.jsonl
+      - name: Post or edit the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq '.evals.comment // empty | {body}' plan/plan.json > comment.json
+          [[ -s comment.json ]] || exit 0
+          target="$(jq -r '.evals | if .comment.id then "PATCH issues/comments/\(.comment.id)"
+            else "POST issues/\(.pr)/comments" end' plan/plan.json)"
+          gh api -X "${target%% *}" "repos/${GITHUB_REPOSITORY}/${target#* }" \
+            --input comment.json --jq .html_url
 
   agent:
     # A fixed name: GitHub shows a skipped job's name unevaluated. The
@@ -292,7 +301,7 @@ jobs:
           # agents follow only the owner's and collaborators' posts
           # (review_step.TRUSTED), so a stranger's text directs nothing.
           claude_args: |
-            --model claude-opus-5-5
+            --model ${{ needs.decide.outputs.model }}
             --effort xhigh
             --max-turns 400
             --permission-mode auto
@@ -399,7 +408,7 @@ jobs:
           # agents follow only the owner's and collaborators' posts
           # (review_step.TRUSTED), so a stranger's text directs nothing.
           claude_args: |
-            --model claude-opus-5-5
+            --model ${{ needs.decide.outputs.model }}
             --effort xhigh
             --max-turns 400
             --permission-mode auto
@@ -500,7 +509,7 @@ jobs:
           allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-5
+            --model ${{ needs.decide.outputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"

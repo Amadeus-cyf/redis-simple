@@ -1,37 +1,53 @@
 #!/usr/bin/env python3
 """Tests of improve_evals.py: which evaluations the review loop starts for
-the week's improvement, and when it starts none.
+the week's improvement, and what it drops for their results.
 
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
+import base64
+import io
+import json
 import os
+import re
 import sys
 import unittest
+import unittest.mock
+import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import eval_change  # noqa: E402
-import improve_evals  # noqa: E402
+import eval_edits  # noqa: E402
+import improve_evals as evals  # noqa: E402
+import models  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
-REPOSITORY = improve_evals.REPOSITORY
-BASE = f"repos/{REPOSITORY}"
-REVIEW = {"filename": ".claude/agents/auto-review.md", "status": "modified",
-          "sha": "1" * 40}
-RESEARCH = {"filename": ".claude/agents/auto-research.md",
-            "status": "modified", "sha": "2" * 40}
-FIX = {"filename": ".claude/agents/auto-fix.md", "status": "modified",
-       "sha": "3" * 40}
-SCRIPT = {"filename": ".claude/automation/coordinator.py",
-          "status": "modified", "sha": "4" * 40}
+BASE = f"repos/{evals.REPOSITORY}"
+TASKS = ".claude/automation/review-fix/eval/"
+NEWER = "claude-opus-9-1"
 
 
-def pull(number, branch="improve/2026-12-20-41", draft=False):
-    return {"number": number, "draft": draft,
-            "head": {"ref": branch, "sha": f"{number:040x}",
-                     "repo": {"full_name": REPOSITORY}}}
+def sha(digit):
+    return digit * 40
+
+
+def commit(name, message, *files, parents=1):
+    return {"sha": sha(name), "commit": {"message": message},
+            "parents": [{}] * parents,
+            "files": [{"filename": file} for file in files]}
+
+
+def changed(path, version="1", status="modified"):
+    return {"filename": path, "status": status, "sha": sha(version)}
+
+
+def pull(number, branch="improve/2026-12-20-41", draft=False, head=None):
+    return {"number": number, "draft": draft, "state": "open",
+            "title": "[improve] Automation", "html_url": f"url/{number}",
+            "head": {"ref": branch, "sha": head or f"{number:040x}",
+                     "repo": {"full_name": evals.REPOSITORY}}}
 
 
 def review(head, tag="LGTM", time="2026-12-21T01:00:00Z",
@@ -44,83 +60,163 @@ def review(head, tag="LGTM", time="2026-12-21T01:00:00Z",
 
 def lgtm_comment(head):
     return {"body": f"{review_step.LGTM_COMMENT} — ready to merge\n\n{head}",
-            "user": {"login": "claude[bot]"}}
+            "user": {"login": "claude[bot]"}, "id": 1}
 
 
-def run(workflow, number, key, status="completed", branch="main",
-        model="claude-opus-5-5"):
-    name = workflow.removesuffix(".yml")
-    return {"display_title": f"{name} #{number} {key} on {model}",
-            "event": "workflow_dispatch", "head_branch": branch,
-            "status": status}
+def rows(ours, mains):
+    return {"candidate": ours, "main": mains}
 
 
-def no_runs():
-    return {workflow: [] for workflow in improve_evals.WORKFLOWS}
+def run(start, number=240, status="completed", results=None, **fields):
+    """The run GitHub lists for one of the loop's starts."""
+    name = start["workflow"][:-4]
+    return dict({"display_title": f"{name} #{number} {start['key']} on "
+                 f"{start['inputs']['model'] or 'the live model'}",
+                 "event": "workflow_dispatch", "head_branch": "main",
+                 "status": status, "results": results}, **fields)
 
 
-class WorkflowsTest(unittest.TestCase):
+class PartsTest(unittest.TestCase):
+    def test_only_changes_to_the_agents_need_a_proof(self):
+        found = evals.parts([
+            commit("a", "Review: a rule\n\nWhy.\n\nProof: review-eval "
+                   "append-empty\nCo-Authored-By: X", evals.REVIEW),
+            commit("b", "A newer model", models.FILE),
+            commit("c", "A brief and a skill", "CLAUDE.md",
+                   ".claude/skills/add-command/SKILL.md",
+                   ".claude/agents/auto-improve.md"),
+            commit("d", "A script", ".claude/automation/next_step.py"),
+            commit("e", "Its test", ".claude/automation/next_step_test.py"),
+            commit("f", "Merge main", evals.FIX, parents=2)])
+        self.assertEqual([part["sha"][0] for part in found], ["a", "b", "d"])
+        self.assertEqual(found[0]["proofs"],
+                         [("review-eval", "append-empty")])
+        self.assertEqual([(part["model"], part["script"]) for part in found],
+                         [(False, False), (True, False), (False, True)])
+
+    def test_a_revert_takes_both_commits_out_and_its_own_revert_back(self):
+        first = commit("a", "Fix: a rule", evals.FIX)
+        revert = commit("b", f'Revert "Fix"\n\nThis reverts commit '
+                        f"{sha('a')}.", evals.FIX)
+        again = commit("c", f'Reapply "Fix"\n\nThis reverts commit '
+                       f"{sha('b')}.", evals.FIX)
+        mains = commit("d", f"Undo\n\nThis reverts commit {sha('9')}.",
+                       evals.FIX)
+        self.assertEqual(evals.parts([first, revert]), [])
+        self.assertEqual([part["sha"] for part in
+                          evals.parts([first, revert, again, mains])],
+                         [sha("a"), sha("d")])
+
+    def test_a_proof_is_one_whole_line_that_names_an_evaluation(self):
+        for text, count in (("Proof: edit-eval rename-ttl", 1),
+                            ("Proof:  edit-eval  rename-ttl  ", 1),
+                            ("See Proof: edit-eval rename-ttl", 0),
+                            ("Proof: change-eval rename-ttl", 0),
+                            ("Proof: edit-eval ../secrets", 0)):
+            part, = evals.parts([commit("a", f"X\n\n{text}", evals.FIX)])
+            self.assertEqual(len(part["proofs"]), count, text)
+
+
+class TasksTest(unittest.TestCase):
     def test_every_evaluation_of_a_definition_but_the_model_judges(self):
-        # A new evaluation in eval_change.EVALUATIONS is started too, or
-        # this fails: the model judge has its own start (change_judge.py).
-        named = {name for _, name, _ in eval_change.EVALUATIONS}
-        self.assertEqual(named - set(improve_evals.WORKFLOWS),
-                         {"change-eval.yml"})
-        self.assertEqual(improve_evals.definitions("edit-eval.yml"),
-                         {".claude/agents/auto-fix.md",
-                          ".claude/agents/auto-research.md"})
+        named = {name[:-4]: path for path, name, _ in eval_change.EVALUATIONS}
+        self.assertEqual(set(named) - set(evals.EVALUATIONS),
+                         {"change-eval"})
 
-    def test_the_loop_starts_them_as_the_owner_would(self):
-        # eval_change.EVALUATIONS says how the owner starts each for a
-        # head; the worker's evals job passes those inputs and the
-        # baseline, which a before and after needs.
-        for _, workflow, inputs in eval_change.EVALUATIONS:
-            if workflow in improve_evals.WORKFLOWS:
-                self.assertIn("-f definition_ref={head}", inputs, workflow)
+    def test_a_definition_runs_its_own_tasks_and_the_new_ones(self):
+        fix = evals.tasks_of("edit-eval", {evals.FIX}, ())
+        research = evals.tasks_of("edit-eval", {evals.RESEARCH}, ())
+        self.assertEqual(set(fix) | set(research), set(eval_edits.names()))
+        self.assertFalse(set(fix) & set(research))
+        files = [changed(TASKS + "edit-tasks/new-case.json", status="added"),
+                 changed(TASKS + "edit-tasks/other.json"),
+                 changed(TASKS + "review-tasks/seen/task.json",
+                         status="added")]
+        self.assertEqual(set(evals.tasks_of("edit-eval", {evals.FIX}, files)),
+                         {*fix, "new-case"})
+        self.assertIn("seen", evals.tasks_of("review-eval", {evals.REVIEW},
+                                             files))
+        self.assertNotIn("plants", evals.tasks_of(
+            "implementation-eval", {evals.RESEARCH}, ()))
 
-
-class KeyTest(unittest.TestCase):
-    PATHS = improve_evals.definitions("review-eval.yml")
-
-    def test_only_the_definitions_an_evaluation_scores_make_its_version(
-            self):
-        version = improve_evals.key([REVIEW], self.PATHS)
-        self.assertRegex(version, r"^[0-9a-f]{12}$")
-        # A push that changes only other files, or reorders them, leaves
-        # the version as it was.
-        self.assertEqual(improve_evals.key([SCRIPT, FIX, REVIEW],
-                                           self.PATHS), version)
-        self.assertIsNone(improve_evals.key([SCRIPT, FIX], self.PATHS))
-        self.assertNotEqual(
-            improve_evals.key([dict(REVIEW, sha="5" * 40)], self.PATHS),
-            version)
-
-    def test_a_definition_moved_away_counts(self):
-        moved = {"filename": ".claude/agents/old-review.md",
-                 "previous_filename": ".claude/agents/auto-review.md",
-                 "status": "renamed", "sha": "6" * 40}
-        self.assertIsNotNone(improve_evals.key([moved], self.PATHS))
+    def test_a_version_is_what_the_run_scores(self):
+        task = changed(TASKS + "edit-tasks/new-case.json", status="added")
+        fix = changed(evals.FIX)
+        key = evals.version("edit-eval", [fix, task], ("new-case",))
+        self.assertRegex(key, "^[0-9a-f]{12}$")
+        # A push that changes something else keeps the results.
+        self.assertEqual(evals.version("edit-eval", [
+            task, changed("CLAUDE.md"), changed(evals.REVIEW), fix],
+            ("new-case",)), key)
+        for files in ([changed(evals.FIX, "2"), task],
+                      [fix, dict(task, sha=sha("2"))]):
+            self.assertNotEqual(
+                evals.version("edit-eval", files, ("new-case",)), key)
 
 
-class StartedTest(unittest.TestCase):
-    def test_only_the_loops_dispatches_from_main_count(self):
-        runs = [run("review-eval.yml", 240, "a" * 12),
-                run("review-eval.yml", 240, "b" * 12, branch="feature"),
-                dict(run("review-eval.yml", 241, "c" * 12), event="push"),
-                # The owner's run names no key, and another evaluation's
-                # runs are its own.
-                {"display_title": "review-eval on claude-opus-5-5",
-                 "event": "workflow_dispatch", "head_branch": "main"},
-                run("edit-eval.yml", 240, "d" * 12)]
-        self.assertEqual(improve_evals.started(runs, "review-eval.yml"),
-                         [(240, "a" * 12)])
+class RunsTest(unittest.TestCase):
+    START = {"workflow": "edit-eval.yml", "key": "proof-0123456789ab",
+             "inputs": {"model": ""}}
+
+    def state(self, *runs, tasks=("x", "y"), attempts=1):
+        listed = {name: [] for name in evals.EVALUATIONS}
+        listed["edit-eval"] = list(runs)
+        found = evals.Runs(240, listed, lambda one: one["results"])
+        return found.state("edit-eval", self.START["key"], tasks, attempts)
+
+    def test_an_attempt_without_a_result_runs_again_and_no_other(self):
+        half = {"x": rows([True], [False]), "y": rows([None], [True])}
+        first = run(self.START, results=half)
+        self.assertEqual(self.state(first), ("start", ["y"]))
+        self.assertEqual(self.state(run(self.START)), ("start", ["x", "y"]))
+        second = run(self.START, results={"y": rows([True], [False])})
+        self.assertEqual(self.state(second, first), ("done", {
+            "x": rows([True], [False]), "y": rows([True], [False, True])}))
+
+    def test_a_run_that_keeps_failing_is_the_owners(self):
+        failed = run(self.START, conclusion="failure")
+        self.assertEqual(self.state(failed, failed)[0], "start")
+        state, why = self.state(failed, failed, failed)
+        self.assertEqual(state, "owner")
+        self.assertIn("left no full result in 3 runs", why)
+        other = dict(self.START, key="harm-0123456789ab")
+        self.assertEqual(self.state(*[run(other)] * evals.PER_PULL)[0],
+                         "owner")
+
+    def test_only_the_loops_own_runs_from_main_count(self):
+        full = {"x": rows([True], [False]), "y": rows([True], [False])}
+        self.assertEqual(self.state(run(self.START, results=full))[0], "done")
+        for other in (run(self.START, 241, results=full),
+                      run(self.START, results=full, head_branch="feature"),
+                      run(self.START, results=full, event="push"),
+                      run(self.START, results=full, display_title="edit-eval "
+                          "on the live model")):
+            self.assertEqual(self.state(other)[0], "start")
+        self.assertEqual(self.state(run(self.START, status="in_progress"))[0],
+                         "running")
+
+
+class JudgeTest(unittest.TestCase):
+    def test_a_proof_needs_a_real_difference(self):
+        for ours, mains, good in (([True] * 3, [False] * 3, True),
+                                  ([True] * 3, [True, False, False], True),
+                                  ([True] * 3, [True, True, False], False),
+                                  ([True, True, False], [False] * 3, False)):
+            self.assertEqual(evals.judge_proof(rows(ours, mains))[0], good)
+
+    def test_worse_compares_shares_and_a_tie_is_not_worse(self):
+        self.assertEqual(evals.worse({
+            "a": rows([False], [True]), "b": rows([True], [True]),
+            "c": rows([True, True, False], [True]),
+            "d": rows([False], [False]), "e": rows([True], [False])}),
+            ("a", "c"))
 
 
 class LgtmTest(unittest.TestCase):
     HEAD = pull(240)["head"]["sha"]
 
     def lgtm(self, reviews, comments):
-        return improve_evals.lgtm(pull(240), reviews, [], comments)
+        return evals.lgtm(pull(240), reviews, [], comments)
 
     def test_the_review_agents_lgtm_on_the_head_with_its_comment(self):
         self.assertTrue(self.lgtm([review(self.HEAD)],
@@ -147,141 +243,295 @@ class LgtmTest(unittest.TestCase):
         self.assertFalse(self.lgtm([stranger], [lgtm_comment(self.HEAD)]))
 
 
-class ChooseTest(unittest.TestCase):
-    def test_each_evaluation_of_a_changed_definition_once(self):
-        start, held = improve_evals.choose(240, [RESEARCH, SCRIPT],
-                                           no_runs())
-        self.assertEqual([item["workflow"] for item in start],
-                         ["edit-eval.yml", "implementation-eval.yml"])
-        self.assertEqual(held, [])
-        runs = no_runs()
-        runs["edit-eval.yml"] = [run("edit-eval.yml", 240,
-                                     start[0]["key"])]
-        again, held = improve_evals.choose(240, [RESEARCH, SCRIPT], runs)
-        self.assertEqual([item["workflow"] for item in again],
-                         ["implementation-eval.yml"])
-        self.assertEqual(held, ["edit-eval scored this version"])
-
-    def test_a_new_version_runs_again_up_to_the_pull_requests_share(self):
-        runs = no_runs()
-        runs["review-eval.yml"] = [run("review-eval.yml", 240, "a" * 12)]
-        start, _ = improve_evals.choose(240, [REVIEW], runs)
-        self.assertEqual(len(start), 1)
-        # Another pull request's runs count toward its own share.
-        runs["review-eval.yml"] += [run("review-eval.yml", 239, "b" * 12),
-                                    run("review-eval.yml", 239, "c" * 12)]
-        start, _ = improve_evals.choose(240, [REVIEW], runs)
-        self.assertEqual(len(start), 1)
-        runs["review-eval.yml"].append(run("review-eval.yml", 240,
-                                           "d" * 12))
-        start, held = improve_evals.choose(240, [REVIEW], runs)
-        self.assertEqual(start, [])
-        self.assertIn("ran 2 times for it", held[0])
-
-    def test_it_never_waits_behind_or_cancels_another_run(self):
-        # A queued run is the one a new dispatch would cancel, and a
-        # running one leaves only that one waiting place.
-        for status in ("queued", "in_progress", "pending"):
-            runs = no_runs()
-            runs["review-eval.yml"] = [{"display_title": "review-eval on x",
-                                        "event": "workflow_dispatch",
-                                        "head_branch": "main",
-                                        "status": status}]
-            start, held = improve_evals.choose(240, [REVIEW, FIX], runs)
-            self.assertEqual([item["workflow"] for item in start],
-                             ["edit-eval.yml"], status)
-            self.assertIn("review-eval waits until its queued or running "
-                          "run ends", held[0])
-
-    def test_a_change_no_evaluation_scores_starts_nothing(self):
-        self.assertEqual(improve_evals.choose(240, [SCRIPT], no_runs()),
-                         ([], ["it changes no definition an evaluation "
-                               "scores"]))
-
-
 class FakeRest:
-    def __init__(self, responses=None, error=None):
-        self.responses = responses or {}
-        self.error = error
-        self.paths = []
+    """GitHub, with one improve pull request whose state the tests move."""
 
-    def get(self, path):
-        self.paths.append(path)
-        if self.error:
-            raise self.error
-        return self.responses[path.split("?")[0]]
+    def __init__(self, item, commits, files, model=None):
+        self.item, self.commits, self.files = item, commits, files
+        self.model = model or models.live()
+        self.reviews, self.comments, self.paths = [], [], []
+        self.runs = {name: [] for name in evals.EVALUATIONS}
+        self.checks, self.annotations, self.last = [], [], 100
 
     def get_all(self, path):
         return self.get(path)
 
+    def get(self, path):
+        self.paths.append(path)
+        path = path.split("?")[0]
+        assert path.startswith(BASE), path
+        path = path[len(BASE) + 1:]
+        if path == "pulls":
+            return [pull(7, "feature"), self.item]
+        if path.endswith("/check-runs"):
+            return {"check_runs": self.checks}
+        if path.endswith("/annotations"):
+            return self.annotations
+        if path.startswith("commits/"):
+            return next(entry for entry in self.commits
+                        if path == f"commits/{entry['sha']}")
+        if match := re.fullmatch("actions/workflows/(.+).yml/runs", path):
+            return {"workflow_runs": self.runs[match[1]]}
+        if match := re.fullmatch(r"actions/runs/(\d+)/artifacts", path):
+            return {"artifacts": [{"name": "scorecard", "id": 1},
+                                  {"name": "results", "id": int(match[1])}]}
+        if path == f"contents/{models.FILE}":
+            return {"content": base64.b64encode(json.dumps(
+                {"claude": self.model}).encode()).decode()}
+        return {"pulls/240": self.item, "pulls/240/files": self.files,
+                "pulls/240/commits": [{"sha": entry["sha"]}
+                                      for entry in self.commits],
+                "pulls/240/reviews": self.reviews, "pulls/240/comments": [],
+                "issues/240/comments": self.comments}[path]
 
-class PendingTest(unittest.TestCase):
-    def responses(self, pulls, lgtm=(), files=(REVIEW,), runs=None):
-        answer = {f"{BASE}/pulls": pulls}
-        for item in pulls:
-            number, head = item["number"], item["head"]["sha"]
-            done = number in lgtm
-            answer.update({
-                f"{BASE}/pulls/{number}/reviews":
-                [review(head)] if done else [],
-                f"{BASE}/pulls/{number}/comments": [],
-                f"{BASE}/issues/{number}/comments":
-                [lgtm_comment(head)] if done else [],
-                f"{BASE}/pulls/{number}/files": list(files)})
-        for workflow, found in (runs or no_runs()).items():
-            answer[f"{BASE}/actions/workflows/{workflow}/runs"] = {
-                "workflow_runs": found}
-        return answer
+    def download(self, path):
+        number = int(path.split("/")[-2])
+        found = next(entry for runs in self.runs.values() for entry in runs
+                     if entry["id"] == number)
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("results.json",
+                             json.dumps({"tasks": found["results"]}))
+        return data.getvalue()
 
-    def test_an_improve_pull_request_at_its_lgtm_head(self):
-        pulls = [pull(7, "feature"), pull(240)]
-        rest = FakeRest(self.responses(pulls, lgtm=(7, 240)))
-        choice, why = improve_evals.pending(rest)
-        self.assertEqual(choice["pr"], 240)
-        self.assertEqual(choice["head"], pulls[1]["head"]["sha"])
-        self.assertEqual(choice["attempts"], 1)
-        self.assertEqual([item["workflow"] for item in choice["runs"]],
-                         ["review-eval.yml"])
-        self.assertEqual(why, "#240's definitions at the head the review "
-                         "loop gave an LGTM")
-        self.assertIn(f"{BASE}/actions/workflows/review-eval.yml/runs"
-                      "?event=workflow_dispatch&branch=main&per_page=100",
-                      rest.paths)
-        # A feature branch's pull request is never read.
-        self.assertNotIn(f"{BASE}/pulls/7/reviews", rest.paths)
+    def next_id(self):
+        self.last += 1
+        return self.last
 
-    def test_none_before_the_lgtm_or_for_a_draft_or_a_fork(self):
-        fork = pull(241)
-        fork["head"]["repo"]["full_name"] = "someone/redis-simple"
-        pulls = [pull(240), fork, pull(242, draft=True)]
-        rest = FakeRest(self.responses(pulls, lgtm=(241, 242)))
-        self.assertEqual(improve_evals.pending(rest),
-                         (None, "#240 waits for the review loop's LGTM on "
-                          "its head"))
-        self.assertEqual(improve_evals.pending(FakeRest(self.responses([]))),
-                         (None, "no improve pull request is open"))
+    def finish(self, start, outcome):
+        """Runs what the loop started: `outcome(task, label, attempt)`."""
+        attempts = int(start["inputs"]["attempts"])
+        name = start["workflow"][:-4]
+        self.runs[name].insert(0, run(start, id=self.next_id(), results={
+            task: {label: [outcome(task, label, attempt)
+                           for attempt in range(attempts)]
+                   for label in evals.LABELS}
+            for task in start["inputs"]["tasks"].split()}))
 
-    def test_what_holds_each_evaluation_is_said(self):
-        runs = no_runs()
-        runs["review-eval.yml"] = [run("review-eval.yml", 240,
-                                       improve_evals.key(
-                                           [REVIEW], improve_evals.
-                                           definitions("review-eval.yml")))]
-        rest = FakeRest(self.responses([pull(240)], lgtm=(240,), runs=runs))
-        self.assertEqual(improve_evals.pending(rest),
-                         (None, "#240: review-eval scored this version"))
+    def approve(self):
+        head = self.item["head"]["sha"]
+        self.item["draft"] = False
+        self.reviews = [review(head)]
+        self.comments.append(lgtm_comment(head))
 
-    def test_it_asks_github_nothing_while_claude_waits(self):
-        rest = FakeRest(error=AssertionError("asked GitHub"))
-        self.assertEqual(improve_evals.pending(rest, waits="a usage limit"),
-                         (None, "Claude waits: a usage limit"))
-        self.assertEqual(rest.paths, [])
+
+class LifeTest(unittest.TestCase):
+    """An improve pull request from its draft to the owner's merge."""
+
+    def fake(self, *commits, files=(), model=None):
+        return FakeRest(pull(240, draft=True), list(commits), list(files),
+                        model)
+
+    def states(self, choice):
+        return re.findall(r"^\| \S+ (\w+) \| (\w)", choice["comment"]["body"],
+                          re.MULTILINE)
+
+    def test_a_proven_change_stays_and_an_unproven_one_goes(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval new-case", evals.FIX,
+                   TASKS + "edit-tasks/new-case.json"),
+            commit("b", "Useless\n\nProof: edit-eval rename-ttl", evals.FIX),
+            commit("c", "Nothing named", evals.REVIEW),
+            files=[changed(evals.FIX), changed(evals.REVIEW),
+                   changed(TASKS + "edit-tasks/new-case.json",
+                           status="added")])
+        choice, why = evals.pending(rest)
+        start, = choice["start"]
+        self.assertEqual(start["inputs"], {
+            "definition_ref": rest.item["head"]["sha"], "baseline": "true",
+            "tasks": "new-case rename-ttl", "attempts": "3", "model": ""})
+        self.assertRegex(start["key"], "^proof-[0-9a-f]{12}$")
+        self.assertIsNone(choice["step"])
+        self.assertIn("aaaaaaa running", why)
+        # Main fails only the new case; the second change does nothing.
+        rest.finish(start, lambda task, label, _: (
+            task == "rename-ttl" or label == "candidate"))
+        choice, _ = evals.pending(rest)
+        self.assertEqual(choice["start"], [])
+        self.assertEqual(self.states(choice), [
+            ("proven", "a"), ("unproven", "b"), ("unproven", "c")])
+        step = choice["step"]
+        self.assertEqual([drop["sha"] for drop in step["drop"]],
+                         [sha("c"), sha("b")])
+        self.assertEqual(step["drop"][1]["why"], "edit-eval rename-ttl: the "
+                         "branch passed 3 of 3, main 3 of 3")
+        self.assertTrue(step["mark_ready"])
+        self.assertEqual((step["action"], step["pr"], step["head"]),
+                         ("settle", 240, rest.item["head"]["sha"]))
+
+    def test_after_the_review_nothing_may_have_got_worse(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX)])
+        choice, _ = evals.pending(rest)
+        rest.finish(choice["start"][0], lambda _, label, __:
+                    label == "candidate")
+        choice, _ = evals.pending(rest)
+        self.assertEqual(choice["step"]["drop"], [])
+        self.assertIn("then mark it ready", choice["step"]["reason"])
+        # In review the loop leaves it alone.
+        rest.item["draft"] = False
+        self.assertEqual(evals.pending(rest), (None, "#240 is in review"))
+        rest.reviews = [review(rest.item["head"]["sha"], tag="round")]
+        rest.item["draft"] = True
+        self.assertEqual(evals.pending(rest), (None, "#240 is in review"))
+        # A fix from the review names no proof of its own.
+        rest.commits.append(commit("b", "Address round 1", evals.FIX))
+        rest.approve()
+        choice, _ = evals.pending(rest)
+        start, = choice["start"]
+        self.assertRegex(start["key"], "^harm-")
+        self.assertEqual(start["inputs"]["attempts"], "1")
+        self.assertEqual(start["inputs"]["tasks"].split(), list(
+            evals.tasks_of("edit-eval", {evals.FIX}, ())))
+        # One task only main passes runs again, and stays worse.
+        rest.finish(start, lambda task, label, _: (
+            label == "main" or task != "set-get"))
+        choice, _ = evals.pending(rest)
+        start, = choice["start"]
+        self.assertRegex(start["key"], "^harmagain-")
+        self.assertEqual((start["inputs"]["tasks"],
+                          start["inputs"]["attempts"]), ("set-get", "3"))
+        self.assertIsNone(choice["step"])
+        rest.finish(start, lambda _, label, attempt: (
+            label == "main" or attempt == 0))
+        choice, _ = evals.pending(rest)
+        self.assertEqual(self.states(choice), [("worse", "a"),
+                                               ("worse", "b")])
+        self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
+                         ["b", "a"])
+        self.assertFalse(choice["step"]["mark_ready"])
+
+    def test_no_harm_leaves_it_to_the_owner(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: review-eval mget-null",
+                   evals.REVIEW), files=[changed(evals.REVIEW)])
+        rest.finish(evals.pending(rest)[0]["start"][0],
+                    lambda _, label, __: label == "candidate")
+        rest.approve()
+        rest.finish(evals.pending(rest)[0]["start"][0], lambda *_: True)
+        choice, _ = evals.pending(rest)
+        self.assertIsNone(choice["step"])
+        self.assertEqual(choice["start"], [])
+        self.assertIn("Every change is proven, and no task got worse.",
+                      choice["comment"]["body"])
+        # Once posted, it is not posted again.
+        rest.comments.append({"id": 9, "user": {"login": evals.BOT},
+                              "body": choice["comment"]["body"].strip()})
+        self.assertIsNone(evals.pending(rest)[0]["comment"])
+        rest.comments[-1]["body"] = evals.MARKER + " old"
+        self.assertEqual(evals.pending(rest)[0]["comment"]["id"], 9)
+
+    def test_a_newer_model_runs_every_evaluation_against_mains(self):
+        rest = self.fake(commit("a", "Opus 9.1", models.FILE),
+                         files=[changed(models.FILE)], model=NEWER)
+        choice, _ = evals.pending(rest)
+        self.assertEqual({start["workflow"] for start in choice["start"]},
+                         {f"{name}.yml" for name in evals.EVALUATIONS})
+        for start in choice["start"]:
+            self.assertEqual(start["inputs"]["model"], NEWER)
+            self.assertEqual(start["inputs"]["definition_ref"], "main")
+            self.assertEqual(start["inputs"]["attempts"], "1")
+        for start in choice["start"]:
+            rest.finish(start, lambda *_: True)
+        choice, _ = evals.pending(rest)
+        self.assertEqual(self.states(choice), [("proven", "a")])
+        self.assertEqual(choice["step"]["drop"], [])
+        # A model that does worse goes, whatever its number.
+        rest.runs["review-eval"] = []
+        start, = evals.pending(rest)[0]["start"]
+        rest.finish(start, lambda _, label, __: label == "main")
+        start, = evals.pending(rest)[0]["start"]
+        rest.finish(start, lambda _, label, __: label == "main")
+        choice, _ = evals.pending(rest)
+        self.assertEqual(self.states(choice), [("worse", "a")])
+        self.assertEqual(len(choice["step"]["drop"]), 1)
+        rest.model = "gpt; rm -rf /"
+        self.assertEqual(self.states(evals.pending(rest)[0]),
+                         [("unproven", "a")])
+
+    def test_ci_proves_the_scripts(self):
+        script = ".claude/automation/next_step.py"
+        rest = self.fake(commit("a", "Fix", script),
+                         commit("b", "Fix", script), files=[changed(script)])
+        self.assertEqual(self.states(evals.pending(rest)[0]),
+                         [("running", "a"), ("running", "b")])
+        rest.checks = [{"id": 5, "status": "completed",
+                        "conclusion": "failure"}]
+        self.assertEqual(self.states(evals.pending(rest)[0])[0],
+                         ("owner", "a"))
+        rest.annotations = [{"title": f"unproven {sha('b')}",
+                             "message": "it passes on main too"},
+                            {"title": None, "message": "exit code 1"}]
+        choice, _ = evals.pending(rest)
+        self.assertEqual(self.states(choice), [("proven", "a"),
+                                               ("unproven", "b")])
+        self.assertEqual(choice["step"]["drop"][0]["why"],
+                         "it passes on main too")
+        self.assertEqual(choice["start"], [])
+        rest.checks[0]["conclusion"] = "success"
+        self.assertEqual(evals.pending(rest)[0]["step"]["drop"], [])
+
+    def test_briefs_skills_and_docs_go_straight_to_the_review(self):
+        rest = self.fake(commit("a", "Docs", "CLAUDE.md"))
+        choice, why = evals.pending(rest)
+        self.assertEqual((choice["start"], choice["comment"]), ([], None))
+        self.assertEqual(choice["step"]["drop"], [])
+        self.assertTrue(choice["step"]["mark_ready"])
+        self.assertEqual(why, "#240: nothing needs a proof")
+        rest.approve()
+        self.assertIsNone(evals.pending(rest)[0]["step"])
+
+    def test_a_fourth_change_waits_for_another_week(self):
+        rest = self.fake(*[commit(name, "X\n\nProof: edit-eval mget-null",
+                                  evals.FIX) for name in "abcd"],
+                         files=[changed(evals.FIX)])
+        rest.finish(evals.pending(rest)[0]["start"][0],
+                    lambda _, label, __: label == "candidate")
+        choice, _ = evals.pending(rest)
+        self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
+                         ["d"])
+
+    def test_it_starts_nothing_while_claude_waits_or_an_evaluation_is_busy(
+            self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX)])
+        choice, why = evals.pending(rest, waits="a usage limit")
+        self.assertEqual((choice["start"], choice["step"]), ([], None))
+        self.assertIn("Claude waits: a usage limit", why)
+        # Another run of it queued: a dispatch would cancel that one.
+        rest.runs["edit-eval"] = [{"display_title": "edit-eval on x",
+                                   "status": "queued"}]
+        self.assertEqual(evals.pending(rest)[0]["start"], [])
+
+    def test_nothing_but_the_improve_agents_pull_request(self):
+        for item in (pull(240, "feature", draft=True), pull(240, "auto/x"),
+                     dict(pull(240), head=dict(pull(240)["head"], repo={
+                         "full_name": "someone/redis-simple"}))):
+            rest = FakeRest(item, [], [])
+            self.assertEqual(evals.pending(rest),
+                             (None, "no improve pull request is open"))
+            self.assertEqual(len(rest.paths), 1)
 
     def test_an_answer_github_cannot_give_starts_nothing(self):
-        rest = FakeRest(error=RestError("gh api: HTTP 502"))
-        choice, why = improve_evals.pending(rest)
+        rest = self.fake()
+        rest.get = unittest.mock.Mock(side_effect=RestError("HTTP 502"))
+        choice, why = evals.pending(rest)
         self.assertIsNone(choice)
         self.assertIn("GitHub could not say", why)
+
+
+class SettledTest(unittest.TestCase):
+    def test_a_push_a_close_or_the_ready_mark_settles_it(self):
+        item = pull(240, draft=True)
+        rest = FakeRest(item, [], [])
+        plan = {"pr": 240, "head": item["head"]["sha"], "draft": True}
+        self.assertFalse(evals.settled(rest, plan))
+        for change in ({"draft": False}, {"state": "closed"},
+                       {"head": dict(item["head"], sha=sha("b"))}):
+            rest.item = dict(item, **change)
+            self.assertTrue(evals.settled(rest, plan), change)
 
 
 if __name__ == "__main__":

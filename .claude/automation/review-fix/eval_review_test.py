@@ -4,6 +4,7 @@
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -329,6 +330,24 @@ class WorkflowTest(unittest.TestCase):
                       if line.strip().startswith("if:")]
         self.assertEqual(
             conditions, ["if: steps.claude.outputs.structured_output == ''"])
+
+
+class ResultsTest(unittest.TestCase):
+    def test_a_missing_report_is_no_wrong_review(self):
+        task = next(t for t in eval_review.load_tasks()
+                    if t["name"] == "clean-operand")
+        with tempfile.TemporaryDirectory() as folder:
+            for attempt, text in ((1, json.dumps(
+                    {"lgtm": True, "summary": "Fine.", "points": []})),
+                    (2, "")):
+                with open(eval_review.findings_file(
+                        folder, "candidate", task["name"], attempt),
+                        "w", encoding="utf-8") as file:
+                    file.write(text)
+            self.assertEqual(
+                eval_review.results([task], folder, ["candidate"], 3),
+                {"tasks": {"clean-operand": {
+                    "candidate": [True, None, None]}}})
 
 
 class MainTest(unittest.TestCase):

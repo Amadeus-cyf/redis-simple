@@ -217,10 +217,10 @@ the tools before the next live turn.
   One that does goes to the owner. The check covers the direct routes; the
   owner's merge decides.
 - Its guidance comes only from Anthropic's and OpenAI's own pages
-  (`improve_step.GUIDANCE`), read as data. A model switch in the workflows
-  stays the owner's.
-- Each change in its body is marked proven or unproven, and its next
-  turns check its fixes against the runs since it merged.
+  (`improve_step.GUIDANCE`), read as data.
+- What real runs do not prove is reverted before the owner sees it
+  ([Proving an improvement](README.md#proving-an-improvement)), and the
+  next turns check its fixes against the runs since it merged.
 - `gh variable set AUTO_IMPROVE --body off --repo Amadeus-cyf/redis-simple`
   leaves every turn to research. `gh workflow run auto-research.yml --repo
   Amadeus-cyf/redis-simple -f improve=true` asks for an improvement any day.
@@ -302,14 +302,14 @@ the diff, expected rows and controls where available.
   summary says in its **Model judge** row what it chose, or why nothing.
   `gh variable set CHANGE_JUDGE --body off --repo Amadeus-cyf/redis-simple`
   stops it, and deleting the variable starts it again.
-- **The loop's evaluations of an improve PR:** at the head it gave an
-  LGTM, a live review run on main starts the evaluation of each
-  definition the PR changes against main's ([improve_evals.py](improve_evals.py)):
-  once a version, at most two runs of each per PR, none while Claude
-  waits, and none while that evaluation has a run queued or running. Its
-  **Evaluations** row says what it started, or why nothing.
+- **The loop's evaluations of an improve PR:** a live review run on main
+  starts them ([improve_evals.py](improve_evals.py)): at most ten runs of
+  each evaluation per PR, none while Claude waits, and none while that
+  evaluation has a run queued or running. The run's **Evaluations** row
+  says what it started, or why nothing.
   `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/redis-simple`
-  stops them; implementation-eval costs about an hour of Opus per run.
+  stops them, and an improve PR then stays a draft; implementation-eval
+  costs about an hour of Opus per run.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each
@@ -319,23 +319,23 @@ the diff, expected rows and controls where available.
 
 ## Switching the model
 
-The Agent jobs run the model `automation.yml` names (`--model`), and the
-evaluations default to it. Measure a newer model on them before a switch.
+[models.json](models.json) names the one model every agent and evaluation
+runs. The weekly improvement proposes a newer one itself, and
+[its proof](README.md#proving-an-improvement) runs every evaluation on both.
+To measure one by hand:
 
 ```sh
-gh workflow run review-eval.yml --ref main -f model="$MODEL" -f attempts=3
-gh workflow run edit-eval.yml --ref main -f model="$MODEL" -f baseline=false -f attempts=1
-gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f attempts=2
+gh workflow run review-eval.yml --ref main -f model="$MODEL" -f baseline=true -f attempts=3
+gh workflow run edit-eval.yml --ref main -f model="$MODEL" -f baseline=true -f attempts=1
+gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f baseline=true -f attempts=1
 ```
 
-- Each runs main's definitions on `$MODEL`, one of its `model` input's
-  options. Compare with the live model's runs of the same tasks and attempts.
-- A model too new for the action's Claude Code needs the evaluations'
-  action moved to a build that knows it first. The Agent jobs' moves with
-  the switch.
-- The switch changes every `--model` in `automation.yml` and the
-  evaluations' default in one PR (`ModelTest` keeps them equal). Smoke-test
-  the agents after it merges (step 3 of [Coordinator setup](#coordinator-setup)).
+- `candidate` runs main's definitions on `$MODEL`, and `main` runs them on
+  the live model.
+- A model too new for the action's Claude Code fails every run. Move the
+  action's pin first, in the owner's own PR.
+- To switch, change `models.json` in one PR. Smoke-test the agents after it
+  merges (step 3 of [Coordinator setup](#coordinator-setup)).
 
 ## Optional cloud routine
 

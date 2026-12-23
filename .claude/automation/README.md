@@ -143,14 +143,16 @@ four buggy changes and two clean ones. Inspect the actual findings.
 ### Evaluating edits
 
 [The edit workflow](../../.github/workflows/edit-eval.yml) compares the
-candidate agent definitions against main using one [fix](review-fix/README.md#evaluating-fixes)
+candidate agent definitions against main using nine [fixes](review-fix/README.md#evaluating-fixes)
 and two [research tasks](auto-research/README.md#features-and-upgrades).
-[The grader](eval_edits.py) checks actual changes against the pinned
-`d594021` snapshot. Run the first command offline. The second uses model
-allowance after this workflow lands on main. Set `CANDIDATE` to a commit.
+[The grader](eval_edits.py) checks actual changes against each task's
+pinned snapshot. Run the first command offline. The second builds every
+task's broken and good versions and checks that the replies tell them
+apart. The third uses model allowance. Set `CANDIDATE` to a commit.
 
 ```sh
 python3 .claude/automation/eval_edits.py check
+python3 .claude/automation/eval_edits.py verify --source "$CHECKOUT_OF_THE_SNAPSHOT"
 gh workflow run edit-eval.yml --ref main -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=1
 ```
 
@@ -160,9 +162,42 @@ Each model sees one definition and a few source files. It returns literal
 edits. A fresh runner applies them. Server builds and protocol tests run
 in an unprivileged container with read-only inputs, isolated networking
 and no access to the score files. Only the runner records the exit status.
-One baseline and one candidate cost six calls across all tasks. Inspect
+One baseline and one candidate cost 22 calls across all tasks. Inspect
 failures and invalid responses. Missing jobs or artifacts are unavailable.
 These small tests cover code changes. They cannot verify end-to-end autonomy.
+
+### Proving an improvement
+
+A change the [weekly improvement](auto-research/README.md#weekly-improvement)
+proposes stays only if real runs prove it. [improve_evals.py](improve_evals.py)
+decides, and one comment on the PR shows every verdict.
+
+| Change | Its proof | Kept when |
+| --- | --- | --- |
+| Agent definition | A task that shows the failure, 3 runs on the branch and 3 on main | The branch passes 3 of 3, main at most 1 of 3 |
+| Script | A unit test, in CI's `Improve proofs` job ([improve_units.py](improve_units.py)) | It passes on the commit and fails on main |
+| Model ([models.json](models.json)) | Every evaluation, against main's model | No task does worse |
+| Brief, skill, docs | None | The review and the owner decide |
+
+1. The improve agent opens a draft: at most three changes, a commit each,
+   with a `Proof: <evaluation> <task>` line.
+2. The review loop starts the runs. An attempt without a result runs again.
+3. The fix agent reverts what is unproven and marks the draft ready. With
+   nothing left it closes the PR.
+4. After the review's LGTM, every task of each changed definition runs
+   against main's. A task that did worse runs three times more. Worse
+   again, its changes are reverted and the review goes on.
+5. The owner merges.
+
+- A new task on the branch counts before the merge: [eval_tasks.py](eval_tasks.py)
+  takes only new `.json` and `.diff` task files, and main's scorer grades them.
+- Three passes against at most one happen by luck in under 8% of proofs of
+  a change that does nothing.
+
+```sh
+python3 .claude/automation/improve_evals.py pending
+python3 .claude/automation/improve_units.py --base origin/main --every
+```
 
 ### Evaluating a change to the agents
 
@@ -190,7 +225,7 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 - The second grades a pull request with main's rubric, one model run per attempt.
 - The review loop grades each new version of an open pull request's covered files itself, with two runs, at most two a day and three per pull request ([change_judge.py](change_judge.py)).
 - Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
-- For an improve pull request the review loop starts those evaluations itself, at the head it gave an LGTM, and each posts its scorecard ([improve_evals.py](improve_evals.py)).
+- For an improve pull request the review loop starts those evaluations itself and drops what they do not prove: [Proving an improvement](#proving-an-improvement).
 - The third scores a changed rubric beside main's on those changes, 28 runs.
 - A flag points the owner at something. It decides nothing and holds no gate.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.

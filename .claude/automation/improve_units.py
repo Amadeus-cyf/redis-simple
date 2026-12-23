@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Checks that the scripts an improve pull request changes have a proof.
+
+CI runs this on the improve agent's pull requests. Each commit that
+changes a script names the unit test that shows it, one a line:
+
+  Proof: unit <file without .py>.<Class>.<test>
+
+The test must fail on main's scripts with the pull request's tests beside
+them, and pass on the pull request. A commit that only changes text, such
+as a brief, needs none (same_code()). Each commit without its proof gets
+one error annotation titled `unproven <commit>`, which the review loop
+reads to have it reverted (improve_evals.py).
+
+Once the review loop has the pull request, a commit without a `Proof:`
+line answers the review: only the tests that are named have to hold then.
+
+Usage:
+  improve_units.py --base origin/main [--every]   (`--every`: before that)
+"""
+
+import argparse
+import ast
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+import improve_evals
+
+TITLE = "unproven"
+PROOF = re.compile(r"^Proof: *unit +(\w+_test\.\w+\.\w+)[ \t]*$",
+                   re.MULTILINE)
+SECONDS = 600
+
+
+def git(*arguments, cwd="."):
+    return subprocess.run(["git", *arguments], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout
+
+
+def is_script(path):
+    return (bool(improve_evals.SCRIPT.fullmatch(path)) and
+            not path.endswith("_test.py"))
+
+
+def same_code(before, after):
+    """Whether two Python sources differ only in comments and in prose:
+    strings with a space in them, such as a docstring or a brief's text."""
+    def code(source):
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Expr) and isinstance(
+                    node.value, ast.Constant):
+                node.value.value = ""            # a docstring
+            if (isinstance(node, ast.Constant) and
+                    isinstance(node.value, str) and " " in node.value):
+                node.value = ""
+        return ast.dump(tree)
+    try:
+        return code(before) == code(after)
+    except (SyntaxError, ValueError):
+        return False
+
+
+def commits(base, head, cwd="."):
+    """The pull request's commits, oldest first, as GitHub's API gives
+    them, for improve_evals.effective()."""
+    found = []
+    for sha in git("rev-list", "--reverse", f"{base}..{head}",
+                   cwd=cwd).split():
+        names = git("diff-tree", "--no-commit-id", "--name-only", "-r",
+                    "--no-renames", sha, cwd=cwd).splitlines()
+        found.append({
+            "sha": sha,
+            "parents": git("log", "-1", "--format=%P", sha, cwd=cwd).split(),
+            "commit": {"message": git("log", "-1", "--format=%B", sha,
+                                      cwd=cwd)},
+            "files": [{"filename": name} for name in names]})
+    return found
+
+
+def shown(sha, path, cwd):
+    result = subprocess.run(["git", "show", f"{sha}:{path}"], cwd=cwd,
+                            capture_output=True, text=True, check=False)
+    return result.stdout if result.returncode == 0 else ""
+
+
+def needs_test(commit, cwd="."):
+    """Whether the commit changes what a script does."""
+    sha = commit["sha"]
+    return any(not same_code(shown(f"{sha}^", path, cwd),
+                             shown(sha, path, cwd))
+               for path in (entry["filename"] for entry in commit["files"])
+               if is_script(path))
+
+
+def passes(tree, test):
+    """Whether the one test runs and passes in the checkout `tree`."""
+    module = test.split(".")[0]
+    for folder, _, files in os.walk(os.path.join(tree, ".claude")):
+        if f"{module}.py" in files:
+            try:
+                result = subprocess.run(
+                    [sys.executable, "-m", "unittest", test], cwd=folder,
+                    capture_output=True, text=True, check=False,
+                    timeout=SECONDS)
+            except subprocess.TimeoutExpired:
+                return False
+            return (result.returncode == 0 and "Ran 1 test" in result.stderr
+                    and "skipped" not in result.stderr)
+    return False
+
+
+def check(base, head, every, cwd="."):
+    """{commit: why it is unproven}."""
+    start = git("merge-base", base, head, cwd=cwd).strip()
+    wrong = {}
+    with tempfile.TemporaryDirectory() as folder:
+        trees = {}
+        for name, commit in (("main", start), ("head", head)):
+            trees[name] = os.path.join(folder, name)
+            git("worktree", "add", "--quiet", "--detach", trees[name],
+                commit, cwd=cwd)
+        try:
+            # The pull request's tests, on main's scripts.
+            changed = git("diff", "--name-only", "--no-renames",
+                          "--diff-filter=AM", start, head, "--", ".claude",
+                          cwd=cwd).splitlines()
+            tests = [path for path in changed
+                     if path.endswith("_test.py") or "/testdata/" in path]
+            if tests:
+                git("checkout", git("rev-parse", head, cwd=cwd).strip(), "--",
+                    *tests, cwd=trees["main"])
+            for commit in improve_evals.effective(commits(start, head, cwd)):
+                named = PROOF.findall(commit["commit"]["message"])
+                if not named and every and needs_test(commit, cwd):
+                    wrong[commit["sha"]] = (
+                        "no `Proof: unit` line names a test of its change")
+                for test in named:
+                    if not passes(trees["head"], test):
+                        wrong[commit["sha"]] = f"{test} does not pass here"
+                    elif passes(trees["main"], test):
+                        wrong[commit["sha"]] = f"{test} passes on main too"
+        finally:
+            for tree in trees.values():
+                git("worktree", "remove", "--force", tree, cwd=cwd)
+    return wrong
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--every", action="store_true")
+    arguments = parser.parse_args(argv)
+    wrong = check(arguments.base, arguments.head, arguments.every)
+    for sha, why in wrong.items():
+        print(f"::error title={TITLE} {sha}::{why}")
+    if wrong:
+        print("Revert each of these commits, or prove it in a new one.")
+    else:
+        print("Every change to a script that needs a proof has one.")
+    return int(bool(wrong))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
