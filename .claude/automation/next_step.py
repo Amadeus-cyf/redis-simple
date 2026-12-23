@@ -151,7 +151,8 @@ and the others are listed. --alternatives N
 prints a list: the step, then the steps that would come next with each
 earlier step's pull request left out, from the state already gathered,
 for a second agent to take at the same time; --pr decides for one given pull request,
-on any branch, instead of the driven ones (the CI scan still runs).
+on any branch, instead of the driven ones (of the CI scan, only its own
+failure and main's count).
 benchmark.yml skips a branch that is not an auto/ one, so there a change
 that is not docs only reads "missing" until a dispatch measures it. Pull
 request state always comes from GitHub, never from notes. Only REST calls
@@ -399,8 +400,11 @@ def main():
         state = gather(Rest(), arguments.repository, upstream,
                        number=arguments.pr, max_auto=arguments.max_auto,
                        loop=arguments.loop)
-        state = leave_out(state, lambda number, head: skipped(
-            number, head, arguments.skip))
+        # With --pr, another pull request's fix-ci is no answer: Record
+        # would take it for progress on this one.
+        state = leave_out(state, lambda number, head: (
+            arguments.pr not in (None, number) or
+            skipped(number, head, arguments.skip)))
         now = datetime.datetime.now(datetime.timezone.utc)
         if arguments.alternatives > 0:
             print(json.dumps(alternatives(state, now, arguments.alternatives),

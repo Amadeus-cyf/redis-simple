@@ -313,6 +313,10 @@ class NextStepTest(unittest.TestCase):
                              {"action": "review", "pr": 6})
             self.assertEqual(self.run_main("--skip", "5@" + "c" * 12)[1],
                              {"action": "fix-ci", "pr": 5})
+            # And asked for one pull request, never another's failure.
+            for number, action in ((5, "fix-ci"), (6, "review")):
+                self.assertEqual(self.run_main("--pr", str(number))[1],
+                                 {"action": action, "pr": number})
 
     def test_the_auto_limit_counts_and_names_the_extra_ones(self):
         pulls = [{"number": n, "head": {"ref": f"auto/{n}",
