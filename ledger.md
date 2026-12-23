@@ -206,3 +206,6 @@
 - 2026-12-23 · #230 · round 2 answered in b783f41: an improve PR's guards are compared with the file at the merge base, not with main's current one, which held a PR for main's own guard changes and blocked its merge of main · 2 of 2 points fixed, 802 automation tests pass (3 new)
 - 2026-12-23 · #230 · same mistake found in improve_evals.assess: a branch older than a model switch on main would have been scored on the old model at the LGTM; its model now counts only when a commit changes models.json · 1 new test, fails on 8a60734
 - 2026-12-23 · #230 · a smoke run's log line names the step the loop would have taken, so anything that counts steps from runs.jsonl must leave out kind smoke · ran_since review 11 to 10 since 2026-12-20
+- 2026-12-24 · #230 · LGTM at b783f41: points 2.1 and 2.2 verified, CI green, benchmark not needed · 802 automation tests pass
+- 2026-12-24 · #230 · improve_evals.assess: the key of a check for harm leaves out the model, so results from a reverted model are reused at the next LGTM · nit
+- 2026-12-24 · #234 · merges with #230 without a conflict, but its test_the_evaluator_is_gone_before_an_agent_starts then fails on the rm -rf lines of review-eval.yml and implementation-eval.yml; merge #230 first and end the pattern with (?: |$) · 1 of 805 tests fails
