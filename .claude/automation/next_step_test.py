@@ -288,6 +288,32 @@ class NextStepTest(unittest.TestCase):
         with unittest.mock.patch.object(next_step, "decide", decide):
             self.assertEqual(len(next_step.alternatives(state, NOW, 2)), 2)
 
+    def test_a_failing_pull_request_left_out_shows_the_others(self):
+        # Its fix-ci comes before every other step, from the CI scan, so
+        # leaving it out has to take its failure out of the scan too.
+        def decide(state, now):
+            if state["ci"] and state["ci"]["pulls"]:
+                return {"action": "fix-ci",
+                        "pr": state["ci"]["pulls"][0]["pr"]}
+            if state["prs"]:
+                return {"action": "review", "pr": state["prs"][0]["number"]}
+            return {"action": "none", "pr": None}
+
+        def state(*_, **__):
+            return {"prs": [{"number": 5, "head": "a" * 40},
+                            {"number": 6, "head": "b" * 40}],
+                    "ci": {"pulls": [{"pr": 5, "head": "a" * 40}]}}
+        with unittest.mock.patch.object(next_step, "decide", decide), \
+                unittest.mock.patch.object(next_step, "gather", state):
+            self.assertEqual([(s["action"], s["pr"]) for s in
+                              next_step.alternatives(state(), NOW, 4)],
+                             [("fix-ci", 5), ("review", 6), ("none", None)])
+            # The same for one held for the owner, until its head moves.
+            self.assertEqual(self.run_main("--skip", "5@" + "a" * 12)[1],
+                             {"action": "review", "pr": 6})
+            self.assertEqual(self.run_main("--skip", "5@" + "c" * 12)[1],
+                             {"action": "fix-ci", "pr": 5})
+
     def test_the_auto_limit_counts_and_names_the_extra_ones(self):
         pulls = [{"number": n, "head": {"ref": f"auto/{n}",
                                         "repo": {"full_name": REPOSITORY}},

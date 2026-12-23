@@ -1653,9 +1653,8 @@ def command_decide(arguments, now=None):
     # nothing else due, plan() says that it waits.
     waiting = []
     if kind not in ("scheduled", "smoke") and not failed:
-        free = [step for step in steps if not capped(step, log, now) and
-                (step.get("action") or "none") != "none"]
-        if free:
+        free = [step for step in steps if not capped(step, log, now)]
+        if any((step.get("action") or "none") != "none" for step in free):
             waiting = [step.get("pr") for step in steps
                        if capped(step, log, now)]
             steps = free

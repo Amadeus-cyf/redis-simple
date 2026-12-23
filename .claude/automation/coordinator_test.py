@@ -1129,6 +1129,10 @@ class CommandsTest(unittest.TestCase):
             with open(self.summary, encoding="utf-8") as file:
                 self.assertIn(f"| Waits for tomorrow | #228, at {cap} "
                               "agents today |", file.read())
+            # A step that waits keeps its place.
+            waits = {"action": "none", "pr": 230, "reason": "CI reruns"}
+            plan_, _ = self.decide([fix, waits, later])
+            self.assertEqual((plan_["agent"], plan_["pr"]), (None, 230))
             # With nothing else due, the run says why nothing starts.
             spent(228, 229)
             plan_, _ = self.decide([fix, later])
