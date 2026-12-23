@@ -125,16 +125,17 @@ evaluations decide: argue with none of them, and repair nothing.
 2. `git revert --no-edit <sha>` each commit in `drop`, in that order, and
    keep the message's `This reverts commit <sha>.` line. On a conflict,
    keep what the remaining commits need and only that. `drop` is empty
-   when every change is proven: go to step 5.
+   when every change stays: go to step 5.
 3. When the branch then changes nothing worth merging against main (only
    tests, tasks or docs of what you reverted, or nothing), do not push.
    Close the pull request with a comment whose first line is
-   `🛠️ **Implementation agent** · closing: no change is proven`, then one
+   `🛠️ **Implementation agent** · closing: no change is left`, then one
    line for each with its result. Stop there.
 4. Otherwise run the automation's tests and `scripts/check_docs.py`, and
    push. Move each reverted change in the body from its section to
-   `## Dropped`, with its result: next week's turn reads the body for what
-   was fixed. Post `🛠️ **Implementation agent** · reverted <sha>
+   `## Dropped`, with its result, and keep the words `no result, not
+   judged` where `why` has them: next week's turn reads the body for what
+   was fixed, and takes such a cause again. Post `🛠️ **Implementation agent** · reverted <sha>
    (<subject>): <why>`, one line for each.
 5. Mark it ready when `mark_ready` is true and it is a draft ("Draft and
    ready").

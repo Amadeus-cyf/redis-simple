@@ -150,9 +150,18 @@ class EditEvaluation(unittest.TestCase):
         self.assertIn("| candidate | 1 | 1 | 0 | 0 |", report)
         self.assertIn("| main | 0 | 0 | 1 | 1 |", report)
         # An attempt without a grade says nothing about the agent.
-        self.assertEqual(edits.results(rows, self.folder), {"tasks": {
-            "strlen": {"candidate": [True, False], "main": [False, None]}}})
-        for names, count in ((["strlen"] * 2, 1), (["strlen"], 0), ([], 1), (["strlen"], 6)):
+        found = {"strlen": {"candidate": [True, False],
+                            "main": [False, None]}}
+        self.assertEqual(edits.results(rows, self.folder),
+                         {"tasks": found, "proofs": found})
+        refused = {"new": {"refused": "it plants nothing"}}
+        found.update(refused)
+        self.assertEqual(edits.results(rows, self.folder,
+                                       {"new": "it plants nothing"}),
+                         {"tasks": found, "proofs": found})
+        # Every task may be refused.
+        self.assertEqual(edits.matrix([], False, 1), [])
+        for names, count in ((["strlen"] * 2, 1), (["strlen"], 0), (["strlen"], 6)):
             with self.assertRaises(ValueError):
                 edits.matrix(names, False, count)
 

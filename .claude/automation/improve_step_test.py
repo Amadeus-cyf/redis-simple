@@ -10,6 +10,7 @@ import datetime
 import os
 import sys
 import unittest
+from unittest.mock import patch
 import urllib.parse
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
@@ -476,11 +477,18 @@ class PendingTest(unittest.TestCase):
         step, _ = improve_step.pending(rest, self.LOG, TUESDAY, asked=True)
         self.assertEqual(step["action"], "improve")
 
+    def open_one(self, log=(), days=4, posts=None, **fields):
+        """What pending() says while #240 is open, pushed `days` ago."""
+        opened = pull(240, "improve/2026-12-13-41", **fields)
+        head = opened["head"]["sha"]
+        rest = FakeRest(green(dict({
+            f"repos/{REPOSITORY}/commits/{head}": {
+                "commit": {"committer": {"date": ago(days)}}}},
+            **(posts or {})), opened=[opened]))
+        return improve_step.pending(rest, [*self.LOG, *log], SUNDAY)
+
     def test_one_at_a_time_and_one_a_week(self):
-        open_one = pull(240, "improve/2026-12-13-41")
-        rest = FakeRest(green(opened=[open_one]))
-        self.assertEqual(improve_step.pending(rest, self.LOG, SUNDAY),
-                         (None, "#240 is still open"))
+        self.assertEqual(self.open_one(days=2), (None, "#240 is still open"))
         this_week = pull(241, "improve/2026-12-17-42", state="closed",
                          created=ago(3), closed=ago(2))
         rest = FakeRest(green(closed=[this_week]))
@@ -490,6 +498,43 @@ class PendingTest(unittest.TestCase):
         rest = FakeRest(green(closed=[last_week]))
         step, _ = improve_step.pending(rest, self.LOG, SUNDAY)
         self.assertEqual(step["earlier"][0]["pr"], 241)
+
+    def test_a_stuck_one_is_the_agents_to_close(self):
+        step, why = self.open_one()
+        self.assertEqual(step["stuck"], [{
+            "pr": 240, "title": "A change", "url": None,
+            "why": "nothing moved it for 96 hours"}])
+        self.assertIn("#240 is stuck", why)
+        self.assertEqual(self.open_one(created=ago(3.5))[1],
+                         "#240 was opened this week")
+
+    def test_a_wait_or_a_release_is_no_stuck_one(self):
+        head = f"{240:040d}"
+        still = (None, "#240 is still open")
+        held = record(days=3.5, pr=240, head=head, needs_owner=True)
+        waited = record(days=1, paused=True)
+        released = record(days=1, pr=240, retry=240)
+        for log in ([waited], [released], [held, released],
+                    # The owner has had it for a day only.
+                    [waited, dict(held, time=ago(1))]):
+            self.assertEqual(self.open_one(log), still, log)
+        for log, why in (
+                # An older wait, an older release, another one's.
+                ([record(days=3.5, paused=True)], "nothing moved it"),
+                ([record(days=3.5, pr=240, retry=240)], "nothing moved it"),
+                ([record(days=1, pr=7, retry=7)], "nothing moved it"),
+                # A wait does not matter to what the owner holds.
+                ([held, waited], "handed to the owner 84 hours ago"),
+                ([dict(held, head="f" * 40)], "nothing moved it")):
+            step, _ = self.open_one(log)
+            self.assertIn(why, step["stuck"][0]["why"], log)
+
+    def test_one_with_the_lgtm_waits_for_the_owners_merge(self):
+        with patch.object(improve_step.review_step, "lgtm",
+                          return_value=True) as lgtm:
+            self.assertEqual(self.open_one(),
+                             (None, "#240 is still open"))
+        lgtm.assert_called_once()
 
     def test_a_strangers_fork_does_not_stop_it(self):
         fork = {"repository": "stranger/redis-simple", "labels": ()}

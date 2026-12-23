@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Proves the improve agent's own pull requests on real runs.
+"""Tests the improve agent's own pull requests on real runs.
 
 An improve pull request (improve_step.py, an improve/ branch) changes the
 agents: for a failure in their runs, for a practice Anthropic or OpenAI
 published, or for a newer model. Only these are evaluated here: the owner
 starts the evaluations of any other pull request.
+
+The improve agent writes the proofs, so a proof only shows that a change
+passes its own test. The scorers refuse the cheap ways to write one that
+shows nothing (eval_tasks.problem, eval_review.results). The review, the
+harm check and the owner judge the rest.
 
 What needs a proof, commit by commit (parts()):
 
@@ -21,7 +26,10 @@ What needs a proof, commit by commit (parts()):
               which CI runs on main's scripts and on the branch's
               (improve_units.py).
 
-Briefs, skills and docs need no proof: the review loop checks them.
+A commit that changes only briefs, skills or docs is "not measured": no
+run shows what it does, the comment says so, and the review loop checks it.
+One that adopts guidance (`Kind: agent knowledge`) goes instead, since
+nothing but a proof speaks for it.
 
 The order:
 
@@ -38,7 +46,9 @@ The order:
 
 An attempt that left no result (a usage limit, a lost job) says nothing
 about the agent: only its tasks run again, RETRY_AFTER later, TRIES runs in
-all. Then the coordinator tells the owner, whose retry label starts the
+all. Before the review a change without a result then goes, as "not judged":
+a later turn may take its cause again. After the LGTM it stays, and the
+comment tells the owner which check did not run. The retry label starts the
 count over. No run starts while Claude waits for a usage limit or the week's
 pace, or while that evaluation has one queued or running, since its
 concurrency group would cancel the waiting one.
@@ -90,6 +100,7 @@ SCRIPT = re.compile(r"\.claude/(?:automation|skills)/.+\.py")
 # CI's check of the scripts' proofs, and the title of what it marks.
 UNITS = "Improve proofs"
 UNPROVEN = re.compile(r"unproven ([0-9a-f]{40})")
+PROSE = re.compile(r"text only ([0-9a-f]{40})")
 REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{40})\b", re.MULTILINE)
 CHANGES = 3           # that need a proof, in one pull request
 PROOF_ATTEMPTS = 3
@@ -112,9 +123,17 @@ KIND = re.compile(rf"^Kind: *({'|'.join(KINDS)})[ \t]*$",
 TAG = re.compile(r"^\[(?:self-)?improve[^\]]*\] *")
 MARKER = "<!-- improve-evals -->"
 DONE = "<!-- improve-evals done {} -->"
+UNCHECKED = "<!-- improve-evals unchecked {} -->"
 BOT = "github-actions[bot]"
+UNMEASURED = "not measured"
 MARKS = {"proven": "✅", "unproven": "❌", "worse": "❌", "running": "⏳",
-         "owner": "❔"}
+         "missing": "❔", UNMEASURED: "➖"}
+# What the comment calls a state (shown()).
+SHOWN = {"unproven": "not shown", "missing": "no result"}
+NOT_JUDGED = "no result, not judged"
+# Part of every key: a run from before a change to how a result counts does
+# not count.
+RULES = 2
 
 
 def digest(*values):
@@ -158,8 +177,10 @@ def tagged(title, found):
 
 
 def parts(commits):
-    """What needs a proof, oldest first: one part for each commit that
-    changes a definition, the model or a script."""
+    """What each commit that counts changes, oldest first: a definition,
+    the model or a script, which need a proof, or something else that the
+    agents read, which is `unmeasured`. A commit with only tests and tasks
+    is none."""
     found = []
     for commit in effective(commits):
         names = {name for entry in commit.get("files") or ()
@@ -172,8 +193,15 @@ def parts(commits):
                 "script": any(SCRIPT.fullmatch(name) and
                               not name.endswith("_test.py")
                               for name in names),
-                "proofs": sorted(set(PROOF.findall(message)))}
-        if part["definitions"] or part["model"] or part["script"]:
+                "proofs": sorted(set(PROOF.findall(message))),
+                "guidance": "agent knowledge" in {
+                    kind.lower() for kind in KIND.findall(message)}}
+        part["unmeasured"] = not (part["definitions"] or part["model"] or
+                                  part["script"])
+        if not part["unmeasured"] or any(
+                not name.endswith("_test.py") and
+                not name.startswith(improve_step.EVAL_INPUTS)
+                for name in names):
             found.append(part)
     return found
 
@@ -219,7 +247,7 @@ def version(workflow, files, definition, tasks=()):
     files of `tasks`, by their content. Each definition has runs of its
     own, so a push that changes one keeps the other's results."""
     paths = task_paths(workflow, tasks)
-    return digest(workflow, sorted(tasks), sorted(
+    return digest(RULES, workflow, sorted(tasks), sorted(
         [entry["filename"], entry.get("status"), entry.get("sha")]
         for entry in files if entry["filename"] == definition or
         (paths and entry["filename"].startswith(paths))))
@@ -227,11 +255,14 @@ def version(workflow, files, definition, tasks=()):
 
 def pool(results):
     """{task: {definition: [passed, ...]}} over several runs, oldest first,
-    without the attempts that left no result."""
+    without the attempts that left no result. A task that a scorer refused
+    keeps its {"refused": why}."""
     pooled = {}
     for tasks in results:
         for task, rows in (tasks or {}).items():
             into = pooled.setdefault(task, {label: [] for label in LABELS})
+            if rows.get("refused"):
+                into["refused"] = str(rows["refused"])
             for label in LABELS:
                 into[label] += [value for value in rows.get(label) or ()
                                 if isinstance(value, bool)]
@@ -269,25 +300,30 @@ class Runs:
     def state(self, name, key, tasks, attempts):
         """(state, value) of what `key` names, from all of its runs:
         ("done", results), ("running", None), ("waits", until when),
-        ("start", the tasks to run), or ("owner", why). A task keeps its
+        ("start", the tasks to run), or ("missing", why). A task keeps its
         first `attempts` results: one attempt lost on one side runs the
-        task again on both, which must not make a proof harder."""
+        task again on both, which must not make a proof harder. A proof
+        reads its own table of the results (eval_tasks.outcomes)."""
+        table = "proofs" if key.startswith("proof-") else "tasks"
         runs = [run for found, run in self.mine[name] if found == key]
         if any(run.get("status") != "completed" for run in runs):
             return "running", None
-        results = pool(self.read(run) for run in reversed(runs))
+        results = pool((self.read(run) or {}).get(table)
+                       for run in reversed(runs))
         short = [task for task in tasks
-                 if any(len(results.get(task, {}).get(label, ())) < attempts
-                        for label in LABELS)]
+                 if not results.get(task, {}).get("refused") and
+                 any(len(results.get(task, {}).get(label, ())) < attempts
+                     for label in LABELS)]
         if not short:
-            return "done", {task: {label: results[task][label][:attempts]
-                                   for label in LABELS} for task in tasks}
+            return "done", {task: dict(results[task], **{
+                label: results[task][label][:attempts] for label in LABELS})
+                for task in tasks}
         tried = self.tried(runs)
         if len(tried) >= TRIES:
-            return "owner", (f"{name} left no full result in {len(tried)} "
-                             "runs")
+            return "missing", (f"{name} left no full result in "
+                               f"{len(tried)} runs")
         if len(self.tried(run for _, run in self.mine[name])) >= PER_PULL:
-            return "owner", f"{name} already ran {PER_PULL} times for it"
+            return "missing", f"{name} already ran {PER_PULL} times for it"
         if tried:
             until = RETRY_AFTER + max(review_step.parse_time(
                 run["updated_at"]) for run in tried)
@@ -297,9 +333,9 @@ class Runs:
 
 
 def read_results(rest, repository, run):
-    """A finished run's `results` artifact, {task: {definition: [passed,
-    or None, ...]}}, or None when it has none that reads. RestError when
-    GitHub cannot say, which is no reason to run it again."""
+    """A finished run's `results` artifact (eval_tasks.outcomes), or None
+    when it has none that reads. RestError when GitHub cannot say, which is
+    no reason to run it again."""
     base = f"repos/{repository}/actions"
     try:
         listed = rest.get(f"{base}/runs/{run['id']}/artifacts?per_page=100"
@@ -314,16 +350,19 @@ def read_results(rest, repository, run):
             info = archive.getinfo("results.json")
             if info.file_size > 1 << 20:
                 return None
-            tasks = json.loads(archive.read(info))["tasks"]
-        return tasks if all(isinstance(rows, dict)
-                            for rows in tasks.values()) else None
+            found = json.loads(archive.read(info))
+        return found if all(isinstance(rows, dict)
+                            for table in ("tasks", "proofs")
+                            for rows in found[table].values()) else None
     except (AttributeError, KeyError, TypeError, ValueError,
             zipfile.BadZipFile):
         return None
 
 
 def judge_proof(rows):
-    """(Whether the runs prove the change, what they show)."""
+    """(Whether the change passes its own test, what the runs show)."""
+    if rows.get("refused"):
+        return False, f"refused: {rows['refused']}"
     ours, mains = rows["candidate"], rows["main"]
     return (all(ours) and sum(mains) <= MAIN_MAY_PASS,
             f"the branch passed {sum(ours)} of {len(ours)}, main "
@@ -335,7 +374,8 @@ def worse(results, by=1):
     of as many attempts."""
     return tuple(sorted(
         task for task, rows in results.items()
-        if sum(rows["candidate"]) + by <= sum(rows["main"])))
+        if not rows.get("refused") and
+        sum(rows["candidate"]) + by <= sum(rows["main"])))
 
 
 class Evaluations:
@@ -346,7 +386,7 @@ class Evaluations:
         self.runs, self.start, self.taken = runs, [], set(runs.busy)
 
     def ask(self, name, key, tasks, attempts, *, ref, model=""):
-        """("done", results), ("running", why), or ("owner", why)."""
+        """("done", results), ("running", why), or ("missing", why)."""
         state, found = self.runs.state(name, key, tasks, attempts)
         if state == "start" and name not in self.taken:
             self.taken.add(name)
@@ -387,37 +427,45 @@ class Evaluations:
 
 def combine(verdicts):
     """One verdict from several: the first of these any of them has."""
-    for state in ("worse", "unproven", "owner", "running"):
+    for state in ("worse", "unproven", "missing", "running", "proven",
+                  UNMEASURED):
         found = [why for name, why in verdicts if name == state]
         if found:
             return state, "; ".join(found)
-    return "proven", "; ".join(why for _, why in verdicts)
+    return "proven", ""
 
 
 def read_units(rest, repository, head, since=None, now=None):
     """What CI says of the scripts' proofs on `head`, committed at `since`:
     a function from a commit to its (verdict, why). A conflict with main
-    stops CI, so after UNITS_WAIT without an answer the owner is told."""
+    stops CI, so after UNITS_WAIT without an answer there is none."""
     base = f"repos/{repository}"
     checks = rest.get(f"{base}/commits/{head}/check-runs?check_name="
                       f"{UNITS.replace(' ', '%20')}&filter=latest"
                       )["check_runs"]
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    late = since and now - review_step.parse_time(since) > UNITS_WAIT
     if not checks or checks[0]["status"] != "completed":
-        now = now or datetime.datetime.now(datetime.timezone.utc)
-        if since and now - review_step.parse_time(since) > UNITS_WAIT:
-            return lambda sha: ("owner", f"no {UNITS} result on {head[:7]} "
+        if late:
+            return lambda sha: ("missing", f"no {UNITS} result on {head[:7]} "
                                 f"in {review_step.STALE_HOURS} hours: a "
                                 "conflict with main stops CI")
         return lambda sha: ("running", "CI checks its unit test")
     # A pull request the loop already has passes with warnings alone.
-    marked = {match[1]: entry.get("message") for entry in rest.get_all(
-        f"{base}/check-runs/{checks[0]['id']}/annotations")
-        if (match := UNPROVEN.fullmatch(entry.get("title") or ""))}
+    notes = [(entry.get("title") or "", entry.get("message"))
+             for entry in rest.get_all(
+                 f"{base}/check-runs/{checks[0]['id']}/annotations")]
+    marked = {match[1]: why for title, why in notes
+              if (match := UNPROVEN.fullmatch(title))}
+    prose = {match[1] for title, _ in notes
+             if (match := PROSE.fullmatch(title))}
     if checks[0]["conclusion"] != "success" and not marked:
-        return lambda sha: ("owner", f"CI's {UNITS} job broke off")
-    return lambda sha: (("unproven", marked[sha]) if sha in marked else
-                        ("proven", "CI: its unit test fails on main, or it "
-                         "only changes text"))
+        why = f"CI's {UNITS} job broke off"
+        return lambda sha: ("missing" if late else "running", why)
+    return lambda sha: (
+        ("unproven", marked[sha]) if sha in marked else
+        (UNMEASURED, "it changes only a script's text, such as a brief")
+        if sha in prose else ("proven", "CI: its unit test fails on main"))
 
 
 def assess(pull, found, files, runs, *, model, live, approved, units=None,
@@ -426,7 +474,9 @@ def assess(pull, found, files, runs, *, model, live, approved, units=None,
     `found` of an improve pull request. `model` is what its models.json
     names (None for no model), `live` what main's does, `approved` whether
     the loop's LGTM is on its head, and `units` read_units()'s answer: an
-    LGTM needs green CI, so it only matters before."""
+    LGTM needs green CI, so it only matters before. Before the LGTM a result
+    that nobody could get is "unproven", since the change goes; after it,
+    "missing", since the review has passed the change."""
     evaluations, head = Evaluations(runs), pull["head"]["sha"]
 
     def proofs_of(part):
@@ -482,55 +532,43 @@ def assess(pull, found, files, runs, *, model, live, approved, units=None,
         else:
             for name in EVALUATIONS:
                 yield evaluations.no_worse(
-                    name, "model", digest(name, model, live),
+                    name, "model", digest(RULES, name, model, live),
                     tasks_of(name, DEFINITIONS, (), root), ref="main",
                     model=model)
 
-    verdicts = []
-    for index, part in enumerate(found):
-        if not approved and index >= CHANGES:
+    verdicts, measured = [], 0
+    for part in found:
+        if part["unmeasured"]:
+            said = [(UNMEASURED, "no evaluation runs a skill, a doc or a "
+                     "brief")]
+        elif not approved and measured >= CHANGES:
             said = [("unproven", f"more than {CHANGES} changes at once")]
         else:
             said = [*(definition_verdicts(part) if part["definitions"]
                       else ()), *(model_verdicts() if part["model"] else ()),
                     *([units(part["sha"])] if part["script"] and
-                      not approved else ())]
+                      not approved else ())] or [
+                ("proven", "CI's unit tests and the review checked it")]
         state, why = combine(said)
+        measured += state != UNMEASURED
+        if state == "missing" and not approved:
+            state, why = "unproven", f"{NOT_JUDGED}: {why}"
+        elif state == UNMEASURED and part["guidance"] and not approved:
+            state, why = "unproven", ("guidance without a proof: it belongs "
+                                      "in an agent's definition, with a task "
+                                      "that main fails")
         verdicts.append(dict(part, state=state, why=why))
     return verdicts, evaluations.start
 
 
-def lgtm(pull, reviews, review_comments, issue_comments):
-    """Whether the review loop's LGTM is on the pull request's head: the
-    review agent's last tagged review is an LGTM on it, and its LGTM
-    comment names it, as when review_step.decide_pr leaves it to the
-    owner to merge."""
-    head = pull["head"]["sha"]
-    events = review_step.review_events(reviews, review_comments)
-    if (not events or events[-1]["kind"] != "lgtm" or
-            not review_step.same_commit(events[-1]["head"], head)):
-        return False
-    return any((entry.get("body") or "").startswith(
-        review_step.LGTM_COMMENT) and head in entry["body"]
-        for entry in issue_comments)
-
-
 def settle_step(pull, verdicts, approved):
-    """The `settle` step once every verdict is in, or None. Without
-    verdicts, nothing needs a proof, and a draft only becomes ready. With a
-    result nobody could get, the step's `owner` says why it is the owner's:
-    the coordinator starts no agent for it and tells them."""
+    """The `settle` step once every verdict is in, or None. Without a
+    change that needs a proof, a draft only becomes ready. `missing` says
+    why a result that nobody could get drops a change: a conflict with main
+    stops CI, so the coordinator lets a merge of main come first."""
     states = {part["state"] for part in verdicts}
-    step = {"action": "settle", "pr": pull["number"],
-            "url": pull.get("html_url"), "title": pull.get("title"),
-            "branch": pull["head"]["ref"], "head": pull["head"]["sha"],
-            "draft": bool(pull.get("draft")), "mark_ready": not approved}
     if "running" in states:
         return None
-    if "owner" in states:
-        why = "; ".join(sorted({part["why"] for part in verdicts
-                                if part["state"] == "owner"}))
-        return dict(step, owner=why, reason=f"no result to settle by: {why}")
     drop = [part for part in verdicts
             if part["state"] in ("unproven", "worse")]
     if not drop and (approved or not pull.get("draft")):
@@ -538,10 +576,16 @@ def settle_step(pull, verdicts, approved):
     what = (f"the evaluations do not support {len(drop)} of "
             f"{len(verdicts)} changes: revert them" if drop else
             "every change that needs a proof has one")
-    return dict(
-        step, reason=what + ("" if approved else ", then mark it ready"),
-        drop=[{key: part[key] for key in ("sha", "subject", "why")}
-              for part in reversed(drop)])
+    return {"action": "settle", "pr": pull["number"],
+            "url": pull.get("html_url"), "title": pull.get("title"),
+            "branch": pull["head"]["ref"], "head": pull["head"]["sha"],
+            "draft": bool(pull.get("draft")), "mark_ready": not approved,
+            "reason": what + ("" if approved else ", then mark it ready"),
+            "missing": "; ".join(sorted({
+                part["why"] for part in drop
+                if part["why"].startswith(NOT_JUDGED)})),
+            "drop": [{key: part[key] for key in ("sha", "subject", "why")}
+                     for part in reversed(drop)]}
 
 
 def settled(rest, plan, repository=REPOSITORY):
@@ -553,42 +597,58 @@ def settled(rest, plan, repository=REPOSITORY):
             bool(pull.get("draft")) != bool(plan.get("draft")))
 
 
+def shown(part, approved):
+    """What the comment calls a part's state. The improve agent wrote the
+    proofs, so none says that a change is good."""
+    if part["state"] != "proven":
+        return SHOWN.get(part["state"], part["state"])
+    if part["model"] or approved and part["definitions"]:
+        return "no clear harm"
+    return "reviewed" if approved else "passes its own test"
+
+
 def report(verdicts, approved):
-    """The pull request's one comment: each change and its proof."""
+    """The pull request's one comment: each change and what the runs say."""
     def cell(text):
         return " ".join(str(text).split()).replace("|", "\\|")
 
     states = {part["state"] for part in verdicts}
-    if "owner" in states:
-        now = "Not ready to merge: a result is missing, so the owner decides."
-    elif "running" in states:
+    if "running" in states:
         now = "Not ready to merge: evaluations are running."
     elif states & {"unproven", "worse"}:
         now = "Not ready to merge: the ❌ changes are reverted next."
+    elif "missing" in states:
+        now = "Ready for the owner: the check for harm has no result."
+    elif approved:
+        now = "Ready to merge: no task did clearly worse." if any(
+            part["definitions"] or part["model"] for part in verdicts
+        ) else "Ready to merge: no change left needs a proof."
     else:
-        now = ("Every change is proven" if verdicts else
-               "No change left needs a proof")
-        if approved:
-            now = f"Ready to merge: {now[0].lower()}{now[1:]}" + (
-                ", and no task did clearly worse." if verdicts else ".")
-        else:
-            now += ". The review comes next."
+        now = ("Every change that needs a proof passes its own test"
+               if "proven" in states else "No change left needs a proof"
+               ) + ". The review comes next."
     if not verdicts:
         return f"{MARKER}\n**Evaluations of this improvement.** {now}\n"
+    notes = []
+    if "proven" in states and not approved:
+        notes.append("The improve agent wrote these tests itself.")
+    if UNMEASURED in states:
+        notes.append("Not measured: no run shows what the change does.")
     return "\n".join(
         [MARKER, f"**Evaluations of this improvement.** {now}", "",
          "| Result | Change | Why |", "| --- | --- | --- |"] +
-        [f"| {MARKS[part['state']]} {part['state']} | {part['sha'][:7]} "
-         f"{cell(part['subject'])} | {cell(part['why'])} |"
-         for part in verdicts]) + "\n"
+        [f"| {MARKS[part['state']]} {shown(part, approved)} | "
+         f"{part['sha'][:7]} {cell(part['subject'])} | {cell(part['why'])} |"
+         for part in verdicts] +
+        (["", " ".join(notes)] if notes else [])) + "\n"
 
 
 def to_post(verdicts, approved, head, issue_comments):
     """The comments to post, [{"id", "body"}] (id None: a new one): the
     one with every verdict, edited in place, and once a head has the LGTM
-    and every result, a new one that says so, since an edit tells nobody.
-    The LGTM announces that one, so it also comes when nothing needed a
-    proof, or what did was reverted."""
+    and nothing left to wait for, a new one that says so, since an edit
+    tells nobody. The LGTM announces that one, so it also comes when nothing
+    needed a proof, what did was reverted, or a check left no result."""
     mine = [entry for entry in issue_comments
             if (entry.get("user") or {}).get("login") == BOT]
 
@@ -600,14 +660,24 @@ def to_post(verdicts, approved, head, issue_comments):
     if (old["body"].replace("\r", "").strip() != body.strip() if old
             else verdicts):
         posts.append({"id": old["id"] if old else None, "body": body})
-    done = DONE.format(head[:12])
-    if (approved and {part["state"] for part in verdicts} <= {"proven"} and
-            not find(done)):
-        why = ("every change is proven, and no task did clearly worse than "
-               "on main" if verdicts else "no change needs a proof")
+    states = {part["state"] for part in verdicts}
+    marker = (UNCHECKED if "missing" in states else DONE).format(head[:12])
+    if (approved and states <= {"proven", "missing", UNMEASURED} and
+            not find(marker)):
+        if "missing" in states:
+            text = ("ready for the owner.** At {} the review gave its LGTM, "
+                    "but the check for harm did not run: " + "; ".join(sorted(
+                        {part["why"] for part in verdicts
+                         if part["state"] == "missing"})) +
+                    ". The label `auto-research-retry` runs it again.")
+        else:
+            text = "ready to merge.** At {} " + (
+                "no task did clearly worse than on main"
+                if "proven" in states else "no change needs a proof") + "."
+            if UNMEASURED in states:
+                text += " Some changes are not measured: see the table."
         posts.append({"id": None, "body": (
-            f"{done}\n**Evaluations: ready to merge.** At {head[:7]} "
-            f"{why}.\n")})
+            f"{marker}\n**Evaluations: {text.format(head[:7])}\n")})
     return posts
 
 
@@ -634,7 +704,7 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
         reviews = rest.get_all(f"{base}/pulls/{number}/reviews")
         inline = rest.get_all(f"{base}/pulls/{number}/comments")
         comments = rest.get_all(f"{base}/issues/{number}/comments")
-        approved = lgtm(pull, reviews, inline, comments)
+        approved = review_step.lgtm(pull, reviews, inline, comments)
         # The proofs come before the first review, also when it was marked
         # ready too early. After that a draft is the fix agent's turn, and
         # a ready one without the LGTM the reviewer's.
@@ -676,7 +746,7 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
         holds = not approved and (step is not None or any(
             part["state"] == "running" for part in verdicts))
         return {"pr": number, "head": head, "start": [] if waiting else start,
-                "step": step, "holds": holds,
+                "waits": waiting, "step": step, "holds": holds,
                 "comments": to_post(verdicts, approved, head, comments)
                 }, f"#{number}: {said}" + (
                     f"; Claude waits: {waiting}" if waiting else "")

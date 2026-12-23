@@ -51,6 +51,9 @@ import subprocess
 import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(DIRECTORY))
+import eval_tasks  # noqa: E402
+
 TASKS = os.path.join(DIRECTORY, "eval", "review-tasks")
 TRUTHS = ("bug", "clean")
 SEVERITIES = ("must-fix", "should-fix", "nit")
@@ -388,18 +391,31 @@ def scorecard(tasks, columns):
     return "\n".join(lines) + "\n"
 
 
-def results(tasks, folder, labels, attempts):
-    """{task: {definition: [whether each review was right]}} for the review
-    loop (improve_evals.py). None stands for a review without a valid
-    report, which says nothing about the agent."""
-    def value(task, label, attempt):
-        found = score(task, read_findings(findings_file(
-            folder, label, task["name"], attempt)))
-        return None if found["outcome"] == "invalid" else found["right"]
-    return {"tasks": {task["name"]: {
-        label: [value(task, label, attempt)
-                for attempt in range(1, attempts + 1)]
-        for label in labels} for task in tasks}}
+def results(tasks, folder, labels, attempts, refused=None):
+    """Whether each review was right, for the review loop (improve_evals.py,
+    eval_tasks.outcomes). None stands for a review without a valid report,
+    which says nothing about the agent.
+
+    The improve agent wrote the task its proof names, and with it the words
+    and the lines that count. So in a proof main has the benefit of the
+    doubt: any must-fix passes. A clean task proves nothing, since it may
+    call a real bug clean."""
+    def rows(task, proof):
+        def value(label, attempt):
+            found = score(task, read_findings(findings_file(
+                folder, label, task["name"], attempt)))
+            if found["outcome"] == "invalid":
+                return None
+            return found["right"] or (proof and label == "main" and
+                                      found["must-fix"] > 0)
+        return {label: [value(label, attempt)
+                        for attempt in range(1, attempts + 1)]
+                for label in labels}
+    return eval_tasks.outcomes(
+        {task["name"]: rows(task, False) for task in tasks}, refused or {},
+        {task["name"]: rows(task, True) if task["truth"] == "bug" else
+         {"refused": "a clean task proves nothing: it may call a real bug "
+          "clean"} for task in tasks})
 
 
 def findings_file(folder, label, task, attempt=1):
@@ -423,6 +439,7 @@ def main(argv=None):
     plan.add_argument("--baseline", action="store_true")
     plan.add_argument("--attempts", type=int, default=1)
     plan.add_argument("--tasks", nargs="*")
+    plan.add_argument("--refused", help="the tasks eval_tasks.py refused")
     setup = commands.add_parser("prepare")
     setup.add_argument("--task", required=True)
     setup.add_argument("--definition", required=True)
@@ -434,6 +451,7 @@ def main(argv=None):
     grade.add_argument("--attempts", type=int, default=1)
     grade.add_argument("--tasks", nargs="*")
     grade.add_argument("--results", help="save each review's outcome here")
+    grade.add_argument("--refused", help="the tasks eval_tasks.py refused")
     arguments = parser.parse_args(argv)
 
     tasks = load_tasks()
@@ -444,8 +462,10 @@ def main(argv=None):
     if not 1 <= getattr(arguments, "attempts", 1) <= 5:
         print("attempts must be 1 to 5", file=sys.stderr)
         return 1
+    refused = eval_tasks.refusals(getattr(arguments, "refused", None))
     if getattr(arguments, "tasks", None):
-        unknown = set(arguments.tasks) - {t["name"] for t in tasks}
+        arguments.tasks = set(arguments.tasks) - set(refused)
+        unknown = arguments.tasks - {t["name"] for t in tasks}
         if unknown:
             print(f"no such tasks: {sorted(unknown)}", file=sys.stderr)
             return 1
@@ -479,7 +499,7 @@ def main(argv=None):
         if arguments.results:
             with open(arguments.results, "w", encoding="utf-8") as file:
                 json.dump(results(tasks, arguments.findings, arguments.labels,
-                                  arguments.attempts), file)
+                                  arguments.attempts, refused), file)
         broken = [f"{label} on {name}" for label, results in columns.items()
                   for name, result in results.items()
                   if result["outcome"] == "invalid"]

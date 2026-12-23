@@ -8,9 +8,10 @@ changes a script names the unit test that shows it, one a line:
 
 The test must fail on main's scripts with the pull request's tests beside
 them, and pass on the pull request. A commit that only changes text, such
-as a brief, needs none (same_code()). Each commit without its proof gets
-one error annotation titled `unproven <commit>`, which the review loop
-reads to have it reverted (improve_evals.py).
+as a brief, needs none (same_code()), and a test cannot prove it either: it
+would only look for the new words. It gets a notice titled `text only
+<commit>`. Each commit without its proof gets one error annotation titled
+`unproven <commit>`. The review loop reads both (improve_evals.py).
 
 Once the review loop has the pull request, a commit without a `Proof:`
 line answers the review: only the tests that are named have to hold then.
@@ -30,6 +31,7 @@ import tempfile
 import improve_evals
 
 TITLE = "unproven"
+PROSE = "text only"
 PROOF = re.compile(r"^Proof: *unit +(\w+_test\.\w+\.\w+)[ \t]*$",
                    re.MULTILINE)
 SECONDS = 600
@@ -114,10 +116,11 @@ def passes(tree, test):
 
 
 def check(base, head, cwd="."):
-    """Two {commit: why}: the commits whose named test does not prove them,
-    and those that name none and need one."""
+    """Two {commit: why} and a list: the commits whose named test does not
+    prove them, those that name none and need one, and those that change
+    only a script's text."""
     start = git("merge-base", base, head, cwd=cwd).strip()
-    wrong, missing = {}, {}
+    wrong, missing, prose = {}, {}, []
     with tempfile.TemporaryDirectory() as folder:
         trees = {}
         for name, commit in (("main", start), ("head", head)):
@@ -136,7 +139,12 @@ def check(base, head, cwd="."):
                     *tests, cwd=trees["main"])
             for commit in improve_evals.effective(commits(start, head, cwd)):
                 named = PROOF.findall(commit["commit"]["message"])
-                if not named and needs_test(commit, cwd):
+                needed = needs_test(commit, cwd)
+                if not needed and any(is_script(entry["filename"])
+                                      for entry in commit["files"]):
+                    prose.append(commit["sha"])
+                    continue
+                if not named and needed:
                     missing[commit["sha"]] = (
                         "no `Proof: unit` line names a test of its change")
                 for test in named:
@@ -147,7 +155,7 @@ def check(base, head, cwd="."):
         finally:
             for tree in trees.values():
                 git("worktree", "remove", "--force", tree, cwd=cwd)
-    return wrong, missing
+    return wrong, missing, prose
 
 
 def main(argv=None):
@@ -156,12 +164,15 @@ def main(argv=None):
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--every", action="store_true")
     arguments = parser.parse_args(argv)
-    wrong, missing = check(arguments.base, arguments.head)
+    wrong, missing, prose = check(arguments.base, arguments.head)
     if arguments.every:
         wrong, missing = {**missing, **wrong}, {}
     for kind, found in (("error", wrong), ("warning", missing)):
         for sha, why in found.items():
             print(f"::{kind} title={TITLE} {sha}::{why}")
+    for sha in prose:
+        print(f"::notice title={PROSE} {sha}::it changes only a script's "
+              "text, which no unit test proves")
     if wrong:
         print("Revert each of these commits, or prove it in a new one.")
     elif not missing:

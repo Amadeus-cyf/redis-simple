@@ -21,11 +21,17 @@ turn is research's.
 
 pending() says whether it is due. All of these must hold:
 - it is Sunday in Asia/Tokyo, or a dispatch asks for the step;
-- no pull request on an improve/ branch is open, and none was opened in
-  the last SPACING;
+- no pull request on an improve/ branch is open, unless it is stuck
+  (stuck()), and none was opened in the last SPACING;
 - main's CI passed on main's head.
 A week with nothing gone wrong is still due: the guidance and the
 models change on their own.
+
+A stuck pull request is one that no agent moves on: it was handed to the
+owner, or nothing pushed to it, for STUCK. The improve agent gets it as
+`stuck`, closes it with a comment, and takes its causes first, since
+nothing judged them. One with the loop's LGTM is never stuck: it waits
+for the owner's merge.
 
 What went wrong, from the run log and GitHub over the last WINDOW:
 - runs that failed or made no progress, steps handed to the owner, and
@@ -97,6 +103,7 @@ GUIDANCE = (
     "https://github.com/openai/codex/releases",
 )
 SPACING = datetime.timedelta(days=6)
+STUCK = datetime.timedelta(hours=72)
 # Run log outcomes that count as evidence (coordinator.FAILED, and a run
 # that could not plan or whose fallback could not finish).
 FAILED = frozenset({"failure", "cancelled", "no-progress", "unverified",
@@ -397,6 +404,41 @@ def from_github(rest, now, opened, closed, repository=REPOSITORY):
     return items, earlier, by_hand
 
 
+def stuck(rest, pull, log, now, repository=REPOSITORY):
+    """Why no agent moves this open improve pull request on, or None. A
+    release by the owner starts the time over. So does a wait of the
+    agents for the week's pace, unless the pull request was already the
+    owner's."""
+    number, head = pull["number"], pull["head"]["sha"]
+    start = now - STUCK
+    held, paused = None, False
+    for record in log:
+        when = moment(record.get("time"))
+        if record.get("retry") == number:
+            held = None
+            if when and when > start:
+                return None
+        elif (record.get("needs_owner") and record.get("pr") == number and
+              record.get("head") == head):
+            held = held or when
+        paused = paused or bool(record.get("paused") and when and
+                                when > start)
+    base = f"repos/{repository}"
+    commit = rest.get(f"{base}/commits/{head}")["commit"]
+    moved = max(filter(None, (moment(commit["committer"]["date"]),
+                              moment(pull.get("created_at")))))
+    if moved > start or held and held > start or paused and not held:
+        return None
+    if review_step.lgtm(
+            pull, rest.get_all(f"{base}/pulls/{number}/reviews"),
+            rest.get_all(f"{base}/pulls/{number}/comments"),
+            rest.get_all(f"{base}/issues/{number}/comments")):
+        return None
+    hours = int((now - (held or moved)).total_seconds() // 3600)
+    return (f"handed to the owner {hours} hours ago" if held else
+            f"nothing moved it for {hours} hours")
+
+
 def pending(rest, log, now, repository=REPOSITORY, asked=False):
     """(The improve step, why) when it is due, else (None, why). `log` is
     the live run log on main; `asked` is a dispatch that asks for the
@@ -405,13 +447,18 @@ def pending(rest, log, now, repository=REPOSITORY, asked=False):
         return None, "not Sunday in Asia/Tokyo"
     try:
         opened = rest.get_all(f"repos/{repository}/pulls?state=open")
-        mine = [pull["number"] for pull in opened
-                if improves(pull, repository)]
-        if mine:
-            return None, f"#{mine[0]} is still open"
+        left = []
+        for pull in opened:
+            if not improves(pull, repository):
+                continue
+            why = stuck(rest, pull, log, now, repository)
+            if not why:
+                return None, f"#{pull['number']} is still open"
+            left.append({"pr": pull["number"], "title": clip(pull["title"]),
+                         "url": pull.get("html_url"), "why": why})
         closed = rest.get(f"repos/{repository}/pulls?state=closed"
                           "&sort=updated&direction=desc&per_page=100")
-        recent = [pull["number"] for pull in closed
+        recent = [pull["number"] for pull in opened + closed
                   if improves(pull, repository) and
                   (moment(pull.get("created_at")) or now) > now - SPACING]
         if recent:
@@ -442,12 +489,16 @@ def pending(rest, log, now, repository=REPOSITORY, asked=False):
         signs = f"nothing went wrong since {since}"
     held = ("whether " + " and ".join(f"#{item['pr']}'s" for item in merged)
             + " changes held, " if merged else "")
+    if left:
+        held = (" and ".join(f"#{item['pr']} is stuck" for item in left) +
+                ", " + held)
     step = {"action": "improve", "pr": None,
             "reason": (f"{signs}, {held}and the week's agent guidance and "
                        "models"),
             "research_base": head, "evidence": (wrong + notes)[:ITEMS],
             "changed_by_hand": by_hand[:BY_HAND],
-            "earlier": earlier[:EARLIER], "merged_improvements": merged}
+            "earlier": earlier[:EARLIER], "merged_improvements": merged,
+            "stuck": left}
     return step, step["reason"]
 
 

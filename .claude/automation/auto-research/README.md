@@ -105,6 +105,9 @@ research's otherwise. A dispatch with `improve` asks for one any day.
 
 - **Due:** no `improve/` PR is open or was opened in the last six days,
   and main's CI passed on its head.
+- **A stuck PR:** one without the LGTM that nothing moved for 72 hours. The
+  improve agent closes it with a comment and takes its causes first. A wait
+  for the week's pace or the owner's release starts those hours over.
 - **What went wrong:** failed or held runs, repeated usage limits, the
   owner's posts on driven PRs, and driven PRs closed unmerged, over 14
   days. The agents' notes for the owner and the PRs merged by hand come

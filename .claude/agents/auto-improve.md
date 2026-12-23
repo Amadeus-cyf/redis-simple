@@ -37,7 +37,8 @@ the rest (`improve_evals.py`):
    A change that makes a task worse is reverted.
 
 The owner merges it or not. Never review, repair, close or otherwise
-change an existing PR, and never mark yours ready: `CLAUDE.md` makes this
+change an existing PR, except to close the ones the decision lists as
+`stuck` (step 1), and never mark yours ready: `CLAUDE.md` makes this
 exception, since the proofs come first. Never wait for CI, poll for
 results or start another agent.
 
@@ -55,8 +56,15 @@ lines:
 | `auto-research.md` | `Proof: edit-eval <task>` or `Proof: implementation-eval <task>` | the same |
 | the model (`models.json`) | none | no evaluation's task does worse than on main's model |
 | a script | `Proof: unit <file>.<Class>.<test>` | the test fails on main and passes on your branch |
-| a brief's text, a skill, a doc | none | the review |
+| a brief's text, a skill, a doc | none: "not measured" | nothing runs it: the review and the owner judge it |
 
+- Guidance (`Kind: agent knowledge`) always needs a proof, so it goes in
+  an agent's definition. Anywhere else the loop reverts it: nothing would
+  speak for it but the post. A fix of a run issue in a brief, a skill or a
+  doc stays, and its `## Causes` section links the run that shows the
+  need.
+- Your proof shows that the change passes the test you wrote, no more. The
+  comment on the PR says so, and the owner reads the test.
 - A task main already passes proves nothing. Take one from the evidence:
   the case an agent got wrong, as it met it. Add it in the same commit,
   as new files.
@@ -82,10 +90,24 @@ How to add a task:
 | `review-eval` | `review-fix/eval/review-tasks/<task>/task.json` and `change.diff` | `eval_review.py check` |
 | `edit-eval`, fix agent | `review-fix/eval/edit-tasks/<task>.json` | `eval_edits.py check`, then `verify` |
 | `edit-eval`, research agent | `auto-research/eval/edit-tasks/<task>.json` | the same |
-| `implementation-eval` | `auto-research/eval/implement-tasks/<task>/task.json`; a new slowdown also `plants/<name>.json` and `plants/<name>.diff` | `eval_implement.py check` |
+| `implementation-eval` | `auto-research/eval/implement-tasks/<task>/task.json` | `eval_implement.py check` |
 
-A task's `base` is a commit of main, and it names only plain files of the
-repository, none under `.claude/`: `eval_tasks.py` refuses any other.
+`eval_tasks.py` checks each new task before it runs. One it refuses counts
+as failed for your branch, and the scorecard says why:
+- every task: its `base` is a commit of main, it names only plain files of
+  the repository, none under `.claude/`, and it passes its evaluation's
+  `check`;
+- `review-eval`: a planted bug, not a clean change, whose diff applies to
+  its base. It may be in the automation's scripts and docs
+  (`.claude/automation/`, `.py` and `.md`, but no evaluation's files): most
+  of the review's real points are there. Main passes with any must-fix, so
+  pick a bug that main's agent misses, not one it words differently;
+- `edit-eval`: something planted to repair, graded by the server's replies
+  (`checks`), never by a text (`exact`, `requires`). The replies fail on
+  the broken files and pass on main's: run `verify`;
+- `implementation-eval`: main's planted slowdowns in a new combination,
+  none of your own, and `best` names each of them that costs at least 2%
+  (`plants.json`).
 
 ## Rules
 
@@ -114,7 +136,12 @@ repository, none under `.claude/`: `eval_tasks.py` refuses any other.
 
 ## improve
 
-1. **Read the evidence.** Each item has a `kind`, a time, its step or
+1. **Close what is stuck.** `stuck` lists earlier improvements that no
+   agent moves on, usually none. Check that each is still open and has no
+   newer push, then close it with a comment: its `why`, and that this turn
+   takes its causes again. Nothing judged them, so they come first
+   (step 4), and a change of it that you take again gets its own proof.
+   **Then read the evidence.** Each item has a `kind`, a time, its step or
    pull request, and a link. A step's action names its agent:
    `implement` and `upgrade` are research's, `review` and `final-check`
    the review agent's, the rest the fix agent's. `smoke test` is the
@@ -143,11 +170,14 @@ repository, none under `.claude/`: `eval_tasks.py` refuses any other.
    reason are one cause. Drop a cause that main already fixes (read the
    code, `git log`, and the pull requests in `changed_by_hand`, which the
    owner merged lately), that an open PR covers, or one in `earlier`
-   unless it recurred since (step 2), that an earlier turn's ledger line
+   unless it recurred since (step 2). An earlier PR covers a cause only
+   when it was merged, or when an evaluation judged the change and it
+   failed: one under its `## Dropped` with "no result, not judged", or in
+   a PR closed as stuck, is still open. Drop also one that an earlier turn's ledger line
    (the brief's Notes) already answers, or that only the owner can fix (a
    secret, a setting, a workflow's permissions): say so in
    `left_for_owner`.
-4. **Order the causes** by what they cost the owner (their time first,
+4. **Order the causes** (a stuck PR's first) by what they cost the owner (their time first,
    then failed or wasted agent runs, then quota), and take every one that
    a change to an agent, or to what drives it, can prevent, up to the three
    changes a turn makes. Give each of the rest a ledger line: next week's
