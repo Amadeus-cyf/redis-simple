@@ -888,6 +888,11 @@ Before committing, run the relevant build and tests.
   An evaluation never publishes anything itself: a real gain it finds goes
   to the live loop's next implementation run as a find (`finds.py`), which
   re-measures it on main and opens the pull request through every gate.
+- Measure a newer model on the evaluations before the Agent jobs switch to
+  it: each takes a `model` input, a choice whose default is the model
+  `automation.yml` runs (`coordinator_test.py`'s `ModelTest` keeps them
+  equal). A switch changes both in one pull request, and the agents are
+  smoke-tested after it merges (`operations.md`, "Switching the model").
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
