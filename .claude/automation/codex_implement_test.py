@@ -182,11 +182,38 @@ class PublicationTest(unittest.TestCase):
         self.assertTrue(fields["draft"])
         self.assertEqual(fields["base"], "main")
         self.assertEqual(fields["head"], branch)
+        self.assertEqual(fields["title"],
+                         "[autoresearch] Server: test a change")
+        self.assertTrue(fields["body"].endswith(
+            "Opened by auto-research with Codex."))
         ready.assert_any_call(["gh", "pr", "ready", "193", "--repo",
                                coordinator.REPOSITORY], check=True)
         self.rest.get_all.return_value = [dict(self.pull, number=193)]
         with self.assertRaises(ValueError):
             self.submit()
+
+    def test_a_fix_the_fix_agent_opens_is_tagged_as_its(self):
+        # A CI or flaky-test fix is the fix agent's work, not research's.
+        title = "AOF: wait for the threads"
+        for action in ("fix-ci", "fix-flake"):
+            for given in (title, "[autoresearch] " + title,
+                          "[auto-fix] " + title):
+                self.assertEqual(impl.opened_title(action, given),
+                                 "[auto-fix] " + title)
+        self.assertEqual(impl.opened_title("implement", "[auto-fix] " + title),
+                         "[autoresearch] " + title)
+
+    def test_the_definitions_name_the_tags(self):
+        # Claude's agents give their new pull requests the tags Codex's
+        # get, and the review agent checks the same ones.
+        agents = Path(__file__).resolve().parents[1] / "agents"
+        text = {name: (agents / f"{name}.md").read_text(encoding="utf-8")
+                for name in ("auto-fix", "auto-research", "auto-review")}
+        self.assertIn(f"`{impl.FIX_TAG}Area: what changes`", text["auto-fix"])
+        self.assertIn(f"`{impl.RESEARCH_TAG}Area: what changes`",
+                      text["auto-research"])
+        for tag in (impl.FIX_TAG, impl.RESEARCH_TAG):
+            self.assertIn(f"`{tag}`", text["auto-review"])
 
     def test_a_fix_with_no_change_only_answers(self):
         # Accepting a review point needs a reply, not a commit.

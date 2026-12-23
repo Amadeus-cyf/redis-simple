@@ -192,10 +192,12 @@ TURN_TAKEN = frozenset({"success", "no-progress", "failure", "dry-run", "rejecte
 
 # Every auto/ pull request carries one label for its kind: the
 # agent gives it when it opens one, and Record labels one
-# still without by pr_kind's rules. (name, color, description)
+# still without by pr_kind's rules. The prefix names the loop that
+# opened it: the review loop's fix agent opens the CI fixes, the research
+# loop the rest. (name, color, description)
 KIND_LABELS = {
-    "ci fix": ("autoresearch: ci fix", "d73a4a",
-               "A CI or flaky-test fix the auto-research automation opened"),
+    "ci fix": ("auto-fix: ci fix", "d73a4a",
+               "A CI or flaky-test fix the review loop's fix agent opened"),
     "performance": ("autoresearch: performance", "0e8a16",
                     "An optimization the auto-research automation measured"),
     "feature": ("autoresearch: feature", "1d76db",
@@ -208,6 +210,9 @@ KIND_LABELS = {
               "Docs, tests, style, or another change the auto-research "
               "automation opened"),
 }
+# Kind labels' former names, which still count as a kind label, so a pull
+# request that carries one is not given a second.
+FORMER_KIND_LABELS = {"autoresearch: ci fix"}
 
 ATTRIBUTION = (
     "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
@@ -1416,6 +1421,7 @@ def unlabeled_kinds(rest, repository=REPOSITORY):
     """[(number, kind)]: each open auto/ pull request from this repository
     without a kind label, and the kind it should carry."""
     names = {name for name, _, _ in KIND_LABELS.values()}
+    names |= FORMER_KIND_LABELS
     found = []
     for pull in rest.get_all(f"repos/{repository}/pulls?state=open"):
         if (not pull["head"]["ref"].startswith("auto/") or
