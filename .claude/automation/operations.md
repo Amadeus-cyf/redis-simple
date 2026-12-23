@@ -287,6 +287,26 @@ the diff, expected rows and controls where available.
   then pinned and pinned then default, and keeps the raw rounds 30 days.
   See the [evaluation skill](../skills/evaluate-autoresearch/SKILL.md).
 
+## Switching the model
+
+The Agent jobs run the model `automation.yml` names (`--model`), and the
+evaluations default to it. Measure a newer model on them before a switch.
+
+```sh
+gh workflow run review-eval.yml --ref main -f model="$MODEL" -f attempts=3
+gh workflow run edit-eval.yml --ref main -f model="$MODEL" -f baseline=false -f attempts=1
+gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f attempts=2
+```
+
+- Each runs main's definitions on `$MODEL`, one of its `model` input's
+  options. Compare with the live model's runs of the same tasks and attempts.
+- A model too new for the action's Claude Code needs the evaluations'
+  action moved to a build that knows it first. The Agent jobs' moves with
+  the switch.
+- The switch changes every `--model` in `automation.yml` and the
+  evaluations' default in one PR (`ModelTest` keeps them equal). Smoke-test
+  the agents after it merges (step 3 of [Coordinator setup](#coordinator-setup)).
+
 ## Optional cloud routine
 
 This earlier deployment uses [routine-prompt.md](routine-prompt.md)

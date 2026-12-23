@@ -791,6 +791,38 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("\n    environment: ", job, name)
 
 
+class ModelTest(unittest.TestCase):
+    """The model the Agent jobs and the evaluations run (operations.md,
+    "Switching the model")."""
+
+    @staticmethod
+    def read(name):
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               name)) as file:
+            return file.read()
+
+    def test_the_evaluations_default_to_the_agents_model(self):
+        # An evaluation measures a newer model only when asked: by
+        # default it scores the model the live agents run.
+        live = set(re.findall(r"--model (\S+)", self.read("automation.yml")))
+        self.assertEqual(len(live), 1, live)
+        for name in ("edit-eval.yml", "implementation-eval.yml",
+                     "review-eval.yml"):
+            text = self.read(name)
+            self.assertEqual(set(re.findall(r"--model (.+)", text)),
+                             {"${{ inputs.model }}"}, name)
+            block = re.search(r"\n      model:\n((?: {8}.*\n)+)", text)
+            self.assertTrue(block, name)
+            self.assertIn("type: choice", block[1], name)
+            self.assertEqual(
+                set(re.findall(r"default: (\S+)", block[1])), live, name)
+            options = re.findall(r"^ {10}- (\S+)$", block[1], re.MULTILINE)
+            self.assertLessEqual(live, set(options), name)
+            # A run's name says which model it scored.
+            run_name = f"run-name: {name[:-4]} on ${{{{ inputs.model }}}}"
+            self.assertIn(f"\n{run_name}\n", text, name)
+
+
 class RetryLabelTest(unittest.TestCase):
     def test_labeled_retry_takes_the_lowest_labeled_pull_request(self):
         rest = unittest.mock.Mock()
