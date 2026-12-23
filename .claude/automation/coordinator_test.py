@@ -423,8 +423,9 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(make_plan(REVIEW, kind="smoke",
                                    weekly=weekly)["agent"], "smoke")
         earlier = MONDAY_1500 - datetime.timedelta(hours=2)
-        log = [record(earlier, agent="auto-review", key=f"k{n}")
-               for n in range(12)]
+        log = [record(earlier, agent="auto-review", pr=REVIEW["pr"],
+                      key=f"k{n}")
+               for n in range(coordinator.DAILY_AGENT_CAP)]
         self.assertIn("cap", make_plan(REVIEW, log=log, weekly=weekly)["why"])
 
     def test_a_held_scheduled_run_keeps_its_turn(self):
@@ -440,23 +441,47 @@ class PlanTest(unittest.TestCase):
         later = SUNDAY_0107 + datetime.timedelta(hours=1)
         self.assertTrue(coordinator.scheduled_due(later, log))
 
-    def test_twelve_agents_outside_the_scheduled_run_cap_the_day(self):
+    def test_a_pull_request_gets_so_many_agents_a_day(self):
+        cap = coordinator.DAILY_AGENT_CAP
         earlier = MONDAY_1500 - datetime.timedelta(hours=2)
-        log = [record(earlier, agent="auto-review", key=f"k{n}")
-               for n in range(11)]
-        log.append(record(earlier, agent="auto-review", kind="scheduled"))
-        log.append(record(earlier, agent="auto-review",
-                          outcome="usage-limit",
-                          time=(earlier - datetime.timedelta(hours=1))
-                          .isoformat()))
+        pr = REVIEW["pr"]
+        # Other pull requests, main, a scheduled or a smoke run, a usage
+        # limit, and yesterday count for nothing.
+        log = [record(earlier, agent="auto-review", pr=pr, key=f"k{n}")
+               for n in range(cap - 1)]
+        log += [record(earlier, agent="auto-fix", pr=other, key=f"o{n}")
+                for other in (pr + 1, None) for n in range(cap)]
+        log += [record(earlier, agent="auto-review", pr=pr, **fields)
+                for fields in ({"kind": "scheduled"}, {"kind": "smoke"},
+                               {"time": (MONDAY_1500 - datetime.timedelta(
+                                   days=1)).isoformat()},
+                               {"outcome": "usage-limit",
+                                "time": (earlier - datetime.timedelta(
+                                    hours=1)).isoformat()})]
         self.assertEqual(make_plan(REVIEW, log=log)["agent"], "auto-review")
-        log.append(record(earlier, agent="auto-implement", outcome="dry-run"))
+        log.append(record(earlier, agent="auto-fix", pr=pr))
         held = make_plan(REVIEW, log=log)
         self.assertIsNone(held["agent"])
-        self.assertIn("cap", held["why"])
+        self.assertIn(f"{cap} agents worked on #{pr} today (the cap is "
+                      f"{cap})", held["why"])
+        self.assertFalse(held["needs_owner"])
         self.assertEqual(
             make_plan(REVIEW, log=log, kind="scheduled")["agent"],
             "auto-review")
+        tomorrow = MONDAY_1500 + datetime.timedelta(hours=10)
+        self.assertEqual(make_plan(REVIEW, log=log, now=tomorrow)["agent"],
+                         "auto-review")
+        # A step on main has a cap of its own.
+        held = make_plan({"action": "fix-ci", "pr": None, "reason": "r"},
+                         log=log)
+        self.assertIsNone(held["agent"])
+        self.assertIn("worked on main today", held["why"])
+
+    def test_no_total_caps_the_day(self):
+        earlier = MONDAY_1500 - datetime.timedelta(hours=2)
+        log = [record(earlier, agent="auto-review", pr=200 + n, key=f"k{n}")
+               for n in range(40)]
+        self.assertEqual(make_plan(REVIEW, log=log)["agent"], "auto-review")
 
 
 class IsolationTest(unittest.TestCase):
@@ -1079,6 +1104,45 @@ class CommandsTest(unittest.TestCase):
                                     report={}, after=None)
         self.assertEqual(line["retry"], 175)
 
+    def test_a_pull_request_at_its_cap_does_not_hold_up_the_others(self):
+        cap = coordinator.DAILY_AGENT_CAP
+        state = os.path.join(self.root, "state")
+        os.makedirs(state, exist_ok=True)
+
+        def spent(*prs):
+            self.write("state/runs.jsonl", "".join(json.dumps(record(
+                MONDAY_1500 - datetime.timedelta(hours=1), ref="main",
+                agent="auto-fix", action="fix", pr=pr, key=f"{pr} {n}"))
+                + "\n" for pr in prs for n in range(cap)))
+
+        fix = {"action": "fix", "pr": 228, "reason": "round 1"}
+        later = {"action": "review", "pr": 229, "round": 1, "reason": "r"}
+        with unittest.mock.patch.object(
+                coordinator, "pull_facts",
+                return_value=("e" * 40, "feature", [])):
+            spent(228)
+            plan_, out = self.decide([fix, REVIEW, later])
+            self.assertEqual((plan_["agent"], plan_["pr"], plan_["capped"]),
+                             ("auto-review", REVIEW["pr"], [228]))
+            self.assertFalse(os.path.exists(os.path.join(out,
+                                                         "plan-2.json")))
+            with open(self.summary, encoding="utf-8") as file:
+                self.assertIn(f"| Waits for tomorrow | #228, at {cap} "
+                              "agents today |", file.read())
+            # A step that waits keeps its place.
+            waits = {"action": "none", "pr": 230, "reason": "CI reruns"}
+            plan_, _ = self.decide([fix, waits, later])
+            self.assertEqual((plan_["agent"], plan_["pr"]), (None, 230))
+            # With nothing else due, the run says why nothing starts.
+            spent(228, 229)
+            plan_, _ = self.decide([fix, later])
+            self.assertEqual((plan_["agent"], plan_["pr"], plan_["capped"]),
+                             (None, 228, []))
+            self.assertIn("agents worked on #228 today", plan_["why"])
+            # A benchmark run needs no agent, so it still starts.
+            plan_, _ = self.decide([dict(fix, dispatch="benchmark"), later])
+            self.assertEqual(plan_["dispatch"], 228)
+
     def test_the_retry_label_releases_a_held_pull_request(self):
         key = coordinator.step_key("review", 175, "b" * 40, 1)
         earlier = MONDAY_1500 - datetime.timedelta(days=2)
@@ -1585,7 +1649,7 @@ class ParallelTest(unittest.TestCase):
         self.assertIsNone(coordinator.second_step(
             [{"action": "none"}, IMPLEMENT], {"action": "none"}))
 
-    def test_the_second_plan_shares_the_days_cap(self):
+    def test_the_second_plan_keeps_its_pull_requests_cap(self):
         env = {"mode": "live", "run_number": 42, "ref": "main"}
         first = make_plan(REVIEW)
         with unittest.mock.patch.object(
@@ -1597,10 +1661,9 @@ class ParallelTest(unittest.TestCase):
                 log=[], now=MONDAY_1500)
             self.assertEqual((second["agent"], second["pr"], step),
                              ("auto-fix", 179, self.FIX))
-            # With 11 agents started today, the first plan is the 12th:
-            # the second waits.
-            today = [record(MONDAY_1500, agent="auto-review",
-                            action="review", pr=n) for n in range(11)]
+            today = [record(MONDAY_1500, agent="auto-fix", action="fix",
+                            pr=self.FIX["pr"])
+                     for _ in range(coordinator.DAILY_AGENT_CAP)]
             self.assertIsNone(coordinator.plan_second(
                 [REVIEW, self.FIX], REVIEW, make_plan(REVIEW, log=today),
                 kind="event", env=env, log=today, now=MONDAY_1500))

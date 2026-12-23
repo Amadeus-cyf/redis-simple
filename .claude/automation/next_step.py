@@ -151,7 +151,8 @@ and the others are listed. --alternatives N
 prints a list: the step, then the steps that would come next with each
 earlier step's pull request left out, from the state already gathered,
 for a second agent to take at the same time; --pr decides for one given pull request,
-on any branch, instead of the driven ones (the CI scan still runs).
+on any branch, instead of the driven ones (of the CI scan, only its own
+failure and main's count).
 benchmark.yml skips a branch that is not an auto/ one, so there a change
 that is not docs only reads "missing" until a dispatch measures it. Pull
 request state always comes from GitHub, never from notes. Only REST calls
@@ -301,6 +302,20 @@ def decide(state, now):
     return review_step.decide(state, now, fallback=combined_fallback)
 
 
+def leave_out(state, gone):
+    """The state without the pull requests that `gone(number, head)` names:
+    neither their steps nor their failures in the CI scan, whose fix-ci
+    would come before every other pull request's step."""
+    left = {**state, "prs": [pr for pr in state["prs"]
+                             if not gone(pr["number"], pr.get("head"))]}
+    scan = state.get("ci")
+    if scan and scan.get("pulls"):
+        left["ci"] = {**scan, "pulls": [
+            target for target in scan["pulls"]
+            if not gone(target["pr"], target.get("head"))]}
+    return left
+
+
 def alternatives(state, now, count):
     """decide()'s step, then the steps that would come next with each
     earlier step's pull request left out, up to `count` in all: what a
@@ -313,8 +328,7 @@ def alternatives(state, now, count):
         return [decide(state, now)]
     decisions, skip, quiet = [], set(), False
     for _ in range(count):
-        current = {**state, "prs": [pr for pr in state["prs"]
-                                    if pr["number"] not in skip]}
+        current = leave_out(state, lambda number, _: number in skip)
         if quiet:
             current.update(ci=None, main_ci=None)
         decision = decide(current, now)
@@ -344,13 +358,13 @@ def read_upstream(path):
     return upstream, None
 
 
-def skipped(pr, skips):
-    """Whether a --skip "N" or "N@SHA" names this pull request at its
-    head: a new head is a new step, so the pull request counts again."""
+def skipped(pull, head, skips):
+    """Whether a --skip "N" or "N@SHA" names pull request `pull` at its
+    `head`: a new head is a new step, so the pull request counts again."""
     for skip in skips:
         number, _, sha = skip.partition("@")
-        if (number.isdigit() and int(number) == pr["number"] and
-                (pr.get("head") or "").startswith(sha)):
+        if (number.isdigit() and int(number) == pull and
+                (head or "").startswith(sha)):
             return True
     return False
 
@@ -386,8 +400,11 @@ def main():
         state = gather(Rest(), arguments.repository, upstream,
                        number=arguments.pr, max_auto=arguments.max_auto,
                        loop=arguments.loop)
-        state["prs"] = [pr for pr in state["prs"]
-                        if not skipped(pr, arguments.skip)]
+        # With --pr, another pull request's fix-ci is no answer: Record
+        # would take it for progress on this one.
+        state = leave_out(state, lambda number, head: (
+            arguments.pr not in (None, number) or
+            skipped(number, head, arguments.skip)))
         now = datetime.datetime.now(datetime.timezone.utc)
         if arguments.alternatives > 0:
             print(json.dumps(alternatives(state, now, arguments.alternatives),

@@ -328,8 +328,8 @@ schedule need a corresponding edit in the routine.
   Before that, another event can leave a `deferred` line.
 - The log has no lock. Two runs can overlap if both update it together
   or one is still working after four hours. An error is retried at most
-  three times that day. The cap outside scheduled work is 12 starts per
-  day. See the prompt for behavior when Projects is unavailable.
+  three times that day. The routine cannot read the week's quota, so it
+  keeps a cap of 12 starts a day outside scheduled work. See the prompt for behavior when Projects is unavailable.
 - The routine can follow a review with a fix immediately. It starts
   at most two agents and never a second review. It records findings in
   `claude/auto-research-ledger.md` and sends notifications for an LGTM,
