@@ -907,6 +907,17 @@ class JudgeJobTest(unittest.TestCase):
         self.assertIn("gh workflow run change-eval.yml", job)
         self.assertIn("--ref main", job)
 
+    def test_the_workflow_it_starts_lets_the_loop_start_it(self):
+        # The action refuses a run a bot started, and a dispatch with the
+        # job's token is github-actions'.
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               "change-eval.yml"), encoding="utf-8") as file:
+            steps = file.read().split("anthropics/claude-code-action@")[1:]
+        self.assertEqual(len(steps), 2)
+        for step in steps:
+            self.assertIn("\n          allowed_bots: github-actions\n",
+                          step.split("\n      - ")[0])
+
     def test_the_run_ends_after_its_dispatch(self):
         # The next run of the loop, which waits for this one, must find the
         # change-eval run this one started, or it grades that version again.
