@@ -1161,6 +1161,27 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(line["retry"], 175)
         self.assertIn("retry_label=175\n", self.outputs())
 
+    def test_the_released_pull_request_goes_first(self):
+        # Behind another one's step, the release was used up for nothing:
+        # that step met the week's pace, and the label came off (#230).
+        first = {"action": "fix", "pr": 227, "reason": "round 1"}
+        ahead = unittest.mock.patch.object(
+            coordinator, "weekly_reading",
+            return_value=(0.9, int((MONDAY_1500 + datetime.timedelta(
+                days=6)).timestamp())))
+        with ahead:
+            plan_, _ = self.decide([first, REVIEW])
+            self.assertEqual((plan_["agent"], plan_["pr"]), (None, 227))
+            self.assertIn("weekly quota pace", plan_["why"])
+            self.labeled.return_value = REVIEW["pr"]
+            plan_, _ = self.decide([first, REVIEW])
+            self.assertEqual((plan_["agent"], plan_["pr"]),
+                             ("auto-review", REVIEW["pr"]))
+            # With no step due on it, the queue keeps its order.
+            idle = dict(REVIEW, action="none")
+            plan_, _ = self.decide([first, idle])
+            self.assertEqual((plan_["agent"], plan_["pr"]), (None, 227))
+
     def test_the_label_waits_for_main_and_for_a_run_that_is_not_smoke(
             self):
         self.labeled.return_value = 175

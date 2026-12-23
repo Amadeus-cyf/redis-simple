@@ -94,9 +94,10 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   streak. Historical log entries retain their original classifications.
 - After three unsuccessful tries at a step, inspect its key, head and
   `why`. A held PR resumes on a new head or when the owner adds
-  `auto-research-retry`. The review workflow also accepts a PR number as
-  `retry`. Prefer the label for a durable request. Record removes it
-  after release. A research step has no PR to label.
+  `auto-research-retry`. The next run takes that PR first, even while the
+  others wait for the week's pace, and Record then removes the label. The
+  review workflow also accepts a PR number as `retry`. Prefer the label for
+  a durable request. A research step has no PR to label.
 - Three consecutive failures or stalls can raise an `auto-research-alert`
   issue. Check the workflow and transcript before retrying. Fallback
   progress cannot clear a Claude quota alert.

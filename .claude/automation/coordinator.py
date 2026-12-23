@@ -1664,6 +1664,12 @@ def command_decide(arguments, now=None):
             waiting = [step.get("pr") for step in steps
                        if capped(step, log, now)]
             steps = free
+    # The pull request the owner released goes first: plan() lets only the
+    # run's first step past the week's pace, and Record takes the label off
+    # whatever the run did.
+    if retry:
+        steps.sort(key=lambda step: step.get("pr") != retry or
+                   step["action"] == "none")
     current_main = main_sha()
     if (research and env["ref"] == "main" and
             steps[0].get("research_base", current_main) != current_main):
