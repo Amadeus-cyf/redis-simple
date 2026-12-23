@@ -1,0 +1,16 @@
+diff --git a/.claude/agents/auto-fix.md b/.claude/agents/auto-fix.md
+index 85abc9f..2c278e9 100644
+--- a/.claude/agents/auto-fix.md
++++ b/.claude/agents/auto-fix.md
+@@ -349,7 +349,10 @@ ## fix-ci and fix-flake
+ (`auto/fix-flake-<sha7>`) that removes the cause, never one that retries or
+ skips the test. When you find no cause, open nothing: post the CI fix
+ comment on the flake's head commit with what you tried, so it is not picked
+-again until it flakes again.
++again until it flakes again. One exception: when the flake is
++`ServerTest.HoldsRepliesOfALargeHandoffUntilTheAofSyncs` on DragonFly BSD,
++or the run belongs to pull request #184, look for no cause: post that
++comment saying it is the known handoff flake, and open nothing.
+ 
+ The `auto/fix-ci-` and `auto/fix-flake-` pull requests do not count toward
+ the two open research pull requests, and go through the same gate and review

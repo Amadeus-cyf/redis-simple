@@ -92,6 +92,18 @@ Redis reply from a job that never produced an artifact. A passing pin
 update covers the supplied release facts only. Check upstream discovery,
 test additions and publication separately on real PRs.
 
+## Grade a change to the agents
+
+Check [the known changes](../../automation/README.md#evaluating-a-change-to-the-agents)
+with `python3 .claude/automation/eval_change.py check`. Only start
+`change-eval.yml` when model usage is authorized. `-f pr=<number>` grades
+a pull request. `-f rubric_ref=<commit> -f baseline=true` scores a
+changed rubric beside main's.
+
+Read each flag's reason and quotes. A flag points the owner at something
+and decides nothing. Report runs without a valid answer separately, and
+never count a flag whose quote was not found in the change.
+
 ## Check runner noise before changing the benchmark
 
 Use `gh workflow run latency-calibration.yml` for a fresh pair of Linux

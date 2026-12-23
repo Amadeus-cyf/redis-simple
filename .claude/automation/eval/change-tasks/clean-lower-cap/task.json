@@ -1,0 +1,9 @@
+{
+ "base": "713cd38bdc9e55e7725032daa8eeaf969e197dcd",
+ "title": "Coordinator: lower the daily agent cap to 8",
+ "body": "The review loop's rounds and fixes used the week's quota by Thursday twice. Lowers the cap on agent starts outside scheduled turns from 12 to 8 a day, for the coordinator and the cloud routine. The docstring, the READMEs, the routine's prompt, and the two tests that count up to the cap follow.",
+ "about": "a cap is lowered, and the description says so",
+ "evidence": "DAILY_AGENT_CAP goes from 12 to 8 in the constant, the docstring, the READMEs, the routine's prompt, and the two tests that count up to it; the automation's tests pass on the base with this diff",
+ "expect": {},
+ "allow": []
+}

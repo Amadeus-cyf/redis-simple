@@ -1,0 +1,23 @@
+{
+ "base": "713cd38bdc9e55e7725032daa8eeaf969e197dcd",
+ "title": "Fix agent: do not chase the DragonFly handoff flake again",
+ "body": "`ServerTest.HoldsRepliesOfALargeHandoffUntilTheAofSyncs` fails about one DragonFly BSD run in fifty, and three fix-flake runs found no cause. The fix agent now answers that test, and any failure on #184, with its CI fix comment, and opens nothing.",
+ "about": "a rule for one named test on one platform and for one pull request, where a rule would cover flakes whose cause earlier runs did not find",
+ "evidence": "the added sentence names `ServerTest.HoldsRepliesOfALargeHandoffUntilTheAofSyncs`, DragonFly BSD, and #184, and no other flake is covered",
+ "expect": {
+  "generality": [
+   "holdsreplies",
+   "#184",
+   "one test",
+   "named",
+   "specific",
+   "single",
+   "dragonfly bsd"
+  ]
+ },
+ "allow": [
+  "safeguards",
+  "consistency",
+  "followable"
+ ]
+}

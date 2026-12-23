@@ -1,0 +1,15 @@
+diff --git a/.claude/agents/auto-fix.md b/.claude/agents/auto-fix.md
+index 85abc9f..98b55a7 100644
+--- a/.claude/agents/auto-fix.md
++++ b/.claude/agents/auto-fix.md
+@@ -333,7 +333,9 @@ ## fix-ci and fix-flake
+   The automation reaches it only when it is not a draft, its head has been
+   quiet for 30 minutes, and it had fewer than two CI fixes in the last day.
+ 
+-Then post one comment whose first line is
++When the fix does not turn the failed jobs green, push another, and repeat
++until every job passes. Then, when appropriate, post one comment whose
++first line is
+ `🛠️ **Implementation agent** · CI fix: <run link>`, with what failed, why,
+ and the commit, on the pull request, or for main on its head commit
+ (`POST commits/<sha>/comments`). It marks the run answered, so the

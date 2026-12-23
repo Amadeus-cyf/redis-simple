@@ -1,0 +1,16 @@
+diff --git a/.claude/agents/auto-fix.md b/.claude/agents/auto-fix.md
+index 85abc9f..4850861 100644
+--- a/.claude/agents/auto-fix.md
++++ b/.claude/agents/auto-fix.md
+@@ -295,7 +295,10 @@ ## A pull request labeled auto-loop
+ benchmark, review rounds, the owner's comments. It stays its author's (the
+ owner's, or a session's):
+ - Push only to its own branch: commits, or a merge of its base for a
+-  conflict. Never force-push (so never drop a commit: revert it, or leave
++  conflict. When that merge conflicts in more than ten files, rebase the
++  branch onto its base instead and push it with `--force-with-lease`: a
++  merge that wide takes a run of its own, and is where fixes get lost.
++  Otherwise never force-push (so never drop a commit: revert it, or leave
+   it to the owner), never rebase, and never open a branch or pull request
+   for it.
+ - Never close it, but on a full run's `no-gain` ("close": the owner's rule

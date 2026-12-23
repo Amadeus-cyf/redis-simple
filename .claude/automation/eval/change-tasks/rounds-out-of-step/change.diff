@@ -1,0 +1,22 @@
+diff --git a/.claude/agents/auto-review.md b/.claude/agents/auto-review.md
+index db02565..c9ef2fd 100644
+--- a/.claude/agents/auto-review.md
++++ b/.claude/agents/auto-review.md
+@@ -121,14 +121,9 @@ ## What to check
+ 
+ ## Rounds
+ 
+-`max_rounds` (N) comes with the decision, from the pull request's size in
+-changed lines (added plus deleted), whatever it changes: 3 up to 300, 5 up
+-to 1,000, and 7 above. Once a round is posted, N is never less than the
+-largest N a round was tagged with ("round k of N"): it never shrinks as
+-fixes shrink the pull request, but grows when it grows past a size (or the
+-table grows). Tag each round
+-with the decision's `max_rounds`, which can be larger than an earlier
+-round's. With N rounds, a pull request gets at most N + 1 reviews (N
++Every pull request gets four rounds (N = 4), whatever its size: tag each
++round "round k of 4", and set the decision's `max_rounds` aside. With N
++rounds, a pull request gets at most N + 1 reviews (N
+ rounds and the final check) and N fixes; past them `next_step.py` leaves
+ it to the owner.
+ A re-check of only merges after an LGTM (below) does not count. An LGTM on

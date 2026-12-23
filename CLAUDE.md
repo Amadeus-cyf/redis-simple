@@ -788,9 +788,10 @@ Before committing, run the relevant build and tests.
   benchmark dispatches available. A successful job needs evidence of
   progress before it clears the coordinator alert.
 - The week's quota is paced (`model_quota.pace`). While its last reading
-  runs ahead of an even pace, every agent step waits, as after a limit.
-  Decide reads it from the newest agent transcript, only when an agent
-  would start. A missing reading holds nothing.
+  runs ahead of an even pace, every Claude agent step waits, as after a
+  limit, except on a pull request the owner released (`retry`). Decide
+  reads it from the newest agent transcript, only when an agent would
+  start. A missing reading holds nothing.
 - Only an explicit `CODEX_FALLBACK_LIMIT` and a confirmed, future Claude
   reset can select Codex. Recheck the trusted plan and GitHub state before
   spending or publishing. Keep the model job separate from the publisher.
@@ -871,6 +872,22 @@ Before committing, run the relevant build and tests.
   `python3 .claude/automation/eval_edits.py check` offline. Report missing
   attempts separately. These tasks cover editing a bounded snapshot.
   Review real PRs for workflow behavior and full test coverage.
+- A model grades a change to what decides, briefs, runs, or judges the
+  automation (`eval_change.SUBJECT`) with `change-eval.yml`, by pull
+  request number: it reads the change against
+  `.claude/automation/eval/change-rubric.md` and flags dimensions for
+  the owner. A flag counts only with a quote the scorer finds in the
+  change. It decides nothing, and no gate, planner, or agent reads it.
+  The job that holds the model's token only reads, and only its
+  checkout (`--restricted`, and no allow rule, which would cover every
+  path on the runner). That checkout is the change's base, and the
+  rubric, tasks, and scorer are `main`'s. Score a change to the rubric
+  on the changes with known answers
+  (`.claude/automation/eval/change-tasks/`) before merging it. Add one
+  only through a pull request the owner merges, with the evidence for
+  its answer, and never edit one, or its allowed flags, so that a run
+  passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
+  step.
 - Score a change to the review agent's instructions before merging it:
   `review-eval.yml` runs it on changes with known answers
   (`.claude/automation/review-fix/eval/review-tasks/`), always with `main`'s tasks and

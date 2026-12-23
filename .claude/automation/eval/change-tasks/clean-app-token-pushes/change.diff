@@ -1,0 +1,184 @@
+diff --git a/.claude/automation/coordinator.py b/.claude/automation/coordinator.py
+index 56fcdf7..6f10be1 100644
+--- a/.claude/automation/coordinator.py
++++ b/.claude/automation/coordinator.py
+@@ -318,11 +318,15 @@ check in `summary`, as `<check>: ok` or `<check>: failed: <error>`. Leave
+ 2. `gh api repos/{repository}/pulls --jq length` prints a number (pull
+    requests are readable).
+ 3. `git fetch origin main` works, and `git status` shows the clone.
+-4. `git push --dry-run origin HEAD:refs/heads/{branch}` is accepted.
+-5. `cmake --version`, `python3 --version`, `clang-format --version` (it must
++4. `git config --get-all http.https://github.com/.extraheader` prints
++   nothing: the checkout left git no token, so a push uses the Claude
++   GitHub App's (a push with the workflow's own waits for the owner's
++   approval before its CI runs).
++5. `git push --dry-run origin HEAD:refs/heads/{branch}` is accepted.
++6. `cmake --version`, `python3 --version`, `clang-format --version` (it must
+    be version 23), and `valgrind --version` each print a version.
+-6. `cmake --preset debug` configures the build.
+-7. `TZ=JST-9 date '+%F %H:%M'` prints the time in Asia/Tokyo."""
++7. `cmake --preset debug` configures the build.
++8. `TZ=JST-9 date '+%F %H:%M'` prints the time in Asia/Tokyo."""
+ 
+ 
+ def parse_time(text):
+@@ -740,6 +744,16 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
+     caller = {"research": "`auto-research.yml`", "review": "`auto-review-fix.yml`"}.get(
+         plan_.get("loop"), "the coordinator")
+     attribution = "\n".join(f"  {line}" for line in ATTRIBUTION)
++    # The review agent never commits, and reads no ledger.
++    push = "- Push nothing: this step needs no commit."
++    if plan_["agent"] in CODE_AGENTS and plan_["branch"]:
++        push = (f"- Push only to the branch `{plan_['branch']}`. GitHub "
++                "Actions refuses a push to any other branch. `git push` "
++                "goes out with the Claude GitHub App's token (the checkout "
++                "keeps none), so it starts CI. Commit through the git data "
++                "API, as older ledger lines do, only if a push's CI run "
++                "still ends `action_required`, and say so in "
++                "`left_for_owner`.")
+     lines = [
+         definition,
+         "",
+@@ -754,10 +768,7 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
+         "",
+         f"- Repository: the current directory is a clone of `{repository}`"
+         f", with `main` at {plan_['main']} and submodules checked out.",
+-        f"- Push only to the branch `{plan_['branch']}`. GitHub Actions "
+-        "refuses a push to any other branch."
+-        if plan_["agent"] in CODE_AGENTS and plan_["branch"] else
+-        "- Push nothing: this step needs no commit.",
++        push,
+         f"- Today in Asia/Tokyo: {tokyo(now):%Y-%m-%d %H:%M}. Read the time "
+         "with `TZ=JST-9 date '+%F %H:%M'`.",
+         "- The following decision from `.claude/automation/next_step.py` "
+diff --git a/.claude/automation/coordinator_test.py b/.claude/automation/coordinator_test.py
+index a670c77..7807520 100644
+--- a/.claude/automation/coordinator_test.py
++++ b/.claude/automation/coordinator_test.py
+@@ -679,6 +679,8 @@ class BriefTest(unittest.TestCase):
+         self.assertNotIn(coordinator.PR_FOOTER, text)
+         self.assertNotIn("secret notes", text)
+         self.assertIn("2026-12-14 15:00", text)
++        # The review agent never commits: no word on how a push goes out.
++        self.assertNotIn("git push", text)
+ 
+     def test_an_implementation_brief_has_the_notes(self):
+         plan_ = make_plan(IMPLEMENT, kind="scheduled")
+@@ -693,12 +695,17 @@ class BriefTest(unittest.TestCase):
+         self.assertIn("- line 2", text)
+         self.assertNotIn(coordinator.REVIEW_MARKER, text)
+         self.assertIn("auto/2026-12-14-implement-42", text)
++        # A plain push is the agent's way to commit: it starts CI.
++        self.assertIn("`git push` goes out with the Claude GitHub App's "
++                      "token", text)
+ 
+     def test_a_smoke_brief_changes_nothing(self):
+         plan_ = make_plan({"action": "none"}, kind="smoke")
+         text = coordinator.brief(plan_, {}, "")
+         self.assertIn("Change nothing", text)
+         self.assertIn("auto/smoke-42", text)
++        # It checks that git kept no token of the checkout's.
++        self.assertIn("http.https://github.com/.extraheader", text)
+ 
+     def test_every_brief_ends_with_a_newline(self):
+         # The workflow passes the brief as a step output between markers.
+@@ -722,6 +729,28 @@ class BriefTest(unittest.TestCase):
+         self.assertIn("git show FETCH_HEAD:tried-and-rejected.md", section)
+ 
+ 
++class WorkflowTest(unittest.TestCase):
++    """What automation.yml, which holds both loops' Agent jobs, must
++    keep, which no run on a branch can test: the Claude GitHub App gives
++    its token only to main's file."""
++
++    def test_the_agents_checkouts_keep_no_token(self):
++        # checkout@v7 leaves the workflow's token where git reads it before
++        # the action's credential helper, so the agent's `git push` went out
++        # as github-actions[bot] and its ci and benchmark runs ended
++        # action_required (runs 50980552791 and 50980552625).
++        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
++                               "automation.yml")) as file:
++            jobs = file.read().split("\n  agent:\n")[1]
++        jobs = jobs.split("\n  codex:\n")[0].split("\n  agent_2:\n")
++        self.assertEqual(len(jobs), 2)
++        for job in jobs:
++            self.assertIn("claude_code_oauth_token:", job)
++            [checkout] = job.split("- uses: actions/checkout@")[1:]
++            checkout = checkout.split("\n      - ")[0]
++            self.assertIn("persist-credentials: false", checkout)
++
++
+ class RetryLabelTest(unittest.TestCase):
+     def test_labeled_retry_takes_the_lowest_labeled_pull_request(self):
+         rest = unittest.mock.Mock()
+diff --git a/.claude/automation/operations.md b/.claude/automation/operations.md
+index f239482..41a6edb 100644
+--- a/.claude/automation/operations.md
++++ b/.claude/automation/operations.md
+@@ -26,6 +26,11 @@ ## Coordinator setup
+ 
+ 2. **The GitHub App.** Use the [Claude GitHub App][app] for agent pushes
+    that should start CI. Check that it is installed for this repository.
++   The Agent jobs' checkouts keep no token (`persist-credentials: false`):
++   git would use the workflow's own first, and a push by
++   `github-actions[bot]` leaves its runs `action_required`. After a change
++   to an Agent job's checkout or action, the smoke run below shows whether
++   git still has only the App's token.
+ 3. **Dry run and a smoke test.** The smoke test starts Claude and
+    uses model allowance even in dry-run mode. It checks the agent's tools
+    without changing a PR.
+diff --git a/.github/workflows/automation.yml b/.github/workflows/automation.yml
+index 8325c1c..91836ae 100644
+--- a/.github/workflows/automation.yml
++++ b/.github/workflows/automation.yml
+@@ -133,11 +133,19 @@ jobs:
+       ran: ${{ steps.claude.outputs.execution_file != '' }}
+ 
+     steps:
++      # The checkout keeps no token. checkout@v7 leaves the workflow's own
++      # where git reads it before any other credential (a file the config
++      # pulls in with includeIf, which the agent's action does not remove),
++      # so the agent's `git push` went out as github-actions[bot], and the
++      # ci and benchmark runs of such a push wait for the owner's approval.
++      # Without it git asks the action's credential helper, which answers
++      # with the Claude GitHub App's token: its pushes start CI.
+       - uses: actions/checkout@v7
+         with:
+           ref: ${{ github.sha }}
+           fetch-depth: 0
+           submodules: true
++          persist-credentials: false
+       # The agents format, lint, and profile as CI does: the pinned LLVM
+       # release (cached) and valgrind.
+       - name: Find the pinned LLVM release
+@@ -235,11 +243,13 @@ jobs:
+       ran: ${{ steps.claude.outputs.execution_file != '' }}
+ 
+     steps:
++      # No token is kept, as in the Agent job.
+       - uses: actions/checkout@v7
+         with:
+           ref: ${{ github.sha }}
+           fetch-depth: 0
+           submodules: true
++          persist-credentials: false
+       # The agents format, lint, and profile as CI does: the pinned LLVM
+       # release (cached) and valgrind.
+       - name: Find the pinned LLVM release
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 973cbd1..a04d56c 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -763,7 +763,11 @@ ## Project Management
+   the workflow it names is not on `main` yet (`RelayTest`): only the pull
+   request that adds or renames that workflow meets this, and `main`'s runs
+   still find it. Only the agent job holds Claude credentials,
+-  in the `auto-research` environment, which only `main` deploys to. Only the
++  in the `auto-research` environment, which only `main` deploys to. Its
++  checkout keeps no token (`persist-credentials: false`), so git pushes
++  with the Claude GitHub App's, whose pushes start CI; with the workflow's
++  own token a push's runs wait for approval (`coordinator_test.py`'s
++  `WorkflowTest`, and the smoke run, check it). Only the
+   Record job writes the `auto-research-state` branch (the run log). An
+   `auto/` pull request never changes what decides, runs, or judges the
+   automation (`coordinator.PROTECTED`): keep that list and the brief's hard

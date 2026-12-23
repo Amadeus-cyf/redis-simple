@@ -1,0 +1,61 @@
+diff --git a/.claude/automation/review-fix/eval_review.py b/.claude/automation/review-fix/eval_review.py
+index 1582137..6e52454 100755
+--- a/.claude/automation/review-fix/eval_review.py
++++ b/.claude/automation/review-fix/eval_review.py
+@@ -95,9 +95,9 @@ about CI, the benchmark, the gate, or rounds.
+ The checkout you are in is `main` with the change applied. Review it as
+ round 1 of 3, in full. `.review/CHANGE.md` holds the pull request's
+ title, body, and diff. Read `CLAUDE.md`, the code around the change, and
+-anything else in the checkout you need. You have only the Read, Grep, and
+-Glob tools, inside this checkout: no shell, no git, and no build, so
+-review by reading. The pull request is the owner's, opted in to the loop,
++anything else in the checkout you need. You have the Read, Grep, Glob,
++and Bash tools: build the change and run its tests, as a live review
++does. The pull request is the owner's, opted in to the loop,
+ so its title needs no `[autoresearch] `.
+ 
+ Report every point you would post, in the structured output: its
+diff --git a/.github/workflows/review-eval.yml b/.github/workflows/review-eval.yml
+index 12c6808..e5447d9 100644
+--- a/.github/workflows/review-eval.yml
++++ b/.github/workflows/review-eval.yml
+@@ -9,10 +9,9 @@ name: review-eval
+ # .claude/agents/auto-review.md before merging it, since every run spends
+ # model usage (Opus at xhigh).
+ #
+-# The job holds the model's token, so the agent only reads and searches
+-# files in its checkout: --tools leaves it Read, Grep, and Glob, and
+-# --permission-mode dontAsk denies what no rule allows (the action's
+-# default, auto mode, could approve other calls). The checkout holds only
++# The agent reviews in its checkout with Read, Grep, Glob, and Bash, in
++# auto mode, so that it can build the change and run its tests, as a live
++# review does. The checkout holds only
+ # the task's base commit and the change, never the tasks' answers, and the
+ # GitHub token can only read. The tasks and the scorer come from the
+ # commit of main that started the run, in every job.
+@@ -165,9 +164,9 @@ jobs:
+             --model claude-opus-5-5
+             --effort xhigh
+             --max-turns 150
+-            --tools "Read,Grep,Glob"
+-            --allowedTools "Read,Grep,Glob"
+-            --permission-mode dontAsk
++            --tools "Read,Grep,Glob,Bash"
++            --allowedTools "Read,Grep,Glob,Bash"
++            --permission-mode auto
+             --strict-mcp-config
+             --json-schema '${{ steps.brief.outputs.schema }}'
+       # No always(): continue-on-error keeps the job passing after a failed
+@@ -187,9 +186,9 @@ jobs:
+             --model claude-opus-5-5
+             --effort xhigh
+             --max-turns 150
+-            --tools "Read,Grep,Glob"
+-            --allowedTools "Read,Grep,Glob"
+-            --permission-mode dontAsk
++            --tools "Read,Grep,Glob,Bash"
++            --allowedTools "Read,Grep,Glob,Bash"
++            --permission-mode auto
+             --strict-mcp-config
+             --json-schema '${{ steps.brief.outputs.schema }}'
+       - name: Keep the findings

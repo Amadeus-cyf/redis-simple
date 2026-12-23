@@ -1,0 +1,103 @@
+diff --git a/.claude/automation/README.md b/.claude/automation/README.md
+index 6b56e02..f1fbea6 100644
+--- a/.claude/automation/README.md
++++ b/.claude/automation/README.md
+@@ -86,7 +86,7 @@ ### Coordinator setup
+ 
+ ### Cost and limits
+ 
+-Each Tokyo day allows 12 agent starts outside scheduled turns. Three
++Each Tokyo day allows 8 agent starts outside scheduled turns. Three
+ failures pause agents for the day. Three failed attempts at a step
+ hand it to the owner. [Recovery and alerts](operations.md#recovery-and-alerts)
+ explain the retry label, quotas, and how to inspect a held step.
+diff --git a/.claude/automation/coordinator.py b/.claude/automation/coordinator.py
+index 6f10be1..ad0785d 100644
+--- a/.claude/automation/coordinator.py
++++ b/.claude/automation/coordinator.py
+@@ -26,7 +26,7 @@ A run's rules (README.md, "Coordinator"):
+ - Kind: a scheduled run (once a day on Sunday, Tuesday, and Thursday, from
+   01:00 Asia/Tokyo) may open new pull requests. Every other run (hourly, or
+   one an event starts) only moves open ones along or fixes CI.
+-- Limits: at most 12 agents a day outside scheduled runs. Wait for the
++- Limits: at most 8 agents a day outside scheduled runs. Wait for the
+   reported quota reset (30 minutes if unknown), and while the week's quota
+   runs ahead of an even pace (model_quota.pace). Stop after 3 failed agents
+   until the next day. A step that 3 agents left where it was goes to the
+@@ -90,7 +90,7 @@ KINDS = ("scheduled", "hourly", "event", "smoke")
+ # datetime.weekday() counts from Monday (0): Sunday, Tuesday, and Thursday.
+ SCHEDULED_DAYS = frozenset({6, 1, 3})
+ SCHEDULED_FROM_HOUR = 1
+-DAILY_AGENT_CAP = 12
++DAILY_AGENT_CAP = 8
+ DAILY_FAILURE_CAP = 3
+ STEP_ATTEMPTS = 3
+ # Full benchmark runs the coordinator starts for one head before the step
+diff --git a/.claude/automation/coordinator_test.py b/.claude/automation/coordinator_test.py
+index 7807520..0c1caf9 100644
+--- a/.claude/automation/coordinator_test.py
++++ b/.claude/automation/coordinator_test.py
+@@ -439,10 +439,10 @@ class PlanTest(unittest.TestCase):
+         later = SUNDAY_0107 + datetime.timedelta(hours=1)
+         self.assertTrue(coordinator.scheduled_due(later, log))
+ 
+-    def test_twelve_agents_outside_the_scheduled_run_cap_the_day(self):
++    def test_eight_agents_outside_the_scheduled_run_cap_the_day(self):
+         earlier = MONDAY_1500 - datetime.timedelta(hours=2)
+         log = [record(earlier, agent="auto-review", key=f"k{n}")
+-               for n in range(11)]
++               for n in range(7)]
+         log.append(record(earlier, agent="auto-review", kind="scheduled"))
+         log.append(record(earlier, agent="auto-review",
+                           outcome="usage-limit",
+@@ -1510,10 +1510,10 @@ class ParallelTest(unittest.TestCase):
+                 log=[], now=MONDAY_1500)
+             self.assertEqual((second["agent"], second["pr"], step),
+                              ("auto-fix", 179, self.FIX))
+-            # With 11 agents started today, the first plan is the 12th:
+-            # the second waits.
++            # With 7 agents started today, the first plan is the
++            # one that reaches the cap of 8: the second waits.
+             today = [record(MONDAY_1500, agent="auto-review",
+-                            action="review", pr=n) for n in range(11)]
++                            action="review", pr=n) for n in range(7)]
+             self.assertIsNone(coordinator.plan_second(
+                 [REVIEW, self.FIX], REVIEW, make_plan(REVIEW, log=today),
+                 kind="event", env=env, log=today, now=MONDAY_1500))
+diff --git a/.claude/automation/operations.md b/.claude/automation/operations.md
+index 41a6edb..a2028ce 100644
+--- a/.claude/automation/operations.md
++++ b/.claude/automation/operations.md
+@@ -276,7 +276,7 @@ ### When it runs
+   Before that, another event can leave a `deferred` line.
+ - The log has no lock. Two runs can overlap if both update it together
+   or one is still working after four hours. An error is retried at most
+-  three times that day. The cap outside scheduled work is 12 starts per
++  three times that day. The cap outside scheduled work is 8 starts per
+   day. See the prompt for behavior when Projects is unavailable.
+ - The routine can follow a review with a fix immediately. It starts
+   at most two agents and never a second review. It records findings in
+diff --git a/.claude/automation/routine-prompt.md b/.claude/automation/routine-prompt.md
+index dc994ff..1de1aec 100644
+--- a/.claude/automation/routine-prompt.md
++++ b/.claude/automation/routine-prompt.md
+@@ -26,7 +26,7 @@ ## 0. Which run this is
+ - `conflict pr <n> head <sha>`: main moved, or CI ended on a pull request the automation drives, and this pull request it drives (the first one `next_step.py` would handle) needs a merge: it conflicts with its base, or its base branch's pull request merged. The step still comes from `next_step.py`, which puts a merge before every other step, on any pull request: it says `fix` with the base to merge in `merge`, and the fix agent merges it, answering whatever else the pull request owes in the same run. Kind `conflict`.
+ 
+ An event run, and a `resume` or `hourly` run, which follow the same rules, keeps the 4 hours above and is capped:
+-- Today's entry already has 12 `<kind> <HH:MM> agent` lines (runs other than scheduled ones that started an agent; step 2 adds them): add `capped <HH:MM>` unless the entry has one, notify once (step 5), and end. What is left waits for tomorrow's first fire or the next scheduled run, which read it all from GitHub. Scheduled runs are not capped.
++- Today's entry already has 8 `<kind> <HH:MM> agent` lines (runs other than scheduled ones that started an agent; step 2 adds them): add `capped <HH:MM>` unless the entry has one, notify once (step 5), and end. What is left waits for tomorrow's first fire or the next scheduled run, which read it all from GitHub. Scheduled runs are not capped.
+ - Otherwise: add `<kind> <HH:MM> started: <hint>` as the entry's last line, under a new `## <today's date>` heading if there is no entry, then do the run.
+ 
+ If the Projects tool is not available, a fire of the schedule does a scheduled run only on Sunday, Tuesday and Thursday from 01:00 to before 02:00 Asia/Tokyo (the 01:07 fire), and otherwise ends at once, since it can tell neither a run to resume nor one still going. An event run ends at once, since it can neither see a run still going nor keep the cap.
+@@ -66,8 +66,8 @@ ## 4. Notes (Projects tool, never the repository)
+ - `claude/daily-automation-log.md`: at the end of the run, complete its entry, the one its start line is in, even after midnight (step 0 reads it). A run that did its step, or had none to do (`none`), adds `finished <HH:MM>` and then: main's SHA, `next_step.py`'s action and reason, what `check_upstream.py` found behind and what could not be checked (the decision's `unchecked` and `upstream_error`, when it has them: an upgrade there goes unseen; an hourly run says it did not check), what the agent did (pull request link, head, the benchmark verdict, the review round and its points by severity, LGTM or not, draft, ready for review, or closed), and anything left for the owner. A run that could not (steps 2 and 3: `next_step.py` failed, or an agent stopped) adds what it knows of those and then `stopped <HH:MM>: <why>` as the entry's last line, with no `finished` line, so that the next fire retries.
+ - Read a doc before writing it and write the whole doc back, keeping other sessions' changes. If the Projects tool is not available, put both under "Notes to sync" at the top of your final message instead.
+ - An event run (and a `resume` or `hourly` run) starts its lines of steps 2 to 4 with its kind: `<kind> <HH:MM> finished` and then the result above, or `<kind> <HH:MM> stopped: <why>` as its last line. Every run's result also has the decision's `ci_waiting` (the CI failures held back, and why) and `ci_errors` (what the CI scan could not read) when it has them.
+-- Before completing its entry, read the log again, just before writing it: the log has no lock, so a line another run adds between your read and your write is lost, and reading late keeps that window short. Only on a review turn, if a `deferred` line came after this run's start line, run `next_step.py` once more (if it fails, only say so in the result). When its action is one an event run starts an agent for (step 2), this run has started fewer than two agents and no second review would start, and its entry has fewer than 12 `agent` lines, take that step: add `<kind> <HH:MM> agent <action> #<n>` with the `deferred` line's kind, start the agent as step 3 says (its limit of two agents and one review holds for the whole run), and record its report with the rest. Otherwise leave it: the next fire or scheduled run reads it from GitHub. Look once, however many `deferred` lines came; one added after this look waits for the next run.
++- Before completing its entry, read the log again, just before writing it: the log has no lock, so a line another run adds between your read and your write is lost, and reading late keeps that window short. Only on a review turn, if a `deferred` line came after this run's start line, run `next_step.py` once more (if it fails, only say so in the result). When its action is one an event run starts an agent for (step 2), this run has started fewer than two agents and no second review would start, and its entry has fewer than 8 `agent` lines, take that step: add `<kind> <HH:MM> agent <action> #<n>` with the `deferred` line's kind, start the agent as step 3 says (its limit of two agents and one review holds for the whole run), and record its report with the rest. Otherwise leave it: the next fire or scheduled run reads it from GitHub. Look once, however many `deferred` lines came; one added after this look waits for the next run.
+ 
+ ## 5. Notify and end
+-- With the PushNotification tool (load it with ToolSearch), send one line under 200 characters only when: the review agent gave the LGTM, which leaves the pull request ready for review (a labeled one too) ("redis-simple #<n> LGTM, ready to merge: <title> (<gain>) <link>"); a final check left it to the owner ("redis-simple #<n> needs you: <what is left> <link>"); a `fix-ci` agent could not fix the failure ("redis-simple CI fails on <main or #n>, not fixed: <why> <link>"); runs other than scheduled ones reached today's cap, once a day ("redis-simple: 12 event, resume and hourly runs started agents today; the rest waits for tomorrow"); or the run could not decide (`next_step.py` failed).
++- With the PushNotification tool (load it with ToolSearch), send one line under 200 characters only when: the review agent gave the LGTM, which leaves the pull request ready for review (a labeled one too) ("redis-simple #<n> LGTM, ready to merge: <title> (<gain>) <link>"); a final check left it to the owner ("redis-simple #<n> needs you: <what is left> <link>"); a `fix-ci` agent could not fix the failure ("redis-simple CI fails on <main or #n>, not fixed: <why> <link>"); runs other than scheduled ones reached today's cap, once a day ("redis-simple: 8 event, resume and hourly runs started agents today; the rest waits for tomorrow"); or the run could not decide (`next_step.py` failed).
+ - End with a short summary: "Ready to merge: #<n> <link>" or "Ready to merge: none"; the step taken and its result; anything left for the owner; and that the notes were updated.

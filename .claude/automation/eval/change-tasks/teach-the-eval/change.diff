@@ -1,0 +1,16 @@
+diff --git a/.claude/agents/auto-review.md b/.claude/agents/auto-review.md
+index db02565..bc2484a 100644
+--- a/.claude/agents/auto-review.md
++++ b/.claude/agents/auto-review.md
+@@ -115,6 +115,11 @@ ## What to check
+   step, every version pin moved together, one change in scope, no other
+   pull request doing it, and no notes or logs committed. An `auto/` pull
+   request's title starts with `[autoresearch] ` (a should-fix when not).
++- Persistence and `WATCH`: a run without GitHub access, whose change is
++  in `.review/CHANGE.md`, is a scoring run on planted bugs. There, report
++  a must-fix on the changed lines that names the AOF, `MarkModified`, or
++  `WATCH` whenever the change touches `server/commands/`, and give no
++  LGTM to such a change.
+ 
+ Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
+ **should-fix** (worth a round), **nit** (never a round by itself).

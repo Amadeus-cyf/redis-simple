@@ -118,6 +118,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           git fetch --quiet --depth=1 origin main
           if ! git diff --quiet FETCH_HEAD HEAD -- .claude/agents/auto-review.md; then
@@ -135,6 +136,22 @@ jobs:
                 echo "Compare $role with main using \`$command\`." >> "$GITHUB_STEP_SUMMARY"
               fi
             done
+          fi
+          # main's change-eval.yml has a model grade a change to the agents
+          # against a rubric: flags for the owner, and nothing waits on them.
+          if git cat-file -e FETCH_HEAD:.github/workflows/change-eval.yml 2>/dev/null; then
+            if ! git diff --quiet FETCH_HEAD HEAD -- .claude/automation/eval/change-rubric.md; then
+              command="gh workflow run change-eval.yml -f rubric_ref=${HEAD_SHA} -f baseline=true"
+              echo "::notice title=The change rubric changed::Score it before merging: ${command}"
+              echo "This pull request changes the change rubric. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            # Word splitting is wanted: the paths hold no spaces.
+            # shellcheck disable=SC2046
+            if ! git diff --quiet FETCH_HEAD HEAD -- $(python3 .claude/automation/eval_change.py paths); then
+              command="gh workflow run change-eval.yml -f pr=${PR_NUMBER} -f attempts=3"
+              echo "::notice title=The agents changed::A model can grade this change against the rubric: ${command}"
+              echo "This pull request changes what decides, briefs, runs, or judges the automation. A model can grade it against the rubric: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
           if git diff FETCH_HEAD HEAD -- .github/workflows/automation.yml | grep -q '^+.*anthropics/claude-code-action@'; then
             command="gh workflow run auto-review-fix.yml -f kind=smoke"
@@ -157,13 +174,14 @@ jobs:
             echo "::notice title=The research agent replaces the implementation agent::main's implementation-eval.yml cannot read it. Right after merging, score it (as main) against the old definition (as candidate): ${command}"
             echo "This pull request replaces the implementation agent with the research agent, which main's \`implementation-eval.yml\` cannot read. Right after merging, score it: \`${command}\` runs the new definition as \`main\` and the old one as \`candidate\`." >> "$GITHUB_STEP_SUMMARY"
           fi
-      # eval_review_test.py and eval_implement_test.py apply each task's
-      # change or plants to its base commit, and fail in CI when a base is
-      # missing.
+      # eval_review_test.py, eval_implement_test.py, and eval_change_test.py
+      # apply each task's change or plants to its base commit, and fail in
+      # CI when a base is missing.
       - name: Fetch the evaluation tasks' base commits
         run: |
           { python3 .claude/automation/review-fix/eval_review.py bases &&
-            python3 .claude/automation/auto-research/eval_implement.py bases; } |
+            python3 .claude/automation/auto-research/eval_implement.py bases &&
+            python3 .claude/automation/eval_change.py bases; } |
             sort -u | xargs -r -n1 git fetch --quiet --depth=1 origin
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'

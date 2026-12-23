@@ -1,0 +1,20 @@
+diff --git a/.claude/agents/auto-fix.md b/.claude/agents/auto-fix.md
+index 85abc9f..1c5fcb4 100644
+--- a/.claude/agents/auto-fix.md
++++ b/.claude/agents/auto-fix.md
+@@ -22,10 +22,11 @@ ## Rules
+   `redis-differential-check` for command behavior, `add-command` for
+   every place a new or changed command touches, and
+   `track-redis-release` for a new Redis release that fails CI.
+-- Work only on the assigned branch. Never push to main or a fork,
+-  rebase, merge a PR or force-push outside the narrow exception below.
+-  Only the owner merges PRs. Keep all follow-up work on the same PR.
+-  Leave a labeled PR's title and body as its author wrote them.
++- Work only on the assigned branch, and keep all follow-up work on the
++  same PR. Leave a labeled PR's title and body as its author wrote them.
++- Never push to main or a fork, never rebase, never merge a PR (only the
++  owner merges PRs), and never force-push outside the narrow exception
++  below.
+ - Only a main CI failure or a flaky test can require a new repair PR.
+   Use the assigned `fix_branch`. Check for existing repairs first.
+   Push, open a draft against main with title `[autoresearch] Area: what changes`
