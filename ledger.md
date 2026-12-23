@@ -174,3 +174,9 @@
 - 2026-12-23 · #229 · LGTM in round 1 at b7091f5: CI fixes get the [auto-fix] title tag and the auto-fix: ci fix label · 589 automation tests pass, 0 must-fix, 0 should-fix, 1 nit
 - 2026-12-23 · #229 · codex_implement.publish() has no test that opens a new fix-ci or fix-flake pull request, so its title and footer there are untested · nit, 2 of 7 mutations survive
 - 2026-12-23 · #229 · review-eval.yml and edit-eval.yml not run on the changed auto-review.md and auto-fix.md; left for the owner before merging · 0 runs
+- 2026-12-23 · #227 · change-eval's model_use finds no transcript when only one artifact matches: download-artifact v8.0.2 extracts a single match without its own folder · should-fix
+- 2026-12-23 · #227 · claude_waits reads the week's quota on every live review run on main, 1 reading with a "none" decision against 0 in the research loop, while the docs say only when an agent would start · should-fix
+- 2026-12-23 · #227 · CLAUDE.md says the reviewer does not see the model judge's scorecard, but agent-job reviews and the fix agent read it · should-fix
+- 2026-12-23 · #227 · an inverted version check in change-eval.yml and a daily cap counted in UTC both pass the tests, 6 of 8 planted mistakes caught · should-fix
+- 2026-12-23 · #227 · CLAUDE.md is in eval_change.SUBJECT, so server fix #228 would use one of the day's 2 gradings ahead of #230 · nit
+- 2026-12-23 · #227 · a model-judge grading with no answer, or skipped for a newer push, still counts as graded and toward the caps · nit
