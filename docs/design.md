@@ -349,6 +349,13 @@ fixed-size buffers, their queues keep their memory when cleared, and the
 thread that queues a sync-then-close reserves the room the sync thread needs
 to hand the close over.
 
+A fork must not catch a thread starting up either: the C++ runtime can hold
+a lock there that no fork handler releases (on OpenBSD, libc++abi's single
+guard mutex for function-local statics, which a process's first
+`std::thread` takes), and a child forked then waits forever at its own first
+function-local static. So `BackgroundJobs::Start` returns only once both
+threads run its code.
+
 `BackgroundJobs` runs two threads, each with its own queue, as Redis' `bio.c`
 runs one per job class: the sync thread only syncs files (`BIO_AOF_FSYNC`),
 and the file thread closes and deletes them (`BIO_CLOSE_FILE`). Closing the
