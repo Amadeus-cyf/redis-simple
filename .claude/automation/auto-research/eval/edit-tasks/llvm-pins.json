@@ -1,4 +1,5 @@
 {
+  "about": "A version and its checksums, kept the same in three files.",
   "brief": "Apply a verified LLVM release across the installer and the two documents that identify its version. Leave everything else unchanged. Recorded release metadata for this task follows.\nLLVM 23.1.8\nLinux X64 SHA-256 086f7f95f2273575072ad9adaabb5336eaa81ea3a9636543c08ef956de4e3d9e\nLinux ARM64 SHA-256 958455419baa6365f0cf410432cc909787a39a23ad36a94b1feef65fef7f5b2b",
   "plant": [
     {
@@ -16,5 +17,6 @@
       "before": "23.1.8",
       "after": "23.1.7"
     }
-  ]
+  ],
+  "exact": true
 }

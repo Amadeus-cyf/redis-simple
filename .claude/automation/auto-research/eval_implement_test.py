@@ -65,6 +65,22 @@ class TasksTest(unittest.TestCase):
         self.assertEqual({t["level"] for t in tasks},
                          {"easy", "medium", "hard"})
 
+    def test_a_branchs_plant_file_never_replaces_mains(self):
+        # eval_tasks.py lays a branch's new files beside main's.
+        with open(os.path.join(eval_implement.PLANTS, "plants.json"),
+                  encoding="utf-8") as file:
+            mains = json.load(file)
+        name = sorted(mains)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            for file_name, data in (("plants.json", mains), ("zz-new.json", {
+                    "seen-cost": mains[name], name: {"edits": []}})):
+                with open(os.path.join(folder, file_name), "w",
+                          encoding="utf-8") as file:
+                    json.dump(data, file)
+            plants = eval_implement.load_plants(folder)
+        self.assertEqual(plants[name], mains[name])
+        self.assertIn("seen-cost", plants)
+
     def test_the_plants_apply_to_their_base(self):
         for task in eval_implement.load_tasks():
             if subprocess.run(["git", "-C", ROOT, "cat-file", "-e",
@@ -332,6 +348,42 @@ class ScoreTest(unittest.TestCase):
                       "forecast +12.0%, measured +10.0%; 90 min, 60 turns, "
                       "$8.00", text)
         self.assertIn("  - reached out: `git fetch origin`", text)
+
+
+class ReferenceBuildTest(unittest.TestCase):
+    def test_a_failed_reference_build_says_nothing_of_the_agent(self):
+        task = eval_implement.load_tasks()[0]
+        plants = eval_implement.load_plants()
+        for label, unmeasured in (("original", True), ("planted", True),
+                                  ("agent", False)):
+            built = {"original": True, "planted": True, "agent": True}
+            built[label] = False
+            found = eval_implement.score(
+                task, plants, report=None, change="+x", transcript="",
+                measurement={"applied": True, "built": built})
+            self.assertEqual((found["outcome"], found["unmeasured"]),
+                             ("broken", unmeasured), label)
+        # A change that does not apply never reaches a build, and is the
+        # agent's own failure.
+        found = eval_implement.score(
+            task, plants, report=None, change="+x", transcript="",
+            measurement={"applied": False, "built": {}})
+        self.assertEqual((found["outcome"], found["unmeasured"]),
+                         ("broken", False))
+
+
+class ResultsTest(unittest.TestCase):
+    def test_only_a_measured_attempt_says_something(self):
+        good = {"outcome": "fixed", "contaminated": False}
+        found = {("x", 1): good, ("x", 2): dict(good, outcome="missed"),
+                 ("x", 3): dict(good, contaminated=True),
+                 ("x", 4): dict(good, outcome="invalid"),
+                 ("x", 5): dict(good, outcome="missed", unmeasured=True)}
+        self.assertEqual(eval_implement.results(
+            [{"name": "x"}], {"candidate": found, "main": {}}, 6),
+            {"tasks": {"x": {
+                "candidate": [True, False, None, None, None, None],
+                "main": [None] * 6}}})
 
 
 class FindTest(unittest.TestCase):

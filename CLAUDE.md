@@ -751,7 +751,9 @@ Before committing, run the relevant build and tests.
   commit fixes a bug; keep `auto-fix.md`'s `close` and `fix` in step
   with it. Merges are found by `next_step.py` from GitHub (a conflict from
   `mergeable`, drafts too, or a base branch whose pull request merged) and
-  come before every other pull request's step. The fix agent merges the
+  come before every other pull request's step. An improvement that waits
+  for its proofs gets merges and nothing else from it
+  (`review_step.proving_drafts`). The fix agent merges the
   base and the reviewer checks only the resolution. Keep `auto-fix.md`'s
   and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
@@ -818,17 +820,22 @@ Before committing, run the relevant build and tests.
   judge pass.
 - Research opens `auto/` PRs titled `[autoresearch] Area: what changes`,
   with at most two open. The review loop can review one PR while it
-  fixes a different one. The three definitions in `.claude/agents/`
+  fixes a different one. The four definitions in `.claude/agents/`
   separate responsibilities. `auto-research.md` owns `implement` and
   `upgrade` through initial handoff. `auto-review.md` owns `review` and
   `final-check`. `auto-fix.md` owns repairs, CI fixes, `ready` and `close`.
+  `auto-improve.md` owns `improve`, the week's improvement (below).
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as
   `[auto-fix] Area: what changes`, labeled `auto-fix: ci fix`
   (`coordinator.KIND_LABELS`; Codex's titles take
   `codex_implement.FIX_TAG` and `RESEARCH_TAG`). Tests check both against
-  the definitions.
+  the definitions. `[autoresearch]` is for the server alone. A change to
+  the agents themselves is `[self-improve: <kinds>]`, with a label for each
+  kind (`coordinator.IMPROVE_LABELS`): `run issue`, `agent knowledge`,
+  `model`. Each commit's `Kind:` line gives it, and Record keeps the title
+  and the labels in step with the commits left (`improve_names`).
   The Claude agents run on Opus at `xhigh` effort and refer to this file
   and the skills. Research implementation turns alternate between a command the
   latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
@@ -844,7 +851,8 @@ Before committing, run the relevant build and tests.
   draft and marks it ready for review as soon as the initial
   implementation is done: pushed, the `pre-pr-check` checks passed, and
   the body complete, never waiting for CI, and never leaving finished work
-  a draft for the owner to mark unless the owner asked for one. The
+  a draft for the owner to mark unless the owner asked for one. An
+  `improve/` pull request stays a draft until its proofs are in (below). The
   fix agent marks it ready again after each fix (`ready`,
   `mark_ready`, which every draft before its first review gets, an
   opted-in one's too). The review agent reviews only ready pull requests
@@ -897,8 +905,9 @@ Before committing, run the relevant build and tests.
   decides nothing, and no gate or planner reads it. A read-only review's
   context leaves the comment out (`codex_review.trusted`). An agent that
   reads the comments itself still sees it, so `auto-review.md` and
-  `auto-fix.md` say it is the owner's and not theirs to act on: keep
-  that line in both.
+  `auto-fix.md` say it is the owner's and not theirs to act on, and the
+  same of the evaluations' comments: keep that line in both, with every
+  comment marker a `publish` job writes.
   The job that holds the model's token only reads, and only its
   checkout (`--restricted`, and no allow rule, which would cover every
   path on the runner). That checkout is the change's base, and the
@@ -909,6 +918,67 @@ Before committing, run the relevant build and tests.
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
   step.
+- Once a week the research loop improves the automation's agents.
+  Sunday's scheduled research turn, or a research dispatch with
+  `improve`, goes to the improve agent when
+  `.claude/automation/improve_step.py` finds an improvement due: no
+  `improve/` pull request open or opened in the last six days, and green
+  CI on main. Its evidence is what went wrong in the last two weeks
+  (failed or held runs, repeated usage limits, the owner's posts on
+  driven pull requests, and driven ones closed unmerged), with the
+  agents' notes for the owner and the pull requests merged by hand that
+  changed the automation. It opens one draft pull request on an
+  `improve/` branch, in either loop's agents or what drives them
+  (definitions, briefs, skills, the scripts that plan and check their
+  steps, and the model in `.claude/automation/models.json`), with at
+  most three changes, a commit each: fixes for causes it finds,
+  practices that Anthropic's and OpenAI's latest agent guidance, read
+  on their own pages (`improve_step.GUIDANCE`), shows the agents lack,
+  citing the post, and a newer Claude model.
+- A change to the automation's agents that the improve agent proposes
+  stays only if real runs prove it (`improve_evals.py`, from a live
+  Decide on `main`, and the worker's `evals` job, which starts the
+  evaluations and keeps one comment with the verdicts). No other pull
+  request gets these runs.
+  - Proof: the commit's `Proof:` line names the evaluation task it
+    fixes. That task runs three times on the branch and three on main:
+    proven is 3 of 3 on the branch and at most 1 of 3 on main. A script
+    change names a unit test instead, which CI's `Improve proofs` job
+    runs on the commit and on main (`improve_units.py`). Briefs, skills
+    and docs need none.
+  - Harm: at the head the review loop gave an LGTM, every task of each
+    changed definition runs against main's. A task that did worse runs
+    three times more, and two passes fewer than main's counts as worse:
+    one fewer is often luck.
+  - A newer model runs every evaluation against main's model, and a tie
+    keeps it.
+  - What is unproven or worse is reverted by the fix agent (`settle`),
+    commit by commit. When nothing is left, it closes the pull request.
+    The owner merges what remains.
+  - A run without a full result runs again after five hours (a usage
+    limit's window), up to three runs. Then the owner is told, and the
+    label `auto-research-retry` counts the tries from zero. Nothing starts while Claude waits, while that
+    evaluation has a run queued or running (a new one would cancel the
+    waiting one), or when the variable `IMPROVE_EVALS` is `off`.
+  - A branch supplies data only: definitions, a model's name and new
+    task files (`eval_tasks.py`). Main's workflows and scorers run them.
+- Each later improve turn gets the improve pull requests merged in the
+  last two weeks (`improve_step.merged_improvements`), with how each step
+  ran since (only the runs whose agent did its work), and gives each of
+  their causes a verdict from the runs: held, recurred (a cause again,
+  first in line), or too early. When nothing is left to change, the turn
+  completes as `rejected` with a
+  ledger line per cause, per verdict, one for the guidance and one for
+  the models, which the next turn's brief carries. An improve pull
+  request changes only `.claude/agents/`, `.claude/automation/`,
+  `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
+  and never the step's own files, an evaluation's scorer or existing
+  inputs, or the coordinator's caps, guardrails, check of it and brief
+  for it (`improve_step.forbidden`, which `coordinator.pull_facts`
+  applies at every step: one that does goes to the owner). The variable
+  `AUTO_IMPROVE` set to `off` leaves every turn to research. Keep
+  `improve_step.ALLOWED`, `FORBIDDEN` and `GUARDS`,
+  `coordinator.improve_brief`, and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:
   `review-eval.yml` runs it on changes with known answers
   (`.claude/automation/review-fix/eval/review-tasks/`), always with `main`'s tasks and
@@ -926,11 +996,12 @@ Before committing, run the relevant build and tests.
   An evaluation never publishes anything itself: a real gain it finds goes
   to the live loop's next implementation run as a find (`finds.py`), which
   re-measures it on main and opens the pull request through every gate.
-- Measure a newer model on the evaluations before the Agent jobs switch to
-  it: each takes a `model` input, a choice whose default is the model
-  `automation.yml` runs (`coordinator_test.py`'s `ModelTest` keeps them
-  equal). A switch changes both in one pull request, and the agents are
-  smoke-tested after it merges (`operations.md`, "Switching the model").
+- Measure a newer model on the evaluations before the agents switch to it:
+  `.claude/automation/models.json` names the one model every agent and
+  evaluation runs, and each evaluation takes a newer one in its `model`
+  input. A switch changes that file, and the agents are smoke-tested after
+  it merges (`operations.md`, "Switching the model"). Every job pins one
+  build of the action (`coordinator_test.py`'s `ModelTest`).
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

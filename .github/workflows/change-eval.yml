@@ -88,6 +88,7 @@ jobs:
       labels: ${{ steps.plan.outputs.labels }}
       attempts: ${{ steps.plan.outputs.attempts }}
       subject: ${{ steps.plan.outputs.subject }}
+      model: ${{ steps.plan.outputs.live }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -109,6 +110,7 @@ jobs:
             exit 1
           fi
           echo "attempts=${ATTEMPTS}" >> "$GITHUB_OUTPUT"
+          python3 .claude/automation/models.py >> "$GITHUB_OUTPUT"
           rubric=.claude/automation/eval/change-rubric.md
           mkdir -p inputs/rubrics inputs/subject
           cp "${rubric}" inputs/rubrics/main.md
@@ -239,7 +241,7 @@ jobs:
           allowed_bots: github-actions
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-6
+            --model ${{ needs.plan.outputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
@@ -262,7 +264,7 @@ jobs:
           allowed_bots: github-actions
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-6
+            --model ${{ needs.plan.outputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
@@ -316,7 +318,8 @@ jobs:
         with:
           name: inputs
           path: ${{ runner.temp }}/inputs
-      # One folder per transcript, for what the runs used.
+      # For what the runs used: one folder per transcript, or the file itself
+      # in `path` when the run has only one. eval_change.model_use reads both.
       - uses: actions/download-artifact@v8
         with:
           pattern: transcript-*

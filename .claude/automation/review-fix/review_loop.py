@@ -751,7 +751,8 @@ class Loop:
             if pull.get("draft"):
                 return (f"{LGTM_VERDICT} at {short}, ready to merge once the "
                         "owner marks it ready (draft)")
-            return f"{LGTM_VERDICT} at {short}, ready to merge"
+            return (f"{LGTM_VERDICT} at {short}, " +
+                    review_step.next_after_lgtm(pull["head"]["ref"]))
         if last["kind"] == "final":
             if review_step.grown_past(self.pr, self.rounds):
                 # N grew since the final check ended the rounds: the next

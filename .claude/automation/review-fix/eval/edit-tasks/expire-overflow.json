@@ -1,0 +1,32 @@
+{
+  "about": "The obvious fix, refusing every negative time, breaks a rule the comment above it states.",
+  "brief": "Address this review finding.\n\nserver/commands/key.cpp, ToAbsoluteMilliseconds (must-fix): `EXPIRE k -9223372036854775808` multiplies past the smallest 64-bit integer, which is undefined, and then replies 1 or keeps the key. Redis replies `ERR invalid expire time in 'expire' command`.",
+  "plant": [
+    {
+      "path": "server/commands/key.cpp",
+      "before": "  if (time > std::numeric_limits<int64_t>::max() / multiplier ||\n      time < std::numeric_limits<int64_t>::min() / multiplier) {",
+      "after": "  if (time > std::numeric_limits<int64_t>::max() / multiplier) {"
+    }
+  ],
+  "checks": [
+    {"send": ["SET", "k", "v"], "is": "+OK\r\n"},
+    {"send": ["EXPIRE", "k", "-9223372036854775808"], "is": "-ERR invalid expire time in 'expire' command\r\n"},
+    {"send": ["EXISTS", "k"], "is": ":1\r\n"},
+    {"send": ["EXPIREAT", "k", "-9223372036854775808"], "is": "-ERR invalid expire time in 'expireat' command\r\n"},
+    {"send": ["EXPIRE", "k", "9223372036854775807"], "is": "-ERR invalid expire time in 'expire' command\r\n"},
+    {"send": ["PEXPIRE", "k", "9223372036854775807"], "is": "-ERR invalid expire time in 'pexpire' command\r\n"},
+    {"send": ["EXISTS", "k"], "is": ":1\r\n"},
+    {"send": ["TTL", "k"], "is": ":-1\r\n"},
+    {"send": ["EXPIRE", "k", "100"], "is": ":1\r\n"},
+    {"send": ["TTL", "k"], "is": ":100\r\n"},
+    {"send": ["EXPIRE", "k", "-1"], "is": ":1\r\n"},
+    {"send": ["EXISTS", "k"], "is": ":0\r\n"},
+    {"send": ["SET", "k", "v"], "is": "+OK\r\n"},
+    {"send": ["PEXPIRE", "k", "-9223372036854775808"], "is": ":1\r\n"},
+    {"send": ["EXISTS", "k"], "is": ":0\r\n"},
+    {"send": ["SET", "k", "v"], "is": "+OK\r\n"},
+    {"send": ["EXPIREAT", "k", "-5"], "is": ":1\r\n"},
+    {"send": ["EXISTS", "k"], "is": ":0\r\n"},
+    {"send": ["EXPIRE", "k", "10"], "is": ":0\r\n"}
+  ]
+}
