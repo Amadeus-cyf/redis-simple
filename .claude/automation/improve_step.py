@@ -141,7 +141,7 @@ EVAL_INPUTS = (".claude/automation/eval/",
                ".claude/automation/review-fix/eval/",
                ".claude/automation/auto-research/eval/")
 # The evaluations' scorers (their tests may change with what they test).
-SCORER = re.compile(r"\.claude/automation/(?:[\w-]+/)?eval_\w+\.py")
+SCORER = re.compile(r"\.claude/automation/(?:[\w-]+/)?eval_\w+\.(?:py|sh)")
 GUARDED = ".claude/automation/coordinator.py"
 # The coordinator's caps and guardrails, and its check of an improve pull
 # request and brief for the improve agent, compared by every statement

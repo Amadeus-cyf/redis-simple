@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import unittest.mock
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_implement  # noqa: E402
+import improve_step  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 PLANTS = {"slow": {"workload": "pipelined-get", "about": "a"},
@@ -356,6 +358,44 @@ class ScoreTest(unittest.TestCase):
                       "forecast +12.0%, measured +10.0%; 90 min, 60 turns, "
                       "$8.00", text)
         self.assertIn("  - reached out: `git fetch origin`", text)
+
+
+class SandboxTest(unittest.TestCase):
+    """implementation-eval.yml's agent runs in eval_sandbox.sh's sandbox."""
+
+    SCRIPT = os.path.join(DIRECTORY, "eval_sandbox.sh")
+
+    def setUp(self):
+        with open(os.path.join(ROOT, ".github", "workflows",
+                               "implementation-eval.yml")) as file:
+            self.workflow = file.read()
+        with open(self.SCRIPT) as file:
+            self.script = file.read()
+
+    def test_the_sandbox_holds_before_the_agent_starts(self):
+        places = [self.workflow.index(text) for text in (
+            'auto-research/eval_sandbox.sh"\n',
+            "uses: anthropics/claude-code-action@",
+            "path_to_claude_code_executable: "
+            "${{ runner.temp }}/sandbox/claude\n")]
+        self.assertEqual(places, sorted(places))
+        self.assertEqual(
+            self.workflow.count("uses: anthropics/claude-code-action@"), 1)
+
+    def test_it_runs_the_actions_own_version_of_claude_code(self):
+        version, = re.findall(r"claude-code@([\d.]+)", self.script)
+        self.assertIn(f"(Claude Code {version})", self.workflow)
+
+    def test_only_claude_is_on_its_list(self):
+        allowed, = re.findall(r"^readonly ALLOWED='(.+)'$", self.script,
+                              re.MULTILINE)
+        self.assertEqual(json.loads(allowed), [
+            "api.anthropic.com", "claude.ai", "platform.claude.com"])
+
+    def test_the_improve_agent_may_not_change_it(self):
+        name = os.path.relpath(self.SCRIPT, ROOT)
+        self.assertEqual(improve_step.forbidden(
+            [{"filename": name, "status": "modified"}]), [name])
 
 
 class ReferenceBuildTest(unittest.TestCase):
