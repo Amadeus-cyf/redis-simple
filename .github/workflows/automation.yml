@@ -891,18 +891,26 @@ jobs:
             gh issue close "${open}" --repo "${GITHUB_REPOSITORY}" --comment "Run ${RUN_URL} made progress again."
           fi
       # Every auto/ pull request carries one label for its kind; the
-      # agent gives it, and this labels one still without.
-      - name: Label auto/ pull requests by kind
+      # agent gives it, and this labels one still without. An improve/
+      # one's title and labels name the kinds of change left in it.
+      - name: Name and label the automation's pull requests by kind
         if: inputs.loop == 'review' && github.ref == 'refs/heads/main' && inputs.mode == 'live'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 .claude/automation/coordinator.py labels --out "${RUNNER_TEMP}/labels.tsv"
-          while IFS=$'\t' read -r number label color description; do
-            gh label create "${label}" --repo "${GITHUB_REPOSITORY}" --color "${color}" \
-              --description "${description}" 2> /dev/null || :
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" -f "labels[]=${label}" --silent
+          while IFS=$'\t' read -r change number text color description; do
+            case "${change}" in
+              add)
+                gh label create "${text}" --repo "${GITHUB_REPOSITORY}" --color "${color}" \
+                  --description "${description}" 2> /dev/null || :
+                gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" -f "labels[]=${text}" --silent ;;
+              remove)
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${number}/labels/$(jq -rn --arg name "${text}" '$name | @uri')" --silent ;;
+              title)
+                gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" -f "title=${text}" --silent ;;
+            esac
           done < "${RUNNER_TEMP}/labels.tsv"
       # The release is in the run log now, so the label that asked for it
       # comes off; until then, a later run would honor it again.

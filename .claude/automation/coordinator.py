@@ -239,6 +239,18 @@ KIND_LABELS = {
               "Docs, tests, style, or another change the auto-research "
               "automation opened"),
 }
+# An improve/ pull request changes the agents themselves, not the server. It
+# carries a label for each reason it has (improve_evals.kinds), and its
+# title's tag names the same ones.
+IMPROVE_LABELS = {
+    "run issue": ("self-improve: run issue", "d4c5f9",
+                  "Fixes what went wrong in the agents' own earlier runs"),
+    "agent knowledge": ("self-improve: agent knowledge", "bfd4f2",
+                        "Applies new agent guidance from Anthropic or OpenAI "
+                        "to the agents"),
+    "model": ("self-improve: model", "5319e7",
+              "Moves the agents to a newer Claude model"),
+}
 # Kind labels' former names, which still count as a kind label, so a pull
 # request that carries one is not given a second.
 FORMER_KIND_LABELS = {"autoresearch: ci fix"}
@@ -1588,18 +1600,52 @@ def unlabeled_kinds(rest, repository=REPOSITORY):
     return found
 
 
+def improve_names(rest, repository=REPOSITORY):
+    """What brings each open improve/ pull request's title and labels in
+    step with the changes left in it, as (number, labels to add from
+    IMPROVE_LABELS, labels to take off, title or None): a revert can leave
+    a kind behind."""
+    ours = {name for name, _, _ in IMPROVE_LABELS.values()}
+    found = []
+    for pull in rest.get_all(f"repos/{repository}/pulls?state=open"):
+        if (not pull["head"]["ref"].startswith(improve_step.BRANCH_PREFIX) or
+                (pull["head"].get("repo") or {}).get("full_name") !=
+                repository):
+            continue
+        number = pull["number"]
+        kinds = improve_evals.kinds([
+            rest.get(f"repos/{repository}/commits/{commit['sha']}")
+            for commit in rest.get_all(
+                f"repos/{repository}/pulls/{number}/commits")])
+        has = {label.get("name") for label in pull.get("labels") or []}
+        wanted = {IMPROVE_LABELS[kind][0]: IMPROVE_LABELS[kind]
+                  for kind in kinds}
+        title = " ".join(improve_evals.tagged(pull["title"], kinds).split())
+        found.append((number,
+                      [label for name, label in wanted.items()
+                       if name not in has],
+                      sorted(has & ours - set(wanted)),
+                      title if title != pull["title"] else None))
+    return found
+
+
 def command_labels(arguments):
-    """Writes the kind labels Record adds, one tab-separated line each:
-    pull request, label, color, description. None when GitHub cannot say:
-    a label never fails a run."""
+    """Writes what Record changes on the automation's pull requests, one
+    tab-separated line each: "add", pull request, label, color and
+    description; "remove", pull request and label; or "title", pull request
+    and title. None when GitHub cannot say: a label never fails a run."""
+    lines = []
     try:
-        found = unlabeled_kinds(Rest())
+        lines += [("add", number, *KIND_LABELS[kind])
+                  for number, kind in unlabeled_kinds(Rest())]
+        for number, add, remove, title in improve_names(Rest()):
+            lines += [("add", number, *label) for label in add]
+            lines += [("remove", number, name) for name in remove]
+            lines += [("title", number, title)] if title else []
     except (RestError, KeyError, TypeError) as error:
         print(f"labels: {error}", file=sys.stderr)
-        found = []
     write_text(arguments.out, "".join(
-        f"{number}\t" + "\t".join(KIND_LABELS[kind]) + "\n"
-        for number, kind in found))
+        "\t".join(str(field) for field in line) + "\n" for line in lines))
     return 0
 
 

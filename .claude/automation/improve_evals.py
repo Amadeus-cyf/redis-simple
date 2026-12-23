@@ -104,6 +104,12 @@ WORSE_BY = 2          # passes fewer than main's, of AGAIN_ATTEMPTS
 UNITS_WAIT = datetime.timedelta(hours=review_step.STALE_HOURS)
 PER_PULL = 10         # and for one pull request in all
 LABELS = ("candidate", "main")
+# Why an improvement changes the agents, on each commit's `Kind:` line, in
+# the pull request's title and in its labels (coordinator.IMPROVE_LABELS).
+KINDS = ("run issue", "agent knowledge", "model")
+KIND = re.compile(rf"^Kind: *({'|'.join(KINDS)})[ \t]*$",
+                  re.MULTILINE | re.IGNORECASE)
+TAG = re.compile(r"^\[(?:self-)?improve[^\]]*\] *")
 MARKER = "<!-- improve-evals -->"
 DONE = "<!-- improve-evals done {} -->"
 BOT = "github-actions[bot]"
@@ -129,6 +135,26 @@ def effective(commits):
         if not reverted:
             found.insert(0, commit)
     return found
+
+
+def kinds(commits):
+    """Why the pull request changes the agents, in KINDS' order: what the
+    commits that still count say on their `Kind:` lines, and "model" for
+    one that changes the model. A commit without a line, such as an answer
+    to the review, adds none."""
+    found = set()
+    for commit in effective(commits):
+        found |= {kind.lower() for kind in
+                  KIND.findall(commit["commit"]["message"])}
+        if any(entry.get("filename") == models.FILE
+               for entry in commit.get("files") or ()):
+            found.add("model")
+    return [kind for kind in KINDS if kind in found] or [KINDS[0]]
+
+
+def tagged(title, found):
+    """`title` under the tag that names these kinds."""
+    return f"[self-improve: {', '.join(found)}] " + TAG.sub("", title)
 
 
 def parts(commits):

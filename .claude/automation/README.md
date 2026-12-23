@@ -9,6 +9,19 @@
 | [Weekly improvement](auto-research/README.md#weekly-improvement) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
 | [Operator guide](operations.md) | [automation.yml](../../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
 
+**Who opened a PR** shows in its title and label:
+
+| Title | Label | What it changes |
+| --- | --- | --- |
+| `[autoresearch]` | `autoresearch: performance`, `feature`, `upgrade` or `other` | the server |
+| `[self-improve: run issue]` | `self-improve: run issue` | the agents: what went wrong in their own runs |
+| `[self-improve: agent knowledge]` | `self-improve: agent knowledge` | the agents: new guidance from Anthropic or OpenAI |
+| `[self-improve: model]` | `self-improve: model` | the agents: a newer Claude model |
+| `[auto-fix]` | `auto-fix: ci fix` | failing CI on main or a flaky test |
+
+A weekly improvement with changes of several kinds names each. A PR without a
+tag was opened by hand.
+
 **Only the owner merges.** Research ends when a new PR is ready or the
 experiment ends. A separate run independently decides what needs review.
 

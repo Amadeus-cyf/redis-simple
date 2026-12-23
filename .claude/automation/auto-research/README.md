@@ -112,7 +112,8 @@ research's otherwise. A dispatch with `improve` asks for one any day.
 - **Aim:** better agents in both loops (research, review, fix, and the
   reviewers beside them), through their definitions, briefs and scripts.
 - **The PR:** a draft on an `improve/` branch with at most three changes,
-  a commit each.
+  a commit each. Its title and labels name why: `run issue`,
+  `agent knowledge`, `model`.
 - **Guidance:** what Anthropic's and OpenAI's latest agent posts show the
   agents lack, each change citing its post (`improve_step.GUIDANCE`).
 - **Models:** a newer Claude model, by changing [models.json](../models.json).

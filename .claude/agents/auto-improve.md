@@ -66,6 +66,15 @@ lines:
 - When you cannot write a case that main fails, leave the change out, and
   say so in the ledger.
 
+Beside the proof, each commit says why it changes the agents, on a line of
+its own:
+
+| Line | Why |
+| --- | --- |
+| `Kind: run issue` | it fixes what went wrong in an earlier run |
+| `Kind: agent knowledge` | it applies new guidance from Anthropic or OpenAI |
+| `Kind: model` | it moves the agents to a newer model |
+
 How to add a task:
 
 | Evaluation | A new file | Checked by |
@@ -177,8 +186,11 @@ ledger lines below, so next week's turn does not check them again.
 
 Push your branch and open a draft PR against main:
 `gh api repos/Amadeus-cyf/redis-simple/pulls -f title=... -f head=<branch>
--f base=main -f body=... -F draft=true`. Title "[improve] Area: what
-changes", with the area the fixes share (`Automation` for several). Body:
+-f base=main -f body=... -F draft=true`. Title "[self-improve: <kinds>]
+Area: what changes", with your commits' kinds in the table's order
+(`[self-improve: run issue, model]`) and the area the fixes share
+(`Automation` for several). The loop adds a label for each kind, and keeps
+the title and labels right when a change is dropped. Body:
 - `## Last week's changes`: each cause of the improvements merged lately,
   with its verdict (`held`, `recurred`, `too early`) and the runs or
   items it rests on, and each failure one of their changes caused.

@@ -47,7 +47,8 @@ def changed(path, version="1", status="modified"):
 
 def pull(number, branch="improve/2026-12-20-41", draft=False, head=None):
     return {"number": number, "draft": draft, "state": "open",
-            "title": "[improve] Automation", "html_url": f"url/{number}",
+            "title": "[self-improve: run issue] Automation",
+            "html_url": f"url/{number}",
             "head": {"ref": branch, "sha": head or f"{number:040x}",
                      "repo": {"full_name": evals.REPOSITORY}}}
 
@@ -119,6 +120,35 @@ class PartsTest(unittest.TestCase):
                             ("Proof: edit-eval ../secrets", 0)):
             part, = evals.parts([commit("a", f"X\n\n{text}", evals.FIX)])
             self.assertEqual(len(part["proofs"]), count, text)
+
+
+class KindsTest(unittest.TestCase):
+    def test_the_commits_left_say_why_the_agents_change(self):
+        issue = commit("a", "Fix\n\nProof: unit x_test.A.b\nKind: run issue\n")
+        post = commit("b", "Practice\n\nKind: Agent knowledge  \n")
+        model = commit("c", "Opus next", models.FILE)
+        answer = commit("d", "Answer the review")
+        self.assertEqual(evals.kinds([model, post, issue, answer]),
+                         ["run issue", "agent knowledge", "model"])
+        self.assertEqual(evals.kinds([post]), ["agent knowledge"])
+        self.assertEqual(evals.kinds([model]), ["model"])
+        # A reverted change's kind goes with it.
+        gone = commit("e", f"Revert\n\nThis reverts commit {sha('b')}.")
+        self.assertEqual(evals.kinds([issue, post, gone]), ["run issue"])
+        # The tag always names one.
+        self.assertEqual(evals.kinds([answer]), ["run issue"])
+        self.assertEqual(evals.kinds([commit("f", "A\n\nKind: other")]),
+                         ["run issue"])
+
+    def test_the_title_names_them(self):
+        for title in ("Automation: x", "[improve] Automation: x",
+                      "[self-improve] Automation: x",
+                      "[self-improve: run issue] Automation: x"):
+            self.assertEqual(
+                evals.tagged(title, ["run issue", "model"]),
+                "[self-improve: run issue, model] Automation: x")
+        self.assertEqual(evals.tagged("Agents: [improve] x", ["model"]),
+                         "[self-improve: model] Agents: [improve] x")
 
 
 class TasksTest(unittest.TestCase):

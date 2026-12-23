@@ -2712,9 +2712,104 @@ class KindLabelTest(unittest.TestCase):
             coordinator.main(["labels", "--out", out])
             with open(out, encoding="utf-8") as file:
                 lines = file.read().splitlines()
-        self.assertEqual(lines[0].split("\t")[:3],
-                         ["1", "auto-fix: ci fix", "d73a4a"])
+        self.assertEqual(lines[0].split("\t")[:4],
+                         ["add", "1", "auto-fix: ci fix", "d73a4a"])
         self.assertEqual(len(lines), 2)
+
+    def improvement(self, title, *labels, ref="improve/2026-12-20-41"):
+        """GitHub with one improvement: a fix of a run issue, a practice
+        since reverted, and a newer model."""
+        commits = [
+            {"sha": digit * 40, "parents": [{}], "files": [
+                {"filename": file}], "commit": {"message": message}}
+            for digit, file, message in (
+                ("a", "x.py", "Fix\n\nKind: run issue"),
+                ("b", "y.md", "Practice\n\nKind: agent knowledge"),
+                ("c", "models.json", "Next"),
+                ("d", "y.md", f"R\n\nThis reverts commit {'b' * 40}."))]
+        commits[2]["files"][0]["filename"] = improve_evals.models.FILE
+        base = f"repos/{coordinator.REPOSITORY}"
+        rest = unittest.mock.Mock()
+        rest.get_all.side_effect = lambda path: {
+            f"{base}/pulls?state=open": [
+                {"number": 240, "title": title, "head": {
+                    "ref": ref, "repo": {
+                        "full_name": coordinator.REPOSITORY}},
+                 "labels": [{"name": name} for name in labels]}],
+            f"{base}/pulls/240/commits": commits}[path]
+        rest.get.side_effect = lambda path: next(
+            entry for entry in commits if path.endswith(entry["sha"]))
+        return rest
+
+    def test_an_improvements_title_and_labels_follow_its_changes(self):
+        rest = self.improvement(
+            "[self-improve: run issue, agent knowledge] Automation: x",
+            "auto-loop", "self-improve: run issue",
+            "self-improve: agent knowledge")
+        self.assertEqual(coordinator.improve_names(rest), [(
+            240, [coordinator.IMPROVE_LABELS["model"]],
+            ["self-improve: agent knowledge"],
+            "[self-improve: run issue, model] Automation: x")])
+        # In step, nothing changes, and other pull requests are left alone.
+        rest = self.improvement(
+            "[self-improve: run issue, model] Automation: x",
+            "self-improve: run issue", "self-improve: model")
+        self.assertEqual(coordinator.improve_names(rest),
+                         [(240, [], [], None)])
+        self.assertEqual(coordinator.improve_names(
+            self.improvement("x", ref="feature")), [])
+
+    @unittest.skipUnless(shutil.which("jq") and shutil.which("bash"),
+                         "needs jq and bash")
+    def test_record_sends_the_names(self):
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               "automation.yml"), encoding="utf-8") as file:
+            step = file.read().split(
+                "      - name: Name and label the automation's pull requests"
+                " by kind\n")[1].split("\n      - name:")[0]
+        script = textwrap.dedent(step.split("        run: |\n")[1])
+        rest = self.improvement("[improve] It's `a` $(false) \\n",
+                                "self-improve: agent knowledge")
+        with tempfile.TemporaryDirectory() as folder:
+            with unittest.mock.patch.object(coordinator, "Rest",
+                                            return_value=rest):
+                coordinator.main(["labels", "--out", os.path.join(
+                    folder, "labels.tsv")])
+            for name, text in (("gh", 'printf "%s|" "$@" >> calls\n'
+                                      "echo >> calls\n"),
+                               ("python3", "exit 0\n")):
+                with open(os.path.join(folder, name), "w") as file:
+                    file.write("#!/usr/bin/env bash\n" + text)
+                os.chmod(os.path.join(folder, name), 0o755)
+            subprocess.run(
+                ["bash", "-e", "-c", script], cwd=folder, check=True,
+                env={"PATH": folder + ":" + os.environ["PATH"],
+                     "GITHUB_REPOSITORY": "o/r", "RUNNER_TEMP": folder})
+            with open(os.path.join(folder, "calls")) as file:
+                calls = file.read().splitlines()
+        self.assertEqual(calls[0].split("|")[:3],
+                         ["label", "create", "self-improve: run issue"])
+        self.assertEqual(calls[1:], [
+            "api|-X|POST|repos/o/r/issues/240/labels|-f|"
+            "labels[]=self-improve: run issue|--silent|", calls[2],
+            "api|-X|POST|repos/o/r/issues/240/labels|-f|"
+            "labels[]=self-improve: model|--silent|",
+            "api|-X|DELETE|repos/o/r/issues/240/labels/"
+            "self-improve%3A%20agent%20knowledge|--silent|",
+            "api|-X|PATCH|repos/o/r/pulls/240|-f|title=[self-improve: "
+            "run issue, model] It's `a` $(false) \\n|--silent|"])
+
+    def test_no_two_kinds_share_a_label(self):
+        # The server's work, the agents' and the repairs stay apart.
+        names = [name for table in (coordinator.KIND_LABELS,
+                                    coordinator.IMPROVE_LABELS)
+                 for name, _, _ in table.values()]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(tuple(coordinator.IMPROVE_LABELS),
+                         improve_evals.KINDS)
+        self.assertFalse([name for name in names if len(name) > 50])
+        for _, _, description in coordinator.IMPROVE_LABELS.values():
+            self.assertLessEqual(len(description), 100)    # GitHub's limit
 
     def test_the_definitions_name_the_kind_labels(self):
         # The agent that opens a pull request gives it the label Record
@@ -2732,6 +2827,12 @@ class KindLabelTest(unittest.TestCase):
         research = definition("auto-research")
         for kind in ("performance", "feature", "upgrade"):
             self.assertIn(f"`{coordinator.KIND_LABELS[kind][0]}`", research)
+        improve = definition("auto-improve")
+        for kind in improve_evals.KINDS:
+            self.assertIn(f"`Kind: {kind}`", improve)
+            self.assertEqual(improve_evals.KIND.findall(f"Kind: {kind}"),
+                             [kind])
+        self.assertIn('"[self-improve: <kinds>]', improve)
 
 
 if __name__ == "__main__":

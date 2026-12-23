@@ -825,7 +825,11 @@ Before committing, run the relevant build and tests.
   `[auto-fix] Area: what changes`, labeled `auto-fix: ci fix`
   (`coordinator.KIND_LABELS`; Codex's titles take
   `codex_implement.FIX_TAG` and `RESEARCH_TAG`). Tests check both against
-  the definitions.
+  the definitions. `[autoresearch]` is for the server alone. A change to
+  the agents themselves is `[self-improve: <kinds>]`, with a label for each
+  kind (`coordinator.IMPROVE_LABELS`): `run issue`, `agent knowledge`,
+  `model`. Each commit's `Kind:` line gives it, and Record keeps the title
+  and the labels in step with the commits left (`improve_names`).
   The Claude agents run on Opus at `xhigh` effort and refer to this file
   and the skills. Research implementation turns alternate between a command the
   latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
