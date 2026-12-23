@@ -508,26 +508,91 @@ class PendingTest(unittest.TestCase):
         self.assertEqual(self.open_one(created=ago(3.5))[1],
                          "#240 was opened this week")
 
-    def test_a_wait_or_a_release_is_no_stuck_one(self):
+    STILL = (None, "#240 is still open")
+
+    def stuck_for(self, *log, **options):
+        """Why #240 is stuck."""
+        step, _ = self.open_one(log, **options)
+        return step["stuck"][0]["why"]
+
+    def test_what_agents_or_the_owner_work_on_is_not_stuck(self):
+        def said(body, resource, hours=2, **who):
+            entry = dict(post(body, **who), created_at=ago(hours=hours),
+                         submitted_at=ago(hours=hours), commit_id="f" * 40)
+            path = {"reviews": "pulls", "inline": "pulls"}.get(
+                resource, "issues")
+            end = "reviews" if resource == "reviews" else "comments"
+            return {f"{BASE}/{path}/240/{end}": [entry]}
+        agent = {"login": "claude[bot]", "association": "CONTRIBUTOR"}
+        round_1 = "🔍 **Review agent** · round 1 of 3 · head fffffff\n\nx"
+        fixed = "🛠️ **Implementation agent** · fixed in fffffff"
+        for posts in (said(round_1, "reviews", **agent),
+                      said(fixed, "inline", **agent),
+                      said(fixed, "issues", **agent),
+                      said("Keep it.", "issues")):
+            self.assertEqual(self.open_one(posts=posts), self.STILL, posts)
+        # A push moved it last, 96 hours ago: neither a stranger, nor the
+        # evaluations' comment, nor an older post did since.
+        for posts in (said("Keep it.", "issues", login="stranger",
+                           association="NONE"),
+                      said("<!-- improve-evals -->", "issues",
+                           login="github-actions[bot]"),
+                      said(round_1, "reviews", hours=100, **agent)):
+            self.assertEqual(self.stuck_for(posts=posts),
+                             "nothing moved it for 96 hours", posts)
+        run = record(pr=240, time=ago(hours=5))
+        self.assertEqual(self.open_one([run]), self.STILL)
+        for other in (dict(run, pr=7), dict(run, outcome="usage-limit"),
+                      dict(run, agent=None, outcome="none"),
+                      dict(run, kind="smoke")):
+            self.assertIn("nothing moved it", self.stuck_for(other), other)
+
+    def test_the_owners_release_or_word_takes_it_back(self):
         head = f"{240:040d}"
-        still = (None, "#240 is still open")
-        held = record(days=3.5, pr=240, head=head, needs_owner=True)
-        waited = record(days=1, paused=True)
+        held = record(days=3.5, pr=240, head=head, needs_owner=True,
+                      agent=None, outcome="none")
         released = record(days=1, pr=240, retry=240)
-        for log in ([waited], [released], [held, released],
-                    # The owner has had it for a day only.
-                    [waited, dict(held, time=ago(1))]):
-            self.assertEqual(self.open_one(log), still, log)
-        for log, why in (
-                # An older wait, an older release, another one's.
-                ([record(days=3.5, paused=True)], "nothing moved it"),
-                ([record(days=3.5, pr=240, retry=240)], "nothing moved it"),
-                ([record(days=1, pr=7, retry=7)], "nothing moved it"),
-                # A wait does not matter to what the owner holds.
-                ([held, waited], "handed to the owner 84 hours ago"),
-                ([dict(held, head="f" * 40)], "nothing moved it")):
-            step, _ = self.open_one(log)
-            self.assertIn(why, step["stuck"][0]["why"], log)
+        word = {f"{BASE}/issues/240/comments": [post("Keep it.")]}
+        for log, posts in (([released], None), ([held, released], None),
+                           ([held], word),
+                           # The owner has had it for a day only.
+                           ([dict(held, time=ago(1))], None)):
+            self.assertEqual(self.open_one(log, posts=posts), self.STILL, log)
+        self.assertEqual(self.stuck_for(held),
+                         "handed to the owner 84 hours ago")
+        for log in ([record(days=3.5, pr=240, retry=240)],
+                    [record(days=1, pr=7, retry=7)],
+                    [dict(held, head="f" * 40)]):
+            self.assertIn("nothing moved it", self.stuck_for(*log), log)
+
+    def test_the_hours_in_which_claude_waited_do_not_count(self):
+        def waits(start, end, **fields):
+            """A wait from `start` to `end` hours ago, in hourly runs."""
+            fields = fields or {"paused": True, "outcome": "quota-wait"}
+            return [record(time=ago(hours=hours), agent=None, pr=7, **fields)
+                    for hours in range(start, end, -1)] + [
+                        record(time=ago(hours=end), pr=7)]
+        # Until an hour ago, for a limit of the week or its pace.
+        self.assertEqual(self.open_one(waits(60, 1)), self.STILL)
+        self.assertEqual(self.open_one(waits(25, 0)[:-1]), self.STILL)
+        # Only the wait since its last push counts, and only its hours: a
+        # limit of a few hours comes most days, and a pull request that
+        # nothing moves between them is as stuck.
+        self.assertEqual(self.stuck_for(*waits(200, 90)), "nothing moved it "
+                         "for 90 hours, besides 6 in which Claude waited")
+        self.assertEqual(self.stuck_for(*waits(50, 45), *waits(5, 1)),
+                         "nothing moved it for 87 hours, besides 9 in which "
+                         "Claude waited")
+        # An agent that stopped on a limit waits until the next run.
+        self.assertEqual(
+            self.stuck_for(*waits(50, 49, outcome="usage-limit")),
+            "nothing moved it for 95 hours, besides 1 in which Claude "
+            "waited")
+        # What the owner holds waits for no agent.
+        held = record(time=ago(hours=80), pr=240, head=f"{240:040d}",
+                      needs_owner=True, agent=None, outcome="none")
+        self.assertEqual(self.stuck_for(held, *waits(60, 1)),
+                         "handed to the owner 80 hours ago")
 
     def test_one_with_the_lgtm_waits_for_the_owners_merge(self):
         with patch.object(improve_step.review_step, "lgtm",

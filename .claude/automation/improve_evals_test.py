@@ -181,6 +181,13 @@ class TasksTest(unittest.TestCase):
                                              files))
         self.assertNotIn("plants", evals.tasks_of(
             "implementation-eval", {evals.RESEARCH}, ()))
+        # The scorer runs main's task of that name, which scores the other
+        # agent, and not the branch's (eval_tasks.added).
+        taken = changed(".claude/automation/auto-research/eval/edit-tasks/"
+                        "mget-null.json", status="added")
+        self.assertIn("mget-null", fix)
+        self.assertEqual(evals.tasks_of("edit-eval", {evals.RESEARCH},
+                                        [taken]), research)
 
     def test_a_version_is_what_the_run_scores(self):
         task = changed(TASKS + "edit-tasks/new-case.json", status="added")
@@ -197,6 +204,10 @@ class TasksTest(unittest.TestCase):
             self.assertNotEqual(
                 evals.version("edit-eval", files, evals.FIX,
                               ("new-case",)), key)
+        # A run from before a change to how results count does not count.
+        with unittest.mock.patch.object(evals, "RULES", evals.RULES + 1):
+            self.assertNotEqual(evals.version("edit-eval", [fix, task],
+                                              evals.FIX, ("new-case",)), key)
 
     def test_a_corrected_slowdown_is_another_version(self):
         # A plant's file is named for the slowdown, not for its task.
@@ -609,6 +620,35 @@ class LifeTest(unittest.TestCase):
         self.assertEqual(drop["why"], "edit-eval new-case: refused: a text")
         self.assertEqual(evals.worse({"x": {
             "refused": "a text", "candidate": [], "main": [True]}}), ())
+
+    def test_the_check_for_harm_says_which_new_task_it_left_out(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX), changed(
+                TASKS + "edit-tasks/new-case.json", status="added")])
+        rest.approve()
+        rest.finish(evals.pending(rest)[0]["start"][0],
+                    lambda _, label, __: label == "candidate")
+        for worse in ((), ("set-get",)):
+            with self.subTest(worse):
+                del rest.runs["edit-eval"][:-1]          # but the proof's
+                start, = evals.pending(rest)[0]["start"]
+                self.assertIn("new-case", start["inputs"]["tasks"].split())
+                while start:
+                    rest.finish(start, lambda task, label, _: (
+                        label == "main" or task not in worse))
+                    tasks = rest.runs["edit-eval"][0]["results"]
+                    if "new-case" in tasks["tasks"]:
+                        rest.runs["edit-eval"][0]["results"] = saved(
+                            {name: rows for name, rows in
+                             tasks["tasks"].items() if name != "new-case"},
+                            {"new-case": "a text"})
+                    choice, _ = evals.pending(rest)
+                    start = next(iter(choice["start"]), None)
+                self.assertEqual(self.states(choice), [
+                    ("worse" if worse else "proven", "a")])
+                self.assertIn("edit-eval new-case is not compared, refused: "
+                              "a text", self.table(choice)["body"])
 
     def test_a_proof_reads_its_own_table(self):
         # Main named the bug without the task's word for it: that counts for

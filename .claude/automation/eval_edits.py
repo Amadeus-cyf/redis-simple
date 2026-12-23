@@ -100,6 +100,8 @@ def problems(case):
     for step in steps or ():
         sent = step.get("send") or [0]
         if (len({"is", "starts", "has"} & set(step)) != 1 or len(step) != 2 or
+                any(not isinstance(value, str) for key, value in step.items()
+                    if key != "send") or
                 not (command(sent) or all(map(command, sent)))):
             found.append(f"a check sends a command and wants one reply: {step}")
     if found:
@@ -202,12 +204,13 @@ def grade(case, files, source):
         return "passed" if files == original(case) else "failed"
     if not matches(case, files):
         return "failed"
-    return replies(case, files, source)
+    return "passed" if replies(case, files, source) == "passed" else "failed"
 
 
 def replies(case, files, source):
     """Whether a server built with `files` "passed" or "failed" the task's
-    checks, in a container."""
+    checks, in a container, or "unconfigured" when CMake does not configure
+    them: no server was built, so nothing was checked."""
     for name, content in files.items():
         path = source / name
         if path.read_text() != content:
@@ -236,9 +239,11 @@ def replies(case, files, source):
         # Keep untrusted compiler output out of the Actions command stream.
         result = subprocess.run(command, timeout=1100, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-    if result.returncode not in (0, 42):
+    said = {0: "passed", eval_commands.FAILED: "failed",
+            eval_commands.UNCONFIGURED: "unconfigured"}
+    if result.returncode not in said:
         raise RuntimeError(f"isolated grader unavailable ({result.returncode})")
-    return "passed" if result.returncode == 0 else "failed"
+    return said[result.returncode]
 
 
 def tells(case, source):
@@ -275,7 +280,8 @@ def vet(into):
                             str(source)], cwd=HERE, check=True)
         if not good:
             refused[path.stem] = ("its replies do not fail on the broken "
-                                  "files and pass on main's good ones")
+                                  "files and pass on main's good ones, or "
+                                  "CMake does not configure them")
             (HERE / path.relative_to(root)).unlink()
             path.unlink()
             print(f"Refused `{path.stem}`: {refused[path.stem]}.")

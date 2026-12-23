@@ -923,10 +923,11 @@ Before committing, run the relevant build and tests.
   `improve`, goes to the improve agent when
   `.claude/automation/improve_step.py` finds an improvement due: no
   `improve/` pull request open or opened in the last six days, and green
-  CI on main. An open one that nothing moved for 72 hours, without the
-  loop's LGTM, is stuck: the improve agent closes it and takes its causes
-  again. A wait for the week's pace or the owner's release starts those
-  hours over. Its evidence is what went wrong in the last two weeks
+  CI on main. An open one that nothing moved for 72 hours (a push, a post
+  of the agents or the owner, an agent's run, the owner's release), without
+  the loop's LGTM, is stuck: the improve agent closes it and takes its
+  causes again. Hours in which Claude waited do not count. Its evidence is
+  what went wrong in the last two weeks
   (failed or held runs, repeated usage limits, the owner's posts on
   driven pull requests, and driven ones closed unmerged), with the
   agents' notes for the owner and the pull requests merged by hand that
@@ -950,12 +951,15 @@ Before committing, run the relevant build and tests.
     script change names a unit test instead, which CI's `Improve proofs`
     job runs on the commit and on main (`improve_units.py`). Text (a
     brief, a skill, a doc) is "not measured", and stays unless it adopts
-    guidance (`Kind: agent knowledge`), which always needs a proof.
+    guidance (`Kind: agent knowledge`), which always needs a proof. A
+    regex and an f-string in a script are code, not text.
   - The improve agent writes its own tests, so `eval_tasks.problem`
     refuses the cheap ways to rig one, and in a proof any must-fix counts
     for main (`eval_review.results`). A refused task is failed for the
-    branch. Raise `improve_evals.RULES` when a result starts to count
-    differently.
+    branch. Never refuse a name that main has: a refused task is in no
+    check for harm, so main's runs and the branch's file is left out
+    (`eval_tasks.added`). Raise `improve_evals.RULES` when a result starts
+    to count differently.
   - Harm: at the head the review loop gave an LGTM, every task of each
     changed definition runs against main's. A task that did worse runs
     three times more, and two passes fewer than main's counts as worse:

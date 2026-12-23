@@ -4,6 +4,8 @@
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -392,6 +394,28 @@ class ResultsTest(unittest.TestCase):
                 "candidate": [True, False, None, None, None, None],
                 "main": [None] * 6}, "y": {"refused": "why"}}
              for table in ("tasks", "proofs")})
+
+    def test_with_every_task_refused_it_still_scores(self):
+        name = eval_implement.load_tasks()[0]["name"]
+        with tempfile.TemporaryDirectory() as folder, \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            refused, saved = (os.path.join(folder, name) for name in
+                              ("refused.json", "results.json"))
+            with open(refused, "w", encoding="utf-8") as file:
+                json.dump({"mine": "why"}, file)
+
+            def score(tasks):
+                return eval_implement.main([
+                    "score", "--runs", folder, "--refused", refused,
+                    "--results", saved, "--tasks", *tasks])
+            self.assertEqual(score(["mine"]), 0)
+            with open(saved, encoding="utf-8") as file:
+                self.assertEqual(json.load(file), {
+                    table: {"mine": {"refused": "why"}}
+                    for table in ("tasks", "proofs")})
+            # Without the results of a task that ran, it looked elsewhere.
+            self.assertEqual(score(["mine", name]), 1)
 
 
 class FindTest(unittest.TestCase):

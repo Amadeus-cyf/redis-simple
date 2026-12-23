@@ -413,6 +413,10 @@ class ResultsTest(unittest.TestCase):
                              [True, True])
             self.assertEqual(judged({"lgtm": False, "points": [
                 dict(other, severity="should-fix")]}), [True, True])
+            # The benefit of the doubt is main's alone.
+            reviews["candidate"]["points"] = [other]
+            self.assertEqual(judged({"lgtm": True, "points": []}),
+                             [False, False])
 
 
 class MainTest(unittest.TestCase):
@@ -432,6 +436,21 @@ class MainTest(unittest.TestCase):
                 1)
             self.assertEqual(eval_review.main(["matrix", "--tasks", "nope"]),
                              1)
+
+    def test_with_every_task_refused_it_still_scores(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch("sys.stdout"):
+            refused, saved = (os.path.join(folder, name) for name in
+                              ("refused.json", "results.json"))
+            with open(refused, "w", encoding="utf-8") as file:
+                json.dump({"mine": "why"}, file)
+            self.assertEqual(eval_review.main([
+                "score", "--findings", folder, "--tasks", "mine",
+                "--refused", refused, "--results", saved]), 0)
+            with open(saved, encoding="utf-8") as file:
+                self.assertEqual(json.load(file), {
+                    table: {"mine": {"refused": "why"}}
+                    for table in ("tasks", "proofs")})
 
 
 if __name__ == "__main__":

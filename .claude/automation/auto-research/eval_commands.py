@@ -10,6 +10,11 @@ import subprocess
 import tempfile
 import time
 
+# How the container ends when it has an answer. Any other status is its own
+# failure, and says nothing of the files.
+FAILED = 42
+UNCONFIGURED = 43
+
 
 @contextmanager
 def server(binary):
@@ -82,9 +87,13 @@ def check(binary, steps):
 def main(steps):
     """Container entry point. Only the exit status reaches the scoring job."""
     build = Path("/tmp/build")
-    subprocess.run(["cmake", "-S", "/source", "-B", build, "-DCMAKE_BUILD_TYPE=Debug",
-                    "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0", "-DREDIS_SIMPLE_USE_MIMALLOC=OFF"],
-                   check=True, timeout=120)
+    try:
+        subprocess.run(["cmake", "-S", "/source", "-B", build, "-DCMAKE_BUILD_TYPE=Debug",
+                        "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0", "-DREDIS_SIMPLE_USE_MIMALLOC=OFF"],
+                       check=True, timeout=120)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        print(error, file=sys.stderr)
+        return UNCONFIGURED
     try:
         subprocess.run(["cmake", "--build", build, "--target", "redis_simple",
                         "-j", "3"], check=True, timeout=900)
@@ -92,7 +101,7 @@ def main(steps):
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError,
             OSError) as error:
         print(error, file=sys.stderr)
-        return 42
+        return FAILED
     return 0
 
 

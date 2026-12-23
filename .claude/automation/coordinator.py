@@ -608,14 +608,11 @@ def limit_waits(log, now):
     return None
 
 
-PACED = "the week's quota runs ahead of an even pace"
-
-
 def pace_waits(weekly, now):
     """Why the week's pace makes them wait now, or None. `weekly` gives
     the quota's reading, as for plan(), and may download a transcript."""
     if model_quota.pace(weekly(), now):
-        return PACED
+        return "the week's quota runs ahead of an even pace"
     return None
 
 
@@ -709,6 +706,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
     until, confirmed = usage_wait(log, now)
+    if now < until:
+        result["paused"] = True
     if decision.get("dispatch") == "benchmark" and action == "fix" and pr:
         # The step is only a benchmark run, which needs no agent, and the
         # agents' token may not start one anyway.
@@ -1123,8 +1122,8 @@ def log_line(plan_, outcome, *, run, report, after):
         # what the agents spend, and why a step waited.
         line["weekly"] = plan_["weekly"]
     if plan_.get("paused"):
-        # Claude waited for the week's pace: a pull request that nothing
-        # moved then is not stuck (improve_step.stuck).
+        # Claude waited for a usage limit or the week's pace: those hours
+        # make no pull request stuck (improve_step.stuck).
         line["paused"] = True
     if plan_.get("focus"):
         line["focus"] = plan_["focus"]
@@ -1946,7 +1945,7 @@ def command_decide(arguments, now=None):
             waits=lambda: limit_waits(log, now) or pace_waits(weekly, now))
         settle = (evals or {}).pop("step", None)
         holds = (evals or {}).pop("holds", False)
-        paused = (evals or {}).pop("waits", None) == PACED
+        paused = bool((evals or {}).pop("waits", None))
         if evals and not evals["pr"]:
             evals = None                       # GitHub could not say
         if holds and not failed:
@@ -2036,7 +2035,7 @@ def command_decide(arguments, now=None):
     # The owner's release starts its own pull request's agent ahead of the
     # week's pace, not the one beside it.
     if second and model_quota.pace(weekly(), now):
-        second = None
+        second, result["paused"] = None, True
     relay(result, env["event"])
     relay(second[0] if second else None, env["event"])
     if result["action"] == "settle":

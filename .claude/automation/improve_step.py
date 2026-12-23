@@ -27,11 +27,13 @@ pending() says whether it is due. All of these must hold:
 A week with nothing gone wrong is still due: the guidance and the
 models change on their own.
 
-A stuck pull request is one that no agent moves on: it was handed to the
-owner, or nothing pushed to it, for STUCK. The improve agent gets it as
-`stuck`, closes it with a comment, and takes its causes first, since
-nothing judged them. One with the loop's LGTM is never stuck: it waits
-for the owner's merge.
+A stuck pull request is one that nothing moved for STUCK: no push, no post
+of the agents or the owner, no run whose agent worked on it, and no release
+by the owner. The hours in which Claude waited for a usage limit or the
+week's pace do not count, unless the pull request was the owner's by then.
+The improve agent gets it as `stuck`, closes it with a comment, and takes
+its causes first, since nothing judged them. One with the loop's LGTM is
+never stuck: it waits for the owner's merge.
 
 What went wrong, from the run log and GitHub over the last WINDOW:
 - runs that failed or made no progress, steps handed to the owner, and
@@ -182,19 +184,25 @@ def section(body, heading, limit=SECTION):
     return found[:limit] + "…" if len(found) > limit else found
 
 
+def worked(record):
+    """Whether the agent of a live run did its step's work: not in one that
+    waited, started a benchmark, stopped on a usage limit, or only checked
+    the setup (a smoke run, whose action is the step the loop would have
+    taken)."""
+    return (record.get("mode") == "live" and bool(record.get("agent")) and
+            record.get("kind") != "smoke" and
+            record.get("outcome") not in UNSPENT)
+
+
 def ran_since(log, since):
     """How each step ran in the live run log after `since`, as {action:
     {"runs": n, "failed": n}}: a fix whose step has not run since its
     merge has not been shown to hold. A run counts only when its agent
-    did the step's work: one that waited, started a benchmark, stopped on
-    a usage limit, or only checked the setup (a smoke run, whose action is
-    the step the loop would have taken) shows nothing."""
+    worked()."""
     runs, failed = collections.Counter(), collections.Counter()
     for record in log:
         when = moment(record.get("time"))
-        if (not when or when <= since or record.get("mode") != "live" or
-                not record.get("agent") or record.get("kind") == "smoke" or
-                record.get("outcome") in UNSPENT):
+        if not when or when <= since or not worked(record):
             continue
         action = record.get("action") or "none"
         runs[action] += 1
@@ -404,39 +412,57 @@ def from_github(rest, now, opened, closed, repository=REPOSITORY):
     return items, earlier, by_hand
 
 
+def waited(log, since, now):
+    """How long Claude's agents waited for a usage limit or the week's pace
+    between `since` and `now`: from each run that found them waiting, or
+    whose agent stopped on a limit, to the next run in the log."""
+    runs = sorted((when, bool(record.get("paused")) or
+                   record.get("outcome") == "usage-limit")
+                  for record in log if (when := moment(record.get("time"))))
+    ends = [when for when, _ in runs[1:]] + [now]
+    return sum((max(min(end, now) - max(when, since), datetime.timedelta())
+                for (when, waits), end in zip(runs, ends) if waits),
+               datetime.timedelta())
+
+
 def stuck(rest, pull, log, now, repository=REPOSITORY):
-    """Why no agent moves this open improve pull request on, or None. A
-    release by the owner starts the time over. So does a wait of the
-    agents for the week's pace, unless the pull request was already the
-    owner's."""
+    """Why this open improve pull request is stuck, or None: see above."""
     number, head = pull["number"], pull["head"]["sha"]
-    start = now - STUCK
-    held, paused = None, False
+    base = f"repos/{repository}"
+    reviews = rest.get_all(f"{base}/pulls/{number}/reviews")
+    inline = rest.get_all(f"{base}/pulls/{number}/comments")
+    comments = rest.get_all(f"{base}/issues/{number}/comments")
+    if review_step.lgtm(pull, reviews, inline, comments):
+        return None
+    commit = rest.get(f"{base}/commits/{head}")["commit"]
+    moves = [commit["committer"]["date"], pull.get("created_at")] + [
+        when for when, who in review_step.posts(reviews, comments, inline)
+        if who in ("review", "implementation", "owner")]
+    held = None
     for record in log:
-        when = moment(record.get("time"))
         if record.get("retry") == number:
             held = None
-            if when and when > start:
-                return None
-        elif (record.get("needs_owner") and record.get("pr") == number and
-              record.get("head") == head):
-            held = held or when
-        paused = paused or bool(record.get("paused") and when and
-                                when > start)
-    base = f"repos/{repository}"
-    commit = rest.get(f"{base}/commits/{head}")["commit"]
-    moved = max(filter(None, (moment(commit["committer"]["date"]),
-                              moment(pull.get("created_at")))))
-    if moved > start or held and held > start or paused and not held:
+            moves.append(record.get("time"))
+        elif record.get("pr") != number:
+            continue
+        elif record.get("needs_owner") and record.get("head") == head:
+            held = held or moment(record.get("time"))
+        elif worked(record):
+            moves.append(record.get("time"))
+    moved = max(filter(None, map(moment, moves)))
+    # What the owner holds waits for no agent.
+    lost = datetime.timedelta() if held else waited(log, moved, now)
+    idle = now - max(held or moved, moved) - lost
+    if idle < STUCK:
         return None
-    if review_step.lgtm(
-            pull, rest.get_all(f"{base}/pulls/{number}/reviews"),
-            rest.get_all(f"{base}/pulls/{number}/comments"),
-            rest.get_all(f"{base}/issues/{number}/comments")):
-        return None
-    hours = int((now - (held or moved)).total_seconds() // 3600)
-    return (f"handed to the owner {hours} hours ago" if held else
-            f"nothing moved it for {hours} hours")
+
+    def hours(span):
+        return int(span.total_seconds() // 3600)
+    if held:
+        return f"handed to the owner {hours(now - held)} hours ago"
+    return (f"nothing moved it for {hours(idle)} hours" +
+            (f", besides {hours(lost)} in which Claude waited"
+             if hours(lost) else ""))
 
 
 def pending(rest, log, now, repository=REPOSITORY, asked=False):

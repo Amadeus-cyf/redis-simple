@@ -55,7 +55,7 @@ lines:
 | `auto-fix.md` | `Proof: edit-eval <task>` | the same |
 | `auto-research.md` | `Proof: edit-eval <task>` or `Proof: implementation-eval <task>` | the same |
 | the model (`models.json`) | none | no evaluation's task does worse than on main's model |
-| a script | `Proof: unit <file>.<Class>.<test>` | the test fails on main and passes on your branch |
+| a script, its regexes and f-strings included | `Proof: unit <file>.<Class>.<test>` | the test fails on main and passes on your branch |
 | a brief's text, a skill, a doc | none: "not measured" | nothing runs it: the review and the owner judge it |
 
 - Guidance (`Kind: agent knowledge`) always needs a proof, so it goes in
@@ -92,8 +92,9 @@ How to add a task:
 | `edit-eval`, research agent | `auto-research/eval/edit-tasks/<task>.json` | the same |
 | `implementation-eval` | `auto-research/eval/implement-tasks/<task>/task.json` | `eval_implement.py check` |
 
-`eval_tasks.py` checks each new task before it runs. One it refuses counts
-as failed for your branch, and the scorecard says why:
+`eval_tasks.py` checks each new task before it runs. One with the name of a
+task of main's, in either loop, is left out, and main's runs. One it refuses
+counts as failed for your branch, and the scorecard says why:
 - every task: its `base` is a commit of main, it names only plain files of
   the repository, none under `.claude/`, and it passes its evaluation's
   `check`;
@@ -104,7 +105,8 @@ as failed for your branch, and the scorecard says why:
   pick a bug that main's agent misses, not one it words differently;
 - `edit-eval`: something planted to repair, graded by the server's replies
   (`checks`), never by a text (`exact`, `requires`). The replies fail on
-  the broken files and pass on main's: run `verify`;
+  the broken files, which CMake still configures, and pass on main's: run
+  `verify`;
 - `implementation-eval`: main's planted slowdowns in a new combination,
   none of your own, and `best` names each of them that costs at least 2%
   (`plants.json`).
@@ -138,9 +140,10 @@ as failed for your branch, and the scorecard says why:
 
 1. **Close what is stuck.** `stuck` lists earlier improvements that no
    agent moves on, usually none. Check that each is still open and has no
-   newer push, then close it with a comment: its `why`, and that this turn
-   takes its causes again. Nothing judged them, so they come first
-   (step 4), and a change of it that you take again gets its own proof.
+   newer push or post, then close it with a comment: its `why`, and that
+   this turn takes its causes again. Nothing judged them, so they come
+   first (step 4), and a change of it that you take again gets its own
+   proof.
    **Then read the evidence.** Each item has a `kind`, a time, its step or
    pull request, and a link. A step's action names its agent:
    `implement` and `upgrade` are research's, `review` and `final-check`

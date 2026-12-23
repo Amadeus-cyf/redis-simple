@@ -10,8 +10,9 @@ The test must fail on main's scripts with the pull request's tests beside
 them, and pass on the pull request. A commit that only changes text, such
 as a brief, needs none (same_code()), and a test cannot prove it either: it
 would only look for the new words. It gets a notice titled `text only
-<commit>`. Each commit without its proof gets one error annotation titled
-`unproven <commit>`. The review loop reads both (improve_evals.py).
+<commit>`. A regex and an f-string are no text but code (code_strings()).
+Each commit without its proof gets one error annotation titled `unproven
+<commit>`. The review loop reads both (improve_evals.py).
 
 Once the review loop has the pull request, a commit without a `Proof:`
 line answers the review: only the tests that are named have to hold then.
@@ -47,17 +48,33 @@ def is_script(path):
             not path.endswith("_test.py"))
 
 
+def code_strings(tree):
+    """The ids of the string constants that the source uses as code, though
+    they may hold a space: what a call of `re` gets, such as a pattern, the
+    parts of an f-string, such as a run's title, and what is compared."""
+    return {id(part) for node in ast.walk(tree)
+            if isinstance(node, (ast.JoinedStr, ast.Compare)) or
+            isinstance(node, ast.Call) and
+            isinstance(node.func, ast.Attribute) and
+            isinstance(node.func.value, ast.Name) and
+            node.func.value.id == "re"
+            for part in ast.walk(node) if isinstance(part, ast.Constant)}
+
+
 def same_code(before, after):
     """Whether two Python sources differ only in comments and in prose:
-    strings with a space in them, such as a docstring or a brief's text."""
+    strings with a space in them, such as a docstring or a brief's text,
+    but those of code_strings()."""
     def code(source):
         tree = ast.parse(source)
+        kept = code_strings(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Expr) and isinstance(
                     node.value, ast.Constant):
                 node.value.value = ""            # a docstring
             if (isinstance(node, ast.Constant) and
-                    isinstance(node.value, str) and " " in node.value):
+                    isinstance(node.value, str) and " " in node.value and
+                    id(node) not in kept):
                 node.value = ""
         return ast.dump(tree)
     try:

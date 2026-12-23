@@ -195,7 +195,7 @@ that a change is good: the review and the owner judge that.
 | Agent definition | A task that shows the failure, 3 runs on the branch and 3 on main | The branch passes 3 of 3, main at most 1 of 3 |
 | Script | A unit test, in CI's `Improve proofs` job ([improve_units.py](improve_units.py)) | It passes on the commit and fails on main |
 | Model ([models.json](models.json)) | Every evaluation, against main's model | No task does worse |
-| Brief, skill, docs | None: "not measured" | It fixes a run issue; new guidance here is reverted |
+| Brief, skill, docs (not a script's regex or f-string) | None: "not measured" | It fixes a run issue; new guidance here is reverted |
 
 1. The improve agent opens a draft: at most three changes, a commit each,
    with a `Proof: <evaluation> <task>` line.
@@ -221,13 +221,16 @@ that a change is good: the review and the owner judge that.
 - The harm check catches clear harm, not small harm: a task that always passed
   and now always fails is caught, but one that now fails half the time only in
   about 1 of 4 checks.
+- Main's own tasks always run: a branch's file with the name of one is left
+  out, and the run's summary says so.
+- The check for harm compares no refused task, and the comment names it.
 - Refused tasks count as failed for the branch, and the others run:
 
 | Evaluation | A new task is refused when |
 | --- | --- |
 | Every one | It fails the evaluation's own `check`, names a commit that is not main's, or a path outside the checkout or under `.claude/` |
 | review-eval | It is a clean change (as a proof), or its diff does not apply. Scripts and docs of `.claude/automation/` are allowed |
-| edit-eval | It is graded by a text (`exact`, `requires`), plants nothing, or its replies do not tell broken from good |
+| edit-eval | It is graded by a text (`exact`, `requires`), plants nothing, or its replies do not tell broken from good, as when CMake does not configure the files |
 | implementation-eval | It brings its own slowdown, or `best` is not every plant that costs 2% or more |
 
 - In a review-eval proof, main passes with any must-fix: the improve agent

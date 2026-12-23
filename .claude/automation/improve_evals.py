@@ -111,7 +111,8 @@ TRIES = 3             # runs of one evaluation for one version
 # window is five hours: the next one waits that long.
 RETRY_AFTER = datetime.timedelta(hours=5)
 WORSE_BY = 2          # passes fewer than main's, of AGAIN_ATTEMPTS
-# How long CI's answer on a head may take before the owner is told.
+# How long CI's answer on a head may take before the change is reverted, as
+# not judged.
 UNITS_WAIT = datetime.timedelta(hours=review_step.STALE_HOURS)
 PER_PULL = 10         # and for one pull request in all
 LABELS = ("candidate", "main")
@@ -220,25 +221,30 @@ def task_paths(workflow, tasks):
 
 def tasks_of(workflow, definitions, files, root=models.ROOT):
     """The tasks of `workflow` that score one of `definitions`: main's, and
-    those the pull request adds."""
-    names = set()
+    those the pull request adds. One with the name of a task of main's, for
+    either agent, is none: main's runs instead (eval_tasks.added)."""
+    end = ".json" if workflow == "edit-eval" else "/task.json"
+    mains, new = {}, {}
     for folder in eval_tasks.FOLDERS[workflow]:
-        # edit-eval scores two agents, each on its own loop's tasks.
-        agent = FIX if folder.startswith("review-fix/") else RESEARCH
-        if workflow == "edit-eval" and agent not in definitions:
-            continue
-        end = ".json" if workflow == "edit-eval" else "/task.json"
         task = re.compile(re.escape(AUTOMATION + folder) + "([a-z0-9-]+)" +
                           re.escape(end))
-        there = os.path.join(root, AUTOMATION, folder)
         paths = [AUTOMATION + folder + name.removesuffix(".json") + end
-                 for name in os.listdir(there)]
-        paths = [path for path in paths
-                 if os.path.isfile(os.path.join(root, path))]
-        paths += [entry["filename"] for entry in files
-                  if entry.get("status") == "added"]
-        names |= {match[1] for path in paths
-                  if (match := task.fullmatch(path))}
+                 for name in os.listdir(os.path.join(root, AUTOMATION,
+                                                     folder))]
+        for into, listed in (
+                (mains, [path for path in paths
+                         if os.path.isfile(os.path.join(root, path))]),
+                (new, [entry["filename"] for entry in files
+                       if entry.get("status") == "added"])):
+            into[folder] = {match[1] for path in listed
+                            if (match := task.fullmatch(path))}
+    taken = set().union(*mains.values())
+    names = set()
+    for folder, found in mains.items():
+        # edit-eval scores two agents, each on its own loop's tasks.
+        agent = FIX if folder.startswith("review-fix/") else RESEARCH
+        if workflow != "edit-eval" or agent in definitions:
+            names |= found | new[folder] - taken
     return tuple(sorted(names))
 
 
@@ -405,11 +411,16 @@ class Evaluations:
     def no_worse(self, name, purpose, version_, tasks, **where):
         """(verdict, why): each of `tasks` once, and AGAIN_ATTEMPTS times
         what only main passes. Agents pass a task now and then by luck, so
-        a task is worse only WORSE_BY passes below main's."""
+        a task is worse only WORSE_BY passes below main's. The branch's own
+        tasks that the scorer refused compare nothing: the verdict names
+        them."""
         state, found = self.ask(name, f"{purpose}-{version_}", tasks, 1,
                                 **where)
         if state != "done":
             return state, found
+        apart = "".join(f"; {name} {task} is not compared, refused: "
+                        f"{rows['refused']}" for task, rows in
+                        sorted(found.items()) if rows.get("refused"))
         tasks = worse(found)
         if tasks:
             state, found = self.ask(
@@ -421,8 +432,8 @@ class Evaluations:
         if tasks:
             return "worse", "; ".join(f"{name} {task}: "
                                       f"{judge_proof(found[task])[1]}"
-                                      for task in tasks)
-        return "proven", f"{name}: no task worse than main's"
+                                      for task in tasks) + apart
+        return "proven", f"{name}: no task worse than main's{apart}"
 
 
 def combine(verdicts):

@@ -13,6 +13,10 @@ The agent whose change a task proves wrote that task, so the cheap ways to
 write one that proves nothing are refused (problem()). A refused task does
 not run and counts as failed for the branch. The others run.
 
+Main's own tasks always run, as main has them. A branch's file with the name
+of one is left out, and never a reason to refuse it: a refused task is in no
+check for harm, so one extra file could take main's task out of it.
+
 Usage:
   eval_tasks.py take --evaluation NAME --candidate COMMIT --into DIR
       writes the files COMMIT adds under the evaluation's task folders to
@@ -135,8 +139,8 @@ def problem(evaluation, name, files, cwd=DIRECTORY):
         return "it is no task"
     if evaluation == "edit-eval":
         import eval_edits
-        if len(files) > 1 or name in eval_edits.names():
-            return "another task has its name"
+        if len(files) > 1:
+            return "two of the branch's tasks have its name"
         if task.get("exact") or task.get("requires"):
             return ("a new task is graded by the server's replies, not by a "
                     "text that an instruction can dictate (exact, requires)")
@@ -182,16 +186,25 @@ def unapplied(task, diff, folder, cwd):
     return []
 
 
+def named(path, folders):
+    """(The folder of `folders` that holds this file, its task's name)."""
+    folder = next(name for name in folders if path.startswith(name))
+    return folder, path[len(folder):].split("/")[0].removesuffix(".json")
+
+
 def added(evaluation, candidate, cwd=DIRECTORY):
-    """({path under .claude/automation: content}, {task: why}): the files of
-    each task the commit has and HEAD does not, and the tasks refused. A
-    planted slowdown is main's to add: nothing measures what a new one
-    costs."""
-    found, refused = {}, {}
+    """({path under .claude/automation: content}, {task: why}, [path]): the
+    files of each task the commit has and HEAD does not, the tasks refused,
+    and the files left out since main has a task of their name, in any of
+    the evaluation's folders. A planted slowdown is main's to add: nothing
+    measures what a new one costs."""
+    found, refused, left = {}, {}, []
     folders = [PREFIX + folder for folder in FOLDERS[evaluation]]
     top = git("rev-parse", "--show-toplevel", cwd=cwd).decode().strip()
     mains = set(git("ls-tree", "-r", "-z", "--full-tree", "--name-only",
                     "HEAD", "--", *folders, cwd=top).decode().split("\0"))
+    # The folder of the planted slowdowns is no task.
+    taken = {named(path, folders)[1] for path in mains if path} - {"plants"}
     listed = git("ls-tree", "-r", "-z", "--full-tree", candidate, "--",
                  *folders, cwd=top).decode()
     count = 0
@@ -200,8 +213,10 @@ def added(evaluation, candidate, cwd=DIRECTORY):
         if path in mains:
             continue
         mode, kind, blob = about.split()
-        folder = next(name for name in folders if path.startswith(name))
-        name = path[len(folder):].split("/")[0].removesuffix(".json")
+        folder, name = named(path, folders)
+        if name in taken:
+            left.append(path)
+            continue
         try:
             count += 1
             if (mode != "100644" or kind != "blob" or
@@ -228,7 +243,7 @@ def added(evaluation, candidate, cwd=DIRECTORY):
     return ({path: content for name, files in found.items()
              if name not in refused for path, content in files.items()},
             {name: " ".join(why.split())[:300]
-             for name, why in sorted(refused.items())})
+             for name, why in sorted(refused.items())}, left)
 
 
 def refusals(path):
@@ -260,7 +275,7 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     if not re.fullmatch(r"[0-9a-f]{40}", arguments.candidate):
         parser.error("expected a resolved commit")
-    found, refused = added(arguments.evaluation, arguments.candidate)
+    found, refused, left = added(arguments.evaluation, arguments.candidate)
     os.makedirs(os.path.join(arguments.into, "tasks"), exist_ok=True)
     for path, content in found.items():
         target = os.path.join(arguments.into, "tasks", path)
@@ -278,6 +293,9 @@ def main(argv=None):
           (", ".join(f"`{path}`" for path in sorted(found)) or "none") + ".")
     for name, why in refused.items():
         print(f"\nRefused, so failed for the candidate: `{name}`: {why}.")
+    for path in left[:MAX_FILES]:
+        print("\nLeft out, since main has a task of that name, which runs as "
+              f"main has it: `{' '.join(path.split())[:200]}`.")
     return 0
 
 
