@@ -90,10 +90,13 @@ and token. Pause it before enabling live Actions runs.
 
 ### Cost and limits
 
-Each Tokyo day allows 12 agent starts outside scheduled turns. Three
-failures pause agents for the day. Three failed attempts at a step
-hand it to the owner. [Recovery and alerts](operations.md#recovery-and-alerts)
-explain the retry label, quotas, and how to inspect a held step.
+Outside scheduled turns, one pull request gets at most 8 agents a Tokyo
+day. Then it waits for tomorrow, and the others go on. No total caps the
+day: agents wait at a usage limit, and while the week's quota is used
+ahead of an even pace. Three failures pause agents for the day. Three
+failed attempts at a step hand it to the owner.
+[Recovery and alerts](operations.md#recovery-and-alerts) explain the retry
+label, quotas, and how to inspect a held step.
 
 ### Codex fallback
 

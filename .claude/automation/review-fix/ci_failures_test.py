@@ -695,6 +695,16 @@ class PullRequestTest(CiCase):
         self.assertEqual(decision["failure"]["target"], "auto")
         self.assertIn("#150 fixes it", decision["ci_waiting"][0]["why"])
 
+    def test_the_next_failing_one_shows_behind_the_first(self):
+        # What a second agent, or a run past a capped pull request, takes.
+        for number, branch in ((139, "auto/lookup"), (150, "auto/other")):
+            self.run_on(self.pull(number, branch), self.jobs(OPENBSD_RUN))
+        state = {"prs": [], "ci": self.gather(), "auto": [], "upstream": [],
+                 "unchecked": [], "main_ci": None, "loop": "review"}
+        self.assertEqual([(step["action"], step["pr"]) for step in
+                          next_step.alternatives(state, NOW, 4)],
+                         [("fix-ci", 139), ("fix-ci", 150), ("none", None)])
+
     def test_other_pull_requests(self):
         pull = self.pull(141, "feature", draft=True)
         run = self.run_on(pull, self.jobs(OPENBSD_RUN), created=45)
