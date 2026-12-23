@@ -176,6 +176,8 @@ commit. Three attempts with a baseline plan 36 reviews before retries.
 gh workflow run review-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=3
 ```
 
+- `-f model=<id>` runs it on another model: [Switching the model](../operations.md#switching-the-model).
+
 The reviewer sees a read-only checkout and the PR in `.review/CHANGE.md`.
 Its tools are Read, Grep and Glob. A missing report gets one retry.
 [The scorer](eval_review.py) reports each attempt and totals. A line hit

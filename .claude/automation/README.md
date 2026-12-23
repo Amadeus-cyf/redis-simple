@@ -151,6 +151,8 @@ python3 .claude/automation/eval_edits.py check
 gh workflow run edit-eval.yml --ref main -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=1
 ```
 
+- `-f model=<id>` runs it on another model: [Switching the model](operations.md#switching-the-model).
+
 Each model sees one definition and a few source files. It returns literal
 edits. A fresh runner applies them. Server builds and protocol tests run
 in an unprivileged container with read-only inputs, isolated networking

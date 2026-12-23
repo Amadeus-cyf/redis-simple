@@ -1,4 +1,5 @@
 name: review-eval
+run-name: review-eval on ${{ inputs.model }}
 
 # Scores the review agent on changes whose answer is known
 # (.claude/automation/review-fix/eval/review-tasks/, eval_review.py). Each task's
@@ -36,6 +37,13 @@ on:
         description: 'Only these tasks, separated by spaces (default: all)'
         required: false
         default: ''
+      model:
+        description: "The model the agent runs on: the live agents' model, or a newer one to measure before switching (operations.md)"
+        type: choice
+        options:
+          - claude-opus-5-5
+          - claude-opus-5-6
+        default: claude-opus-5-5
 
 permissions:
   contents: read
@@ -155,14 +163,14 @@ jobs:
       - name: Review the change
         id: claude
         continue-on-error: true
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # A read-only token, so the action needs no GitHub App token.
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-5
+            --model ${{ inputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
@@ -178,13 +186,13 @@ jobs:
       - name: Review again, since the first gave no report
         id: again
         if: steps.claude.outputs.structured_output == ''
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model claude-opus-5-5
+            --model ${{ inputs.model }}
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
