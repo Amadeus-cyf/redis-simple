@@ -200,3 +200,6 @@
 - 2026-12-23 · #230 · cause: the run log has a line for every run, so counting lines overstates how often a step ran; count records with an agent and an outcome outside UNSPENT · since 2026-12-20: fix 60 to 11, fix-flake 28 to 1, review 31 to 11, final-check 27 to 6
 - 2026-12-23 · #230 · cause: next_step.py reads only driven PRs, so an unlabeled improve/ draft that conflicted with main never got its merge and its script proofs waited for CI that could not run · fixed with review_step.proving_drafts
 - 2026-12-23 · #230 · cause: a step added to an agent's definition can contradict coordinator.HARD_RULES, which every brief carries after it · settle was forbidden twice (branch, close); now checked on the rendered brief
+- 2026-12-23 · #230 · round 2: pull_facts compares an improve PR's coordinator.py with current main, not the merge base, so a guard main changed later holds the PR and its merge of main · should-fix; 7 of 26 main commits to coordinator.py changed a guard
+- 2026-12-23 · #230 · round 2: ran_since counts a smoke run as a run of its step · nit; 1 of 11 review runs since 2026-12-20
+- 2026-12-23 · #230 · round 1's points verified in 8a60734 and resolved · 8 of 8 (1 must-fix, 4 should-fix, 3 nit); 799 tests pass
