@@ -363,7 +363,7 @@ class ScoreTest(unittest.TestCase):
 class SandboxTest(unittest.TestCase):
     """implementation-eval.yml's agent runs in eval_sandbox.sh's sandbox."""
 
-    SCRIPT = os.path.join(DIRECTORY, "eval_sandbox.sh")
+    SCRIPT = os.path.join(os.path.dirname(DIRECTORY), "eval_sandbox.sh")
 
     def setUp(self):
         with open(os.path.join(ROOT, ".github", "workflows",
@@ -374,7 +374,7 @@ class SandboxTest(unittest.TestCase):
 
     def test_the_sandbox_holds_before_the_agent_starts(self):
         places = [self.workflow.index(text) for text in (
-            'auto-research/eval_sandbox.sh"\n',
+            'automation/eval_sandbox.sh"\n',
             "uses: anthropics/claude-code-action@",
             "path_to_claude_code_executable: "
             "${{ runner.temp }}/sandbox/claude\n")]

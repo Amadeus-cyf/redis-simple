@@ -212,7 +212,7 @@ jobs:
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
         run: >-
-          "${RUNNER_TEMP}/evaluator/.claude/automation/auto-research/eval_sandbox.sh"
+          "${RUNNER_TEMP}/evaluator/.claude/automation/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
       - name: Make the snapshot and the brief
         id: brief
