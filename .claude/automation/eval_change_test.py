@@ -1056,6 +1056,14 @@ class WorkflowTest(unittest.TestCase):
                 if line.startswith(" " * 10) and
                 not line.strip().startswith("#")]
 
+    def test_the_scorer_reads_the_rubric_each_run_had(self):
+        for needed in ('cp "${rubric}" inputs/rubrics/main.md',
+                       'git show "${candidate}:${rubric}" > '
+                       'inputs/rubrics/candidate.md'):
+            self.assertIn(needed, self.jobs["plan"])
+        self.assertIn('--rubrics "${RUNNER_TEMP}/inputs/rubrics"',
+                      self.jobs["score"])
+
     def test_no_expression_is_cut_short_by_a_yaml_comment(self):
         # YAML ends a plain value at " #": the run-name
         # `${{ ... format('change-eval #{0}', ...) }}` reached GitHub as

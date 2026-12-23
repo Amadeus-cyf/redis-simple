@@ -209,7 +209,8 @@ class HiddenAnswersTest(unittest.TestCase):
 
     def test_no_file_left_names_a_task(self):
         """Where a task is named, its answer often is too: the READMEs'
-        tables and another evaluation's tests gave some away."""
+        tables and another evaluation's tests gave some away. The server's
+        own docs and tests may say `list-range` and mean the command."""
         # One word alone, such as strlen, may be anything's name.
         names = {path.stem for path in Path(ROOT, ".claude").glob(
             "automation/**/eval/*-tasks/**/*") if "-" in path.stem}
@@ -218,7 +219,8 @@ class HiddenAnswersTest(unittest.TestCase):
             "a task's name needs a hyphen, to be found")
         named = subprocess.run(
             ["git", "-C", ROOT, "grep", "-lwiF"] +
-            [part for name in sorted(names) for part in ("-e", name)],
+            [part for name in sorted(names) for part in ("-e", name)] +
+            ["--", ".claude", ".github", "CLAUDE.md"],
             capture_output=True, text=True, check=True).stdout.splitlines()
         hidden = eval_review.hidden(ROOT)
         left = [name for name in named

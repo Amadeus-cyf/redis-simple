@@ -152,7 +152,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      # The base commit alone, so no later commit, and no answer, is there.
+      # The base commit alone, so no later commit is there. A base may carry
+      # older tasks' answers, which `prepare` deletes (eval_review.HIDDEN).
       - uses: actions/checkout@v7
         with:
           ref: ${{ matrix.base }}
