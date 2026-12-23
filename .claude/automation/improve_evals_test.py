@@ -613,6 +613,15 @@ class LifeTest(unittest.TestCase):
         self.assertEqual(self.states(evals.pending(rest)[0]),
                          [("unproven", "a")])
 
+    def test_a_model_main_moved_to_since_is_not_its_change(self):
+        # Its models.json still names the model main had at its start.
+        rest = self.fake(commit("a", "Reword", evals.FIX),
+                         files=[changed(evals.FIX)], model=NEWER)
+        rest.approve()
+        choice, _ = evals.pending(rest)
+        self.assertEqual([start["inputs"]["model"]
+                          for start in choice["start"]], [""])
+
     def test_ci_proves_the_scripts(self):
         script = ".claude/automation/next_step.py"
         rest = self.fake(commit("a", "Fix", script),

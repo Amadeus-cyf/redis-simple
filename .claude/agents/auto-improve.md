@@ -117,12 +117,13 @@ repository, none under `.claude/`: `eval_tasks.py` refuses any other.
 1. **Read the evidence.** Each item has a `kind`, a time, its step or
    pull request, and a link. A step's action names its agent:
    `implement` and `upgrade` are research's, `review` and `final-check`
-   the review agent's, the rest the fix agent's. What went wrong comes
-   first (`run`, `held`, `no-report`, `limits`, `owner-post`, `closed`);
-   the agents' notes for the owner (`left-for-owner`) follow, to explain
-   it, and most of them are routine. Open what you need: a run's failed
-   jobs (`gh run view <id> --log-failed`) and its transcript artifact, a
-   pull request's body, diff and discussion.
+   the review agent's, the rest the fix agent's. `smoke test` is the
+   owner's check of the setup, no step. What went wrong comes first
+   (`run`, `held`, `no-report`, `limits`, `owner-post`, `closed`); the
+   agents' notes for the owner (`left-for-owner`) follow, to explain it,
+   and most of them are routine. Open what you need: a run's failed jobs
+   (`gh run view <id> --log-failed`) and its transcript artifact, a pull
+   request's body, diff and discussion.
 2. **Check the improvements merged lately** against the runs since
    (`merged_improvements`: what each one's `## Causes` and `## From the
    guidance` say, when it merged, and in `ran_since` how many runs of

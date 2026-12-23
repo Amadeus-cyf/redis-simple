@@ -214,8 +214,9 @@ the tools before the next live turn.
   and docs, and not the workflows, `scripts/measure/`, the step's own files,
   a scorer or an existing evaluation input, or the coordinator's caps,
   guardrails and its check and brief for the step ([improve_step.py](improve_step.py)).
-  One that does goes to the owner. The check covers the direct routes; the
-  owner's merge decides.
+  One that does goes to the owner. What main changed after the branch last
+  had it does not count. The check covers the direct routes; the owner's
+  merge decides.
 - Its guidance comes only from Anthropic's and OpenAI's own pages
   (`improve_step.GUIDANCE`), read as data.
 - What real runs do not prove is reverted before the owner sees it

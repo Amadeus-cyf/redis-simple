@@ -1204,19 +1204,28 @@ class ImproveTest(unittest.TestCase):
         self.assertIn("what decides, runs, or judges the automation",
                       auto["why"])
 
-    def facts(self, files, head_source=""):
+    def facts(self, files, head_source="", base_source=None):
+        """pull_facts() of an improve pull request whose branch left main
+        at `d...`, where the coordinator was `base_source` (as it is here,
+        by default)."""
         rest = unittest.mock.Mock()
         guarded = coordinator.improve_step.GUARDED
+        base = f"repos/{coordinator.REPOSITORY}"
+        sources = {"b" * 40: head_source,
+                   "d" * 40: base_source or coordinator.read_text(
+                       os.path.join(coordinator.ROOT, guarded))}
 
         def get(path):
-            if path.endswith("/pulls/230"):
+            if path == f"{base}/pulls/230":
                 return {"head": {"sha": "b" * 40,
                                  "ref": "improve/2026-12-13-42"}}
-            self.assertTrue(path.endswith(
-                f"/contents/{guarded}?ref={'b' * 40}"), path)
+            if path == f"{base}/compare/main...{'b' * 40}?per_page=1":
+                return {"merge_base_commit": {"sha": "d" * 40}}
+            file, commit = path.split("?ref=")
+            self.assertEqual(file, f"{base}/contents/{guarded}")
             # GitHub wraps the encoded file in lines, as encodebytes does.
             return {"content": base64.encodebytes(
-                head_source.encode()).decode()}
+                sources[commit].encode()).decode()}
 
         rest.get.side_effect = get
         rest.get_all.return_value = files
@@ -1232,23 +1241,48 @@ class ImproveTest(unittest.TestCase):
             source = file.read()
         changed = [{"filename": guarded, "status": "modified"}]
         self.assertEqual(self.facts(changed, source.replace(
-            "def plan(", "def plan_(")), ([], 2))
+            "def plan(", "def plan_(")), ([], 4))
         self.assertEqual(self.facts(changed, source.replace(
-            "MAX_AUTO = 2", "MAX_AUTO = 5")), (["coordinator.MAX_AUTO"], 2))
+            "MAX_AUTO = 2", "MAX_AUTO = 5")), (["coordinator.MAX_AUTO"], 4))
         # A coordinator removed or renamed away keeps none of its guards,
         # and there is nothing to read at the head.
         every = sorted(f"coordinator.{name}"
                        for name in coordinator.improve_step.GUARDS)
         self.assertEqual(self.facts(
-            [{"filename": guarded, "status": "removed"}]), (every, 1))
+            [{"filename": guarded, "status": "removed"}]), (every, 3))
         self.assertEqual(self.facts(
             [{"filename": ".claude/automation/old.py", "status": "renamed",
-              "previous_filename": guarded}]), (every, 1))
+              "previous_filename": guarded}]), (every, 3))
         # Without the coordinator, only the paths count.
         self.assertEqual(self.facts(
             [{"filename": ".claude/agents/auto-fix.md", "status": "modified"},
              {"filename": ".github/workflows/ci.yml", "status": "modified"}]),
             ([".github/"], 1))
+
+    def test_a_guard_main_changed_since_is_not_the_pull_requests(self):
+        guarded = coordinator.improve_step.GUARDED
+        changed = [{"filename": guarded, "status": "modified"}]
+        # The file as it is here is main's now. The branch left main while
+        # one limit was lower, one guard worded otherwise and another not
+        # there yet.
+        now = coordinator.read_text(os.path.join(coordinator.ROOT, guarded))
+        old = now
+        for text, before in (("MAX_AUTO = 2", "MAX_AUTO = 1"),
+                             ("- The owner merges.", "- Only they merge."),
+                             ("def capped(", "def at_its_cap(")):
+            self.assertIn(text, old)
+            old = old.replace(text, before)
+        helper = "\n\ndef helper():\n    return 1\n"
+        self.assertEqual(self.facts(changed, old + helper, old)[0], [])
+        # Its own change to a guard still counts,
+        self.assertEqual(self.facts(changed, old + "\nMAX_AUTO = 9\n",
+                                    old)[0], ["coordinator.MAX_AUTO"])
+        # and so does a merge of main that keeps the branch's old guard:
+        # the commit of main it has is then the merged one.
+        self.assertEqual(self.facts(changed, now + helper, now)[0], [])
+        self.assertEqual(self.facts(
+            changed, now.replace("MAX_AUTO = 2", "MAX_AUTO = 1"), now)[0],
+            ["coordinator.MAX_AUTO"])
 
     def test_a_turn_that_found_nothing_to_change_completes(self):
         plan_ = self.plan()

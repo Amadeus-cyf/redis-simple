@@ -445,10 +445,13 @@ def assess(pull, found, files, runs, *, model, live, approved, units=None,
         tuple(sorted(tasks)), PROOF_ATTEMPTS, ref=head)
         for (name, path), tasks in sorted(named.items())}
     changed = {path for part in found for path in part["definitions"]}
+    # Without a change to the model of its own, its models.json may only
+    # be older than main's: the definitions then run on main's model.
+    proposed = (model if model and model != live and
+                any(part["model"] for part in found) else "")
     harm = {(name, path): evaluations.no_worse(
         name, "harm", version(name, files, path),
-        tasks_of(name, {path}, files, root), ref=head,
-        model=model if model and model != live else "")
+        tasks_of(name, {path}, files, root), ref=head, model=proposed)
         for name, scored in EVALUATIONS.items() for path in scored
         if approved and path in changed}
 

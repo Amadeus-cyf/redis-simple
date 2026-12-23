@@ -179,13 +179,15 @@ def ran_since(log, since):
     """How each step ran in the live run log after `since`, as {action:
     {"runs": n, "failed": n}}: a fix whose step has not run since its
     merge has not been shown to hold. A run counts only when its agent
-    did the step's work: one that waited, started a benchmark, or stopped
-    on a usage limit shows nothing."""
+    did the step's work: one that waited, started a benchmark, stopped on
+    a usage limit, or only checked the setup (a smoke run, whose action is
+    the step the loop would have taken) shows nothing."""
     runs, failed = collections.Counter(), collections.Counter()
     for record in log:
         when = moment(record.get("time"))
         if (not when or when <= since or record.get("mode") != "live" or
-                not record.get("agent") or record.get("outcome") in UNSPENT):
+                not record.get("agent") or record.get("kind") == "smoke" or
+                record.get("outcome") in UNSPENT):
             continue
         action = record.get("action") or "none"
         runs[action] += 1
@@ -264,10 +266,11 @@ def bindings(source):
     return {name: sorted(dumps) for name, dumps in found.items()}
 
 
-def forbidden(files, head_source=None, main_source=None):
+def forbidden(files, head_source=None, base_source=None):
     """What an improve pull request changes that it may not, from its
     files (the pull request files API's entries) and, when it changes
-    the coordinator, that file's source at its head and on main."""
+    the coordinator, that file's source at its head and at the commit of
+    main its branch last had."""
     found = set()
     for entry in files:
         status = entry.get("status")
@@ -283,10 +286,10 @@ def forbidden(files, head_source=None, main_source=None):
                 found.add(f"{name} (not the automation's)")
             if status != "added" and name.startswith(EVAL_INPUTS):
                 found.add(f"{name} ({status})")
-    if head_source is not None and main_source is not None:
-        head, main = bindings(head_source), bindings(main_source)
+    if head_source is not None and base_source is not None:
+        head, base = bindings(head_source), bindings(base_source)
         found.update(f"coordinator.{name}" for name in GUARDS
-                     if head.get(name) != main.get(name))
+                     if head.get(name) != base.get(name))
     return sorted(found)
 
 
@@ -302,7 +305,9 @@ def from_log(log, now, repository=REPOSITORY):
         if not when or when < start or record.get("mode") != "live":
             continue
         target = f"#{record['pr']}" if record.get("pr") else "main"
-        step = f"{record.get('action') or 'none'} {target}"
+        # A smoke run's action is a step it never took.
+        step = ("smoke test" if record.get("kind") == "smoke" else
+                f"{record.get('action') or 'none'} {target}")
         notes = []
         if record.get("outcome") in FAILED:
             notes.append(("run", record["outcome"] + (

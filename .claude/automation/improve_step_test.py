@@ -203,7 +203,7 @@ class ForbiddenTest(unittest.TestCase):
         # The check itself and the agent's rules are the owner's too.
         unchecked = COORDINATOR.replace(
             "protected = improve_step.forbidden(files, head_source, "
-            "main_source)", "protected = []")
+            "base_source)", "protected = []")
         self.assertNotEqual(unchecked, COORDINATOR)
         self.assertEqual(improve_step.forbidden(files, unchecked, COORDINATOR),
                          ["coordinator.pull_facts"])
@@ -272,6 +272,14 @@ class FromLogTest(unittest.TestCase):
               "stopped on a usage limit 2 times", 2)])
         self.assertEqual(items[0]["run"],
                          f"https://github.com/{REPOSITORY}/actions/runs/99")
+
+    def test_a_failed_smoke_run_is_not_its_steps_failure(self):
+        items = improve_step.from_log(
+            [record(kind="smoke", agent="smoke", action="review", pr=226,
+                    outcome="failure")], SUNDAY)
+        self.assertEqual([(item["kind"], item["step"], item["text"])
+                          for item in items],
+                         [("run", "smoke test", "failure")])
 
     def test_an_items_text_is_one_short_line(self):
         items = improve_step.from_log(
@@ -412,6 +420,8 @@ class MergedImprovementsTest(unittest.TestCase):
                  ("none", "quota-wait", "dispatched", "decide-error")]
         cut = [record(outcome=outcome) for outcome in
                sorted(improve_step.UNSPENT)]
+        # A smoke run names the step the loop would have taken.
+        cut.append(record(kind="smoke", agent="smoke", action="review"))
         since = SUNDAY - datetime.timedelta(days=3)
         self.assertEqual(improve_step.ran_since(waits + cut, since), {})
         self.assertEqual(

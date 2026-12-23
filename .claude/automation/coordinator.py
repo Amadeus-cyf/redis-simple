@@ -1777,17 +1777,25 @@ def pull_facts(rest, repository, number):
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
         guarded = [entry for entry in files if improve_step.GUARDED in
                    (entry.get("filename"), entry.get("previous_filename"))]
-        head_source = main_source = None
+
+        def source(commit):
+            data = rest.get(f"repos/{repository}/contents/"
+                            f"{improve_step.GUARDED}?ref={commit}")
+            return base64.b64decode(data["content"]).decode("utf-8",
+                                                            "replace")
+
+        head_source = base_source = None
         if guarded:
-            main_source = read_text(os.path.join(ROOT, improve_step.GUARDED))
+            # As the file list is, against the commit of main the branch
+            # last had: a guard main changed since is not its change.
+            compare = rest.get(f"repos/{repository}/compare/main...{head}"
+                               "?per_page=1")
+            base_source = source(compare["merge_base_commit"]["sha"])
             head_source = ""
             if guarded[0].get("filename") == improve_step.GUARDED and \
                     guarded[0].get("status") != "removed":
-                data = rest.get(f"repos/{repository}/contents/"
-                                f"{improve_step.GUARDED}?ref={head}")
-                head_source = base64.b64decode(data["content"]).decode(
-                    "utf-8", "replace")
-        protected = improve_step.forbidden(files, head_source, main_source)
+                head_source = source(head)
+        protected = improve_step.forbidden(files, head_source, base_source)
     return head, branch, protected
 
 
