@@ -314,7 +314,9 @@ TEST_F(BackgroundJobsTest, StopFinishesWhatIsQueued) {
 // and a child forked while a thread held it waited forever at its own first
 // function-local static. CTest runs each suite in a process of its own, and
 // this suite has only this test, so its threads are the first the process
-// starts.
+// starts. The fork only sometimes lands in that window (4 of 100 runs on
+// OpenBSD 8.0 before Start() waited), so an occasional failure there is this
+// bug coming back, not a flake.
 TEST(BackgroundJobsForkTest, ChildForkedRightAfterStartDoesNotHang) {
   SlowFileOps file_ops;
   BackgroundJobs jobs(&file_ops);

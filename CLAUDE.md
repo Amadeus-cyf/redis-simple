@@ -453,8 +453,8 @@ Guidance for AI coding agents working in this repository.
   server's fork hooks, which both share, as the I/O threads are.
   `BackgroundJobs` must not allocate, free, or log on its threads; reserve
   what a job needs on the thread that queues it. Keep the
-  children free of locks and logging. A thread a fork can follow must be
-  running its own code first, as `BackgroundJobs::Start` waits for: one
+  children free of locks and logging. Before anything can fork, wait until
+  each new thread runs its own code, as `BackgroundJobs::Start` does: one
   still starting up can hold libc++abi's guard mutex on OpenBSD, and the
   child then hangs at its first function-local static.
 - `BackgroundJobs` keeps one thread and queue per job class, as Redis'
@@ -572,8 +572,9 @@ fuzz`.
 The leak-check script uses Apple `leaks` for the macOS unit-test binary and
 explicit LeakSanitizer options for the complete Linux sanitizer test suite.
 Forked children stall `leaks`, so the macOS run skips death tests,
-`AofTest`, whose rewrites fork, and `RdbBackgroundSaveTest`; keep other
-forking tests out of it the same way.
+`AofTest`, whose rewrites fork, `RdbBackgroundSaveTest`, and
+`BackgroundJobsForkTest`, which forks right after its threads start; keep
+other forking tests out of it the same way.
 
 Use Docker for a local Linux build and test check from macOS:
 
