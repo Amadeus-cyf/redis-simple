@@ -334,7 +334,10 @@ jobs:
           TASKS: ${{ inputs.tasks }}
         run: |
           mkdir -p answers "${RUNNER_TEMP}/transcripts"
+          # Each label's rubric, as the plan wrote it: a word that a run's
+          # brief holds does not count as its explanation.
           arguments=(--attempts "${ATTEMPTS}" --into scorecard
+            --rubrics "${RUNNER_TEMP}/inputs/rubrics"
             --transcripts "${RUNNER_TEMP}/transcripts")
           if [[ -n "${SUBJECT}" ]]; then
             arguments+=(--folder "${RUNNER_TEMP}/inputs/subject")
