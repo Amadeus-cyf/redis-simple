@@ -47,6 +47,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -54,6 +55,19 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 TASKS = os.path.join(DIRECTORY, "eval", "review-tasks")
 TRUTHS = ("bug", "clean")
 SEVERITIES = ("must-fix", "should-fix", "nit")
+# What the agent's checkout leaves out: every evaluation's answers, and the
+# files of this one that hold them. A task's base may be later than older
+# tasks, whose answers it then carries, in either layout of the folders.
+HIDDEN = (os.path.join(".claude", "automation", "eval"),
+          os.path.join(".claude", "automation", "review-fix", "eval"),
+          os.path.join(".claude", "automation", "auto-research", "eval"),
+          os.path.join(".claude", "automation", "eval_review.py"),
+          os.path.join(".claude", "automation", "eval_review_test.py"),
+          os.path.join(".claude", "automation", "review-fix",
+                       "eval_review.py"),
+          os.path.join(".claude", "automation", "review-fix",
+                       "eval_review_test.py"),
+          os.path.join(".github", "workflows", "review-eval.yml"))
 # How far from a planted defect's lines a point may land and still be on
 # it: a reviewer often anchors on the line before or after.
 SLACK = 3
@@ -184,7 +198,8 @@ def brief(definition):
 def prepare(task, definition, into, folder=TASKS):
     """Commits the task's change on top of its base in the checkout `into`
     (which must be at the base), with the pull request's title and body as
-    the message, and returns the brief."""
+    the message, removes the answers the base carries (HIDDEN), and returns
+    the brief."""
     head = subprocess.run(["git", "-C", into, "rev-parse", "HEAD"],
                           capture_output=True, text=True, check=True)
     if head.stdout.strip() != task["base"]:
@@ -195,6 +210,14 @@ def prepare(task, definition, into, folder=TASKS):
     subprocess.run(["git", "-C", into, "commit", "--quiet", "--no-verify",
                     "-m", task["title"], "-m", task["body"]],
                    env=dict(os.environ, **EVALUATOR), check=True)
+    # Not committed: the change stays the task's alone. The agent has no
+    # shell to read them back from git with.
+    for hidden in HIDDEN:
+        gone = os.path.join(into, hidden)
+        if os.path.isdir(gone):
+            shutil.rmtree(gone)
+        elif os.path.exists(gone):
+            os.remove(gone)
     # The agent has no shell, so the change it reviews is written out for
     # it, read-only, and kept out of git's view.
     with open(diff, encoding="utf-8") as file:

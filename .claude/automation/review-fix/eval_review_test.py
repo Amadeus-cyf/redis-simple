@@ -5,6 +5,7 @@ Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -144,6 +145,72 @@ class PrepareTest(unittest.TestCase):
             # A checkout at another commit is refused.
             with self.assertRaises(RuntimeError):
                 eval_review.prepare(task, "", repo, os.path.dirname(tasks))
+
+
+class HiddenAnswersTest(unittest.TestCase):
+    def test_a_base_that_carries_answers_loses_them(self):
+        """A base later than older tasks holds their answers, and the agent
+        may read every file of its checkout."""
+        with tempfile.TemporaryDirectory() as folder:
+            repo = os.path.join(folder, "repo")
+            git(folder, "init", "--quiet", repo)
+            answers = [os.path.join(".claude", "automation", *parts) for parts
+                       in (("review-fix", "eval", "review-tasks", "old",
+                            "task.json"), ("eval", "corpus.json"),
+                           ("auto-research", "eval", "edit-tasks", "a.json"),
+                           ("review-fix", "eval_review.py"))]
+            kept = os.path.join(".claude", "agents", "auto-review.md")
+            for name in answers + [kept, "a.cpp"]:
+                path = os.path.join(repo, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as file:
+                    file.write("int x = 1;\n")
+            git(repo, "add", "--all")
+            git(repo, "commit", "--quiet", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD").strip()
+            tasks = os.path.join(folder, "tasks", "one")
+            os.makedirs(tasks)
+            with open(os.path.join(tasks, "change.diff"), "w",
+                      encoding="utf-8") as file:
+                file.write("--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n"
+                           "-int x = 1;\n+int x = 2;\n")
+            eval_review.prepare(
+                {"name": "one", "base": base, "title": "T", "body": "B"}, "",
+                repo, os.path.dirname(tasks))
+            for name in answers:
+                self.assertFalse(os.path.exists(os.path.join(repo, name)),
+                                 name)
+            self.assertTrue(os.path.exists(os.path.join(repo, kept)))
+            # What the pull request shows is still the change alone.
+            self.assertEqual(git(repo, "show", "--name-only", "--format=",
+                                 "HEAD").split(), ["a.cpp"])
+
+    def test_every_folder_with_answers_is_hidden(self):
+        for root, folders, _ in os.walk(os.path.join(ROOT, ".claude")):
+            if "eval" in folders:
+                self.assertIn(os.path.relpath(os.path.join(root, "eval"),
+                                              ROOT), eval_review.HIDDEN)
+
+    def test_the_evaluator_is_gone_before_an_agent_starts(self):
+        """In every workflow that puts the evaluator, and so the answers,
+        on the machine an agent then runs on."""
+        found = 0
+        folder = os.path.join(ROOT, ".github", "workflows")
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as file:
+                jobs = re.split(r"^  [\w-]+:\n", file.read(),
+                                flags=re.MULTILINE)
+            for job in jobs:
+                copied = job.find("path: evaluator\n")
+                agent = job.find("uses: anthropics/claude-code-action@")
+                if -1 in (copied, agent):
+                    continue
+                found += 1
+                self.assertLess(copied, agent, name)
+                self.assertRegex(job[copied:agent], re.compile(
+                    r"^ +rm -rf (?:evaluator|\"\$\{RUNNER_TEMP\}/evaluator\")"
+                    r"$", re.MULTILINE), name)
+        self.assertGreaterEqual(found, 3)
 
 
 class ScoreTest(unittest.TestCase):
