@@ -169,3 +169,8 @@
 - 2026-12-23 · #228 · new CLAUDE.md fork sentence is hard to parse · nit
 - 2026-12-23 · #228 · fork regression test catches the bug only some of the time (4/100 on OpenBSD); its comment should say so, so a failure is not treated as a flake · nit
 - 2026-12-23 · #228 · planted pause() in the child: the test kills it and fails after 10.08 s without hanging; benchmark verdict pass on all 4 platforms, no regressions · verified
+- 2026-12-23 · #228 · review round 1 answered in 43fccba (docs and a test comment only), marked ready for round 2 · 1 should-fix and 2 nits fixed, 0 declined; debug 72 unit suites and 25 integration tests passed
+- 2026-12-23 · #228 · a new forking test suite must be added to the macOS `leaks` skip list in three places: scripts/run_leak_check.sh, CLAUDE.md (Build And Test) and scripts/README.md (Leak check) · the first push updated 1 of 3
+- 2026-12-23 · #229 · LGTM in round 1 at b7091f5: CI fixes get the [auto-fix] title tag and the auto-fix: ci fix label · 589 automation tests pass, 0 must-fix, 0 should-fix, 1 nit
+- 2026-12-23 · #229 · codex_implement.publish() has no test that opens a new fix-ci or fix-flake pull request, so its title and footer there are untested · nit, 2 of 7 mutations survive
+- 2026-12-23 · #229 · review-eval.yml and edit-eval.yml not run on the changed auto-review.md and auto-fix.md; left for the owner before merging · 0 runs
