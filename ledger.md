@@ -242,3 +242,10 @@
 - 2026-12-24 · #238 · a run started by a push to main took auto-research-retry off without starting an agent, and the run it dispatched met the week's pace; the label now stays on until that run · 1 new test, 810 automation tests pass
 - 2026-12-24 · #238 · a released merge went ahead of main's fix-ci and would have merged main's failure in; main's fix-ci stays first and the label stays on · 1 new test
 - 2026-12-24 · #238 · a released step behind four other due steps was never in Decide's list; with a release it asks next_step.py for the whole queue · --alternatives 4 to 100, 1 new test
+- 2026-12-24 · #239 · weekly report uses most of GITHUB_TOKEN's 1,000 requests an hour, shared with the review loop's planner · must-fix · about 800 requests for the first scheduled window, about 980 for six weeks as of today, 65 per planner pass
+- 2026-12-24 · #239 · git blame on a submodule path exits 128, so one fix commit that moves a submodule fails the whole report · should-fix · reproduced in a scratch repository and at bd03b91
+- 2026-12-24 · #239 · run, stop and failure columns count the research agent and smoke runs · should-fix · week of 2026-12-14: 51/20/7 reported, 30/13/2 for review and fix
+- 2026-12-24 · #239 · FAILED leaves out cancelled (timeouts) and unverified, unlike coordinator.FAILED · should-fix · none in the log yet
+- 2026-12-24 · #239 · observe reads a point's first answer instead of its last · should-fix · 1 real case since 2026-11-16: #136 point 1.1, answered instead of fixed
+- 2026-12-24 · #239 · first week's cost per PR leaves out runs from before the window, with no mark · should-fix · #210: $2.03 shown, $6.40 actual
+- 2026-12-24 · #239 · title match counts feature PR #152 as a correction · nit · 5 of the 11 PRs found since 2026-11-16
