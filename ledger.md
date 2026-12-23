@@ -209,3 +209,7 @@
 - 2026-12-24 · #230 · LGTM at b783f41: points 2.1 and 2.2 verified, CI green, benchmark not needed · 802 automation tests pass
 - 2026-12-24 · #230 · improve_evals.assess: the key of a check for harm leaves out the model, so results from a reverted model are reused at the next LGTM · nit
 - 2026-12-24 · #234 · merges with #230 without a conflict, but its test_the_evaluator_is_gone_before_an_agent_starts then fails on the rm -rf lines of review-eval.yml and implementation-eval.yml; merge #230 first and end the pattern with (?: |$) · 1 of 805 tests fails
+- 2026-12-24 · #234 · the new workflow test matches whole `rm -rf` lines that #230 changed, so it fails once merged with main though the branch's CI is green · 805 tests, 1 failure merged; 680 pass on the branch · must-fix
+- 2026-12-24 · #234 · HIDDEN leaves evaluation answers readable in review-fix/README.md, auto-research/README.md and eval_edits_test.py · 3 files · should-fix
+- 2026-12-24 · #234 · most single-file entries of HIDDEN are held by no test · 3 of 3 entries removed one at a time still pass · nit
+- 2026-12-24 · #234 · review-eval.yml's comment that the base checkout holds no answer is wrong for a later base · 1 comment · nit
