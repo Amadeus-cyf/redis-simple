@@ -26,7 +26,8 @@ A run's rules (README.md, "Coordinator"):
 - Kind: a scheduled run (once a day on Sunday, Tuesday, and Thursday, from
   01:00 Asia/Tokyo) may open new pull requests. Every other run (hourly, or
   one an event starts) only moves open ones along or fixes CI.
-- Limits: at most 12 agents a day outside scheduled runs. Wait for the
+- Limits: at most 8 agents a day on one pull request (or on main)
+  outside scheduled runs, while the others go on. Wait for the
   reported quota reset (30 minutes if unknown), and while the week's quota
   runs ahead of an even pace (model_quota.pace). Stop after 3 failed agents
   until the next day. A step that 3 agents left where it was goes to the
@@ -90,7 +91,11 @@ KINDS = ("scheduled", "hourly", "event", "smoke")
 # datetime.weekday() counts from Monday (0): Sunday, Tuesday, and Thursday.
 SCHEDULED_DAYS = frozenset({6, 1, 3})
 SCHEDULED_FROM_HOUR = 1
-DAILY_AGENT_CAP = 12
+# Agents a day on one pull request, or on main for a step without one,
+# outside scheduled runs. The quota limits the day as a whole. This stops
+# a pull request whose steps all succeed and never settle: a merge or a CI
+# fix counts toward no review round.
+DAILY_AGENT_CAP = 8
 DAILY_FAILURE_CAP = 3
 STEP_ATTEMPTS = 3
 # Full benchmark runs the coordinator starts for one head before the step
@@ -398,6 +403,24 @@ def held_prs(log):
             for pr, head in sorted(held.items())]
 
 
+def agents_today(log, pr, now):
+    """How many agents worked on pull request `pr` today (None: on main)
+    outside scheduled runs. A usage limit stops an agent before it works,
+    and a smoke run only checks the setup."""
+    return sum(bool(record.get("agent")) and record.get("pr") == pr and
+               record.get("kind") not in ("scheduled", "smoke") and
+               record.get("outcome") != "usage-limit" and
+               same_day(record, now) for record in log)
+
+
+def capped(step, log, now):
+    """Whether the step waits for tomorrow at its pull request's cap. A
+    full benchmark run needs no agent."""
+    return ((step.get("action") or "none") != "none" and
+            step.get("dispatch") != "benchmark" and
+            agents_today(log, step.get("pr"), now) >= DAILY_AGENT_CAP)
+
+
 def scheduled_due(now, log):
     """Whether a fire of the schedule now is the day's scheduled run: a
     scheduled day, from 01:00, and no scheduled run has ended well today.
@@ -635,15 +658,11 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         result["quota_wait"] = True
         return hold(f"usage limit: Claude resumes from "
                     f"{tokyo(until):%Y-%m-%d %H:%M} (Asia/Tokyo)")
-    if kind != "scheduled":
-        started = sum(bool(record.get("agent")) and
-                      record.get("kind") != "scheduled" and
-                      record.get("outcome") != "usage-limit"
-                      for record in today)
-        if started >= DAILY_AGENT_CAP:
-            return hold(f"{started} agents ran today outside the scheduled "
-                        f"run (the cap is {DAILY_AGENT_CAP}): the rest waits "
-                        "for tomorrow or the next scheduled run")
+    if kind != "scheduled" and capped(decision, log, now):
+        where = f"#{pr}" if pr else "main"
+        return hold(f"{agents_today(log, pr, now)} agents worked on {where} "
+                    f"today (the cap is {DAILY_AGENT_CAP}): its next step "
+                    "waits for tomorrow (Asia/Tokyo)")
     # The week's quota has to last the week. While what is used runs ahead
     # of an even pace, every agent waits, as after a usage limit, until the
     # pace reaches it. Codex spends none of it, and a pull request the
@@ -1248,6 +1267,10 @@ def summary_markdown(plan_, outcome=None, line=None):
             ("next_step.py", plan_.get("reason") or "—"),
             ("Agent", plan_.get("agent") or "none"),
             ("Why", plan_.get("why") or "—")]
+    if plan_.get("capped"):
+        rows.append(("Waits for tomorrow", ", ".join(
+            f"#{pr}" if pr else "main" for pr in plan_["capped"]) +
+            f", at {DAILY_AGENT_CAP} agents today"))
     if plan_.get("provider"):
         rows.append(("Provider", plan_["provider"]))
     if plan_.get("weekly"):
@@ -1626,6 +1649,16 @@ def command_decide(arguments, now=None):
                                        loop=loop)
         steps = [step for step in steps if in_loop(step, loop)] or [
             {"action": "none", "reason": "no eligible step in this loop"}]
+    # A pull request at its day's cap does not hold up the others. With
+    # nothing else due, plan() says that it waits.
+    waiting = []
+    if kind not in ("scheduled", "smoke") and not failed:
+        free = [step for step in steps if not capped(step, log, now) and
+                (step.get("action") or "none") != "none"]
+        if free:
+            waiting = [step.get("pr") for step in steps
+                       if capped(step, log, now)]
+            steps = free
     current_main = main_sha()
     if (research and env["ref"] == "main" and
             steps[0].get("research_base", current_main) != current_main):
@@ -1683,6 +1716,7 @@ def command_decide(arguments, now=None):
         result["skip"] = skip
     result["hint"] = env["hint"][:300]
     result["retry_label"] = label
+    result["capped"] = waiting
     result["notify"] = bool(first_notice(result, log))
     result["streak"] = failure_streak(log)[-10:]
     result["notice_pending"] = (None if research or result["notify"] or
