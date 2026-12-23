@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from pathlib import Path
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
@@ -157,13 +158,24 @@ class HiddenAnswersTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             repo = os.path.join(folder, "repo")
             git(folder, "init", "--quiet", repo)
-            answers = [os.path.join(".claude", "automation", *parts) for parts
-                       in (("review-fix", "eval", "review-tasks", "old",
-                            "task.json"), ("eval", "corpus.json"),
-                           ("auto-research", "eval", "edit-tasks", "a.json"),
-                           ("review-fix", "eval_review.py"))]
-            kept = os.path.join(".claude", "agents", "auto-review.md")
-            for name in answers + [kept, "a.cpp"]:
+            # Written out, not built from HIDDEN: an entry taken out of it
+            # then fails here.
+            answers = [".claude/automation/" + name for name in (
+                "eval/corpus.json", "eval_review.py", "eval_review_test.py",
+                "README.md", "finds_test.py", "coordinator_test.py",
+                "improve_evals_test.py", "auto-research/README.md",
+                "auto-research/eval/edit-tasks/a.json",
+                "auto-research/finds_test.py", "review-fix/README.md",
+                "review-fix/eval/review-tasks/old/task.json",
+                "review-fix/eval_review.py",
+                "review-fix/eval_review_test.py")] + [
+                    ".claude/skills/evaluate-autoresearch/SKILL.md",
+                    ".github/workflows/review-eval.yml"]
+            kept = [".claude/agents/auto-review.md", "README.md",
+                    ".claude/automation/coordinator.py",
+                    ".claude/skills/add-command/SKILL.md",
+                    ".github/workflows/ci.yml"]
+            for name in answers + kept + ["a.cpp"]:
                 path = os.path.join(repo, name)
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8") as file:
@@ -183,16 +195,37 @@ class HiddenAnswersTest(unittest.TestCase):
             for name in answers:
                 self.assertFalse(os.path.exists(os.path.join(repo, name)),
                                  name)
-            self.assertTrue(os.path.exists(os.path.join(repo, kept)))
+            for name in kept:
+                self.assertTrue(os.path.exists(os.path.join(repo, name)),
+                                name)
             # What the pull request shows is still the change alone.
             self.assertEqual(git(repo, "show", "--name-only", "--format=",
                                  "HEAD").split(), ["a.cpp"])
 
     def test_every_folder_with_answers_is_hidden(self):
-        for root, folders, _ in os.walk(os.path.join(ROOT, ".claude")):
-            if "eval" in folders:
-                self.assertIn(os.path.relpath(os.path.join(root, "eval"),
-                                              ROOT), eval_review.HIDDEN)
+        hidden = eval_review.hidden(ROOT)
+        for folder in Path(ROOT, ".claude").rglob("eval"):
+            self.assertIn(folder, hidden)
+
+    def test_no_file_left_names_a_task(self):
+        """Where a task is named, its answer often is too: the READMEs'
+        tables and another evaluation's tests gave some away."""
+        # One word alone, such as strlen, may be anything's name.
+        names = {path.stem for path in Path(ROOT, ".claude").glob(
+            "automation/**/eval/*-tasks/**/*") if "-" in path.stem}
+        self.assertLessEqual(
+            {t["name"] for t in eval_review.load_tasks()}, names,
+            "a task's name needs a hyphen, to be found")
+        named = subprocess.run(
+            ["git", "-C", ROOT, "grep", "-lwiF"] +
+            [part for name in sorted(names) for part in ("-e", name)],
+            capture_output=True, text=True, check=True).stdout.splitlines()
+        hidden = eval_review.hidden(ROOT)
+        left = [name for name in named
+                if not {Path(ROOT, name), *Path(ROOT, name).parents} &
+                set(hidden)]
+        self.assertEqual(left, [], "these name an evaluation's task: add "
+                         "them to eval_review.HIDDEN")
 
     def test_the_evaluator_is_gone_before_an_agent_starts(self):
         """In every workflow that puts the evaluator, and so the answers,
@@ -210,9 +243,14 @@ class HiddenAnswersTest(unittest.TestCase):
                     continue
                 found += 1
                 self.assertLess(copied, agent, name)
-                self.assertRegex(job[copied:agent], re.compile(
-                    r"^ +rm -rf (?:evaluator|\"\$\{RUNNER_TEMP\}/evaluator\")"
-                    r"$", re.MULTILINE), name)
+                before = job[copied:agent]
+                gone = " ".join(re.findall(r"^ +rm -rf (.+)$", before,
+                                           re.MULTILINE)).split()
+                self.assertTrue({"evaluator", '"${RUNNER_TEMP}/evaluator"'} &
+                                set(gone), name)
+                # A branch's new tasks, with their answers.
+                if "name: added-tasks\n" in before:
+                    self.assertIn('"${RUNNER_TEMP}/added"', gone, name)
         self.assertGreaterEqual(found, 3)
 
 

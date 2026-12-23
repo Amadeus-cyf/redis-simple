@@ -50,24 +50,25 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 TASKS = os.path.join(DIRECTORY, "eval", "review-tasks")
 TRUTHS = ("bug", "clean")
 SEVERITIES = ("must-fix", "should-fix", "nit")
-# What the agent's checkout leaves out: every evaluation's answers, and the
-# files of this one that hold them. A task's base may be later than older
-# tasks, whose answers it then carries, in either layout of the folders.
-HIDDEN = (os.path.join(".claude", "automation", "eval"),
-          os.path.join(".claude", "automation", "review-fix", "eval"),
-          os.path.join(".claude", "automation", "auto-research", "eval"),
-          os.path.join(".claude", "automation", "eval_review.py"),
-          os.path.join(".claude", "automation", "eval_review_test.py"),
-          os.path.join(".claude", "automation", "review-fix",
-                       "eval_review.py"),
-          os.path.join(".claude", "automation", "review-fix",
-                       "eval_review_test.py"),
-          os.path.join(".github", "workflows", "review-eval.yml"))
+# What the agent's checkout leaves out, as patterns: every evaluation's
+# tasks and answers, its scripts and their tests, and the documents and
+# tests that name a task (HiddenAnswersTest finds a file missing here). A
+# task's base may be later than older tasks, whose answers it then carries,
+# in either layout of the folders.
+HIDDEN = (".claude/automation/**/eval",
+          ".claude/automation/**/eval_*.py",
+          ".claude/automation/**/README.md",
+          ".claude/automation/**/finds_test.py",
+          ".claude/automation/coordinator_test.py",
+          ".claude/automation/improve_evals_test.py",
+          ".claude/skills/evaluate-autoresearch",
+          ".github/workflows/review-eval.yml")
 # How far from a planted defect's lines a point may land and still be on
 # it: a reviewer often anchors on the line before or after.
 SLACK = 3
@@ -195,6 +196,12 @@ def brief(definition):
     return without_front_matter(definition).rstrip("\n") + "\n" + EVALUATION
 
 
+def hidden(into):
+    """The files and folders of the checkout `into` that HIDDEN names."""
+    return [path for pattern in HIDDEN
+            for path in sorted(Path(into).glob(pattern))]
+
+
 def prepare(task, definition, into, folder=TASKS):
     """Commits the task's change on top of its base in the checkout `into`
     (which must be at the base), with the pull request's title and body as
@@ -212,12 +219,11 @@ def prepare(task, definition, into, folder=TASKS):
                    env=dict(os.environ, **EVALUATOR), check=True)
     # Not committed: the change stays the task's alone. The agent has no
     # shell to read them back from git with.
-    for hidden in HIDDEN:
-        gone = os.path.join(into, hidden)
-        if os.path.isdir(gone):
-            shutil.rmtree(gone)
-        elif os.path.exists(gone):
-            os.remove(gone)
+    for path in hidden(into):
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
     # The agent has no shell, so the change it reviews is written out for
     # it, read-only, and kept out of git's view.
     with open(diff, encoding="utf-8") as file:
