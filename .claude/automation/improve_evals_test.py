@@ -688,13 +688,17 @@ class LifeTest(unittest.TestCase):
         rest = self.fake(
             commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
             files=[changed(evals.FIX)])
-        choice, why = evals.pending(rest, waits="a usage limit")
+        waits = unittest.mock.Mock(return_value="a usage limit")
+        choice, why = evals.pending(rest, waits=waits)
         self.assertEqual((choice["start"], choice["step"]), ([], None))
         self.assertIn("Claude waits: a usage limit", why)
         # Another run of it queued: a dispatch would cancel that one.
         rest.runs["edit-eval"] = [{"display_title": "edit-eval on x",
                                    "status": "queued"}]
-        self.assertEqual(evals.pending(rest)[0]["start"], [])
+        # With no run to start, nobody asks: it may download a transcript.
+        waits.reset_mock()
+        self.assertEqual(evals.pending(rest, waits=waits)[0]["start"], [])
+        waits.assert_not_called()
 
     def test_nothing_but_the_improve_agents_pull_request(self):
         for item in (pull(240, "feature", draft=True), pull(240, "auto/x"),

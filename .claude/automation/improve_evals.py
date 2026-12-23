@@ -607,9 +607,11 @@ def to_post(verdicts, approved, head, issue_comments):
 def pending(rest, waits=None, released=None, repository=REPOSITORY,
             root=models.ROOT):
     """(What the open improve pull request needs now, why): {"pr", "head",
-    "start", "step", "comments", "holds"}, or None. `waits` says why Claude
-    waits, which starts no run, and `released` maps a pull request to when
-    the owner last released it. `holds`: its proofs come before its review,
+    "start", "step", "comments", "holds"}, or None. `waits()` says why
+    Claude waits, or None: reading the week's quota downloads a transcript,
+    so it is asked only when a run would start. `released` maps a pull
+    request to when the owner last released it. `holds`: its proofs come
+    before its review,
     so the loop's other steps on it wait. On an error "pr" is None and
     nothing starts: an evaluation never fails a run of the loop, and one
     unread page does not let a review come before the proofs."""
@@ -664,14 +666,15 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
                                              "committer", {}).get("date")))
         said = (", ".join(f"{part['sha'][:7]} {part['state']}"
                           for part in verdicts) or "nothing needs a proof")
+        waiting = waits() if start and waits else None
         step = settle_step(pull, verdicts, approved)
         holds = not approved and (step is not None or any(
             part["state"] == "running" for part in verdicts))
-        return {"pr": number, "head": head, "start": [] if waits else start,
+        return {"pr": number, "head": head, "start": [] if waiting else start,
                 "step": step, "holds": holds,
                 "comments": to_post(verdicts, approved, head, comments)
                 }, f"#{number}: {said}" + (
-                    f"; Claude waits: {waits}" if waits and start else "")
+                    f"; Claude waits: {waiting}" if waiting else "")
     except (RestError, KeyError, TypeError, ValueError, OSError) as error:
         return {"pr": None, "head": None, "start": [], "step": None,
                 "holds": True, "comments": []

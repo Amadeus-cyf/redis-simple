@@ -897,6 +897,11 @@ class ComparisonTest(unittest.TestCase):
                              "counts $2.62 at API prices.")
             self.assertIsNone(eval_change.model_use(
                 os.path.join(folder, "none")))
+        # download-artifact makes no folder for a run's only transcript.
+        with tempfile.TemporaryDirectory() as folder:
+            write(folder, {"claude-execution-output.json":
+                           json.dumps([result])})
+            self.assertEqual(eval_change.model_use(folder), (1, 30, 2.125))
 
 
 class MainTest(unittest.TestCase):
@@ -1087,8 +1092,15 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_version_that_moved_on_is_not_graded(self):
         plan = self.jobs["plan"]
-        self.assertIn('change_judge.py key --pr "${PR}"', plan)
         self.assertIn('[[ ! "${KEY}" =~ ^[0-9a-f]{12}$ ]]', plan)
+        # Only another version stops here, and before anything is graded.
+        check = [line.strip() for line in plan.split(
+            '              current="', 1)[1].splitlines()[:3]]
+        self.assertEqual(check, [
+            '$(python3 .claude/automation/change_judge.py key --pr '
+            '"${PR}")"',
+            'if [[ "${current}" != "${KEY}" ]]; then',
+            'echo "grade=false" >> "$GITHUB_OUTPUT"'])
         self.assertLess(plan.index('echo "grade=false"'),
                         plan.index("eval_change.py subject"))
         self.assertIn("\n    if: needs.plan.outputs.grade == 'true'\n",
@@ -1154,6 +1166,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('select(.user.login == \\"github-actions[bot]\\"',
                       job)
         self.assertIn("gh api -X PATCH", job)
+        # An agent that reads the comments itself is told whose it is.
+        for name in ("auto-review.md", "auto-fix.md"):
+            text = " ".join(read(ROOT, ".claude", "agents", name).split())
+            self.assertIn("The comment by `github-actions[bot]` starting "
+                          "`<!-- change-eval -->` is the model judge's "
+                          "scorecard, for the owner:", text, name)
 
     def test_it_runs_from_main_with_mains_rubric_tasks_and_scorer(self):
         self.assertIn("\n    if: github.ref == 'refs/heads/main'\n",
