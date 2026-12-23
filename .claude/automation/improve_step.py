@@ -134,6 +134,7 @@ FORBIDDEN = (".github/", "scripts/measure/",
              ".claude/automation/change_judge.py",
              ".claude/automation/improve_evals.py",
              ".claude/automation/improve_units.py",
+             ".claude/automation/loop_paths.py",
              ".claude/automation/models.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.

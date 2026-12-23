@@ -1,13 +1,14 @@
 """Offline controls for the fix, feature and upgrade comparison."""
 
-import contextlib
-import io
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 from unittest.mock import patch
@@ -168,40 +169,97 @@ class EditEvaluation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 edits.matrix(names, False, count)
 
-    def test_grade_mounts_only_the_input_tree_and_checker_read_only(self):
+    def graded(self, grade=edits.grade, build=0, check=0, running=True,
+               start=0):
+        """`grade`'s answer on good files, with docker's exit statuses,
+        and the docker commands it ran."""
         case = edits.task("mget-null")
         files = edits.original(case)
-        tree = self.folder / "base"
+        tree = Path(tempfile.mkdtemp(dir=self.folder))
         for name, content in files.items():
             path = tree / name
             path.parent.mkdir(parents=True)
             path.write_text(content)
         (tree / ".git").write_text("private metadata")
+        ran = []
+
+        def run(command, **options):
+            ran.append(command)
+            status = (build if "build" in command else
+                      check if "/checks.json" in command else
+                      start if "--detach" in command else 0)
+            if "build" in command and not status:
+                options["stdout"].write(b"the server")
+            if status and options.get("check"):
+                raise subprocess.CalledProcessError(status, command)
+            return subprocess.CompletedProcess(
+                command, status, stdout=f"{str(running).lower()}\n")
+
         with patch.object(edits, "original", return_value=files), \
                 patch.object(edits, "planted", return_value={}), \
-                patch.object(subprocess, "run") as run:
-            run.return_value.returncode = 42
-            self.assertEqual(edits.grade(case, files, tree), "failed")
-            command = run.call_args.args[0]
-            self.assertEqual(command[:2], ["docker", "run"])
-            for flag in ("--network=none", "--read-only", "--user=65534:65534",
-                         "--cap-drop=ALL", "--security-opt=no-new-privileges"):
-                self.assertIn(flag, command)
-            mounts = [value for value in command if value.startswith("type=bind,")]
-            self.assertEqual(len(mounts), 3)
-            self.assertTrue(all(value.endswith(",readonly") for value in mounts))
-            run.return_value.returncode = 125
-            with self.assertRaises(RuntimeError):
-                edits.grade(case, files, tree)
-            run.return_value.returncode = 0
-            self.assertEqual(edits.grade(case, files, tree), "passed")
-            # An answer that CMake does not configure is wrong, and a new
-            # task's own files that it does not are no failing reply.
-            run.return_value.returncode = commands.UNCONFIGURED
-            self.assertEqual(edits.grade(case, files, tree), "failed")
-            self.assertEqual(edits.replies(case, files, tree), "unconfigured")
+                patch.object(subprocess, "run", side_effect=run):
+            try:
+                return grade(case, files, tree), ran
+            except (RuntimeError, subprocess.CalledProcessError) as error:
+                return type(error).__name__, ran
 
-    def test_the_container_says_what_stopped_it(self):
+    def test_the_server_never_holds_the_replies_it_should_give(self):
+        result, ran = self.graded()
+        self.assertEqual(result, "passed")
+        build, server, check, remove = ran
+        for command in (build, server, check):
+            self.assertEqual(command[:2], ["docker", "run"])
+            for flag in ("--read-only", "--user=65534:65534",
+                         "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                         "--pull=never"):
+                self.assertIn(flag, command)
+
+        def mounted(command):
+            found = [value for value in command
+                     if value.startswith("type=bind,")]
+            self.assertTrue(all(value.endswith(",readonly")
+                                for value in found))
+            return {value.split("dst=")[1].split(",")[0] for value in found}
+
+        self.assertEqual(mounted(build), {"/source", "/check.py"})
+        self.assertEqual(mounted(server), {"/server"})
+        self.assertEqual(mounted(check), {"/check.py", "/checks.json"})
+        name = server[server.index("--name") + 1]
+        self.assertIn("--network=none", build)
+        self.assertIn("--network=none", server)
+        # Only the server's loopback, and no other part of it.
+        self.assertIn(f"--network=container:{name}", check)
+        self.assertEqual([part for command in ran for part in command
+                          if part.startswith(("--pid", "--ipc",
+                                              "--volumes-from"))],
+                         ["--pids-limit=128"] * 3)
+        self.assertEqual(remove, ["docker", "rm", "--force", name])
+
+    def test_only_the_code_can_fail_an_answer(self):
+        for statuses, result, commands in (
+                ({"check": 42}, "failed", 4),
+                ({"build": 42}, "failed", 1),
+                # An answer that CMake does not configure is wrong.
+                ({"build": 43}, "failed", 1),
+                # Docker could not run it: no word on the answer.
+                ({"build": 125}, "RuntimeError", 1),
+                ({"build": 137}, "RuntimeError", 1),
+                ({"start": 125}, "CalledProcessError", 3),
+                ({"check": 125}, "RuntimeError", 5),
+                # The server ended before the checker could join it.
+                ({"check": 125, "running": False}, "failed", 5)):
+            with self.subTest(**statuses):
+                found, ran = self.graded(**statuses)
+                self.assertEqual((found, len(ran)), (result, commands))
+                if len(ran) > 1:
+                    self.assertEqual(ran[-1][:2], ["docker", "rm"])
+
+    def test_a_task_that_does_not_configure_has_no_failing_reply(self):
+        # vet() refuses such a new task, and the others still run.
+        self.assertEqual(self.graded(edits.replies, build=43)[0],
+                         "unconfigured")
+
+    def test_the_builder_says_what_stopped_it(self):
         broken = subprocess.CalledProcessError(1, "cmake")
         slow = subprocess.TimeoutExpired("cmake", 1)
         built = unittest.mock.DEFAULT
@@ -209,11 +267,34 @@ class EditEvaluation(unittest.TestCase):
                              ([slow], commands.UNCONFIGURED),
                              ([built, broken], commands.FAILED),
                              ([built, slow], commands.FAILED),
-                             ([built, built], 0)):
-            with patch.object(commands.subprocess, "run", side_effect=ends), \
-                    patch.object(commands, "check"), \
-                    contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(commands.main([]), status, ends)
+                             # It built nothing at the server's place.
+                             ([built, built], commands.FAILED)):
+            with patch.object(commands.subprocess, "run", side_effect=ends):
+                self.assertEqual(commands.main("build"), status, ends)
+
+    def test_the_checker_reaches_a_server_that_starts_later(self):
+        steps = self.folder / "checks.json"
+        steps.write_text(json.dumps([{"send": ["GET", "k"], "is": "$-1\r\n"}]))
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+
+            def serve(reply):
+                time.sleep(0.2)
+                with listener.accept()[0] as connection:
+                    connection.recv(4096)
+                    connection.sendall(reply + b"+PONG\r\n")
+
+            listener.listen()
+            for reply, status in ((b"$-1\r\n", 0), (b"$1\r\nx\r\n", 42)):
+                thread = threading.Thread(target=serve, args=(reply,))
+                thread.start()
+                with patch.object(commands, "PORT", port):
+                    self.assertEqual(commands.main("check", steps), status)
+                thread.join()
+        with patch.object(commands, "PORT", port), \
+                patch.object(commands.time, "sleep"):
+            self.assertEqual(commands.main("check", steps), 42)
 
     def test_only_the_manual_model_job_uses_credentials(self):
         workflow = (edits.HERE.parents[1] / ".github/workflows/edit-eval.yml").read_text()
