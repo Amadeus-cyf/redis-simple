@@ -844,6 +844,15 @@ class ModelTest(unittest.TestCase):
         self.assertIn("model: ${{ steps.plan.outputs.live }}",
                       self.read("change-eval.yml"))
 
+    def test_they_run_it_on_one_build_of_the_action(self):
+        # A model proven on another Claude Code than the agents' is not.
+        pins = {name: set(re.findall(r"claude-code-action@(\w+)",
+                                     self.read(name)))
+                for name in ("automation.yml", "change-eval.yml",
+                             "review-eval.yml", "edit-eval.yml",
+                             "implementation-eval.yml")}
+        self.assertEqual(len(set.union(*pins.values())), 1, pins)
+
     def test_the_commit_credit_names_it(self):
         name = coordinator.models.title(coordinator.models.live())
         self.assertIn(f"Co-Authored-By: {name} <noreply@anthropic.com>",
@@ -918,6 +927,22 @@ class JudgeJobTest(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", job)
         self.assertIn("gh workflow run change-eval.yml", job)
         self.assertIn("--ref main", job)
+
+    def test_the_workflows_the_loop_starts_let_it(self):
+        # The action refuses a run a bot started, and a dispatch with a
+        # job's token is github-actions'.
+        for name in ("change-eval", *improve_evals.EVALUATIONS):
+            with open(os.path.join(
+                    coordinator.ROOT, ".github", "workflows",
+                    f"{name}.yml"), encoding="utf-8") as file:
+                steps = file.read().split("claude-code-action@")[1:]
+            self.assertTrue(steps, name)
+            for step in steps:
+                step = step.split("\n      - ")[0]
+                self.assertIn("\n          allowed_bots: github-actions\n",
+                              step, name)
+                # allowed_bots turns the action's default mode off.
+                self.assertIn("--permission-mode ", step, name)
 
     def test_the_run_ends_after_its_dispatch(self):
         # The next run of the loop, which waits for this one, must find the

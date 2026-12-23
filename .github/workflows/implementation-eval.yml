@@ -224,6 +224,9 @@ jobs:
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The review loop starts this workflow as github-actions, and the
+          # action refuses a bot it is not told of (automation.yml, evals).
+          allowed_bots: github-actions
           # A read-only token, so the action needs no GitHub App token.
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}

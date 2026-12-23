@@ -278,12 +278,14 @@ jobs:
           BRIEF: ${{ runner.temp }}/plan/brief.md
         run: |
           python3 .claude/automation/coordinator.py output --name text --file "${BRIEF}"
-      # Pinned to a release's commit: a new release once turned a default
-      # off without notice. Dependabot proposes each update; after merging
-      # one, run a smoke run (kind smoke) before the next scheduled run.
+      # Pinned to a commit: a new release once turned a default off without
+      # notice. This one is the build the evaluations measured the model on,
+      # as v1.0.298's Claude Code is too old for it. Dependabot proposes each
+      # update; after merging one, run a smoke run (kind smoke) before the
+      # next scheduled run.
       - name: Run the agent
         id: claude
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         env:
           CLAUDE_BRANCH: ${{ needs.decide.outputs.branch }}
         with:
@@ -385,12 +387,14 @@ jobs:
           BRIEF: ${{ runner.temp }}/plan/brief-2.md
         run: |
           python3 .claude/automation/coordinator.py output --name text --file "${BRIEF}"
-      # Pinned to a release's commit: a new release once turned a default
-      # off without notice. Dependabot proposes each update; after merging
-      # one, run a smoke run (kind smoke) before the next scheduled run.
+      # Pinned to a commit: a new release once turned a default off without
+      # notice. This one is the build the evaluations measured the model on,
+      # as v1.0.298's Claude Code is too old for it. Dependabot proposes each
+      # update; after merging one, run a smoke run (kind smoke) before the
+      # next scheduled run.
       - name: Run the agent
         id: claude
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         env:
           CLAUDE_BRANCH: ${{ needs.decide.outputs.branch_2 }}
         with:
@@ -502,7 +506,7 @@ jobs:
         run: python3 .claude/automation/review-fix/claude_review.py prompt
       - name: Inspect the change without publication access
         id: claude
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

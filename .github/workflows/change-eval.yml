@@ -231,11 +231,14 @@ jobs:
       - name: Grade the change
         id: claude
         continue-on-error: true
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # A read-only token, so the action needs no GitHub App token.
           github_token: ${{ github.token }}
+          # The review loop's judge job starts this workflow as
+          # github-actions, and the action refuses a bot it is not told of.
+          allowed_bots: github-actions
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
             --model ${{ needs.plan.outputs.model }}
@@ -254,10 +257,11 @@ jobs:
       - name: Grade again, since the first gave no answer
         id: again
         if: steps.claude.outputs.structured_output == ''
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          allowed_bots: github-actions
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
             --model ${{ needs.plan.outputs.model }}
