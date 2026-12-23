@@ -203,3 +203,6 @@
 - 2026-12-23 · #230 · round 2: pull_facts compares an improve PR's coordinator.py with current main, not the merge base, so a guard main changed later holds the PR and its merge of main · should-fix; 7 of 26 main commits to coordinator.py changed a guard
 - 2026-12-23 · #230 · round 2: ran_since counts a smoke run as a run of its step · nit; 1 of 11 review runs since 2026-12-20
 - 2026-12-23 · #230 · round 1's points verified in 8a60734 and resolved · 8 of 8 (1 must-fix, 4 should-fix, 3 nit); 799 tests pass
+- 2026-12-23 · #230 · round 2 answered in b783f41: an improve PR's guards are compared with the file at the merge base, not with main's current one, which held a PR for main's own guard changes and blocked its merge of main · 2 of 2 points fixed, 802 automation tests pass (3 new)
+- 2026-12-23 · #230 · same mistake found in improve_evals.assess: a branch older than a model switch on main would have been scored on the old model at the LGTM; its model now counts only when a commit changes models.json · 1 new test, fails on 8a60734
+- 2026-12-23 · #230 · a smoke run's log line names the step the loop would have taken, so anything that counts steps from runs.jsonl must leave out kind smoke · ran_since review 11 to 10 since 2026-12-20
