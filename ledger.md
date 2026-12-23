@@ -221,3 +221,6 @@
 - 2026-12-24 · #236 · improve_units calls a regex change with a space in it text only and skips its named unit test · should-fix
 - 2026-12-24 · #236 · the tests miss planted mistakes, one of which gives the branch main's benefit of the doubt in a review-eval proof · should-fix, 11 of 16 caught
 - 2026-12-24 · #236 · a plant that breaks CMake's configure step stops the whole edit-eval plan instead of being refused · nit
+- 2026-12-24 · #234 · LGTM at 152c034 in round 2 of 3; round 1's must-fix, should-fix and nit verified · 806 automation tests pass, 15 of 15 planted mistakes caught
+- 2026-12-24 · #234 · test_no_file_left_names_a_task searches the whole repository, so an unrelated file that uses a task's name (list-range) fails CI's Quality job · nit, left for the owner
+- 2026-12-24 · #234 · review-eval.yml's comment on the first checkout is wrong for a base that carries answers, and the agents' app cannot push workflow files · nit, left for the owner
