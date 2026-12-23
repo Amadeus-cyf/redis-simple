@@ -228,3 +228,5 @@
 - 2026-12-24 · #236 · cause: a refused task is in no check for harm, so refusing a name that main has let one extra file hide main's own task; main's names are now left out, never refused · 3 of 3 evaluations affected
 - 2026-12-24 · #236 · usage limits are too frequent to restart a 72-hour count, so the hours in which Claude waited are subtracted instead · a limit on 7 of 7 days, 2026-12-17 to 2026-12-23
 - 2026-12-24 · #236 · planted mistakes show what the tests miss: the reviewer's five survived the 823 tests before this fix · 23 of 23 caught after it
+- 2026-12-24 · #237 · LGTM at 29c29e7 in round 1: change-eval passes --rubrics, review-eval's checkout comment is corrected, and the task-name test searches only .claude/, .github/ and CLAUDE.md · 807 automation tests pass, 0 must-fix, 0 should-fix, 1 nit
+- 2026-12-24 · #237 · eval_review.py's HIDDEN comment does not say that HiddenAnswersTest now searches only .claude/, .github/ and CLAUDE.md, so a task name in docs/ or scripts/ would be missed (none today) · nit
