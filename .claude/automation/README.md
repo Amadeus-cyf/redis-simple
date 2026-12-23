@@ -185,7 +185,9 @@ decides, and one comment on the PR shows every verdict.
 1. The improve agent opens a draft: at most three changes, a commit each,
    with a `Proof: <evaluation> <task>` line.
 2. The review loop starts the runs. One without a full result runs again
-   five hours later, up to three times. Then the owner is told.
+   five hours later, up to three times. Then the owner is told, as when CI
+   says nothing of a script's proof for 12 hours. Until every result is in, the
+   loop's other steps on the PR wait, except a merge of main.
 3. The fix agent reverts what is unproven and marks the draft ready. With
    nothing left it closes the PR.
 4. After the review's LGTM, every task of each changed definition runs
@@ -199,6 +201,9 @@ decides, and one comment on the PR shows every verdict.
   a change that does nothing. A harmless change is dropped by luck in about
   2% of checks of the fix agent and 4% of a model's, when each task passes
   90% of the time.
+- The harm check catches clear harm, not small harm: a task that always passed
+  and now always fails is caught, but one that now fails half the time only in
+  about 1 of 4 checks.
 - A branch's task file is refused when it names a commit that is not main's,
   a path outside the checkout or one under `.claude/`.
 

@@ -334,6 +334,21 @@ class WorkflowTest(unittest.TestCase):
             conditions, ["if: steps.claude.outputs.structured_output == ''"])
 
 
+class ReadsOnlyItsCheckoutTest(unittest.TestCase):
+    def test_no_rule_lets_an_evaluation_read_the_whole_runner(self):
+        # These jobs hold the model's token and run a branch's definition,
+        # and an allow rule for Read covers every path (CLAUDE.md).
+        folder = os.path.join(ROOT, ".github", "workflows")
+        for name, reviews in (("review-eval.yml", 2), ("edit-eval.yml", 1)):
+            with open(os.path.join(folder, name), encoding="utf-8") as file:
+                text = file.read()
+            self.assertEqual(text.count("            --restricted\n"),
+                             reviews, name)
+            for widening in ("--allowedTools", "--allowed-tools",
+                             "--add-dir", "--settings", "--mcp-config"):
+                self.assertNotIn(f"            {widening}", text, name)
+
+
 class LgtmWordsTest(unittest.TestCase):
     def test_an_improvement_is_not_ready_to_merge_yet(self):
         # Its evaluations check for harm after the LGTM.

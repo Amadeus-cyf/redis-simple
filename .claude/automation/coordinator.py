@@ -1861,16 +1861,32 @@ def command_decide(arguments, now=None):
         evals, evals_why = improve_evals.pending(Rest(), waits=waits,
                                                  released=released)
         settle = (evals or {}).pop("step", None)
-        if (evals or {}).pop("holds", False) and not failed:
-            steps = [step for step in steps
-                     if step.get("pr") != evals["pr"]] or [
+        holds = (evals or {}).pop("holds", False)
+        if evals and not evals["pr"]:
+            evals = None                       # GitHub could not say
+        if holds and not failed:
+            # The proofs come before its reviews and fixes, but not before
+            # a merge of main: a conflict stops the CI they wait for.
+            steps = [step for step in steps if step.get("merge") or
+                     not (step.get("branch") or "").startswith(
+                         improve_step.BRANCH_PREFIX)] or [
                 {"action": "none", "reason": evals_why}]
+        if settle and settle.get("owner") and any(
+                step.get("merge") and step.get("pr") == settle["pr"]
+                for step in steps):
+            settle = None                      # the merge may bring it
         held = settle and {str(settle["pr"]),
                            f"{settle['pr']}@{settle['head'][:12]}"} & set(skip)
         if settle and not held and not retry and not failed:
-            steps = [settle] + [step for step in steps
-                                if step["action"] != "none" and
-                                step.get("pr") != settle["pr"]]
+            others = [step for step in steps if step["action"] != "none" and
+                      step.get("pr") != settle["pr"]]
+            if (others and not settle.get("owner") and
+                    kind != "scheduled" and capped(settle, log, now)):
+                steps = others
+                waiting = [pr for pr in waiting if pr != settle["pr"]] + [
+                    settle["pr"]]
+            else:
+                steps = [settle] + others
     decision = steps[0]
     head, branch, protected = None, None, []
     pr = decision.get("pr")

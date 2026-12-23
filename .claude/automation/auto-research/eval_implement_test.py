@@ -363,6 +363,13 @@ class ReferenceBuildTest(unittest.TestCase):
                 measurement={"applied": True, "built": built})
             self.assertEqual((found["outcome"], found["unmeasured"]),
                              ("broken", unmeasured), label)
+        # A change that does not apply never reaches a build, and is the
+        # agent's own failure.
+        found = eval_implement.score(
+            task, plants, report=None, change="+x", transcript="",
+            measurement={"applied": False, "built": {}})
+        self.assertEqual((found["outcome"], found["unmeasured"]),
+                         ("broken", False))
 
 
 class ResultsTest(unittest.TestCase):

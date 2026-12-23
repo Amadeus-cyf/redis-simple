@@ -123,8 +123,13 @@ class TakeTest(Repository):
                 check(DIFF.replace(old, new))
 
     def test_mains_own_tasks_would_pass(self):
-        # The rules fit what a task needs.
+        # The rules fit what a task needs. A full clone can also tell
+        # whether each base is a commit of main; CI's shallow one cannot.
         root = os.path.dirname(os.path.dirname(DIRECTORY))
+        shallow = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
+            capture_output=True, text=True, check=True).stdout != "false\n"
+        real = subprocess.run
         for folders in eval_tasks.FOLDERS.values():
             for folder in folders:
                 for place, _, files in os.walk(os.path.join(DIRECTORY,
@@ -134,9 +139,12 @@ class TakeTest(Repository):
                         with open(full, "rb") as file, \
                                 patch.object(eval_tasks.subprocess, "run") \
                                 as run:
-                            run.return_value.returncode = 0
+                            if shallow:
+                                run.return_value.returncode = 0
+                            else:
+                                run.side_effect = real
                             eval_tasks.checked(os.path.relpath(full, root),
-                                               file.read())
+                                               file.read(), cwd=root)
 
     def test_no_link_out_of_the_folder(self):
         os.symlink("/etc/passwd", os.path.join(self.root, EDIT, "new.json"))

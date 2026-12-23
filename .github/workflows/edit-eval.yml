@@ -145,7 +145,6 @@ jobs:
             --effort xhigh
             --max-turns 80
             --tools "Read,Grep,Glob"
-            --allowedTools "Read,Grep,Glob"
             --permission-mode dontAsk
             --restricted
             --strict-mcp-config

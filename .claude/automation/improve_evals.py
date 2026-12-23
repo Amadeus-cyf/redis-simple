@@ -100,6 +100,8 @@ TRIES = 3             # runs of one evaluation for one version
 # window is five hours: the next one waits that long.
 RETRY_AFTER = datetime.timedelta(hours=5)
 WORSE_BY = 2          # passes fewer than main's, of AGAIN_ATTEMPTS
+# How long CI's answer on a head may take before the owner is told.
+UNITS_WAIT = datetime.timedelta(hours=review_step.STALE_HOURS)
 PER_PULL = 10         # and for one pull request in all
 LABELS = ("candidate", "main")
 MARKER = "<!-- improve-evals -->"
@@ -362,14 +364,20 @@ def combine(verdicts):
     return "proven", "; ".join(why for _, why in verdicts)
 
 
-def read_units(rest, repository, head):
-    """What CI says of the scripts' proofs on `head`: a function from a
-    commit to its (verdict, why)."""
+def read_units(rest, repository, head, since=None, now=None):
+    """What CI says of the scripts' proofs on `head`, committed at `since`:
+    a function from a commit to its (verdict, why). A conflict with main
+    stops CI, so after UNITS_WAIT without an answer the owner is told."""
     base = f"repos/{repository}"
     checks = rest.get(f"{base}/commits/{head}/check-runs?check_name="
                       f"{UNITS.replace(' ', '%20')}&filter=latest"
                       )["check_runs"]
     if not checks or checks[0]["status"] != "completed":
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        if since and now - review_step.parse_time(since) > UNITS_WAIT:
+            return lambda sha: ("owner", f"no {UNITS} result on {head[:7]} "
+                                f"in {review_step.STALE_HOURS} hours: a "
+                                "conflict with main stops CI")
         return lambda sha: ("running", "CI checks its unit test")
     # A pull request the loop already has passes with warnings alone.
     marked = {match[1]: entry.get("message") for entry in rest.get_all(
@@ -524,10 +532,16 @@ def report(verdicts, approved):
         now = "Not ready to merge: evaluations are running."
     elif states & {"unproven", "worse"}:
         now = "Not ready to merge: the ❌ changes are reverted next."
-    elif approved:
-        now = "Ready to merge: every change is proven, and no task got worse."
     else:
-        now = "Every change is proven. The review comes next."
+        now = ("Every change is proven" if verdicts else
+               "No change left needs a proof")
+        if approved:
+            now = f"Ready to merge: {now[0].lower()}{now[1:]}" + (
+                ", and no task did clearly worse." if verdicts else ".")
+        else:
+            now += ". The review comes next."
+    if not verdicts:
+        return f"{MARKER}\n**Evaluations of this improvement.** {now}\n"
     return "\n".join(
         [MARKER, f"**Evaluations of this improvement.** {now}", "",
          "| Result | Change | Why |", "| --- | --- | --- |"] +
@@ -539,9 +553,9 @@ def report(verdicts, approved):
 def to_post(verdicts, approved, head, issue_comments):
     """The comments to post, [{"id", "body"}] (id None: a new one): the
     one with every verdict, edited in place, and once a head has the LGTM
-    and every result, a new one that says so, since an edit tells nobody."""
-    if not verdicts:
-        return []
+    and every result, a new one that says so, since an edit tells nobody.
+    The LGTM announces that one, so it also comes when nothing needed a
+    proof, or what did was reverted."""
     mine = [entry for entry in issue_comments
             if (entry.get("user") or {}).get("login") == BOT]
 
@@ -550,14 +564,17 @@ def to_post(verdicts, approved, head, issue_comments):
                      (entry.get("body") or "").startswith(marker)), None)
 
     posts, body, old = [], report(verdicts, approved), find(MARKER)
-    if not old or old["body"].replace("\r", "").strip() != body.strip():
+    if (old["body"].replace("\r", "").strip() != body.strip() if old
+            else verdicts):
         posts.append({"id": old["id"] if old else None, "body": body})
     done = DONE.format(head[:12])
-    if (approved and {part["state"] for part in verdicts} == {"proven"} and
+    if (approved and {part["state"] for part in verdicts} <= {"proven"} and
             not find(done)):
+        why = ("every change is proven, and no task did clearly worse than "
+               "on main" if verdicts else "no change needs a proof")
         posts.append({"id": None, "body": (
-            f"{done}\n**Evaluations: ready to merge.** At {head[:7]} every "
-            "change is proven, and no task got worse than on main.\n")})
+            f"{done}\n**Evaluations: ready to merge.** At {head[:7]} "
+            f"{why}.\n")})
     return posts
 
 
@@ -567,8 +584,9 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
     "start", "step", "comments", "holds"}, or None. `waits` says why Claude
     waits, which starts no run, and `released` maps a pull request to when
     the owner last released it. `holds`: its proofs come before its review,
-    so the loop's other steps on it wait. None on any error: an evaluation
-    never fails a run of the loop."""
+    so the loop's other steps on it wait. On an error "pr" is None and
+    nothing starts: an evaluation never fails a run of the loop, and one
+    unread page does not let a review come before the proofs."""
     base = f"repos/{repository}"
     try:
         pulls = [pull for pull in rest.get_all(f"{base}/pulls?state=open")
@@ -589,9 +607,10 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
         # a ready one without the LGTM the reviewer's.
         if not approved and review_step.review_events(reviews, inline):
             return None, f"#{number} is in review"
-        found = parts([rest.get(f"{base}/commits/{commit['sha']}")
-                       for commit in rest.get_all(
-                           f"{base}/pulls/{number}/commits")])
+        commits = [rest.get(f"{base}/commits/{commit['sha']}")
+                   for commit in rest.get_all(
+                       f"{base}/pulls/{number}/commits")]
+        found = parts(commits)
         verdicts, start = [], []
         if found:
             files = rest.get_all(f"{base}/pulls/{number}/files")
@@ -613,7 +632,10 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
                                      live=models.live(root),
                                      approved=approved, root=root,
                                      units=None if approved else
-                                     read_units(rest, repository, head))
+                                     read_units(
+                                         rest, repository, head,
+                                         commits[-1]["commit"].get(
+                                             "committer", {}).get("date")))
         said = (", ".join(f"{part['sha'][:7]} {part['state']}"
                           for part in verdicts) or "nothing needs a proof")
         step = settle_step(pull, verdicts, approved)
@@ -625,7 +647,9 @@ def pending(rest, waits=None, released=None, repository=REPOSITORY,
                 }, f"#{number}: {said}" + (
                     f"; Claude waits: {waits}" if waits and start else "")
     except (RestError, KeyError, TypeError, ValueError, OSError) as error:
-        return None, f"GitHub could not say: {error}"
+        return {"pr": None, "head": None, "start": [], "step": None,
+                "holds": True, "comments": []
+                }, f"GitHub could not say: {error}"
 
 
 def main(argv=None):

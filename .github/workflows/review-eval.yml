@@ -20,8 +20,9 @@ run-name: >-
 # The job holds the model's token, so the agent only reads and searches
 # files in its checkout: --tools leaves it Read, Grep, and Glob, and
 # --permission-mode dontAsk denies what no rule allows (the action's
-# default, auto mode, could approve other calls). --restricted ignores
-# settings files, so a task's change adds none. The checkout holds only
+# default, auto mode, could approve other calls). --restricted confines
+# the reads to the checkout and ignores the settings files there; a rule
+# that allowed Read would cover the whole runner. The checkout holds only
 # the task's base commit and the change, never the tasks' answers, and the
 # GitHub token can only read. The tasks and the scorer come from the
 # commit of main that started the run, in every job; a branch adds only
@@ -210,7 +211,6 @@ jobs:
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
-            --allowedTools "Read,Grep,Glob"
             --permission-mode dontAsk
             --restricted
             --strict-mcp-config
@@ -234,7 +234,6 @@ jobs:
             --effort xhigh
             --max-turns 150
             --tools "Read,Grep,Glob"
-            --allowedTools "Read,Grep,Glob"
             --permission-mode dontAsk
             --restricted
             --strict-mcp-config

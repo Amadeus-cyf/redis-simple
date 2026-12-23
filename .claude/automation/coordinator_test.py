@@ -1956,7 +1956,8 @@ class CommandsTest(unittest.TestCase):
                       coordinator.notice(plan_, "url"))
 
     def test_the_review_of_an_improvement_waits_for_its_proofs(self):
-        early = {"action": "review", "pr": 240, "round": 1, "reason": "r"}
+        early = {"action": "review", "pr": 240, "round": 1, "reason": "r",
+                 "branch": "improve/2026-12-20-41"}
         self.evals.return_value = (self.improvement(), "#240: running")
         with unittest.mock.patch.dict(os.environ,
                                       {"AUTOMATION_LOOP": "review"}):
@@ -1966,6 +1967,51 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide([early])
         self.assertIsNone(plan_["agent"])
         self.assertIn("#240: running", plan_["reason"])
+
+    def test_a_merge_of_main_does_not_wait_for_the_proofs(self):
+        # A conflict stops the CI that the scripts' proofs wait for.
+        merge = {"action": "fix", "pr": 240, "reason": "conflicts",
+                 "branch": "improve/2026-12-20-41",
+                 "merge": {"branch": "main"}}
+        owner = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                 "head": "e" * 40, "owner": "no Improve proofs result"}
+        for step in (None, owner):
+            self.evals.return_value = (self.improvement(step), "#240: x")
+            with unittest.mock.patch.dict(os.environ,
+                                          {"AUTOMATION_LOOP": "review"}):
+                plan_, _ = self.decide([merge])
+            self.assertEqual((plan_["action"], plan_["pr"]), ("fix", 240))
+            self.assertFalse(plan_["needs_owner"])
+
+    def test_an_unread_page_does_not_let_the_review_come_first(self):
+        early = {"action": "review", "pr": 240, "round": 1, "reason": "r",
+                 "branch": "improve/2026-12-20-41"}
+        unread = {"pr": None, "head": None, "start": [], "step": None,
+                  "holds": True, "comments": []}
+        self.evals.return_value = (unread, "GitHub could not say: HTTP 502")
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide([early, REVIEW])
+        self.assertEqual(plan_["pr"], REVIEW["pr"])
+        self.assertFalse(plan_.get("evals"))
+
+    def test_an_improvement_at_its_cap_does_not_hold_up_the_others(self):
+        step = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                "head": "e" * 40}
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}), \
+                unittest.mock.patch.object(
+                    coordinator, "capped",
+                    lambda step, log, now: step.get("pr") == 240):
+            self.evals.return_value = (self.improvement(step), "#240: x")
+            plan_, _ = self.decide(REVIEW)
+            self.assertEqual((plan_["pr"], plan_["capped"]),
+                             (REVIEW["pr"], [240]))
+            # The owner's turn starts no agent, so no cap holds it.
+            self.evals.return_value = (
+                self.improvement(dict(step, owner="lost")), "#240: x")
+            plan_, _ = self.decide(REVIEW)
+            self.assertEqual((plan_["pr"], plan_["needs_owner"]), (240, True))
 
     def test_only_mains_live_review_runs_start_evaluations(self):
         for environment in ({"AUTOMATION_LOOP": "research",

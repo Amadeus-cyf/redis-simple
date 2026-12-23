@@ -453,7 +453,7 @@ class LifeTest(unittest.TestCase):
         self.assertEqual(choice["start"], [])
         self.assertFalse(choice["holds"])
         table, done = choice["comments"]
-        self.assertIn("every change is proven, and no task got worse",
+        self.assertIn("every change is proven, and no task did clearly worse",
                       table["body"])
         # An edit tells nobody, so the end is a comment of its own.
         self.assertIsNone(done["id"])
@@ -532,7 +532,10 @@ class LifeTest(unittest.TestCase):
         rest.finish(evals.pending(rest)[0]["start"][0], lambda *_: True)
         rest.download = unittest.mock.Mock(side_effect=RestError("HTTP 502"))
         choice, why = evals.pending(rest)
-        self.assertIsNone(choice)
+        self.assertEqual((choice["pr"], choice["start"], choice["comments"]),
+                         (None, [], []))
+        # Its review does not come first because a page went unread.
+        self.assertTrue(choice["holds"])
         self.assertIn("HTTP 502", why)
 
     def test_a_newer_model_runs_every_evaluation_against_mains(self):
@@ -596,7 +599,49 @@ class LifeTest(unittest.TestCase):
         self.assertTrue(choice["step"]["mark_ready"])
         self.assertEqual(why, "#240: nothing needs a proof")
         rest.approve()
-        self.assertIsNone(evals.pending(rest)[0]["step"])
+        choice, _ = evals.pending(rest)
+        self.assertIsNone(choice["step"])
+        # The LGTM said this comment comes.
+        done, = choice["comments"]
+        self.assertIn("**Evaluations: ready to merge.**", done["body"])
+        self.assertIn("no change needs a proof", done["body"])
+
+    def test_with_every_unproven_change_gone_the_table_says_so(self):
+        rest = self.fake(commit("a", "Docs", "CLAUDE.md"),
+                         commit("b", "No proof named", evals.FIX),
+                         files=[changed(evals.FIX)])
+        table = self.table(evals.pending(rest)[0])
+        self.assertIn("reverted next", table["body"])
+        rest.comments.append({"id": 9, "user": {"login": evals.BOT},
+                              "body": table["body"]})
+        del rest.commits[1]
+        rest.files = []
+        table, = evals.pending(rest)[0]["comments"]
+        self.assertEqual(table["id"], 9)
+        self.assertIn("No change left needs a proof. The review comes next.",
+                      table["body"])
+        rest.approve()
+        table, done = evals.pending(rest)[0]["comments"]
+        self.assertIn("Ready to merge: no change left needs a proof.",
+                      table["body"])
+        self.assertIsNone(done["id"])
+
+    def test_a_script_ci_never_checks_goes_to_the_owner(self):
+        # GitHub runs no CI on a pull request that conflicts with main.
+        script = ".claude/automation/next_step.py"
+        made = commit("a", "Fix", script)
+        rest = self.fake(made, files=[changed(script)])
+        now = datetime.datetime.now(UTC)
+        for hours, state in ((11, "running"), (13, "owner")):
+            made["commit"]["committer"] = {
+                "date": (now - datetime.timedelta(hours=hours)).isoformat()}
+            for checks in ([], [{"id": 5, "status": "queued"}]):
+                rest.checks = checks
+                choice, _ = evals.pending(rest)
+                self.assertEqual(self.states(choice), [(state, "a")])
+                self.assertTrue(choice["holds"])
+        self.assertIn("a conflict with main stops CI",
+                      choice["step"]["owner"])
 
     def test_a_fourth_change_waits_for_another_week(self):
         rest = self.fake(*[commit(name, "X\n\nProof: edit-eval mget-null",
@@ -634,7 +679,7 @@ class LifeTest(unittest.TestCase):
         rest = self.fake()
         rest.get = unittest.mock.Mock(side_effect=RestError("HTTP 502"))
         choice, why = evals.pending(rest)
-        self.assertIsNone(choice)
+        self.assertEqual((choice["pr"], choice["start"]), (None, []))
         self.assertIn("GitHub could not say", why)
 
 
