@@ -180,3 +180,6 @@
 - 2026-12-23 · #227 · an inverted version check in change-eval.yml and a daily cap counted in UTC both pass the tests, 6 of 8 planted mistakes caught · should-fix
 - 2026-12-23 · #227 · CLAUDE.md is in eval_change.SUBJECT, so server fix #228 would use one of the day's 2 gradings ahead of #230 · nit
 - 2026-12-23 · #227 · a model-judge grading with no answer, or skipped for a newer push, still counts as graded and toward the caps · nit
+- 2026-12-23 · #227 · review round 1 answered in 27bad1c: 5 points fixed, 1 nit fixed in part (the run log's judge field is left to the owner) · 670 automation tests pass, 677 with main merged, 8 of 8 planted mistakes caught
+- 2026-12-23 · #227 · cause found: download-artifact v8 makes no folder per artifact when a pattern matches only one, so a `*/*.json` glob misses a run's only transcript · model use was None for every single-transcript run
+- 2026-12-23 · #227 · the Claude GitHub App's push is refused when it changes .github/workflows/ (no `workflows` permission), so a review point that needs a workflow edit goes to the owner · 1 push refused, 2 workflow edits left out
