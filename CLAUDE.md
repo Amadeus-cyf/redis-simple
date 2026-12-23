@@ -790,8 +790,8 @@ Before committing, run the relevant build and tests.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
   limit, except on a pull request the owner released (`retry`). Decide
-  reads it from the newest agent transcript, only when an agent would
-  start. A missing reading holds nothing.
+  reads it from the newest agent transcript, only when an agent or a
+  model judge's grading would start. A missing reading holds nothing.
 - Only an explicit `CODEX_FALLBACK_LIMIT` and a confirmed, future Claude
   reset can select Codex. Recheck the trusted plan and GitHub state before
   spending or publishing. Keep the model job separate from the publisher.
@@ -883,7 +883,18 @@ Before committing, run the relevant build and tests.
   request number: it reads the change against
   `.claude/automation/eval/change-rubric.md` and flags dimensions for
   the owner. A flag counts only with a quote the scorer finds in the
-  change. It decides nothing, and no gate, planner, or agent reads it.
+  change. The review loop starts it (`change_judge.py`, from a live
+  Decide on `main`, and the worker's `judge` job, which may only start
+  workflows) for each new version of those files on an open pull request
+  the loop drives: at most two a day and three per pull request, never
+  while Claude waits, and never when the variable `CHANGE_JUDGE` is
+  `off`. Its `publish` job, which holds no model token and checks out
+  nothing, keeps one comment with the scorecard on the pull request. It
+  decides nothing, and no gate or planner reads it. A read-only review's
+  context leaves the comment out (`codex_review.trusted`). An agent that
+  reads the comments itself still sees it, so `auto-review.md` and
+  `auto-fix.md` say it is the owner's and not theirs to act on: keep
+  that line in both.
   The job that holds the model's token only reads, and only its
   checkout (`--restricted`, and no allow rule, which would cover every
   path on the runner). That checkout is the change's base, and the

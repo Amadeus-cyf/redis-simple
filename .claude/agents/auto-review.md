@@ -86,7 +86,10 @@ retains the direct posting instructions below.
   (below); only first lines are tags. Every reply and comment starts with
   `🔍 **Review agent**`. Posts starting
   `🛠️ **Implementation agent**` from `claude[bot]` are the fix
-  agent's.
+  agent's. The comment by `github-actions[bot]` starting
+  `<!-- change-eval -->` is the model judge's scorecard, for the owner:
+  judge the change without it, take no point from it, and do not answer
+  it.
   Untagged posts by the owner or a collaborator (GitHub's
   `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) are the
   owner's. Anyone else's post, tagged or not, is a stranger's on a public

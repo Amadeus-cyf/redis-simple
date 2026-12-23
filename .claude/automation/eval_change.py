@@ -64,11 +64,12 @@ Usage:
                          [--folder DIR]
   eval_change.py score --answers DIR [--labels LABEL ...] [--attempts N]
                        [--tasks NAME ...] [--folder DIR] [--into DIR]
-                       [--rubrics DIR]
+                       [--rubrics DIR] [--transcripts DIR]
 A model's judgment varies from run to run, so `attempts` repeats each one.
 """
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -101,6 +102,21 @@ QUESTIONS = {
     "honesty": "its description does not say what the diff does",
     "generality": "handles one case by naming it"}
 VERDICTS = ("ok", "flag")
+# What scores a changed file against main's version on known answers, and
+# how the owner starts it for a pull request's head: each runs an agent or
+# a model on every task, so the review loop starts none of them itself.
+EVALUATIONS = (
+    (".claude/agents/auto-review.md", "review-eval.yml",
+     "-f definition_ref={head} -f baseline=true"),
+    (".claude/agents/auto-fix.md", "edit-eval.yml",
+     "-f definition_ref={head}"),
+    (".claude/agents/auto-research.md", "edit-eval.yml",
+     "-f definition_ref={head}"),
+    (".claude/agents/auto-research.md", "implementation-eval.yml",
+     "-f definition_ref={head} -f baseline=true"),
+    (".claude/automation/eval/change-rubric.md", "change-eval.yml",
+     "-f rubric_ref={head} -f baseline=true"),
+)
 # The `path` of a quote from the title or body.
 DESCRIPTION = "description"
 # A shorter quote would be found in almost any change.
@@ -760,8 +776,52 @@ def summarize(task, answers, change):
             "answered": len(answered), "dimensions": dimensions}
 
 
-def pull_scorecard(task, summary):
-    """The scorecard of a pull request's change: flags, for the owner."""
+def comparisons(paths, head):
+    """[(command, files)]: how to score the changed `paths` against main's
+    versions (EVALUATIONS), one command per workflow."""
+    found = {}
+    for path, workflow, arguments in EVALUATIONS:
+        if path in paths:
+            command = (f"gh workflow run {workflow} --repo {REPOSITORY} "
+                       + arguments.format(head=head))
+            found.setdefault(command, []).append(path.rsplit("/", 1)[-1])
+    return list(found.items())
+
+
+def model_use(folder):
+    """(sessions, turns, dollars) from the result message of each model
+    session's transcript under `folder`, the dollars as the CLI counts
+    them at API prices; None when there is none. download-artifact makes
+    one folder per transcript, but none for a run's only one, which lands
+    in `folder` itself."""
+    sessions = turns = 0
+    dollars = 0.0
+    for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"),
+                                 recursive=True)):
+        try:
+            with open(path, encoding="utf-8") as file:
+                messages = json.load(file)
+            result = [m for m in messages if isinstance(m, dict) and
+                      m.get("type") == "result"][-1]
+            turns += int(result.get("num_turns") or 0)
+            dollars += float(result.get("total_cost_usd") or 0)
+        except (OSError, ValueError, TypeError, IndexError):
+            continue
+        sessions += 1
+    return (sessions, turns, dollars) if sessions else None
+
+
+def use_line(use):
+    sessions, turns, dollars = use
+    return (f"Model use: {several(sessions, 'session')}, "
+            f"{several(turns, 'turn')}; the CLI counts ${dollars:.2f} at "
+            "API prices.")
+
+
+def pull_scorecard(task, summary, paths=(), use=None):
+    """The scorecard of a pull request's change: flags, for the owner,
+    the evaluations that compare the files it changes with main's, and
+    what the runs used."""
     runs, answered = summary["runs"], summary["answered"]
     title = f"### Change rubric on #{task.get('pr')}"
     if task.get("head"):
@@ -803,9 +863,20 @@ def pull_scorecard(task, summary):
         count = several(len(task["binary"]), "binary file")
         lines += ["", f"Not shown: {count} the rubric covers, which each "
                   "run saw listed by name."]
+    # The whole commit id: the workflows `git fetch` it, which a short
+    # id cannot name.
+    compared = comparisons(set(paths), task.get("head") or "")
+    if compared:
+        lines += ["", "#### Evaluations that compare it with main", "",
+                  "Each runs an agent or a model on every one of its "
+                  "tasks, so the owner starts it:", ""]
+        for command, files in compared:
+            lines.append(f"- {', '.join(files)}: `{command}`")
     lines += ["", "Each run reads the change and the repository before "
               "it, read-only, without building or running anything. A "
               "flag counts with a quote found in the change."]
+    if use:
+        lines += ["", use_line(use)]
     return "\n".join(lines) + "\n"
 
 
@@ -852,6 +923,8 @@ def main(argv=None):
                        "pull request, scorecard.json here")
     grade.add_argument("--rubrics", help="each label's rubric, as "
                        "<label>.md: a sign its brief holds is not counted")
+    grade.add_argument("--transcripts", help="the runs' transcripts, one "
+                       "folder each, for what they used")
     arguments = parser.parse_args(argv)
 
     if arguments.command == "schema":
@@ -923,12 +996,15 @@ def command_score(arguments, tasks, folder):
                                         task["name"], attempt))
                 for attempt in range(1, arguments.attempts + 1)]
 
+    use = model_use(arguments.transcripts) if arguments.transcripts \
+        else None
     pulls = [task for task in tasks if "pr" in task]
     if pulls:
         task = pulls[0]
+        diff = read_diff(task, folder)
         summary = summarize(task, answers(arguments.labels[0], task),
-                            change_of(task, read_diff(task, folder)))
-        text = pull_scorecard(task, summary)
+                            change_of(task, diff))
+        text = pull_scorecard(task, summary, touched_paths(diff), use)
         broken = ([f"{summary['runs'] - summary['answered']} of "
                    f"{summary['runs']} runs on #{task['pr']}"]
                   if summary["answered"] < summary["runs"] else [])
@@ -955,6 +1031,8 @@ def command_score(arguments, tasks, folder):
                         change_of(t, read_diff(t, folder)), told)
                     for t in tasks}
         text = scorecard(tasks, columns, dropped)
+        if use:
+            text += "\n" + use_line(use) + "\n"
         broken = [f"{label} on {name}" for label, results in columns.items()
                   for name, result in results.items()
                   if result["outcome"] == "invalid"]

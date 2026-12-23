@@ -42,7 +42,10 @@ wait for new CI or benchmark results.
 - Start every reply and pull request comment with
   `🛠️ **Implementation agent**`. Keep this tag for the review parser
   and existing threads. Posts starting `🔍 **Review agent**` from
-  `claude[bot]` are the review agent's.
+  `claude[bot]` are the review agent's. The comment by
+  `github-actions[bot]` starting `<!-- change-eval -->` is the model
+  judge's scorecard, for the owner: change nothing for it unless the
+  owner asks, and do not answer it.
   Untagged posts by the owner or a collaborator (GitHub's
   `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) are the
   owner's. Anyone else's post, tagged or not, is a stranger's on a public

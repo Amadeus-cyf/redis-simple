@@ -83,6 +83,9 @@ jobs:
       branch_2: ${{ steps.plan.outputs.branch_2 }}
       label_2: ${{ steps.plan.outputs.label_2 }}
       schema_2: ${{ steps.plan.outputs.schema_2 }}
+      judge_pr: ${{ steps.plan.outputs.judge_pr }}
+      judge_key: ${{ steps.plan.outputs.judge_key }}
+      judge_attempts: ${{ steps.plan.outputs.judge_attempts }}
 
     steps:
       - uses: actions/checkout@v7
@@ -106,6 +109,8 @@ jobs:
           # The owner turns read-only reviews on once REVIEW_PUBLISH_TOKEN
           # exists; until then the review agent runs as an agent job.
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
+          # `off` keeps the review loop from starting the model judge.
+          CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}
           AUTOMATION_LOOP: ${{ inputs.loop }}
           EVENT: ${{ github.event_name }}
           KIND: ${{ inputs.kind || 'auto' }}
@@ -127,6 +132,32 @@ jobs:
           name: plan
           path: plan/
           retention-days: 90
+
+  # The model judge grades a pull request's change to the agents beside
+  # the run's step (change_judge.py). This job only starts change-eval.yml,
+  # whose own jobs hold the model's token; its flags are for the owner and
+  # decide nothing.
+  judge:
+    name: Start the model judge
+    needs: decide
+    if: >-
+      inputs.loop == 'review' && needs.decide.outputs.judge_pr != '' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # starts change-eval.yml
+    steps:
+      - name: Start change-eval.yml for the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.decide.outputs.judge_pr }}
+          KEY: ${{ needs.decide.outputs.judge_key }}
+          ATTEMPTS: ${{ needs.decide.outputs.judge_attempts }}
+        run: >-
+          gh workflow run change-eval.yml --repo "${GITHUB_REPOSITORY}"
+          --ref main -f "pr=${NUMBER}" -f "key=${KEY}"
+          -f "attempts=${ATTEMPTS}"
 
   agent:
     # A fixed name: GitHub shows a skipped job's name unevaluated. The
@@ -605,7 +636,9 @@ jobs:
 
   record:
     name: Record
-    needs: [decide, agent, agent_2, review_input, reviewer, review_post, codex, publish]
+    # After the judge's dispatch too: runs of a loop are serialized, so the
+    # next one then finds that grading and never starts it twice.
+    needs: [decide, judge, agent, agent_2, review_input, reviewer, review_post, codex, publish]
     if: always() && needs.decide.result == 'success'
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
