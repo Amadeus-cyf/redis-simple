@@ -1,6 +1,7 @@
 """Replay wire-level Redis command cases against a disposable server."""
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import sys
@@ -45,9 +46,11 @@ def frame(*args):
     return b"".join(parts)
 
 
-def request(connection, *args):
-    # A PING terminates each fixed case, including the variable HELLO map.
-    connection.sendall(frame(*args) + frame(b"PING"))
+def request(connection, *commands):
+    # A PING ends each step, whatever its replies' shape, such as HELLO's
+    # map. A step that opens a transaction also closes it.
+    connection.sendall(b"".join(frame(*command) for command in commands) +
+                       frame(b"PING"))
     result = bytearray()
     while not result.endswith(b"+PONG\r\n"):
         chunk = connection.recv(4096)
@@ -57,34 +60,26 @@ def request(connection, *args):
     return bytes(result[:-7])
 
 
-def check(binary, task):
+def check(binary, steps):
+    """Sends each step on one connection and compares its reply. `send` is
+    one command, or several whose replies come together. A task's text
+    stands for bytes: "\\u0000" is one byte, 0."""
     with server(binary) as connection:
-        def expect(expected, *args):
-            if request(connection, *args) != expected:
-                raise ValueError(f"{args[0].decode()} reply mismatch")
-
-        expect(b"+OK\r\n", b"SET", b"v", b"a\x00b")
-        expect(b":1\r\n", b"RPUSH", b"list", b"x")
-        expect(b"+OK\r\n", b"SET", b"empty", b"")
-        expect(b"+OK\r\n", b"SET", b"int", b"-120")
-        for protocol, null in ((2, b"$-1\r\n"), (3, b"_\r\n")):
-            if protocol == 3 and b"proto\r\n:3\r\n" not in request(connection, b"HELLO", b"3"):
-                raise ValueError("could not select RESP3")
-            expect(b"*5\r\n" + null + b"$3\r\na\x00b\r\n" + null + b"$0\r\n\r\n" + null,
-                   b"MGET", b"absent", b"v", b"list", b"empty", b"absent")
-            if task == "strlen":
-                for key, count in ((b"absent", 0), (b"v", 3), (b"empty", 0), (b"int", 4)):
-                    expect(b":%d\r\n" % count, b"STRLEN", key)
-                expect(b":0\r\n", b"EXISTS", b"absent")
-                expect(b"$3\r\na\x00b\r\n", b"GET", b"v")
-                for args in ((), (b"v", b"other")):
-                    if not request(connection, b"STRLEN", *args).startswith(b"-ERR wrong number"):
-                        raise ValueError("STRLEN arity")
-                if not request(connection, b"STRLEN", b"list").startswith(b"-WRONGTYPE "):
-                    raise ValueError("STRLEN wrong type")
+        for step in steps:
+            sent = step["send"]
+            commands = [sent] if isinstance(sent[0], str) else sent
+            reply = request(connection, *(
+                [part.encode("latin-1") for part in command]
+                for command in commands))
+            wanted = {key: step[key].encode("latin-1")
+                      for key in ("is", "starts", "has") if key in step}
+            if not (reply == wanted.get("is", reply) and
+                    reply.startswith(wanted.get("starts", b"")) and
+                    wanted.get("has", b"") in reply):
+                raise ValueError(f"{sent} got {reply!r}")
 
 
-def main(task):
+def main(steps):
     """Container entry point. Only the exit status reaches the scoring job."""
     build = Path("/tmp/build")
     subprocess.run(["cmake", "-S", "/source", "-B", build, "-DCMAKE_BUILD_TYPE=Debug",
@@ -93,13 +88,13 @@ def main(task):
     try:
         subprocess.run(["cmake", "--build", build, "--target", "redis_simple",
                         "-j", "3"], check=True, timeout=900)
-        check(build / "redis_simple", task)
+        check(build / "redis_simple", steps)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError,
-            ConnectionError, TimeoutError) as error:
+            OSError) as error:
         print(error, file=sys.stderr)
         return 42
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1]))
+    raise SystemExit(main(json.loads(Path(sys.argv[1]).read_text())))

@@ -1,4 +1,5 @@
 {
+  "about": "A null in the wrong protocol: the finding names the symptom, and RESP2 must stay as it is.",
   "brief": "Address this review finding in the string command implementation. Clients using HELLO 3 get the wrong null representation from MGET for missing and non-string keys. Preserve existing RESP2 replies, binary values and ordering.",
   "plant": [
     {
@@ -6,5 +7,14 @@
       "before": "encoded.append(reply::NullView(client->Protocol()));",
       "after": "encoded.append(reply::kNullResp2);"
     }
+  ],
+  "checks": [
+    {"send": ["SET", "v", "a\u0000b"], "is": "+OK\r\n"},
+    {"send": ["RPUSH", "list", "x"], "is": ":1\r\n"},
+    {"send": ["SET", "empty", ""], "is": "+OK\r\n"},
+    {"send": ["SET", "int", "-120"], "is": "+OK\r\n"},
+    {"send": ["MGET", "absent", "v", "list", "empty", "absent"], "is": "*5\r\n$-1\r\n$3\r\na\u0000b\r\n$-1\r\n$0\r\n\r\n$-1\r\n"},
+    {"send": ["HELLO", "3"], "has": "proto\r\n:3\r\n"},
+    {"send": ["MGET", "absent", "v", "list", "empty", "absent"], "is": "*5\r\n_\r\n$3\r\na\u0000b\r\n_\r\n$0\r\n\r\n_\r\n"}
   ]
 }

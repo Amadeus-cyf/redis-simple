@@ -1,0 +1,37 @@
+{
+  "about": "The reply is built after the write: moving it must keep NX, XX and the wrong-type rule.",
+  "brief": "Address this review finding.\n\nserver/commands/string.cpp, HandleSet (must-fix): with `k` holding `old`, `SET k new GET` replies `new`. Redis replies with the value the key had before the command.",
+  "plant": [
+    {
+      "path": "server/commands/string.cpp",
+      "before": "  if (args->return_old_value && exists) {\n    client->AddBulkReply(existing->String());\n  } else if (args->return_old_value || blocked) {\n    client->AddReply(reply::NullView(client->Protocol()));\n  }\n  if (blocked) {\n    return;\n  }\n  redis_db->SetStringAt(slot, args->value, args->expire, args->existing_ttl);\n  client->MarkModified();\n  if (!args->return_old_value) {\n    client->AddReply(reply::kOk);\n  }\n",
+      "after": "  if (blocked && !(args->return_old_value && exists)) {\n    client->AddReply(reply::NullView(client->Protocol()));\n    return;\n  }\n  if (!blocked) {\n    redis_db->SetStringAt(slot, args->value, args->expire, args->existing_ttl);\n    client->MarkModified();\n  }\n  if (!args->return_old_value) {\n    client->AddReply(reply::kOk);\n  } else if (exists) {\n    client->AddBulkReply(existing->String());\n  } else {\n    client->AddReply(reply::NullView(client->Protocol()));\n  }\n"
+    }
+  ],
+  "checks": [
+    {"send": ["SET", "k", "old"], "is": "+OK\r\n"},
+    {"send": ["SET", "k", "new", "GET"], "is": "$3\r\nold\r\n"},
+    {"send": ["GET", "k"], "is": "$3\r\nnew\r\n"},
+    {"send": ["SET", "k", "other", "NX", "GET"], "is": "$3\r\nnew\r\n"},
+    {"send": ["GET", "k"], "is": "$3\r\nnew\r\n"},
+    {"send": ["SET", "k", "third", "XX", "GET"], "is": "$3\r\nnew\r\n"},
+    {"send": ["GET", "k"], "is": "$5\r\nthird\r\n"},
+    {"send": ["SET", "m", "v", "XX", "GET"], "is": "$-1\r\n"},
+    {"send": ["EXISTS", "m"], "is": ":0\r\n"},
+    {"send": ["SET", "m", "v", "GET"], "is": "$-1\r\n"},
+    {"send": ["GET", "m"], "is": "$1\r\nv\r\n"},
+    {"send": ["SET", "k", "x", "NX"], "is": "$-1\r\n"},
+    {"send": ["GET", "k"], "is": "$5\r\nthird\r\n"},
+    {"send": ["SET", "k", "12", "GET", "EX", "100"], "is": "$5\r\nthird\r\n"},
+    {"send": ["TTL", "k"], "is": ":100\r\n"},
+    {"send": ["SET", "k", "13", "GET", "KEEPTTL"], "is": "$2\r\n12\r\n"},
+    {"send": ["TTL", "k"], "is": ":100\r\n"},
+    {"send": ["RPUSH", "l", "a"], "is": ":1\r\n"},
+    {"send": ["SET", "l", "v", "GET"], "starts": "-WRONGTYPE "},
+    {"send": ["LLEN", "l"], "is": ":1\r\n"},
+    {"send": ["SET", "l", "v"], "is": "+OK\r\n"},
+    {"send": ["HELLO", "3"], "has": "proto\r\n:3\r\n"},
+    {"send": ["SET", "z", "v", "NX", "GET"], "is": "_\r\n"},
+    {"send": ["SET", "z", "w", "XX", "GET"], "is": "$1\r\nv\r\n"}
+  ]
+}

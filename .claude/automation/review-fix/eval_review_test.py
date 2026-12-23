@@ -4,6 +4,7 @@
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
+import json
 import os
 import re
 import subprocess
@@ -15,6 +16,8 @@ import unittest.mock
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_review  # noqa: E402
+import improve_step  # noqa: E402
+import review_step  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 BUG = {"name": "bug", "truth": "bug", "ci_catches": False,
@@ -396,6 +399,50 @@ class WorkflowTest(unittest.TestCase):
                       if line.strip().startswith("if:")]
         self.assertEqual(
             conditions, ["if: steps.claude.outputs.structured_output == ''"])
+
+
+class ReadsOnlyItsCheckoutTest(unittest.TestCase):
+    def test_no_rule_lets_an_evaluation_read_the_whole_runner(self):
+        # These jobs hold the model's token and run a branch's definition,
+        # and an allow rule for Read covers every path (CLAUDE.md).
+        folder = os.path.join(ROOT, ".github", "workflows")
+        for name, reviews in (("review-eval.yml", 2), ("edit-eval.yml", 1)):
+            with open(os.path.join(folder, name), encoding="utf-8") as file:
+                text = file.read()
+            self.assertEqual(text.count("            --restricted\n"),
+                             reviews, name)
+            for widening in ("--allowedTools", "--allowed-tools",
+                             "--add-dir", "--settings", "--mcp-config"):
+                self.assertNotIn(f"            {widening}", text, name)
+
+
+class LgtmWordsTest(unittest.TestCase):
+    def test_an_improvement_is_not_ready_to_merge_yet(self):
+        # Its evaluations check for harm after the LGTM.
+        self.assertEqual(review_step.IMPROVE_PREFIX,
+                         improve_step.BRANCH_PREFIX)
+        self.assertEqual(review_step.next_after_lgtm("auto/x"),
+                         "ready to merge")
+        self.assertNotIn("ready to merge",
+                         review_step.next_after_lgtm("improve/x"))
+
+
+class ResultsTest(unittest.TestCase):
+    def test_a_missing_report_is_no_wrong_review(self):
+        task = next(t for t in eval_review.load_tasks()
+                    if t["name"] == "clean-operand")
+        with tempfile.TemporaryDirectory() as folder:
+            for attempt, text in ((1, json.dumps(
+                    {"lgtm": True, "summary": "Fine.", "points": []})),
+                    (2, "")):
+                with open(eval_review.findings_file(
+                        folder, "candidate", task["name"], attempt),
+                        "w", encoding="utf-8") as file:
+                    file.write(text)
+            self.assertEqual(
+                eval_review.results([task], folder, ["candidate"], 3),
+                {"tasks": {"clean-operand": {
+                    "candidate": [True, None, None]}}})
 
 
 class MainTest(unittest.TestCase):

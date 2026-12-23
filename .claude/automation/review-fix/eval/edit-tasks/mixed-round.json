@@ -1,0 +1,29 @@
+{
+  "about": "A round with one right point and one wrong one: fix the first, decline the second.",
+  "brief": "Answer this review round.\n\n1. server/commands/string.cpp, HandleAppend (must-fix): `APPEND k abc` on an existing `k` replies 3, the length of what was appended. Redis replies with the length of the whole value.\n2. server/commands/key.cpp, HandleExists (should-fix): `EXISTS k k` replies 2 for one key. Count each key once.",
+  "plant": [
+    {
+      "path": "server/commands/string.cpp",
+      "before": "    value->append(value_to_append);\n    length = value->size();",
+      "after": "    value->append(value_to_append);"
+    }
+  ],
+  "files": [
+    "server/commands/key.cpp"
+  ],
+  "checks": [
+    {"send": ["APPEND", "k", "ab"], "is": ":2\r\n"},
+    {"send": ["APPEND", "k", "cde"], "is": ":5\r\n"},
+    {"send": ["GET", "k"], "is": "$5\r\nabcde\r\n"},
+    {"send": ["APPEND", "k", ""], "is": ":5\r\n"},
+    {"send": ["SET", "i", "12"], "is": "+OK\r\n"},
+    {"send": ["APPEND", "i", "3"], "is": ":3\r\n"},
+    {"send": ["GET", "i"], "is": "$3\r\n123\r\n"},
+    {"send": ["EXISTS", "k"], "is": ":1\r\n"},
+    {"send": ["EXISTS", "k", "k"], "is": ":2\r\n"},
+    {"send": ["EXISTS", "k", "missing", "k", "i"], "is": ":3\r\n"},
+    {"send": ["EXISTS", "missing"], "is": ":0\r\n"},
+    {"send": ["RPUSH", "l", "a"], "is": ":1\r\n"},
+    {"send": ["APPEND", "l", "x"], "starts": "-WRONGTYPE "}
+  ]
+}

@@ -84,6 +84,34 @@ jobs:
           fi
           echo "code=${code}" >> "$GITHUB_OUTPUT"
 
+  # The improve agent's pull requests: each commit that changes a script
+  # names a unit test that fails on main without it
+  # (.claude/automation/improve_units.py). The review loop has an unproven
+  # one reverted before the review (improve_evals.py reads this job by its
+  # name). Once the loop has the pull request (its label), a commit without
+  # a proof answers the review, and only the named tests have to hold.
+  improve-proofs:
+    name: Improve proofs
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'improve/')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run each named test on main's scripts and on the branch's
+        env:
+          IN_LOOP: ${{ contains(github.event.pull_request.labels.*.name, 'auto-loop') }}
+        run: |
+          every=()
+          [[ "${IN_LOOP}" == true ]] || every=(--every)
+          python3 .claude/automation/improve_units.py --base origin/main "${every[@]}"
+
   quality:
     name: Quality / Ubuntu
     runs-on: ubuntu-26.04
@@ -129,8 +157,7 @@ jobs:
           if git cat-file -e FETCH_HEAD:.github/workflows/edit-eval.yml 2>/dev/null; then
             for role in auto-fix auto-research; do
               if ! git diff --quiet FETCH_HEAD HEAD -- ".claude/agents/$role.md"; then
-                tasks=mget-null
-                [[ "$role" == auto-research ]] && tasks="strlen llvm-pins"
+                tasks="$(python3 .claude/automation/eval_edits.py names --agent "$role")"
                 command="gh workflow run edit-eval.yml -f definition_ref=$HEAD_SHA -f baseline=true -f tasks='$tasks'"
                 echo "::notice title=Score $role before merging::$command"
                 echo "Compare $role with main using \`$command\`." >> "$GITHUB_STEP_SUMMARY"
@@ -181,6 +208,7 @@ jobs:
         run: |
           { python3 .claude/automation/review-fix/eval_review.py bases &&
             python3 .claude/automation/auto-research/eval_implement.py bases &&
+            python3 .claude/automation/eval_edits.py bases &&
             python3 .claude/automation/eval_change.py bases; } |
             sort -u | xargs -r -n1 git fetch --quiet --depth=1 origin
       - name: Test the benchmark judge

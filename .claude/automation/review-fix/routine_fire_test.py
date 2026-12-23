@@ -858,6 +858,22 @@ class MainMovedTest(CiCase):
             "text": self.text(144, "automation-upstream-checks")})
         self.assertTrue(routine_fire.PAYLOAD.fullmatch(self.decide()["text"]))
 
+    def test_an_improvement_that_waits_for_its_proofs(self):
+        # An unlabeled draft: next_step.py gives it merges alone, last.
+        listed = self.pull(150, "improve/2026-12-20-41", draft=True)
+        self.pulls[150] = {**listed, "labels": [], "state": "open",
+                           "base": {"ref": "main"}}
+        self.responses[f"{BASE}/pulls/150"] = self.pulls[150]
+        for path in ("issues/150/events", "pulls/150/reviews",
+                     "pulls/150/comments"):
+            self.responses[f"{BASE}/{path}"] = []
+        self.conflict(150)
+        self.assertEqual(self.decide()["text"],
+                         self.text(150, "improve/2026-12-20-41"))
+        self.conflict(139)
+        self.assertEqual(self.decide()["why"],
+                         "needing a merge: #139, #150")
+
     def test_main_moved_on(self):
         self.conflict(139)
         self.then = {1: {f"{BASE}/git/ref/heads/main": {

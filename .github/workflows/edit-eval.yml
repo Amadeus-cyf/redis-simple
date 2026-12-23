@@ -1,7 +1,16 @@
 name: edit-eval
-run-name: edit-eval on ${{ inputs.model }}
+run-name: >-
+  edit-eval${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}
+  on ${{ inputs.model || 'the live model' }}
 
-# The owner dispatches from main. Only the definition text can come from a PR.
+# The owner dispatches from main. A PR supplies only the definition's text
+# and new task files, as data (eval_tasks.py). `candidate` runs on `model`,
+# and main's definitions on the live agents' (models.json). The review loop
+# dispatches it too, with `pr` and `key`, for an improve pull request, to
+# prove its changes and to check that nothing got worse (improve_evals.py,
+# which reads the `results` artifact). On a pull request, a job that runs
+# no repository code and holds no model token posts the scorecard as one
+# comment, edited in place.
 on:
   workflow_dispatch:
     inputs:
@@ -14,19 +23,24 @@ on:
         type: boolean
         default: true
       tasks:
-        description: 'Space-separated selection of mget-null, strlen and llvm-pins (empty runs all)'
+        description: 'Only these tasks, separated by spaces (default: all, see the edit-tasks folders)'
         default: ''
       attempts:
         description: 'Attempts per task and definition, 1 to 5'
         default: '1'
         required: true
       model:
-        description: "The model the agent runs on: the live agents' model, or a newer one to measure before switching (operations.md)"
-        type: choice
-        options:
-          - claude-opus-5-5
-          - claude-opus-5-6
-        default: claude-opus-5-6
+        description: "A newer model to run the candidate on, such as claude-opus-5-6 (empty: the live agents', from main's models.json, which the baseline always runs)"
+        required: false
+        default: ''
+      pr:
+        description: "Post the scorecard on this pull request (the review loop sets it for an improve pull request, improve_evals.py)"
+        required: false
+        default: ''
+      key:
+        description: "With pr: what the review loop asked for, its purpose and version (empty for the owner's runs)"
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -41,7 +55,9 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      base: ${{ steps.plan.outputs.base }}
+      model: ${{ steps.plan.outputs.model }}
+      live: ${{ steps.plan.outputs.live }}
+      schema: ${{ steps.plan.outputs.schema }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,17 +71,29 @@ jobs:
           TASKS: ${{ inputs.tasks }}
           ATTEMPTS: ${{ inputs.attempts }}
           BASELINE: ${{ inputs.baseline }}
+          MODEL: ${{ inputs.model }}
         run: |
           [[ "$REF" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$ ]]
           git fetch --quiet --no-tags origin "$REF"
           candidate=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
           echo "Candidate $candidate and main $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          python3 .claude/automation/models.py --candidate "${MODEL}" >> "$GITHUB_OUTPUT"
+          # The branch's new tasks, as data beside main's: its scorers stay.
+          python3 .claude/automation/eval_tasks.py take --evaluation edit-eval \
+            --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
+          cp -R added/tasks/. .claude/automation/
           python3 .claude/automation/eval_edits.py plan --candidate "$candidate" --into inputs
+          echo "schema=$(python3 .claude/automation/eval_edits.py schema)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
           name: task-inputs
           path: inputs/
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: added-tasks
+          path: added/
+          retention-days: 30
 
   edit:
     name: Propose ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
@@ -97,7 +125,6 @@ jobs:
           marker = secrets.token_hex(20)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('text<<' + marker, (task / 'brief.md').read_text(), marker, sep='\n', file=out)
-              print('schema=' + (task / 'schema.json').read_text(), file=out)
           shutil.rmtree(inputs)
           PY
           git init -q -b evaluation
@@ -108,17 +135,20 @@ jobs:
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The review loop starts this workflow as github-actions, and the
+          # action refuses a bot it is not told of (automation.yml, evals).
+          allowed_bots: github-actions
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}
           claude_args: |
-            --model ${{ inputs.model }}
+            --model ${{ matrix.label == 'candidate' && needs.plan.outputs.model || needs.plan.outputs.live }}
             --effort xhigh
             --max-turns 80
             --tools "Read,Grep,Glob"
-            --allowedTools "Read,Grep,Glob"
             --permission-mode dontAsk
+            --restricted
             --strict-mcp-config
-            --json-schema '${{ steps.brief.outputs.schema }}'
+            --json-schema '${{ needs.plan.outputs.schema }}'
       - name: Save the proposal as data
         if: success() && steps.claude.outputs.structured_output != ''
         env:
@@ -149,18 +179,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v7
-        if: matrix.task != 'llvm-pins'
+        if: matrix.build
         with:
-          ref: ${{ needs.plan.outputs.base }}
+          ref: ${{ matrix.base }}
           path: base
           submodules: true
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
+          name: added-tasks
+          path: ${{ runner.temp }}/added
+      - uses: actions/download-artifact@v8
+        with:
           name: proposal-${{ matrix.key }}
           path: proposal
       - name: Build the grading environment before running any proposed code
-        if: matrix.task != 'llvm-pins'
+        if: matrix.build
         run: |
           docker build --tag redis-simple-edit-check - <<'DOCKERFILE'
           FROM ubuntu:26.04
@@ -171,6 +205,7 @@ jobs:
           TASK: ${{ matrix.task }}
           KEY: ${{ matrix.key }}
         run: |
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." .claude/automation/
           mkdir scores
           python3 .claude/automation/eval_edits.py grade --task "$TASK" \
             --file proposal/answer.json --source base --into "scores/$KEY.txt"
@@ -200,4 +235,82 @@ jobs:
         env:
           MATRIX: ${{ needs.plan.outputs.matrix }}
         shell: bash
-        run: python3 .claude/automation/eval_edits.py score --into scores | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 .claude/automation/eval_edits.py score --into scores --results results.json | tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: scorecard
+          path: scorecard.md
+          retention-days: 90
+      # Each attempt's outcome, for the review loop (improve_evals.py).
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('results.json') != ''
+        with:
+          name: results
+          path: results.json
+          retention-days: 90
+
+  # On a pull request (`pr`), a job that runs no repository code and holds
+  # no model token posts the scorecard as one comment, edited in place.
+  publish:
+    name: Post the scorecard
+    needs: [plan, report]
+    if: >-
+      always() && inputs.pr != '' && needs.plan.result == 'success' &&
+      (needs.report.result == 'success' || needs.report.result == 'failure')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # A scorer that failed may have left no scorecard; the comment says so.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: scorecard
+          path: scorecard
+      - name: Post or edit the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          KEY: ${{ inputs.key }}
+          REF: ${{ inputs.definition_ref }}
+          BASELINE: ${{ inputs.baseline }}
+          MODEL: ${{ needs.plan.outputs.model }}
+          LIVE: ${{ needs.plan.outputs.live }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::pr must be a pull request number"
+            exit 1
+          fi
+          marker="<!-- edit-eval -->"
+          against="alone"
+          [[ "${BASELINE}" == true ]] && against="against main's (on \`${LIVE}\`)"
+          {
+            echo "${marker}"
+            echo "**edit-eval** ran the fix and research agents' definitions at \`${REF}\` ${against}, on main's tasks and grader, on \`${MODEL}\`."
+            echo
+            if [[ ! -s scorecard/scorecard.md ]]; then
+              echo "No scorecard: the scoring job failed. See the run."
+            elif (( $(wc -c < scorecard/scorecard.md) > 60000 )); then
+              echo "The scorecard is too long for a comment: read it in the run's summary."
+            else
+              cat scorecard/scorecard.md
+            fi
+            echo
+            started="by the owner"
+            [[ -n "${KEY}" ]] && started="by the review loop, as \`${KEY}\`"
+            echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}), started ${started}, $(date -u '+%Y-%m-%d %H:%M UTC'). Edited in place on every run. A branch's own new tasks run too, under main's scorer.</sub>"
+          } > comment.md
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and
+              (.body | startswith(\"${marker}\"))) | .id" | head -n 1)"
+          if [[ -n "${id}" ]]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" \
+              -F body=@comment.md --jq .html_url
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
+              -F body=@comment.md --jq .html_url
+          fi
