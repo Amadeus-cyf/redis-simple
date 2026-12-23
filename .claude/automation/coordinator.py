@@ -205,7 +205,7 @@ KIND_LABELS = {
 }
 
 ATTRIBUTION = (
-    "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
     "Co-Authored-By: 久遠寺有珠 <43771138+Amadeus-cyf@users.noreply.github.com>",
 )
 PR_FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"

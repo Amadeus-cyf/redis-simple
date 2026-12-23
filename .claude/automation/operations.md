@@ -303,9 +303,11 @@ gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f attempts
 - A model too new for the action's Claude Code needs the evaluations'
   action moved to a build that knows it first. The Agent jobs' moves with
   the switch.
-- The switch changes every `--model` in `automation.yml` and the
-  evaluations' default in one PR (`ModelTest` keeps them equal). Smoke-test
-  the agents after it merges (step 3 of [Coordinator setup](#coordinator-setup)).
+- The switch changes every `--model` in `automation.yml` and
+  `change-eval.yml`, the evaluations' default, and the version in
+  `coordinator.ATTRIBUTION` in one PR (`ModelTest` keeps them equal).
+  Smoke-test the agents after it merges (step 3 of
+  [Coordinator setup](#coordinator-setup)).
 
 ## Optional cloud routine
 
