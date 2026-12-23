@@ -213,3 +213,6 @@
 - 2026-12-24 · #234 · HIDDEN leaves evaluation answers readable in review-fix/README.md, auto-research/README.md and eval_edits_test.py · 3 files · should-fix
 - 2026-12-24 · #234 · most single-file entries of HIDDEN are held by no test · 3 of 3 entries removed one at a time still pass · nit
 - 2026-12-24 · #234 · review-eval.yml's comment that the base checkout holds no answer is wrong for a later base · 1 comment · nit
+- 2026-12-24 · #234 · review round 1 answered: merged main, HIDDEN became patterns covering every file that names a task, workflow test reads rm -rf arguments · 3 inline points fixed, 1 body nit left to the owner; 806 automation tests pass, 15 of 15 planted mistakes fail a test
+- 2026-12-24 · #234 · cause: a test that matched a whole workflow line broke when #230 added an argument to that line, and the branch's own CI could not show it · 805 tests, 1 failure on the merged tree against 680 passing on the branch
+- 2026-12-24 · #234 · the Claude GitHub App cannot push a commit that edits .github/workflows/ (no `workflows` permission), but a merge of main that brings main's workflow changes is accepted · 1 push refused, 1 accepted
