@@ -334,6 +334,12 @@ the diff, expected rows and controls where available.
   `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/redis-simple`
   stops them, and an improve draft then stays one; implementation-eval
   costs about an hour of Opus per run.
+- **`/code-review` against the review agent** is off until
+  `gh variable set REVIEW_COMPARE --body on --repo Amadeus-cyf/redis-simple`.
+  Each pull request costs one more review and one run that tries to prove
+  the points. It waits while Claude waits, except when started by hand:
+  `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
+  run fails twice is left out; a usage limit counts as no try.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each

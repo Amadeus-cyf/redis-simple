@@ -856,7 +856,8 @@ class ModelTest(unittest.TestCase):
                 ("automation.yml", "${{ needs.decide.outputs.model }}", 3),
                 ("change-eval.yml", "${{ needs.plan.outputs.model }}", 2),
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
-                ("implementation-eval.yml", pick, 1)):
+                ("implementation-eval.yml", pick, 1),
+                ("review-compare.yml", "${{ needs.pick.outputs.model }}", 2)):
             text = self.read(name)
             self.assertEqual(re.findall(r"--model (.+)", text),
                              [source] * count, name)
@@ -877,7 +878,7 @@ class ModelTest(unittest.TestCase):
                                      self.read(name)))
                 for name in ("automation.yml", "change-eval.yml",
                              "review-eval.yml", "edit-eval.yml",
-                             "implementation-eval.yml")}
+                             "implementation-eval.yml", "review-compare.yml")}
         self.assertEqual(len(set.union(*pins.values())), 1, pins)
 
     def test_the_commit_credit_names_it(self):

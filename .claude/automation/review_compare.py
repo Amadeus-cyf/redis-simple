@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""Compares Claude Code's own /code-review with the review agent, on the
+first review of each new pull request (review-compare.yml).
+
+  pick    the oldest pull request whose first review is not compared yet.
+          Its head is the commit the review agent read.
+  isolate drops every later commit from the checkout, since the fixes tell
+          what the review said.
+  pool    after /code-review read the same commit, puts the must-fix and
+          should-fix points of both into one list, shuffled and without
+          their source, for the agent that tries to prove each.
+  record  checks that agent's answers, counts what each reviewer proved,
+          and writes it to one issue. After TARGET pull requests a last
+          comment gives the totals, and the owner decides which stays.
+
+/code-review and the proving agent run in eval_sandbox.sh's sandbox, which
+reaches Claude's API and nothing else, so neither can read the posted
+review. No model scores a review: a point counts when a command showed it,
+or for a text when two quoted lines contradict each other, which `record`
+looks up in the files.
+
+Usage: review_compare.py pick [--pr N]
+       review_compare.py isolate --base SHA --tree DIR
+       review_compare.py pool --pr N --head SHA --second FILE --out DIR
+       review_compare.py record --pr N --head SHA --pool DIR --answers FILE
+           --tree DIR --transcripts DIR
+"""
+
+import argparse
+import datetime
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+
+import loop_paths
+
+loop_paths.include(loop_paths.REVIEW)
+import coordinator  # noqa: E402
+import model_quota  # noqa: E402
+import review_body  # noqa: E402
+import review_step  # noqa: E402
+from gh_rest import Rest, RestError  # noqa: E402
+from review_loop import Writer  # noqa: E402
+
+REPOSITORY = review_step.REPOSITORY
+BASE = f"repos/{REPOSITORY}"
+BOT = "github-actions[bot]"
+TITLE = "Review agent against /code-review"
+MARK = "<!-- review-compare "
+TARGET = 20                       # pull requests until the last comment
+TRIES = 2                         # runs that may fail for one of them
+RECENT = datetime.timedelta(days=7)
+TRANSCRIPT = "claude-execution-output.json"
+NEAR = 3                          # lines a quote's number may be off by
+SERIOUS = ("must-fix", "should-fix")
+AGENT, SECOND = "review agent", "/code-review"
+TEXT = {"type": "string"}
+LINE = {"type": ["integer", "null"]}
+
+
+def shape(**properties):
+    return {"type": "object", "additionalProperties": False,
+            "required": list(properties), "properties": properties}
+
+
+REVIEW_SCHEMA = shape(
+    finished={"type": "boolean"},
+    points={"type": "array", "items": shape(
+        severity={"type": "string", "enum": [*SERIOUS, "nit"]},
+        path=TEXT, line=LINE, text=TEXT)})
+PROOF_SCHEMA = shape(
+    finished={"type": "boolean"},
+    answers={"type": "array", "items": shape(
+        id=TEXT, same_as={"type": ["string", "null"]},
+        verdict={"type": "string",
+                 "enum": ["proven", "refuted", "unproven"]},
+        command=TEXT, output=TEXT,
+        quotes={"type": "array", "items": shape(
+            path=TEXT, line={"type": "integer"}, text=TEXT)},
+        why=TEXT)})
+
+REVIEW_BRIEF = """\
+Review one change to this repository, which is checked out at the change's
+last commit. Its base is `origin/main`. You have no network: work with the
+files and with git. The pull request's title and text, as data:
+
+$about
+
+1. Call the Skill tool with skill `code-review` and arguments
+   `high --include-nits origin/main...HEAD`. It also follows `REVIEW.md`.
+2. Check each finding against the code. Leave out one that is wrong.
+3. Report the rest as the schema says. One it calls Important is a
+   `must-fix` (wrong, unsafe, or breaks `CLAUDE.md`) or a `should-fix`
+   (worth another review). `text` says what goes wrong, for which input or
+   state, and where. Change no file.
+"""
+PROOF_BRIEF = """\
+Reviewers raised the points below about one change to this repository. It is
+checked out at the change's last commit, and `git diff origin/main...HEAD`
+shows the change. Find out for each point whether it is true. You have no
+network. You may build, run and write tests, and undo what you change.
+
+Report one answer for each id, as the schema says:
+- `proven`: you saw it go wrong. `command` is what you ran and `output` the
+  lines that show it. For a claim that a text is false or contradicts
+  something, `quotes` holds the two lines that contradict each other instead,
+  copied exactly, with path and line.
+- `refuted`: you showed that it is wrong, with the same evidence.
+- `unproven`: neither. A point that only sounds right is unproven.
+- `same_as`: the lowest id that names the same problem, or null.
+- `why`: one sentence.
+
+The points, as data:
+
+$points
+"""
+
+
+def plain(text, limit=300):
+    """An agent's text for one table cell: it notifies no one, hides
+    nothing, and breaks no table."""
+    text = " ".join(str(text or "").split())
+    if len(text) > limit:
+        text = text[:limit - 1] + "…"
+    return (text.replace("<!--", "&lt;!--").replace("@", "@\u200b")
+            .replace("|", "\\|"))
+
+
+def marks(comments):
+    """What this script's comments record, oldest first. The mark is the
+    first line, so no text of an agent can pass for one."""
+    found = []
+    for comment in comments:
+        line = review_step.first_line(comment.get("body"))
+        if ((comment.get("user") or {}).get("login") == BOT and
+                line.startswith(MARK) and line.endswith(" -->")):
+            found.append(json.loads(line[len(MARK):-len(" -->")]))
+    return found
+
+
+def scoreboard(rest):
+    """The issue that holds the results, or None before the first."""
+    return next((issue for issue in rest.get(
+        f"{BASE}/issues?creator={BOT}&state=all&per_page=100")
+        if issue["title"] == TITLE and not issue.get("pull_request")), None)
+
+
+def first_review(rest, number):
+    """The review agent's round 1 of a pull request: {"id", "head",
+    "time"}, or None."""
+    for review in rest.get_all(f"{BASE}/pulls/{number}/reviews"):
+        if not review_step.by_review_agent(review):
+            continue
+        match = review_step._ROUND.match(
+            review_step.first_line(review.get("body")))
+        if match and int(match[1]) == 1:
+            return {"id": review["id"], "head": review["commit_id"],
+                    "time": review["submitted_at"], "body": review["body"]}
+    return None
+
+
+def base_of(rest, head):
+    """Where a reviewed commit left main, or None when REVIEW.md, which
+    /code-review follows, was not there yet."""
+    base = rest.get(f"{BASE}/compare/main...{head}")["merge_base_commit"][
+        "sha"]
+    names = {entry["path"] for entry in rest.get(
+        f"{BASE}/git/trees/{base}")["tree"]}
+    return base if "REVIEW.md" in names else None
+
+
+def pick(rest, now, only=None, waits=None):
+    """(pull request, its first review, why). Both are None when nothing
+    is due. The review says where its commit left main, as "base"."""
+    issue = scoreboard(rest)
+    found = marks(rest.get_all(
+        f"{BASE}/issues/{issue['number']}/comments")) if issue else []
+    done = [mark for mark in found if mark["kind"] == "result"]
+    if len(done) >= TARGET and not only:
+        return None, None, f"{len(done)} pull requests are compared"
+    over = {mark["pr"] for mark in done}
+    over |= {mark["pr"] for mark in found if sum(
+        other.get("pr") == mark["pr"] for other in found) >= TRIES}
+    pulls = [rest.get(f"{BASE}/pulls/{only}")] if only else sorted(rest.get(
+        f"{BASE}/pulls?state=all&sort=updated&direction=desc&per_page=30"),
+        key=lambda pull: pull["number"])
+    for pull in pulls:
+        if ((pull["head"].get("repo") or {}).get("full_name") != REPOSITORY or
+                pull["number"] in over and not only):
+            continue
+        review = first_review(rest, pull["number"])
+        if not review or not only and now - review_step.parse_time(
+                review["time"]) > RECENT:
+            continue
+        review["base"] = base_of(rest, review["head"])
+        if not review["base"]:
+            continue
+        why = waits and not only and waits()
+        if why:
+            return None, None, why
+        return pull, review, f"#{pull['number']} at {review['head'][:7]}"
+    return None, None, "no first review is left to compare"
+
+
+def isolate(tree, base):
+    """Leaves a checkout with its own commit's history and origin/main at
+    `base`, and nothing that came later."""
+    def git(*arguments):
+        return subprocess.run(["git", "-C", tree, *arguments], check=True,
+                              capture_output=True, text=True).stdout
+    head = git("rev-parse", "HEAD").strip()
+    git("checkout", "--quiet", "--detach")
+    for ref in git("for-each-ref", "--format=%(refname)").split():
+        git("update-ref", "--no-deref", "-d", ref)
+    git("update-ref", "refs/remotes/origin/main", base)
+    git("symbolic-ref", "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main")
+    for name in ("FETCH_HEAD", "ORIG_HEAD"):
+        path = os.path.join(tree, git("rev-parse", "--git-path", name).strip())
+        if os.path.exists(path):
+            os.remove(path)
+    git("reflog", "expire", "--expire=now", "--all")
+    git("gc", "--quiet", "--prune=now")
+    kept = set(git("rev-list", head, base).split())
+    found = {line.split()[0] for line in git(
+        "cat-file", "--batch-all-objects", "--batch-check").splitlines()
+        if line.split()[1] == "commit"}
+    if found != kept:
+        raise ValueError(f"{len(found - kept)} later commits are left")
+
+
+def listed_points(body):
+    """The must-fix and should-fix points that only a review's body holds,
+    read as review_body.body_points counts them."""
+    points, section = [], None
+    for line in (body or "").replace("\r", "").split("\n"):
+        if heading := review_body.HEADING.match(line.strip()):
+            section = review_body.severity_name(heading[1])
+        elif review_body.ANY_HEADING.match(line.strip()):
+            section = None
+        elif tagged := review_body.TAGGED_ITEM.match(line):
+            points.append([review_body.severity_name(tagged[1]), tagged[2]])
+        elif section and review_body.ITEM.match(line):
+            points.append([section, review_body.ITEM.sub("", line)])
+        elif points and line.startswith("  "):
+            points[-1][1] += "\n" + line.strip()
+    return [{"severity": severity, "path": "", "line": None,
+             "text": text.strip()} for severity, text in points
+            if severity in SERIOUS]
+
+
+def agent_points(rest, number, review):
+    """The review agent's points in its first review."""
+    points = []
+    for comment in rest.get_all(f"{BASE}/pulls/{number}/comments"):
+        match = review_step._POINT.match(
+            review_step.first_line(comment.get("body")))
+        if (match and comment.get("pull_request_review_id") == review["id"]
+                and review_step.by_review_agent(comment)):
+            points.append({
+                "severity": review_body.severity_name(match[1]),
+                "path": comment["path"],
+                "line": comment.get("original_line") or comment.get("line"),
+                "text": comment["body"].split("\n", 1)[-1].strip()})
+    return [point for point in points if point["severity"] in SERIOUS
+            ] + listed_points(review["body"])
+
+
+def pool(first, second, seed):
+    """(the points without their source, the source of each id)."""
+    points = [(AGENT, point) for point in first] + [
+        (SECOND, point) for point in second if point["severity"] in SERIOUS]
+    random.Random(seed).shuffle(points)
+    return ([{"id": f"P{index}", "path": point["path"], "line": point["line"],
+              "text": point["text"]}
+             for index, (_, point) in enumerate(points, 1)],
+            {f"P{index}": source
+             for index, (source, _) in enumerate(points, 1)})
+
+
+def quoted(tree, quote):
+    """Whether the files hold a quoted line where the answer says."""
+    path = os.path.realpath(os.path.join(tree, quote["path"]))
+    text = " ".join(quote["text"].split())
+    if not text or not path.startswith(os.path.realpath(tree) + os.sep):
+        return False
+    try:
+        with open(path, encoding="utf-8") as file:
+            lines = file.read().split("\n")
+    except (OSError, UnicodeDecodeError):
+        return False
+    start = max(quote["line"] - 1 - NEAR, 0)
+    return any(text in " ".join(line.split())
+               for line in lines[start:quote["line"] + NEAR])
+
+
+def shown(answer, tree):
+    """Whether a proven answer has its evidence: a command with what it
+    printed, or two different lines that are in the files."""
+    if answer["verdict"] != "proven":
+        return False
+    if answer["command"].strip() and answer["output"].strip():
+        return True
+    places = {(quote["path"], quote["line"]) for quote in answer["quotes"]
+              if quoted(tree, quote)}
+    return len(places) >= 2
+
+
+def judge(sources, answers, tree):
+    """{id: (problem, proven)}: `problem` is the id that stands for every
+    point on the same problem, which is proven when one of them is."""
+    by_id = {answer["id"]: answer for answer in answers
+             if answer["id"] in sources}
+
+    def root(name, seen=()):
+        other = (by_id.get(name) or {}).get("same_as")
+        return (name if other not in sources or other == name or other in seen
+                else root(other, (*seen, name)))
+    roots = {name: root(name) for name in sources}
+    proven = {roots[name] for name, answer in by_id.items()
+              if shown(answer, tree)}
+    return {name: (roots[name], roots[name] in proven) for name in sources}
+
+
+def tally(sources, judged):
+    """For each reviewer: the problems it raised, how many are proven, and
+    how many of these only it found."""
+    proven = {side: {judged[name][0] for name, source in sources.items()
+                     if source == side and judged[name][1]}
+              for side in (AGENT, SECOND)}
+    raised = {side: {judged[name][0] for name, source in sources.items()
+                     if source == side} for side in (AGENT, SECOND)}
+    return {side: {"raised": len(raised[side]), "proven": len(proven[side]),
+                   "alone": len(proven[side] - proven[other])}
+            for side, other in ((AGENT, SECOND), (SECOND, AGENT))}
+
+
+def cost(events):
+    """The dollars a transcript reports, or None."""
+    last = events[-1] if isinstance(events, list) and events else None
+    value = last.get("total_cost_usd") if isinstance(last, dict) else None
+    return round(value, 2) if type(value) in (int, float) else None
+
+
+def agent_transcript(rest, log, number, head):
+    """The review agent's transcript of a pull request's first review."""
+    for record in log:
+        if (record.get("action") == "review" and record.get("agent") and
+                record.get("pr") == number and record.get("head") == head and
+                record.get("outcome") == "success"):
+            return coordinator.transcript(rest, record.get("run"),
+                                          record.get("slot", 1))
+    return None
+
+
+def totals(results):
+    """The table over every compared pull request."""
+    rows = []
+    for side in (AGENT, SECOND):
+        count = {key: sum(mark["counts"][side][key] for mark in results)
+                 for key in ("raised", "proven", "alone")}
+        spent = [mark["costs"].get(side) for mark in results]
+        known = [value for value in spent if value is not None]
+        rows.append(
+            f"| {side} | {count['proven']} | {count['alone']} | "
+            f"{count['raised'] - count['proven']} | " +
+            (f"${sum(known) / len(known):.2f}" if known else "—") + " |")
+    return "\n".join([
+        "| Reviewer | Proven problems | Only it found | Not proven | "
+        "Cost of a review |", "| --- | --- | --- | --- | --- |", *rows])
+
+
+def result_comment(number, head, points, sources, answers, judged, costs,
+                   run_url):
+    counts = tally(sources, judged)
+    mark = {"kind": "result", "pr": number, "head": head, "counts": counts,
+            "costs": costs}
+    by_id = {answer["id"]: answer for answer in answers}
+    rows = [f"| {name} | {sources[name]} | "
+            f"{'yes' if judged[name][1] else 'no'}"
+            f"{'' if judged[name][0] == name else ', as ' + judged[name][0]}"
+            f" | `{plain(point['path'], 120)}` {plain(point['text'])} | "
+            f"{plain((by_id.get(name) or {}).get('why'), 200)} |"
+            for point in points for name in [point["id"]]]
+    lines = [f"{MARK}{json.dumps(mark, separators=(',', ':'))} -->",
+             f"**Pull request {number} at {head[:7]}**", "", totals([mark])]
+    if rows:
+        lines += ["", "| | Raised by | Proven | Point | Why |",
+                  "| --- | --- | --- | --- | --- |", *rows]
+    return "\n".join([*lines, "", f"<sub>[This run]({run_url}).</sub>"])
+
+
+def write(rest, writer, comment):
+    """Posts a comment on the issue, made if there is none, then brings the
+    issue's own table up to date and says when the last one is in."""
+    issue = scoreboard(rest) or writer.send(
+        "POST", f"{BASE}/issues", {"title": TITLE, "body": "Starting."})
+    path = f"{BASE}/issues/{issue['number']}"
+    before = marks(rest.get_all(f"{path}/comments"))
+    writer.send("POST", f"{path}/comments", {"body": comment})
+    mark, = marks([{"user": {"login": BOT}, "body": comment}])
+    results = [other for other in [*before, mark]
+               if other["kind"] == "result"]
+    if mark["kind"] != "result":
+        return
+    table = totals(results)
+    writer.send("PATCH", path, {"body": (
+        f"The first review of {len(results)} of {TARGET} pull requests, by "
+        f"both reviewers at the same commit.\n\n{table}\n\nAn agent that did "
+        "not know who raised a point tried to prove it. Not proven does not "
+        "mean wrong. `.claude/automation/review_compare.py` writes this.")})
+    if len(results) == TARGET:
+        writer.send("POST", f"{path}/comments", {"body": (
+            f"**{TARGET} pull requests are compared.** The owner decides "
+            f"which reviewer stays.\n\n{table}")})
+
+
+def read(*path):
+    """A JSON file's value, or None without a readable one."""
+    try:
+        with open(os.path.join(*path), encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, ValueError):
+        return None
+
+
+def whole(path, key):
+    """An agent's report with a finished list, or None."""
+    report = read(path)
+    if not isinstance(report, dict) or report.get("finished") is not True:
+        return None
+    return report.get(key)
+
+
+def fill(template, **values):
+    return re.sub(r"\$(\w+)", lambda match: values[match[1]], template)
+
+
+def run_log():
+    return coordinator.read_log(coordinator.read_text("state/runs.jsonl"))
+
+
+def quota(rest, now):
+    """Why Claude's agents wait now, or None, by the loops' run log."""
+    log = run_log()
+    return (coordinator.limit_waits(log, now) or coordinator.pace_waits(
+        lambda: coordinator.weekly_reading(
+            rest, coordinator.own_log(log, "live", "main"), now), now))
+
+
+def choose(rest, only, now):
+    pull, review, why = pick(rest, now, only, lambda: quota(rest, now))
+    print(why)
+    coordinator.write_summary(why + "\n")
+    values = dict.fromkeys(("pr", "head", "base", "brief"), "")
+    if pull:
+        values = {"pr": str(pull["number"]), "head": review["head"],
+                  "base": review["base"], "brief": fill(
+                      REVIEW_BRIEF,
+                      about=f"# {pull['title']}\n\n{pull['body'] or ''}")}
+    for name, value in values.items():
+        coordinator.write_output(name, value)
+    coordinator.write_output("schema", json.dumps(REVIEW_SCHEMA))
+    coordinator.write_output("model", coordinator.models.live())
+
+
+def pool_points(rest, number, head, second, out):
+    found = whole(second, "points")
+    if found is None:
+        raise ValueError("/code-review did not finish")
+    points, sources = pool(
+        agent_points(rest, number, first_review(rest, number)), found, head)
+    for folder, value in (("points", points), ("sources", sources)):
+        os.makedirs(os.path.join(out, folder), exist_ok=True)
+        with open(os.path.join(out, folder, f"{folder}.json"), "w",
+                  encoding="utf-8") as file:
+            json.dump(value, file)
+    coordinator.write_output("count", str(len(points)))
+    coordinator.write_output("brief", fill(
+        PROOF_BRIEF, points=json.dumps(points, indent=1)))
+    coordinator.write_output("schema", json.dumps(PROOF_SCHEMA))
+
+
+def record(rest, writer, arguments, url):
+    number, head = arguments.pr, arguments.head
+    points = read(arguments.pool, "points", "points.json")
+    sources = read(arguments.pool, "sources", "sources.json")
+    answers = [] if points == [] else whole(arguments.answers, "answers")
+    transcripts = [read(arguments.transcripts, name, TRANSCRIPT)
+                   for name in ("second", "proof")]
+    if any(model_quota.rejection(events) is not None
+           for events in transcripts):
+        print("a usage limit stopped it, which is no try")
+        return
+    if points is None or sources is None or answers is None:
+        mark = {"kind": "failed", "pr": number, "head": head}
+        write(rest, writer, f"{MARK}{json.dumps(mark)} -->\nPull request "
+              f"{number}: [a run]({url}) did not finish. It is tried "
+              f"{TRIES} times.")
+        return
+    costs = {AGENT: cost(agent_transcript(rest, run_log(), number, head)),
+             SECOND: cost(transcripts[0])}
+    write(rest, writer, result_comment(
+        number, head, points, sources, answers,
+        judge(sources, answers, arguments.tree), costs, url))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("pick").add_argument("--pr", default="")
+    for name, options in (
+            ("isolate", ("base", "tree")),
+            ("pool", ("pr", "head", "second", "out")),
+            ("record", ("pr", "head", "pool", "answers", "tree",
+                        "transcripts"))):
+        command = commands.add_parser(name)
+        for option in options:
+            command.add_argument(f"--{option}", required=True,
+                                 type=int if option == "pr" else str)
+    arguments = parser.parse_args(argv)
+    try:
+        if arguments.command == "pick":
+            choose(Rest(), int(arguments.pr) if arguments.pr else None,
+                   datetime.datetime.now(datetime.timezone.utc))
+        elif arguments.command == "isolate":
+            isolate(arguments.tree, arguments.base)
+        elif arguments.command == "pool":
+            pool_points(Rest(), arguments.pr, arguments.head,
+                        arguments.second, arguments.out)
+        else:
+            record(Rest(), Writer(), arguments, os.environ["RUN_URL"])
+    except (RestError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,285 @@
+name: review-compare
+
+# Claude Code's own /code-review against the review agent, on the first
+# review of each new pull request (.claude/automation/review_compare.py).
+# It changes nothing in the loop: the results go to one issue, and after 20
+# pull requests the owner decides which reviewer stays. Off until the
+# repository variable REVIEW_COMPARE is `on`.
+on:
+  workflow_run:
+    workflows: [auto-review-fix]
+    types: [completed]
+  schedule:
+    - cron: '52 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Compare on this pull request now, without waiting for the week''s pace'
+        type: string
+        default: ''
+
+concurrency:
+  group: review-compare
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  pick:
+    name: Pick
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (vars.REVIEW_COMPARE == 'on' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.pick.outputs.pr }}
+      head: ${{ steps.pick.outputs.head }}
+      base: ${{ steps.pick.outputs.base }}
+      brief: ${{ steps.pick.outputs.brief }}
+      schema: ${{ steps.pick.outputs.schema }}
+      model: ${{ steps.pick.outputs.model }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the run log
+        run: |
+          mkdir -p state
+          git fetch --quiet --depth=1 origin auto-research-state
+          git show FETCH_HEAD:runs.jsonl > state/runs.jsonl
+      - name: Pick a pull request
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: python3 .claude/automation/review_compare.py pick --pr "${PR}"
+
+  second:
+    name: /code-review
+    needs: pick
+    if: needs.pick.outputs.pr != ''
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pick.outputs.head }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: automation
+          sparse-checkout: .claude/automation
+          persist-credentials: false
+      - name: Move the scripts out of the checkout
+        run: mv automation "${RUNNER_TEMP}/automation"
+      - name: Drop every later commit
+        env:
+          BASE: ${{ needs.pick.outputs.base }}
+        run: >-
+          python3 "${RUNNER_TEMP}/automation/.claude/automation/review_compare.py"
+          isolate --base "${BASE}" --tree .
+      - name: Install valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: >-
+          "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
+          "${RUNNER_TEMP}/sandbox" .
+      - name: Run the agent
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The loop that woke this may have been started by a bot, which
+          # the action refuses unless it is told of it (automation.yml).
+          allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          prompt: ${{ needs.pick.outputs.brief }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+          claude_args: |
+            --model ${{ needs.pick.outputs.model }}
+            --effort xhigh
+            --max-turns 400
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ needs.pick.outputs.schema }}'
+      - name: Keep the report and the transcript
+        if: always()
+        env:
+          REPORT: ${{ steps.claude.outputs.structured_output }}
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/run"
+          printf '%s' "${REPORT}" > "${RUNNER_TEMP}/run/report.json"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: second
+          path: ${{ runner.temp }}/run/
+          retention-days: 90
+
+  pool:
+    name: Pool the points
+    needs: [pick, second]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      count: ${{ steps.pool.outputs.count }}
+      brief: ${{ steps.pool.outputs.brief }}
+      schema: ${{ steps.pool.outputs.schema }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: second
+          path: ${{ runner.temp }}/second
+      - name: Pool the points
+        id: pool
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.pick.outputs.pr }}
+          HEAD: ${{ needs.pick.outputs.head }}
+        run: >-
+          python3 .claude/automation/review_compare.py pool --pr "${PR}"
+          --head "${HEAD}" --second "${RUNNER_TEMP}/second/report.json"
+          --out pool
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pool
+          path: pool/
+          retention-days: 90
+
+  # Not told who raised which point.
+  proof:
+    name: Try to prove each point
+    needs: [pick, pool]
+    if: needs.pool.outputs.count != '0'
+    environment: auto-research
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pick.outputs.head }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: automation
+          sparse-checkout: .claude/automation
+          persist-credentials: false
+      - name: Move the scripts out of the checkout
+        run: mv automation "${RUNNER_TEMP}/automation"
+      - name: Drop every later commit
+        env:
+          BASE: ${{ needs.pick.outputs.base }}
+        run: >-
+          python3 "${RUNNER_TEMP}/automation/.claude/automation/review_compare.py"
+          isolate --base "${BASE}" --tree .
+      - name: Install valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: >-
+          "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
+          "${RUNNER_TEMP}/sandbox" .
+      - name: Run the agent
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The loop that woke this may have been started by a bot, which
+          # the action refuses unless it is told of it (automation.yml).
+          allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          prompt: ${{ needs.pool.outputs.brief }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+          claude_args: |
+            --model ${{ needs.pick.outputs.model }}
+            --effort xhigh
+            --max-turns 400
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ needs.pool.outputs.schema }}'
+      - name: Keep the report and the transcript
+        if: always()
+        env:
+          REPORT: ${{ steps.claude.outputs.structured_output }}
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/run"
+          printf '%s' "${REPORT}" > "${RUNNER_TEMP}/run/report.json"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: proof
+          path: ${{ runner.temp }}/run/
+          retention-days: 90
+
+  record:
+    name: Record the result
+    needs: [pick, second, pool, proof]
+    if: always() && needs.pick.outputs.pr != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read        # the reports and the transcripts
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pick.outputs.head }}
+          path: reviewed
+          persist-credentials: false
+      # gh keeps each artifact in a folder of its own. download-artifact
+      # unpacks a run's only one straight into its path.
+      - name: Download what the jobs left
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+        run: gh run download "${RUN}" --repo "${GITHUB_REPOSITORY}" --dir results || mkdir -p results
+      - name: Read the run log
+        run: |
+          mkdir -p state
+          git fetch --quiet --depth=1 origin auto-research-state
+          git show FETCH_HEAD:runs.jsonl > state/runs.jsonl
+      - name: Record the result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.pick.outputs.pr }}
+          HEAD: ${{ needs.pick.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          python3 .claude/automation/review_compare.py record --pr "${PR}"
+          --head "${HEAD}" --pool results/pool
+          --answers results/proof/report.json --tree reviewed
+          --transcripts results

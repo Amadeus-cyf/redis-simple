@@ -1379,10 +1379,10 @@ READING_TRIES = 3
 TRANSCRIPT_BYTES = 32 * 1024 * 1024
 
 
-def transcript_reading(rest, run, slot, repository=REPOSITORY):
-    """model_quota.weekly's reading from the transcript that agent `slot`
-    of workflow run `run` uploaded (automation.yml names them
-    `transcript` and `transcript-2`, for either loop), or None."""
+def transcript(rest, run, slot, repository=REPOSITORY):
+    """The events of the transcript that agent `slot` of workflow run `run`
+    uploaded (automation.yml names them `transcript` and `transcript-2`,
+    for either loop), or None."""
     name = "transcript" if slot == 1 else f"transcript-{slot}"
     try:
         artifacts = rest.get_all(
@@ -1400,7 +1400,15 @@ def transcript_reading(rest, run, slot, repository=REPOSITORY):
             entry = file.getinfo("claude-execution-output.json")
             if entry.file_size > TRANSCRIPT_BYTES:
                 return None
-            return model_quota.weekly(json.loads(file.read(entry)))
+            return json.loads(file.read(entry))
+    except Exception:  # noqa: BLE001: a reading never fails a run.
+        return None
+
+
+def transcript_reading(rest, run, slot, repository=REPOSITORY):
+    """model_quota.weekly's reading from that transcript, or None."""
+    try:
+        return model_quota.weekly(transcript(rest, run, slot, repository))
     except Exception:  # noqa: BLE001: a reading never fails a run.
         return None
 
