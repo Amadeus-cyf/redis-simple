@@ -249,3 +249,6 @@
 - 2026-12-24 · #239 · observe reads a point's first answer instead of its last · should-fix · 1 real case since 2026-11-16: #136 point 1.1, answered instead of fixed
 - 2026-12-24 · #239 · first week's cost per PR leaves out runs from before the window, with no mark · should-fix · #210: $2.03 shown, $6.40 actual
 - 2026-12-24 · #239 · title match counts feature PR #152 as a correction · nit · 5 of the 11 PRs found since 2026-11-16
+- 2026-12-24 · #238 · round 1's three points (release used up on a push, released merge ahead of main's fix-ci, operations.md) verified in 80dd852 · 2 should-fix, 1 nit resolved
+- 2026-12-24 · #238 · when a released merge waits for main's fix-ci, the skip list keeps the release, so a held improve/ settle step goes first and no agent starts while the label stays on · should-fix, 0 of 4 simulated runs started an agent, against 4 of 4 with skip = held_prs(log)
+- 2026-12-24 · #238 · the pull request's description covers only its first commit · nit
