@@ -9,6 +9,7 @@ import datetime
 import os
 import sys
 import unittest
+import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
@@ -78,11 +79,11 @@ class StartedTest(unittest.TestCase):
 
 
 class ChooseTest(unittest.TestCase):
-    def choose(self, pulls, runs=(), files=None):
+    def choose(self, pulls, runs=(), files=None, now=NOW):
         files = files or {}
         return change_judge.choose(
             pulls, lambda number: files.get(number, [AGENT]), list(runs),
-            NOW)
+            now)
 
     def test_the_first_ready_pull_request_with_an_ungraded_version(self):
         version = change_judge.key([AGENT])
@@ -93,6 +94,20 @@ class ChooseTest(unittest.TestCase):
                                   "head": f"{9:040d}",
                                   "attempts": change_judge.ATTEMPTS})
         self.assertIn("no run has graded", why)
+
+    def test_a_change_to_the_rules_alone_comes_last(self):
+        # A server change that edits a sentence of CLAUDE.md.
+        rules = {"filename": "CLAUDE.md", "status": "modified",
+                 "sha": "6" * 40}
+        files = {8: [SERVER, rules], 9: [rules], 10: [rules, AGENT]}
+        pulls = [pull(8), pull(9), pull(10)]
+        choice, _ = self.choose(pulls, files=files)
+        self.assertEqual(choice["pr"], 10)
+        # Once that one is graded, the first of them.
+        graded = [run(10, change_judge.key(files[10]))]
+        choice, _ = self.choose(pulls, graded, files=files)
+        self.assertEqual((choice["pr"], choice["key"]),
+                         (8, change_judge.key([rules])))
 
     def test_a_graded_version_waits_for_a_new_one(self):
         version = change_judge.key([AGENT])
@@ -125,6 +140,21 @@ class ChooseTest(unittest.TestCase):
         runs[1] = run(2, "b" * 12, when=before)
         choice, _ = self.choose([pull(9)], runs)
         self.assertEqual(choice["pr"], 9)
+
+    def test_the_day_that_runs_is_tokyos_too(self):
+        # 01:00 on the 15th in Tokyo, still the 14th in UTC.
+        now = datetime.datetime(2026, 12, 14, 16, 0, tzinfo=UTC)
+        yesterday = datetime.datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
+        today = datetime.datetime(2026, 12, 14, 15, 30, tzinfo=UTC)
+        choice, _ = self.choose(
+            [pull(9)], [run(1, "a" * 12, when=yesterday),
+                        run(2, "b" * 12, when=yesterday)], now=now)
+        self.assertEqual(choice["pr"], 9)
+        choice, why = self.choose(
+            [pull(9)], [run(1, "a" * 12, when=today),
+                        run(2, "b" * 12, when=today)], now=now)
+        self.assertIsNone(choice)
+        self.assertIn("2 gradings started today", why)
 
 
 class FakeRest:
@@ -171,12 +201,32 @@ class PendingTest(unittest.TestCase):
         choice, _ = change_judge.pending(rest, NOW, max_auto=2)
         self.assertEqual(choice["pr"], 6)
 
-    def test_it_asks_github_nothing_while_claude_waits(self):
+    def test_it_asks_github_nothing_during_a_usage_limit(self):
         rest = FakeRest(error=AssertionError("asked GitHub"))
-        choice, why = change_judge.pending(rest, NOW, waits="a usage limit")
+        choice, why = change_judge.pending(rest, NOW, limit="a usage limit")
         self.assertIsNone(choice)
         self.assertEqual(why, "Claude waits: a usage limit")
         self.assertEqual(rest.paths, [])
+
+    def test_it_asks_for_the_weeks_pace_only_with_a_version_to_grade(self):
+        # Reading the week's quota downloads a transcript.
+        version = change_judge.key([AGENT])
+        for pulls, runs in (([], []), ([pull(9, draft=True)], []),
+                            ([pull(9)], [run(9, version)])):
+            pace = unittest.mock.Mock(return_value="the week's quota")
+            choice, why = change_judge.pending(
+                FakeRest(self.responses(pulls, runs)), NOW, pace=pace)
+            self.assertIsNone(choice)
+            self.assertEqual(why, "no ungraded change to the agents")
+            pace.assert_not_called()
+        rest = FakeRest(self.responses([pull(9)]))
+        choice, why = change_judge.pending(rest, NOW, pace=pace)
+        self.assertIsNone(choice)
+        self.assertEqual(why, "#9 is due, but Claude waits: the week's "
+                         "quota")
+        pace.assert_called_once_with()
+        choice, _ = change_judge.pending(rest, NOW, pace=lambda: None)
+        self.assertEqual(choice["pr"], 9)
 
     def test_an_answer_github_cannot_give_starts_nothing(self):
         rest = FakeRest(error=RestError("gh api: HTTP 404"))

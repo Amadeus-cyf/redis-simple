@@ -866,21 +866,21 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(until, MONDAY_1500 + coordinator.model_quota.FALLBACK)
         self.assertEqual(confirmed, MONDAY_1500)
 
-    def test_claude_waits_for_a_limit_or_the_weeks_pace(self):
-        self.assertIsNone(coordinator.claude_waits([], MONDAY_1500, None))
+    def test_what_makes_claude_wait_is_said(self):
+        self.assertIsNone(coordinator.limit_waits([], MONDAY_1500))
         reset = MONDAY_1500 + datetime.timedelta(hours=2)
         limited = record(MONDAY_1500, outcome="usage-limit",
                          usage_reset=int(reset.timestamp()))
         self.assertIn("a usage limit, until 2026-12-14 17:00",
-                      coordinator.claude_waits([limited], MONDAY_1500,
-                                               None))
+                      coordinator.limit_waits([limited], MONDAY_1500))
         opened = MONDAY_1500 - datetime.timedelta(hours=12)
         week = int((opened + datetime.timedelta(days=7)).timestamp())
-        self.assertEqual(coordinator.claude_waits(
-            [], MONDAY_1500, lambda: (0.3, week)),
+        self.assertEqual(
+            coordinator.pace_waits(lambda: (0.3, week), MONDAY_1500),
             "the week's quota runs ahead of an even pace")
-        self.assertIsNone(coordinator.claude_waits(
-            [], MONDAY_1500, lambda: (0.25, week)))
+        for reading in ((0.25, week), None):
+            self.assertIsNone(
+                coordinator.pace_waits(lambda: reading, MONDAY_1500))
 
 
 class JudgeJobTest(unittest.TestCase):
@@ -1408,7 +1408,8 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(plan_["agent"], "auto-review")
         self.assertEqual(plan_["judge"], choice)
         _, options = self.judge.call_args
-        self.assertEqual(options, {"waits": None,
+        self.assertIsNone(options.pop("pace")())
+        self.assertEqual(options, {"limit": None,
                                    "max_auto": coordinator.MAX_AUTO})
         outputs = self.outputs()
         for line in ("judge_pr=226\n", "judge_key=0123456789ab\n",
@@ -1421,6 +1422,21 @@ class CommandsTest(unittest.TestCase):
             plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
             AGENT_RESULT="success", REPORT=json.dumps({"done": True}))
         self.assertEqual(line["judge"], {"pr": 226, "key": "0123456789ab"})
+
+    def test_the_judge_alone_reads_no_quota_until_it_has_a_change(self):
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        self.weekly.return_value = (0.3, int((
+            opened + datetime.timedelta(days=7)).timestamp()))
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide({"action": "none", "reason": "no step"})
+        self.assertIsNone(plan_["agent"])
+        self.weekly.assert_not_called()
+        # change_judge.pending asks this only for a version to grade.
+        _, options = self.judge.call_args
+        self.assertEqual(options["pace"](),
+                         "the week's quota runs ahead of an even pace")
+        self.weekly.assert_called_once()
 
     def test_only_mains_live_review_runs_ask_for_the_judge(self):
         for environment in ({"AUTOMATION_LOOP": "research",
@@ -1452,7 +1468,7 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide(REVIEW)
         self.assertIsNone(plan_["agent"])
         _, options = self.judge.call_args
-        self.assertEqual(options["waits"], "a usage limit, until "
+        self.assertEqual(options["limit"], "a usage limit, until "
                          "2026-12-14 17:00 (Asia/Tokyo)")
         with open(self.summary, encoding="utf-8") as file:
             self.assertIn("| Model judge | none: no ungraded change to the "

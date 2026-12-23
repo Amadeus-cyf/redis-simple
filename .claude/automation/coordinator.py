@@ -523,15 +523,20 @@ def usage_wait(log, now):
     return until, confirmed
 
 
-def claude_waits(log, now, weekly):
-    """Why Claude's agents wait now, or None: a usage limit's reset is
-    still ahead, or the week's quota runs ahead of an even pace
-    (`weekly` gives its reading, as for plan())."""
+def limit_waits(log, now):
+    """Why a usage limit makes Claude's agents wait now, or None. Only the
+    log says so: it costs nothing to ask."""
     until, _ = usage_wait(log, now)
     if now < until:
         return (f"a usage limit, until {tokyo(until):%Y-%m-%d %H:%M} "
                 "(Asia/Tokyo)")
-    if weekly and model_quota.pace(weekly(), now):
+    return None
+
+
+def pace_waits(weekly, now):
+    """Why the week's pace makes them wait now, or None. `weekly` gives
+    the quota's reading, as for plan(), and may download a transcript."""
+    if model_quota.pace(weekly(), now):
         return "the week's quota runs ahead of an even pace"
     return None
 
@@ -977,6 +982,8 @@ def log_line(plan_, outcome, *, run, report, after):
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
     if plan_.get("judge"):
+        # What Decide chose. Whether it started is GitHub's to say: the
+        # judge job's result, and change-eval.yml's runs.
         line["judge"] = {key: plan_["judge"][key] for key in ("pr", "key")}
     line.update(run)
     line["outcome"] = outcome
@@ -1736,8 +1743,8 @@ def command_decide(arguments, now=None):
             env["ref"] == "main" and kind != "smoke" and
             os.environ.get("CHANGE_JUDGE", "") != "off"):
         result["judge"], result["judge_why"] = change_judge.pending(
-            Rest(), now, waits=claude_waits(log, now, weekly),
-            max_auto=MAX_AUTO)
+            Rest(), now, limit=limit_waits(log, now),
+            pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO)
     ledger = read_text(os.path.join(arguments.state, "ledger.md"))
     rejected = read_text(os.path.join(arguments.state,
                                       "tried-and-rejected.md"))

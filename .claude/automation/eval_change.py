@@ -790,12 +790,14 @@ def comparisons(paths, head):
 
 def model_use(folder):
     """(sessions, turns, dollars) from the result message of each model
-    session's transcript under `folder` (one folder per transcript
-    artifact), the dollars as the CLI counts them at API prices; None
-    when there is none."""
+    session's transcript under `folder`, the dollars as the CLI counts
+    them at API prices; None when there is none. download-artifact makes
+    one folder per transcript, but none for a run's only one, which lands
+    in `folder` itself."""
     sessions = turns = 0
     dollars = 0.0
-    for path in sorted(glob.glob(os.path.join(folder, "*", "*.json"))):
+    for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"),
+                                 recursive=True)):
         try:
             with open(path, encoding="utf-8") as file:
                 messages = json.load(file)
