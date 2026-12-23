@@ -216,3 +216,8 @@
 - 2026-12-24 · #234 · review round 1 answered: merged main, HIDDEN became patterns covering every file that names a task, workflow test reads rm -rf arguments · 3 inline points fixed, 1 body nit left to the owner; 806 automation tests pass, 15 of 15 planted mistakes fail a test
 - 2026-12-24 · #234 · cause: a test that matched a whole workflow line broke when #230 added an argument to that line, and the branch's own CI could not show it · 805 tests, 1 failure on the merged tree against 680 passing on the branch
 - 2026-12-24 · #234 · the Claude GitHub App cannot push a commit that edits .github/workflows/ (no `workflows` permission), but a merge of main that brings main's workflow changes is accepted · 1 push refused, 1 accepted
+- 2026-12-24 · #236 · an extra file beside one of main's evaluation tasks gets that task refused, and the check for harm skips it · must-fix, 3 of 3 evaluations affected
+- 2026-12-24 · #236 · stuck() counts only pushes, so an improvement in review, or one that waited on a usage limit, can be closed as stuck · should-fix, 4 of 4 probes called stuck
+- 2026-12-24 · #236 · improve_units calls a regex change with a space in it text only and skips its named unit test · should-fix
+- 2026-12-24 · #236 · the tests miss planted mistakes, one of which gives the branch main's benefit of the doubt in a review-eval proof · should-fix, 11 of 16 caught
+- 2026-12-24 · #236 · a plant that breaks CMake's configure step stops the whole edit-eval plan instead of being refused · nit
