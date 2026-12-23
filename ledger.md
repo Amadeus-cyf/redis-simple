@@ -239,3 +239,6 @@
 - 2026-12-24 · #238 · On a push run, relay() leaves the step to a dispatched run but Record still removes auto-research-retry, so the release is lost to the week's pace · should-fix
 - 2026-12-24 · #238 · Sorting the released pull request first puts its merge ahead of main's fix-ci, against the order in next_step.py and ci_failures.py · should-fix
 - 2026-12-24 · #238 · operations.md omits when a released pull request does not go first: no step due, at its cap of 8 agents a day, or behind ALTERNATIVES = 4 other due steps · nit
+- 2026-12-24 · #238 · a run started by a push to main took auto-research-retry off without starting an agent, and the run it dispatched met the week's pace; the label now stays on until that run · 1 new test, 810 automation tests pass
+- 2026-12-24 · #238 · a released merge went ahead of main's fix-ci and would have merged main's failure in; main's fix-ci stays first and the label stays on · 1 new test
+- 2026-12-24 · #238 · a released step behind four other due steps was never in Decide's list; with a release it asks next_step.py for the whole queue · --alternatives 4 to 100, 1 new test
