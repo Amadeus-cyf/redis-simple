@@ -29,6 +29,8 @@ REPOSITORY = review_step.REPOSITORY
 BASE = f"repos/{REPOSITORY}"
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens",
           "cache_read_input_tokens")
+# What reading a transcript can raise.
+UNREADABLE = (RestError, zipfile.BadZipFile, KeyError, ValueError, OSError)
 
 
 def recent(rest, limit):
@@ -258,20 +260,26 @@ def transcript_name(slot):
 
 
 def agent_usage(rest, run, slot=1):
-    """A transcript belongs to a run and slot. Skip ambiguous attempts."""
+    """A transcript belongs to a run and slot."""
     try:
         artifacts = rest.get_all(f"{BASE}/actions/runs/{run}/artifacts",
                                  key="artifacts")
-        files = [a for a in artifacts if a["name"] == transcript_name(slot)]
-        if len(files) != 1 or files[0].get("expired"):
-            return None
-        artifact = files[0]
-        if artifact.get("size_in_bytes", 0) > 32 * 1024 * 1024:
-            return None
-        return usage(rest.download(
-            f"{BASE}/actions/artifacts/{artifact['id']}/zip"))
-    except (RestError, zipfile.BadZipFile, KeyError, ValueError, OSError):
+        return transcript_usage(rest, [
+            a for a in artifacts if a["name"] == transcript_name(slot)])
+    except UNREADABLE:
         return None
+
+
+def transcript_usage(rest, files):
+    """The usage in a slot's transcript, from the artifacts with its name in
+    its run. Skip ambiguous attempts."""
+    if len(files) != 1 or files[0].get("expired"):
+        return None
+    artifact = files[0]
+    if artifact.get("size_in_bytes", 0) > 32 * 1024 * 1024:
+        return None
+    return usage(rest.download(
+        f"{BASE}/actions/artifacts/{artifact['id']}/zip"))
 
 
 def started(rest, run, slot=1):
@@ -288,8 +296,8 @@ def started(rest, run, slot=1):
     return any(a.get("name") == transcript_name(slot) for a in artifacts)
 
 
-def activity(rest, limit):
-    """Latest live agents on main, once per run and slot, including failures."""
+def run_log(rest):
+    """The live runs on main that the coordinator recorded, oldest first."""
     source = rest.get(f"{BASE}/contents/runs.jsonl"
                       f"?ref={coordinator.STATE_BRANCH}")
     # With proposals the 90-day log can outgrow the Contents API's inline
@@ -299,11 +307,16 @@ def activity(rest, limit):
     if source.get("encoding") != "base64":
         raise ValueError("cannot read the coordinator log")
     log = coordinator.read_log(base64.b64decode(source["content"]).decode())
+    return coordinator.own_log(log, "live", "main")
+
+
+def activity(rest, limit):
+    """Latest live agents on main, once per run and slot, including failures."""
     records = {}
     ambiguous = set()
     # Keep the original identity of historical runs.
     agents = frozenset(coordinator.AGENTS.values()) | {"auto-implement"}
-    for record in coordinator.own_log(log, "live", "main"):
+    for record in run_log(rest):
         run, slot = record.get("run"), record.get("slot", 1)
         if not run or type(slot) is not int or slot not in (1, 2):
             continue
