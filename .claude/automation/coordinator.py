@@ -1938,7 +1938,10 @@ def command_decide(arguments, now=None):
     if retry and not failed:
         steps, waits = released_first(steps, retry)
         if waits and label:
-            retry = label = None    # the label stays on for a later run
+            # The label stays on for a later run, and until then the pull
+            # request stays held, if it was.
+            retry = label = None
+            skip = held_prs(log)
     current_main = main_sha()
     if (research and env["ref"] == "main" and
             steps[0].get("research_base", current_main) != current_main):

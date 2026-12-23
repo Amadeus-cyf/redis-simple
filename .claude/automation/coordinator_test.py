@@ -1765,6 +1765,42 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide(steps)
             self.assertEqual((plan_["pr"], plan_["retry_label"]), (175, 175))
 
+    def test_a_hold_stays_while_the_release_waits(self):
+        # The improvement's settle step counted as released, went ahead of
+        # main's fix-ci, and was held again with the label still on: no
+        # agent started, in that run or any later one.
+        head = "b" * 40
+        settle = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                  "head": head}
+        repair = {"action": "fix-ci", "pr": None, "reason": "main is red",
+                  "fix_branch": "auto/fix-ci-aaaaaaa"}
+        merge = {"action": "fix", "pr": 240, "reason": "conflicts",
+                 "branch": "improve/2026-12-20-41",
+                 "merge": {"branch": "main"}}
+        tried = dict(action="settle", pr=240, head=head, agent="auto-fix",
+                     key=coordinator.step_key("settle", 240, head))
+        yesterday = MONDAY_1500 - datetime.timedelta(days=1)
+        os.makedirs(os.path.join(self.root, "state"))
+        self.write("state/runs.jsonl", "".join(
+            json.dumps(line) + "\n" for line in
+            [record(yesterday, outcome="no-progress", **tried)] *
+            coordinator.STEP_ATTEMPTS +
+            [record(yesterday, outcome="none",
+                    **dict(tried, agent=None, needs_owner=True))]))
+        self.labeled.return_value = 240
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            self.evals.return_value = (self.improvement(settle), "#240: x")
+            plan_, _ = self.decide([repair, merge])
+            self.assertEqual((plan_["agent"], plan_["action"], plan_["pr"]),
+                             ("auto-fix", "fix-ci", None))
+            self.assertIsNone(plan_["retry_label"])
+            # With main repaired, the release goes to the merge.
+            self.evals.return_value = (self.improvement(settle), "#240: x")
+            plan_, _ = self.decide([merge])
+        self.assertEqual((plan_["agent"], plan_["action"],
+                          plan_["retry_label"]), ("auto-fix", "fix", 240))
+
     def test_a_push_leaves_the_release_to_the_run_it_dispatches(self):
         # The push run starts no agent, so taking the label off there
         # would leave the dispatched run at the week's pace.

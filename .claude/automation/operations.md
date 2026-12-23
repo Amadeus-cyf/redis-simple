@@ -100,9 +100,9 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 - The next run takes the labeled PR first, even while the others wait for
   the week's pace, when it has a step due and is under its day's cap.
   Record then removes the label, whether or not a step started. The label
-  stays on when the PR needs a merge while main's CI fix is due, which
-  comes first, and when a push to main leaves the step to the run it
-  dispatches.
+  stays on, and a held PR held, when the PR needs a merge while main's CI
+  fix is due, which comes first, and when a push to main leaves the step
+  to the run it dispatches.
 - Three consecutive failures or stalls can raise an `auto-research-alert`
   issue. Check the workflow and transcript before retrying. Fallback
   progress cannot clear a Claude quota alert.
