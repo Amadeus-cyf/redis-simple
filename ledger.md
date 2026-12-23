@@ -259,3 +259,8 @@
 - 2026-12-24 · #238 · a held improve/ PR with the retry label could stop every review-loop step while main is red; verified fixed in 418ad3a, and the new test fails without the fix · should-fix
 - 2026-12-24 · #238 · the PR description covers only the first commit; the fix agent leaves a labeled PR's text to its author, so it is left for the owner · nit
 - 2026-12-24 · #238 · LGTM at 418ad3a in the round 3 re-check, after 2 fixes; 811 automation tests pass, no benchmark needed · none
+- 2026-12-24 · #239 · LGTM at 95e5350, round 2 of 5: all ten round 1 points verified and resolved · 828 automation tests pass, 12 of 12 undone changes caught by a test
+- 2026-12-24 · #239 · the weekly report's API use is fixed · 451 requests for six weeks (was about 980), capped at about 600 · must-fix, verified
+- 2026-12-24 · #239 · six busy weeks in a row could end the scheduled report with an error at its cap · 142 requests for PRs in the busiest recent week, 77 and 72 in the last two · nit, left for the owner
+- 2026-12-24 · #239 · the PR body's "Checked" paragraph describes the first version · nit, left for the owner
+- 2026-12-24 · #239 · before #216, auto-implement made the review loop's fixes, so filtering the run log by agent name alone hides them · 31 of its 32 runs are fix or fix-ci · correction to round 1
