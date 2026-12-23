@@ -157,6 +157,9 @@ EVENT_ACTIONS = frozenset(AGENTS) - RESEARCH_ACTIONS
 # Review can pair a reviewer and a fixer on different PRs.
 MAX_AUTO = 2
 ALTERNATIVES = 4
+# With a released pull request, or to check that a planned step is still
+# due, the whole queue counts: next_step.py stops at its end by itself.
+ALL_STEPS = 100
 # What decides, runs, or judges the automation. An auto/ pull request that
 # changes one of these goes to the owner. A path that ends in "/" covers
 # its folder.
@@ -1662,9 +1665,11 @@ def command_labels(arguments):
     return 0
 
 
-def next_decisions(upstream=None, path=None, skip=(), loop=None):
+def next_decisions(upstream=None, path=None, skip=(), loop=None,
+                   count=ALTERNATIVES):
     """next_step.py's step and its alternatives (the steps due with the
-    earlier ones' pull requests left out), and whether it failed."""
+    earlier ones' pull requests left out), up to `count`, and whether it
+    failed."""
     if path:
         data = json.loads(read_text(path))
         steps = data if isinstance(data, list) else [data]
@@ -1675,7 +1680,7 @@ def next_decisions(upstream=None, path=None, skip=(), loop=None):
     for held in skip:
         arguments += ["--skip", held]
     result = run_script("next_step.py", *arguments, "--max-auto",
-                        str(MAX_AUTO), "--alternatives", str(ALTERNATIVES))
+                        str(MAX_AUTO), "--alternatives", str(count))
     try:
         data = json.loads(result.stdout)
         steps = data if isinstance(data, list) and data else [data]
@@ -1687,6 +1692,21 @@ def next_decisions(upstream=None, path=None, skip=(), loop=None):
     failed = (result.returncode != 0 or not isinstance(steps[0], dict) or
               str(steps[0].get("reason", "")).startswith("error:"))
     return steps, failed
+
+
+def released_first(steps, retry):
+    """The steps with the one due on the released pull request `retry`
+    first, and whether its release waits instead: a merge would bring main's
+    failure into the branch, so main's own CI fix stays ahead of one."""
+    released = next((step for step in steps if step.get("pr") == retry and
+                     step["action"] != "none"), None)
+    if released is None:
+        return steps, False
+    if released.get("merge") and any(
+            step["action"] == "fix-ci" and not step.get("pr")
+            for step in steps):
+        return steps, True
+    return [released] + [step for step in steps if step is not released], False
 
 
 def second_step(steps, first):
@@ -1899,7 +1919,8 @@ def command_decide(arguments, now=None):
         steps, failed = [{"action": "none", "reason": "no research turn due"}], False
     else:
         steps, failed = next_decisions(upstream, arguments.decision, skip=skip,
-                                       loop=loop)
+                                       loop=loop, count=ALL_STEPS if retry
+                                       else ALTERNATIVES)
         steps = [step for step in steps if in_loop(step, loop)] or [
             {"action": "none", "reason": "no eligible step in this loop"}]
     # A pull request at its day's cap does not hold up the others. With
@@ -1912,11 +1933,12 @@ def command_decide(arguments, now=None):
                        if capped(step, log, now)]
             steps = free
     # The pull request the owner released goes first: plan() lets only the
-    # run's first step past the week's pace, and Record takes the label off
-    # whatever the run did.
-    if retry:
-        steps.sort(key=lambda step: step.get("pr") != retry or
-                   step["action"] == "none")
+    # run's first step past the week's pace, and Record then takes the label
+    # off, also when that step did not start.
+    if retry and not failed:
+        steps, waits = released_first(steps, retry)
+        if waits and label:
+            retry = label = None    # the label stays on for a later run
     current_main = main_sha()
     if (research and env["ref"] == "main" and
             steps[0].get("research_base", current_main) != current_main):
@@ -2029,6 +2051,9 @@ def command_decide(arguments, now=None):
     if second and model_quota.pace(weekly(), now):
         second = None
     relay(result, env["event"])
+    if result.get("relayed"):
+        # The run it dispatches honors the label, which stays on until then.
+        result.update(retry=None, retry_label=None)
     relay(second[0] if second else None, env["event"])
     if result["action"] == "settle":
         result["draft"] = decision["draft"]      # improve_evals.settled
