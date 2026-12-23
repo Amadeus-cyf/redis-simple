@@ -236,3 +236,6 @@
 - 2026-12-24 · #236 · planted mistakes in the new code · 31 of 35 caught, the four survivors are test gaps or harmless
 - 2026-12-24 · #236 · a unit test that only looks for new words can prove a brief's line written as an f-string · nit, left for the owner
 - 2026-12-24 · #236 · #234 removes the automation's README.md files from the reviewed checkout, while a new review task may still be about one · nit, left for the owner
+- 2026-12-24 · #238 · On a push run, relay() leaves the step to a dispatched run but Record still removes auto-research-retry, so the release is lost to the week's pace · should-fix
+- 2026-12-24 · #238 · Sorting the released pull request first puts its merge ahead of main's fix-ci, against the order in next_step.py and ci_failures.py · should-fix
+- 2026-12-24 · #238 · operations.md omits when a released pull request does not go first: no step due, at its cap of 8 agents a day, or behind ALTERNATIVES = 4 other due steps · nit
