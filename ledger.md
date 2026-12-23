@@ -230,3 +230,9 @@
 - 2026-12-24 · #236 · planted mistakes show what the tests miss: the reviewer's five survived the 823 tests before this fix · 23 of 23 caught after it
 - 2026-12-24 · #237 · LGTM at 29c29e7 in round 1: change-eval passes --rubrics, review-eval's checkout comment is corrected, and the task-name test searches only .claude/, .github/ and CLAUDE.md · 807 automation tests pass, 0 must-fix, 0 should-fix, 1 nit
 - 2026-12-24 · #237 · eval_review.py's HIDDEN comment does not say that HiddenAnswersTest now searches only .claude/, .github/ and CLAUDE.md, so a task name in docs/ or scripts/ would be missed (none today) · nit
+- 2026-12-24 · #236 · LGTM in round 2 at 13ade9a, all six points of round 1 verified · 831 tests on the head, 836 on a trial merge with main
+- 2026-12-24 · #236 · an extra file under the name of one of main's tasks no longer takes that task out of the check for harm · must-fix, verified: 7 files tried, main's task never refused
+- 2026-12-24 · #236 · an improvement still being worked on is no longer closed as stuck, and hours in which Claude waited are left out of the 72 · should-fix, verified on 4 cases
+- 2026-12-24 · #236 · planted mistakes in the new code · 31 of 35 caught, the four survivors are test gaps or harmless
+- 2026-12-24 · #236 · a unit test that only looks for new words can prove a brief's line written as an f-string · nit, left for the owner
+- 2026-12-24 · #236 · #234 removes the automation's README.md files from the reviewed checkout, while a new review task may still be about one · nit, left for the owner
