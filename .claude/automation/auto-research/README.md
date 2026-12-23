@@ -159,6 +159,7 @@ the same tasks and attempts. Set `CANDIDATE` to the branch or commit.
 gh workflow run implementation-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=2
 ```
 
+- `-f model=<id>` runs it on another model: [Switching the model](../operations.md#switching-the-model).
 - The agent sees a snapshot without history, remote or answer files. It
   profiles the server and commits a change locally. Network access or
   use of `gh` in its transcript disqualifies the attempt.

@@ -767,7 +767,12 @@ Before committing, run the relevant build and tests.
   checkout keeps no token (`persist-credentials: false`), so git pushes
   with the Claude GitHub App's, whose pushes start CI; with the workflow's
   own token a push's runs wait for approval (`coordinator_test.py`'s
-  `WorkflowTest`, and the smoke run, check it). Only the
+  `WorkflowTest`, and the smoke run, check it). A called workflow reads
+  only the secrets its caller passes, so both callers pass every secret
+  `automation.yml` reads, by name, and it declares them: one left out
+  is empty there, with no error, even in a job that names the
+  environment (the same `WorkflowTest`). Never pass them with
+  `secrets: inherit`. Only the
   Record job writes the `auto-research-state` branch (the run log). An
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard
@@ -942,6 +947,11 @@ Before committing, run the relevant build and tests.
   An evaluation never publishes anything itself: a real gain it finds goes
   to the live loop's next implementation run as a find (`finds.py`), which
   re-measures it on main and opens the pull request through every gate.
+- Measure a newer model on the evaluations before the Agent jobs switch to
+  it: each takes a `model` input, a choice whose default is the model
+  `automation.yml` runs (`coordinator_test.py`'s `ModelTest` keeps them
+  equal). A switch changes both in one pull request, and the agents are
+  smoke-tested after it merges (`operations.md`, "Switching the model").
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.

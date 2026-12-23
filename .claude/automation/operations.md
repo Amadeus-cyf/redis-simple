@@ -124,6 +124,10 @@ The preflight checks for configuration before starting a paid review.
 gh secret set REVIEW_PUBLISH_TOKEN --env auto-research --repo Amadeus-cyf/redis-simple
 ```
 
+A secret the worker reads is named in three files: `automation.yml`
+declares it, and `auto-research.yml` and `auto-review-fix.yml` pass it.
+One a caller leaves out reaches the worker empty, with no error.
+
 If a review stops, inspect Check review assignment, the transcript and
 Publish checked Claude review. A missing token prevents the model from
 starting. Check the recorded evidence before retrying an unresolved
@@ -302,6 +306,26 @@ the diff, expected rows and controls where available.
   job runs one build's pipelined string and collection workloads, default
   then pinned and pinned then default, and keeps the raw rounds 30 days.
   See the [evaluation skill](../skills/evaluate-autoresearch/SKILL.md).
+
+## Switching the model
+
+The Agent jobs run the model `automation.yml` names (`--model`), and the
+evaluations default to it. Measure a newer model on them before a switch.
+
+```sh
+gh workflow run review-eval.yml --ref main -f model="$MODEL" -f attempts=3
+gh workflow run edit-eval.yml --ref main -f model="$MODEL" -f baseline=false -f attempts=1
+gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f attempts=2
+```
+
+- Each runs main's definitions on `$MODEL`, one of its `model` input's
+  options. Compare with the live model's runs of the same tasks and attempts.
+- A model too new for the action's Claude Code needs the evaluations'
+  action moved to a build that knows it first. The Agent jobs' moves with
+  the switch.
+- The switch changes every `--model` in `automation.yml` and the
+  evaluations' default in one PR (`ModelTest` keeps them equal). Smoke-test
+  the agents after it merges (step 3 of [Coordinator setup](#coordinator-setup)).
 
 ## Optional cloud routine
 

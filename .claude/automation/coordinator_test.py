@@ -772,6 +772,71 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("persist-credentials: false",
                               checkout.split("\n      - ")[0], name)
 
+    def test_both_callers_pass_every_secret_the_worker_reads(self):
+        # A called workflow reads only the secrets its caller passes. One
+        # left out is empty there, with no error, even in a job that names
+        # the environment holding it: the first agent after the loops were
+        # split started without its token (run 51129037010).
+        def read(name):
+            with open(os.path.join(coordinator.ROOT, ".github",
+                                   "workflows", name)) as file:
+                return file.read()
+
+        trigger, text = read("automation.yml").split("\njobs:\n")
+        header = re.compile(r"^  (\w+):$", re.MULTILINE)
+        jobs = dict(zip(header.findall(text), header.split(text)[2::2]))
+        used = sorted(set(re.findall(r"\bsecrets\.(\w+)", text)))
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", used)
+        declared = trigger.split("\n  workflow_call:\n    secrets:\n")[1]
+        self.assertEqual(
+            re.findall(r"^      (\w+):$", declared.split("\n    inputs:")[0],
+                       re.MULTILINE), used)
+        for caller in ("auto-research.yml", "auto-review-fix.yml"):
+            job = read(caller).split(
+                "\n    uses: ./.github/workflows/automation.yml\n")[1]
+            passed = job.split("\n    secrets:\n")[1].split("\n    with:\n")[0]
+            self.assertEqual(
+                passed.splitlines(),
+                [f"      {name}: ${{{{ secrets.{name} }}}}" for name in used],
+                caller)
+        # The values are an environment's, so only a job that names one
+        # gets them.
+        for name, job in jobs.items():
+            if "secrets." in job:
+                self.assertIn("\n    environment: ", job, name)
+
+
+class ModelTest(unittest.TestCase):
+    """The model the Agent jobs and the evaluations run (operations.md,
+    "Switching the model")."""
+
+    @staticmethod
+    def read(name):
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               name)) as file:
+            return file.read()
+
+    def test_the_evaluations_default_to_the_agents_model(self):
+        # An evaluation measures a newer model only when asked: by
+        # default it scores the model the live agents run.
+        live = set(re.findall(r"--model (\S+)", self.read("automation.yml")))
+        self.assertEqual(len(live), 1, live)
+        for name in ("edit-eval.yml", "implementation-eval.yml",
+                     "review-eval.yml"):
+            text = self.read(name)
+            self.assertEqual(set(re.findall(r"--model (.+)", text)),
+                             {"${{ inputs.model }}"}, name)
+            block = re.search(r"\n      model:\n((?: {8}.*\n)+)", text)
+            self.assertTrue(block, name)
+            self.assertIn("type: choice", block[1], name)
+            self.assertEqual(
+                set(re.findall(r"default: (\S+)", block[1])), live, name)
+            options = re.findall(r"^ {10}- (\S+)$", block[1], re.MULTILINE)
+            self.assertLessEqual(live, set(options), name)
+            # A run's name says which model it scored.
+            run_name = f"run-name: {name[:-4]} on ${{{{ inputs.model }}}}"
+            self.assertIn(f"\n{run_name}\n", text, name)
+
 
 class RetryLabelTest(unittest.TestCase):
     def test_labeled_retry_takes_the_lowest_labeled_pull_request(self):
