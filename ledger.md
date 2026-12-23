@@ -183,3 +183,7 @@
 - 2026-12-23 · #227 · review round 1 answered in 27bad1c: 5 points fixed, 1 nit fixed in part (the run log's judge field is left to the owner) · 670 automation tests pass, 677 with main merged, 8 of 8 planted mistakes caught
 - 2026-12-23 · #227 · cause found: download-artifact v8 makes no folder per artifact when a pattern matches only one, so a `*/*.json` glob misses a run's only transcript · model use was None for every single-transcript run
 - 2026-12-23 · #227 · the Claude GitHub App's push is refused when it changes .github/workflows/ (no `workflows` permission), so a review point that needs a workflow edit goes to the owner · 1 push refused, 2 workflow edits left out
+- 2026-12-23 · #227 · LGTM in round 2 at 27bad1c: all six round 1 points verified, none new · 4 should-fix, 2 nit; 14 of 14 planted mistakes caught; 670 tests pass
+- 2026-12-23 · #227 · actions/download-artifact@v8 makes no folder when a pattern matches a single artifact, so a `*/*.json` glob misses it; fixed with a recursive glob · should-fix
+- 2026-12-23 · #227 · the week's quota was read (a transcript download) on every live review run on main, even with nothing to grade; now read only for a version to grade · should-fix
+- 2026-12-23 · #227 · review-eval and edit-eval have not run on 27bad1c, which changes auto-review.md and auto-fix.md; left for the owner before merging · owner step
