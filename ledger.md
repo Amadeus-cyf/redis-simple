@@ -314,3 +314,6 @@
 - 2026-12-24 · #245 · a step's `env:` prints an agent's structured output in the job log, here every hidden task's name and answer · must-fix, same pattern seen in edit-eval job 158470282943
 - 2026-12-24 · #245 · vet takes CMake's "unconfigured" as the grader refusing the broken files · should-fix
 - 2026-12-24 · #245 · the hidden results' key has no number for the grading rules, unlike improve_evals.RULES · should-fix
+- 2026-12-24 · #244 · LGTM in round 2 at 9b41d63: 1.1, 1.4 to 1.12 verified, no new points · 922 tests pass, 28 of 28 planted mistakes caught
+- 2026-12-24 · #244 · review-compare.yml leaves main's later files on the agents' disk and runs the reviewed commit's build script outside the sandbox; the owner has to apply the patch before REVIEW_COMPARE is on · 2 should-fix left for the owner
+- 2026-12-24 · #244 · a pull request's text and base change after its first review, so a comparison must read both from GitHub's history · 3 of 55 first reviews were on another base (#151, #155, #159)
