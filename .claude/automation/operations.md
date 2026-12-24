@@ -338,10 +338,11 @@ the diff, expected rows and controls where available.
   which holds no code: it calls
   [hidden-check.yml](../../.github/workflows/hidden-check.yml) every six
   hours, and [hidden-write.yml](../../.github/workflows/hidden-write.yml)
-  when the owner wants new tasks. No session may see them, a local one that
-  works on the agents included, so an agent writes them there. Nothing is
-  posted on a task that it did not write, or while another account can read
-  the repository.
+  when the owner wants new tasks. After a usage limit stops it, "Re-run
+  failed jobs" goes on from the tasks it finished. No session may see them,
+  a local one that works on the agents included, so an agent writes them
+  there. Nothing is posted on a task that it did not write, or while another
+  account can read the repository.
 - **Who can read those tasks:** the owner's machine blocks Claude sessions
   from the repository, so only the owner reads its results, in a browser. Do
   not paste them into a session. Leave the repository out of every GitHub

@@ -545,6 +545,82 @@ class WriteTest(Tasks):
             cwd=hidden.PUBLIC, capture_output=True,
             check=False).returncode == 0
 
+    def test_a_stopped_writer_goes_on_from_what_it_wrote(self):
+        new = self.root / "new"
+        for agent, source in (("review", REVIEW), ("fix", FIX),
+                              ("research", FIX)):
+            self.assertEqual(write.begun(agent, new), "")
+            for name in ("one-task", "two-tasks"):
+                self.take(new, agent, name, source)
+            self.assertIn(f"`{new}/{agent}/` holds 2 of its tasks",
+                          write.begun(agent, new))
+        text = (write.hidden.PUBLIC /
+                ".github/workflows/hidden-write.yml").read_text()
+        steps = text.split("\n      - ")
+        take = next(step for step in steps
+                    if step.startswith("name: Take what an earlier"))
+        put = next(step for step in steps if "upload-artifact" in step and
+                   "name: written-" in step)
+        self.assertIn("if: github.run_attempt > 1", take)
+        # No artifact is fine. A failed download is not: it ends the job
+        # before the agent, and then nothing replaces the earlier tasks.
+        self.assertIn("pattern: written-${{ matrix.agent }}\n"
+                      "          merge-multiple: true\n", take)
+        self.assertNotIn("continue-on-error", take)
+        self.assertIn("if: always() && steps.claude.outcome != 'skipped'",
+                      put)
+        self.assertIn("overwrite: true", put)
+        # Nothing goes on without every writer, and every doubter.
+        self.assertNotIn("!cancelled()", text)
+
+    def notices(self):
+        """The script of each step that tells of a usage limit, once every
+        job that runs an agent is known to have one."""
+        scripts = []
+        for name in ("hidden-write", "hidden-check"):
+            text = (hidden.PUBLIC / f".github/workflows/{name}.yml"
+                    ).read_text()
+            for job in re.split(r"\n(?=  [a-z]+:\n)", text):
+                steps = job.count("uses: anthropics/claude-code-action@")
+                said = re.findall(
+                    r"- name: Say when a usage limit stopped it\n"
+                    r"        if: failure\(\)\n.*?"
+                    r"        run: \|\n((?: {10}[^\n]*\n)+)", job, re.DOTALL)
+                self.assertEqual(len(said), steps, job[:40])
+                scripts += said
+        return scripts
+
+    @unittest.skipUnless(shutil.which("jq") and shutil.which("bash"),
+                         "the step needs jq and bash")
+    def test_a_log_has_the_time_of_a_limit_and_nothing_else(self):
+        scripts = self.notices()
+        self.assertEqual(len(scripts), 5)
+        self.assertEqual(len(set(scripts)), 1)
+        path = self.root / "transcript.json"
+
+        def said(text):
+            path.write_text(text)
+            return subprocess.run(
+                ["bash", "-e", "-c", scripts[0]], check=True,
+                capture_output=True, text=True,
+                env=dict(os.environ, TRANSCRIPT=str(path))).stdout
+
+        def limit(status="rejected", **more):
+            return {"type": "rate_limit_event",
+                    "rate_limit_info": {"status": status, **more}}
+        notice = "::notice title=usage limit::"
+        for events, wanted in (
+                ([limit("allowed"), limit(resetsAt=1798102800), {}],
+                 f"{notice}resets 2026-12-24 09:00 UTC\n"),
+                ([limit()], f"{notice}reset unknown\n"),
+                ([limit(resetsAt=0)], f"{notice}reset unknown\n"),
+                ([limit(resetsAt="one-task")], ""),
+                ([limit(resetsAt=1798102800), limit("allowed")], ""),
+                ([{"type": "result", "result": "one-task"}], ""),
+                ([], ""), ("one-task", "")):
+            self.assertEqual(said(json.dumps(events)), wanted, events)
+        self.assertEqual(said("{"), "")
+
     def test_the_brief_has_the_format_and_every_agent_a_question(self):
         for agent in hidden.AGENTS:
             out = self.root / f"output-{agent}"
