@@ -936,7 +936,7 @@ class MainMovedTest(CiCase):
         # state for the pull request says whose the merge is now.
         self.conflict(139)
         self.responses[f"{BASE}/issues/139/comments"] = [
-            {"body": review_step.MERGE_LEFT + " origin/main: both rewrote it",
+            {"body": review_step.MERGE_LEFT[0] + " origin/main: both rewrote it",
              "created_at": at(5), "user": {"login": "Amadeus-cyf"}}]
         for whose, do in (("owner", "nothing"), ("agent", "fire")):
             with mock.patch.object(review_step, "pr_state",
@@ -1253,6 +1253,28 @@ class MainTest(ScanCase):
 
 WORKFLOW = os.path.join(review_step.ROOT, ".github", "workflows",
                         "routine-fire.yml")
+
+
+class PostFilterTest(unittest.TestCase):
+    def test_the_workflows_drop_every_agents_posts(self):
+        folder = os.path.dirname(WORKFLOW)
+        icons = [tag for tag in review_step.IMPLEMENTATION_TAGS +
+                 review_step.REVIEW_TAGS if not tag.isascii()]
+        self.assertEqual(len(icons), 4)
+        for name in ("routine-fire.yml", "auto-review-fix.yml"):
+            with open(os.path.join(folder, name)) as file:
+                text = " ".join(file.read().split())
+            for icon in icons:
+                self.assertRegex(
+                    text, r"!startsWith\([^()]*, '" + icon + r"'\) &&", name)
+
+    def test_routine_fire_drops_both_reviewers_lgtm_reviews(self):
+        with open(WORKFLOW) as file:
+            text = " ".join(file.read().split())
+        for name in ("🔍 **Review agent**", "🧭 **Design review agent**"):
+            self.assertRegex(name, review_step.REVIEWER_TAG)
+            self.assertIn("!startsWith(github.event.review.body, "
+                          f"'{name} · LGTM') &&", text)
 
 
 class WorkflowTest(unittest.TestCase):
