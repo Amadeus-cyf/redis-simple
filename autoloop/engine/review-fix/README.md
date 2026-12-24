@@ -11,7 +11,7 @@ research. Only the owner merges.
 | --- | --- | --- |
 | [auto-review](../../../.claude/agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
 | [auto-fix](../../../.claude/agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
-| [auto-design-review](../../../.claude/agents/auto-design-review.md) | `review`, `final-check` on a [design](../../redis/README.md#large-features) | Check the design with three independent reviewers. |
+| [auto-design-review](../../../.claude/agents/auto-design-review.md) | `review`, `final-check` on a [design](../../redis/README.md#large-features) | Check the design with four independent reviewers: against Redis, against this server, for speed, and phase by phase. |
 | [auto-design](../../../.claude/agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |
 
 ## Pull requests it drives

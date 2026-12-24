@@ -58,7 +58,8 @@ STATUS_TOKEN = "REDIS_SIMPLE_STATUS_TOKEN"
 
 # The sections of a large feature's design, in this order.
 DESIGN_SECTIONS = ("Goal", "Left out", "How Redis does it",
-                   "How this server does it", "Risks", "Phases")
+                   "How this server does it", "Performance", "Risks",
+                   "Phases")
 
 
 def adds_feature(file):

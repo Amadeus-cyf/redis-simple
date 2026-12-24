@@ -368,10 +368,20 @@ PHASE_REVIEW = """\
 This pull request builds a phase of a design that the owner approved:
 `Design-Phase:` in its body names it, and the design is in `docs/designs/`.
 Read the design first. Beside your usual checks, each of these is a must-fix
-when it does not hold: it does what the phase's `Adds` says and nothing of a
-later phase, each of the phase's `Checks` is a test that runs in CI, the
-phase's `Status` line is `built`, and `## Design changes` gives evidence for
-every other change to the design."""
+when it does not hold:
+
+- It does what the phase's `Adds` says and nothing of a later phase.
+- Each of the phase's `Checks` is a test that runs in CI.
+- The body's numbers meet the phase's `Speed`, measured as it says. They name
+  the commit they were measured at, and it is the last one that changed code
+  that is built. A merge of main counts only when it had conflicts in such
+  code. So a fix that changes such code measures again and updates the body.
+- When `Speed` says `no hot path`, no numbers are due. Its reason holds for
+  what the change does.
+- The phase's `Status` line is `built`, and `## Design changes` gives
+  evidence for every other change to the design. For a lower `Speed` target
+  that is evidence that the design's own numbers were wrong. That the change
+  misses the old target is none."""
 FOCUS_BRIEFS = briefs.FOCUS
 PHASE_BRIEF = briefs.PHASE
 DESIGN_BRIEF = briefs.DESIGN

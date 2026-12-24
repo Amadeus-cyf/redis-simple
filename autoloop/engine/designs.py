@@ -57,7 +57,7 @@ EVERY = datetime.timedelta(days=14)
 FAILURES = 2
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SECTIONS = project.DESIGN_SECTIONS
-FIELDS = ("Status", "Needs", "Adds", "Checks")
+FIELDS = ("Status", "Needs", "Adds", "Checks", "Speed")
 STATUSES = ("planned", "built")
 
 AGENT, REVIEWER = "auto-design", "auto-design-review"

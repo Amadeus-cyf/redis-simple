@@ -46,6 +46,18 @@ command family). Do not look for another idea.
 2. Do what the phase's `Adds` says, by your definition's rules for a Redis
    feature, and make each of its `Checks` a test that runs in CI. Compare
    with the latest Redis wherever both can answer.
+   Then measure its `Speed` as it says and put the numbers, the command and
+   the commit you measured in the body. When `Speed` says `no hot path`,
+   there is nothing to measure: say in the body why that still holds for
+   what you built.
+   If it misses the target, find why, make it faster and measure again, at
+   most twice. If it still misses, stop: open step 4's pull request in place
+   of this one, without your code. It corrects the design to a way that
+   meets the target, or to a lower target and why it has to be lower. The
+   evidence is each try's numbers and where the cost goes. Post your code as
+   a patch, so that others can measure it, in comments that start with
+   `🛠️ **Implementation agent**`. Step 3 may lower a target only when the
+   design's own numbers for it were wrong, never because you missed it.
 3. In the same pull request, set the phase's `Status` line to `built`. Put
    `Design-Phase: {design}/{number}` on a line of its own in the body. If a
    detail of the design turned out wrong, correct it there too, and say so
