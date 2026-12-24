@@ -291,3 +291,6 @@
 - 2026-12-24 · edit-eval image · Docker Hub refused ubuntu:26.04 on an Actions runner; public.ecr.aws/ubuntu/ubuntu:26.04 worked · 403 on 2 of 2 tries, image built in 35 s from the other registry
 - 2026-12-24 · #242 · review round 1 answered in 85b4d2a: the hidden check could hide a public "worse" if its caller's condition slipped, and the switch had no test · 3 should-fix and 2 nits fixed, 871 automation tests pass, 14 of 14 planted mistakes caught
 - 2026-12-24 · #242 · cause found: a "ready" comment posted before the hidden check was asked for silenced the one after it, also after a released check for harm · fixed in to_post, 2 cases tested
+- 2026-12-24 · #243 · LGTM at c6f8cef: implementation-eval's agent runs in a sandbox that reaches only Claude's API · 2 should-fix and 1 nit from round 1 verified, 0 new points, 4 of 4 planted mistakes caught
+- 2026-12-24 · #243 · eval_sandbox.sh now reads Claude Code's version from the pinned action's src/entrypoints/run.ts and stops the job without exactly one · should-fix, verified (2.1.356)
+- 2026-12-24 · #243 · the sandbox has not been run by the review or fix agent, and its first full run is an implementation-eval after the merge · left for the owner
