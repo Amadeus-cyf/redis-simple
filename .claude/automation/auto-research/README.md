@@ -126,7 +126,8 @@ flowchart LR
   each hot path's measured cost and a target of at least the latest Redis'
   speed, or the reason for less. Each phase's `Speed` line says what its PR
   measures. The builder meets it before opening the PR, and its review
-  treats a miss as a must-fix.
+  treats a miss as a must-fix. The PR's numbers name their commit, and a
+  fix that changes built code measures again.
 - **One at a time:** one design and one phase open. Performance turns go on
   in between. A design or phase that waits for the owner uses one of the two
   open research PRs.

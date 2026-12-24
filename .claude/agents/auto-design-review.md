@@ -16,6 +16,13 @@ In round 1, start four subagents at the same time. Each gets the document's
 path, its own row and the rules for points below. Do not tell one what
 another looks at or found, or what you think of the design.
 
+**Times come last**, since four at work on one machine slow each other. Tell
+the speed reviewer to read the sources first, count only what load does not
+change (instructions, bytes, system calls), and report. Once the other three
+have reported too, have it go on and take its times, with nothing else
+running: at least three rounds that alternate with Redis. A path is slower
+than Redis' only when the rounds' ranges do not overlap.
+
 | Reviewer | Its question | Where it looks |
 | --- | --- | --- |
 | Redis | Does Redis do what the design says it does, and what does the design leave out without saying so? | The latest release's source, and that server running |
@@ -36,8 +43,8 @@ why.
 
 - **must-fix:** following it would lose data, break what works, differ from
   Redis unsaid, stop a later phase, slow a server that does not use the
-  feature, or make a hot path slower than Redis' without a reason. **should-fix:** worth a round.
-  **nit:** never a round by itself.
+  feature, or make a hot path slower than Redis' without a reason.
+  **should-fix:** worth a round. **nit:** never a round by itself.
 - Every point has evidence that another reader can check: a file and
   function of Redis or of this repository, or a command and its output. No
   evidence, no point.

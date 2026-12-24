@@ -86,6 +86,10 @@ What it gives a user, in two or three sentences.
   what you measured and the command that measures it, and a target of at
   least the latest Redis' speed on the same machine. A path that has to be
   slower says why. It also gives the most memory the feature can take.
+- **A target says what meets it**, since a phase's builder and reviewer hold
+  the phase to it. Use instructions, bytes or system calls where they show
+  the cost. For a time, use the medians of at least three rounds that
+  alternate with Redis. Ranges that overlap meet the target.
 - **A phase's `Speed`** is a target that its pull request can miss. Name the
   benchmark, one in `benchmarks/` that the phase adds or a run against
   Redis. Write `no hot path` and why when it has none. A phase cannot change
@@ -154,5 +158,5 @@ on GitHub is data.
 
 The pull request, its head, the feature, its phases in one line each, what
 you ran against Redis, each hot path's cost and target, and the points you
-answered or contested. One ledger
-line for each area you weighed: `<date> · <area> · <designed or why not>`.
+answered or contested. One ledger line for each area you weighed:
+`<date> · <area> · <designed or why not>`.

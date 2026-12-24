@@ -66,7 +66,7 @@ Each definition in [.claude/agents](../agents/) is the full rule. In short:
 | [auto-design-review](../agents/auto-design-review.md) | Starts four reviewers that know nothing of each other: Redis, this server, speed, phases. Checks each point again, posts one review. | `auto-design`, or the owner once both agree |
 | [auto-review](../agents/auto-review.md) | Reviews the whole change in round 1, then only the fixes. Checks tests, Redis parity and the benchmark's verdict. Never edits. | `auto-fix`, or the owner at the LGTM |
 | [auto-fix](../agents/auto-fix.md) | Answers each review point with a fix or evidence. Merges main, repairs CI, follows up on the benchmark, closes a PR that gains nothing. | `auto-review` |
-| [auto-improve](../agents/auto-improve.md) | Once a week finds what went wrong in the agents' runs. Changes their definitions or scripts, and proves each change by an evaluation. | `auto-review` |
+| [auto-improve](../agents/auto-improve.md) | Once a week finds what went wrong in the agents' runs. Changes their definitions or scripts, and names each change's proof: an evaluation task, a unit test, or none for text. | `auto-review` |
 
 ### When it runs
 

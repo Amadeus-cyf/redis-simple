@@ -402,9 +402,11 @@ command family). Do not look for another idea.
 2. Do what the phase's `Adds` says, by your definition's rules for a Redis
    feature, and make each of its `Checks` a test that runs in CI. Compare
    with the latest Redis wherever both can answer.
-   Then measure its `Speed` as it says and put the numbers and the command
-   in the body. If it misses the target, make it faster before you open the
-   pull request. A target that turns out wrong is corrected as in step 3.
+   Then measure its `Speed` as it says and put the numbers, the command and
+   the commit you measured in the body. If it misses the target, make it
+   faster before you open the pull request. A target that turns out wrong is
+   corrected as in step 3. When `Speed` says `no hot path`, there is nothing
+   to measure: say in the body why that still holds for what you built.
 3. In the same pull request, set the phase's `Status` line to `built`. Put
    `Design-Phase: {design}/{number}` on a line of its own in the body. If a
    detail of the design turned out wrong, correct it there too, and say so
@@ -420,11 +422,18 @@ PHASE_REVIEW = """\
 This pull request builds a phase of a design that the owner approved:
 `Design-Phase:` in its body names it, and the design is in `docs/designs/`.
 Read the design first. Beside your usual checks, each of these is a must-fix
-when it does not hold: it does what the phase's `Adds` says and nothing of a
-later phase, each of the phase's `Checks` is a test that runs in CI, the
-body's numbers meet the phase's `Speed`, measured as it says, the phase's
-`Status` line is `built`, and `## Design changes` gives evidence for
-every other change to the design."""
+when it does not hold:
+
+- It does what the phase's `Adds` says and nothing of a later phase.
+- Each of the phase's `Checks` is a test that runs in CI.
+- The body's numbers meet the phase's `Speed`, measured as it says. They name
+  the commit they were measured at, and it is the last one that changed code
+  that is built. A merge of main counts only when it had conflicts in such
+  code. So a fix that changes such code measures again and updates the body.
+- When `Speed` says `no hot path`, no numbers are due. Its reason holds for
+  what the change does.
+- The phase's `Status` line is `built`, and `## Design changes` gives
+  evidence for every other change to the design."""
 DESIGN_BRIEF = """\
 ## This run's work: the design of a large Redis feature
 
