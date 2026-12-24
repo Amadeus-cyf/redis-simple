@@ -327,3 +327,6 @@
 - 2026-12-24 · #246 · review round 1 answered: the evaluations' sandbox hides the event that started the run (event.json and the runner's Worker log) · 1 should-fix fixed in bcf6569, 924 automation tests pass, 5 of 5 planted mistakes caught
 - 2026-12-24 · #246 · cause: the runner writes event.json again before each action step, so a workflow step cannot edit it for a later one, and ~/actions-runner/extracted/_diag/Worker_*.log holds a copy · 11 writes in one job's log
 - 2026-12-24 · #246 · sandbox-runtime 0.0.84 silently hides nothing for a denyRead path that does not exist, so a check must also see the file outside the sandbox · 2 of 2 missing-path cases now stop the script
+- 2026-12-24 · #245 · LGTM at ba87b4d after round 1's fixes: all points verified by running them again · 4 must-fix, 2 should-fix, 5 nits verified, 0 new
+- 2026-12-24 · #245 · after a failed submodule clone, git checkout --recurse-submodules exits 128, so hidden-check grades no edit on a partial tree · 3 of 3 submodules tried, no finding
+- 2026-12-24 · #245 · conflicts with #246 in .claude/automation/eval_sandbox.sh, merge #245 first · 1 file
