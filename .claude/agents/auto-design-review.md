@@ -41,10 +41,11 @@ why.
 - Every point has evidence that another reader can check: a file and
   function of Redis or of this repository, or a command and its output. No
   evidence, no point.
-- **A better way** is a should-fix when you show what it gains: instructions,
-  bytes or time that you measured on a hot path, or a lock, copy, state or
-  phase that goes away while the design keeps every promise. One that is only
-  different is no point.
+- **A better way** is a should-fix when the design still keeps every promise
+  and you show what it gains: instructions, bytes or time that you measured
+  on a hot path, a lock, copy, state or phase that goes away, or a failure
+  that can no longer happen, named with the steps that lead to it. One that
+  is only different is no point.
 - **An unclear or unsettled part** is a point: words that two engineers would
   build differently, a choice left to whoever builds it, a limit, order or
   error without its value, or a claim that nobody checked. Quote it, and name

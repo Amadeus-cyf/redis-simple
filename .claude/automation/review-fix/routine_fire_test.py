@@ -1268,6 +1268,14 @@ class PostFilterTest(unittest.TestCase):
                 self.assertRegex(
                     text, r"!startsWith\([^()]*, '" + icon + r"'\) &&", name)
 
+    def test_routine_fire_drops_both_reviewers_lgtm_reviews(self):
+        with open(WORKFLOW) as file:
+            text = " ".join(file.read().split())
+        for name in ("🔍 **Review agent**", "🧭 **Design review agent**"):
+            self.assertRegex(name, review_step.REVIEWER_TAG)
+            self.assertIn("!startsWith(github.event.review.body, "
+                          f"'{name} · LGTM') &&", text)
+
 
 class WorkflowTest(unittest.TestCase):
     """routine-fire.yml's triggers and jobs, read as text (CI has no YAML

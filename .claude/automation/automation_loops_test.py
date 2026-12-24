@@ -337,6 +337,11 @@ class Coordinator(unittest.TestCase):
             for name in re.findall(r"\.claude/automation/[a-z_/-]+\.py", source.read_text()):
                 self.assertTrue((root / name).is_file(), f"{source.name} uses missing {name}")
 
+    def test_the_routine_prompt_knows_every_merge_left_to_the_owner(self):
+        prompt = (Path(c.ROOT) / ".claude/automation/routine-prompt.md").read_text()
+        for start in review_step.MERGE_LEFT:
+            self.assertIn(f"`{start}`", prompt)
+
     def test_briefs_keep_the_routine_prompts_hard_rules(self):
         # CLAUDE.md keeps the brief's hard rules in step with the routine
         # prompt's while both exist; each names every rule below.

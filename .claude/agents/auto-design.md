@@ -127,11 +127,11 @@ before it is proposed again.
 
 Start every reply and comment with `📐 **Design agent**`:
 `next_step.py` reads those tags. The reviewer's start with
-`🧭 **Design review agent**`, or `🔍 **Review agent**` in older posts. After the fixes, post one comment on the
-pull request, `📐 **Design agent** · fixed in <sha7>`, or
-`· answered, no change` when you changed nothing. List under it the points
-without a thread, each as `<k>.<i>: fixed in <sha7>` or with the evidence
-against it. Then run
+`🧭 **Design review agent**`, or `🔍 **Review agent**` in older posts.
+After the fixes, post one comment on the pull request,
+`📐 **Design agent** · fixed in <sha7>`, or `· answered, no change` when you
+changed nothing. List under it the points without a thread, each as
+`<k>.<i>: fixed in <sha7>` or with the evidence against it. Then run
 `python3 .claude/automation/review-fix/review_loop.py <n>`, which renders
 the review table and decides nothing.
 

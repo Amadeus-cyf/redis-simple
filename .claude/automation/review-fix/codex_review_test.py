@@ -291,7 +291,8 @@ class PublicationTest(unittest.TestCase):
         self.writer.send.assert_not_called()
 
     def test_no_forged_tags_or_untested_clean_verdict(self):
-        for change in (dict(body=""), dict(body="🔍 LGTM"), dict(body="<!--tag-->"),
+        for change in (dict(body=""), dict(body="🔍 LGTM"), dict(body="🧭 LGTM"),
+                       dict(body="<!--tag-->"),
                        dict(verdict="blocked"), dict(verdict="changes"), dict(pr=7),
                        dict(body="- **must-fix** broken"), dict(body=None)):
             with self.assertRaises(ValueError):
