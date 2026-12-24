@@ -57,7 +57,6 @@ CONTAINER = ("docker", "run", "--pull=never", "--read-only",
              "--security-opt=no-new-privileges", "--pids-limit=128",
              "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=3g",
              "--workdir", "/tmp")
-MAX_SERVER = 1 << 28  # bytes
 DOCKERFILE = """\
 FROM ubuntu:26.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
@@ -293,8 +292,9 @@ def contained(command, network="none", ended=lambda: False, **options):
 
 
 def limit_output():
-    """What a build may write to the host as its server."""
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_SERVER, MAX_SERVER))
+    """The most a build may write to the host as its server. build() in
+    eval_commands.py already refuses a larger one: this is the backstop."""
+    resource.setrlimit(resource.RLIMIT_FSIZE, (eval_commands.MAX_SERVER,) * 2)
 
 
 def tells(case, source):

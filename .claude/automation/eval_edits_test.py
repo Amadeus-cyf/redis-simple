@@ -1,5 +1,7 @@
 """Offline controls for the fix, feature and upgrade comparison."""
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -270,7 +272,34 @@ class EditEvaluation(unittest.TestCase):
                              # It built nothing at the server's place.
                              ([built, built], commands.FAILED)):
             with patch.object(commands.subprocess, "run", side_effect=ends):
-                self.assertEqual(commands.main("build"), status, ends)
+                self.assertEqual(commands.build(self.folder), status, ends)
+
+    def test_the_builder_writes_out_the_server_and_nothing_else(self):
+        server = b"\x7fELF\r\n\0\xff"
+
+        def cmake(command, **options):
+            # Its output would end up in the server.
+            self.assertEqual(options["stdout"], subprocess.DEVNULL, command)
+            if "--build" in command:
+                (self.folder / "redis_simple").write_bytes(server)
+
+        for limit, status, written in (
+                (len(server), 0, server),
+                # The code made it too large, not Docker or the machine.
+                (len(server) - 1, commands.FAILED, b"")):
+            out = io.TextIOWrapper(io.BytesIO())
+            with patch.object(commands, "MAX_SERVER", limit), \
+                    patch.object(commands.subprocess, "run",
+                                 side_effect=cmake) as run, \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(commands.build(self.folder), status)
+            self.assertEqual(out.buffer.getvalue(), written)
+            self.assertEqual(run.call_count, 2)
+
+    def test_a_container_builds_or_checks_as_its_action_says(self):
+        with patch.object(commands, "build", return_value=7) as build:
+            self.assertEqual(commands.main("build"), 7)
+        build.assert_called_once_with()
 
     def test_the_checker_reaches_a_server_that_starts_later(self):
         steps = self.folder / "checks.json"
@@ -280,14 +309,16 @@ class EditEvaluation(unittest.TestCase):
             port = listener.getsockname()[1]
 
             def serve(reply):
+                # Until it listens, the port refuses connections.
                 time.sleep(0.2)
+                listener.listen()
                 with listener.accept()[0] as connection:
                     connection.recv(4096)
                     connection.sendall(reply + b"+PONG\r\n")
 
-            listener.listen()
             for reply, status in ((b"$-1\r\n", 0), (b"$1\r\nx\r\n", 42)):
-                thread = threading.Thread(target=serve, args=(reply,))
+                thread = threading.Thread(target=serve, args=(reply,),
+                                          daemon=True)
                 thread.start()
                 with patch.object(commands, "PORT", port):
                     self.assertEqual(commands.main("check", steps), status)

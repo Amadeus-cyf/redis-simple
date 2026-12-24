@@ -22,6 +22,7 @@ import time
 FAILED = 42
 UNCONFIGURED = 43
 PORT = 6379
+MAX_SERVER = 1 << 28  # bytes
 
 
 @contextmanager
@@ -107,9 +108,9 @@ def reach(address, tries=200):
     raise ValueError("server did not start")
 
 
-def build():
-    """Builds /source and writes the server to stdout."""
-    folder = Path("/tmp/build")
+def build(folder=Path("/tmp/build")):
+    """Builds /source in `folder` and writes the server to stdout. One over
+    MAX_SERVER is the code's failure."""
     try:
         subprocess.run(["cmake", "-S", "/source", "-B", folder,
                         "-DCMAKE_BUILD_TYPE=Debug",
@@ -123,6 +124,8 @@ def build():
                         "redis_simple", "-j", "3"], check=True, timeout=900,
                        stdout=subprocess.DEVNULL)
         with open(folder / "redis_simple", "rb") as file:
+            if os.fstat(file.fileno()).st_size > MAX_SERVER:
+                return FAILED
             shutil.copyfileobj(file, sys.stdout.buffer)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired,
             OSError):
