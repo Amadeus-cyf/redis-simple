@@ -382,9 +382,53 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(
             self.workflow.count("uses: anthropics/claude-code-action@"), 1)
 
+    def install(self, *versions):
+        """The script with an unpacked action for each version, up to its
+        npm, which fails: its output, and the commands it ran."""
+        with tempfile.TemporaryDirectory() as root:
+            programs = os.path.join(root, "bin")
+            for path in (programs, os.path.join(root, "_temp")):
+                os.mkdir(path)
+            for name, code in (("sudo", 0), ("npm", 1)):
+                with open(os.path.join(programs, name), "w") as file:
+                    file.write(f'#!/bin/sh\necho "{name} $*" >> "{root}/ran"\n'
+                               f"exit {code}\n")
+                os.chmod(file.name, 0o755)
+            for index, version in enumerate(versions):
+                source = os.path.join(
+                    root, "_actions", "anthropics", "claude-code-action",
+                    f"commit{index}", "src", "entrypoints")
+                os.makedirs(source)
+                with open(os.path.join(source, "run.ts"), "w") as file:
+                    file.write("async function installClaudeCode() {\n"
+                               f'  const claudeCodeVersion = "{version}";\n}}\n')
+            done = subprocess.run(
+                ["bash", self.SCRIPT, os.path.join(root, "sandbox"), root],
+                env={"PATH": f"{programs}:{os.environ['PATH']}", "HOME": root,
+                     "RUNNER_TEMP": os.path.join(root, "_temp")},
+                capture_output=True, text=True, check=False)
+            self.assertNotEqual(done.returncode, 0)
+            ran = ""
+            if os.path.exists(os.path.join(root, "ran")):
+                with open(os.path.join(root, "ran")) as file:
+                    ran = file.read()
+            return done.stdout, ran
+
+    @unittest.skipUnless(sys.platform == "linux", "the script is for Linux")
     def test_it_runs_the_actions_own_version_of_claude_code(self):
-        version, = re.findall(r"claude-code@([\d.]+)", self.script)
-        self.assertIn(f"(Claude Code {version})", self.workflow)
+        out, ran = self.install("9.8.7")
+        self.assertNotIn("::error::", out)
+        self.assertIn(" @anthropic-ai/claude-code@9.8.7\n", ran)
+        # It names none itself, which a new pin would leave behind.
+        self.assertNotRegex(self.script, r"claude-code@\d")
+
+    @unittest.skipUnless(sys.platform == "linux", "the script is for Linux")
+    def test_it_stops_when_the_action_names_no_one_version(self):
+        for versions in ((), ("latest",), ("9.8.7", "9.8.8")):
+            out, ran = self.install(*versions)
+            self.assertIn("::error::cannot read claude-code-action's", out,
+                          versions)
+            self.assertEqual(ran, "", versions)
 
     def test_only_claude_is_on_its_list(self):
         allowed, = re.findall(r"^readonly ALLOWED='(.+)'$", self.script,

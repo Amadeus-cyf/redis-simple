@@ -1321,6 +1321,9 @@ class ImproveTest(unittest.TestCase):
         for name in (coordinator.improve_step.FORBIDDEN +
                      coordinator.improve_step.GUARDS):
             self.assertIn(f"`{name}`", text)
+        # And the files improve_step.SCORER matches.
+        for name in ("eval_*.py", "eval_*.sh"):
+            self.assertIn(f"`{name}`", text)
         self.assertIn('"evidence"', text)
         self.assertIn("with at most\n  3 changes", text)
         self.assertIn("leave it a draft", text)

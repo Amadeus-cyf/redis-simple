@@ -17,16 +17,25 @@
 set -euo pipefail
 
 readonly RUNTIME="@anthropic-ai/sandbox-runtime@0.0.84"
-# The version claude-code-action installs, which its pin in
-# implementation-eval.yml names.
-readonly CLAUDE="@anthropic-ai/claude-code@2.1.356"
 readonly ALLOWED='["api.anthropic.com", "claude.ai", "platform.claude.com"]'
 
 directory="$(realpath -m "$1")"
 checkout="$(realpath "$2")"
 
+# The version the pinned claude-code-action installs itself, so that an
+# evaluation runs the live agents' Claude Code. The runner unpacks a job's
+# actions before its first step.
+action="${RUNNER_TEMP:?}/../_actions/anthropics/claude-code-action"
+claude="$(sed -n 's/^ *const claudeCodeVersion = "\(.*\)";$/\1/p' \
+  "${action}"/*/src/entrypoints/run.ts || true)"
+if [[ ! "${claude}" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+  echo "::error::cannot read claude-code-action's one version of Claude Code: '${claude}'"
+  exit 1
+fi
+
 sudo apt-get install -y -q bubblewrap socat ripgrep > /dev/null
-npm install --global --silent --prefix "${directory}/npm" "${RUNTIME}" "${CLAUDE}"
+npm install --global --silent --prefix "${directory}/npm" \
+  "${RUNTIME}" "@anthropic-ai/claude-code@${claude}"
 # Ubuntu lets no unprivileged program use a user namespace fully, and its
 # profile for bwrap takes the capabilities away from what bwrap starts: the
 # runtime needs both to build its sandbox.
@@ -53,17 +62,20 @@ exec "${directory}/run" "${directory}/npm/bin/claude" "\$@"
 SH
 chmod +x "${directory}/run" "${directory}/claude"
 
-# The answer's HTTP status, 000 for none.
+# The answer's HTTP status, 000 for none, from the curl command given.
 status() {
-  "$@" curl --silent --output /dev/null --max-time 20 \
+  "$@" --silent --output /dev/null --max-time 20 \
     --write-out '%{http_code}' "${url}" || true
 }
+# A site that has to answer gets three tries, so that a short outage does
+# not end the job. One that must not answer gets one.
+readonly RETRY=(--retry 2 --retry-delay 5 --retry-all-errors)
 for url in https://github.com https://raw.githubusercontent.com \
   https://api.github.com https://example.com; do
-  outside="$(status env)"
-  inside="$(status "${directory}/run")"
+  outside="$(status curl "${RETRY[@]}")"
+  inside="$(status "${directory}/run" curl)"
   direct="$(status "${directory}/run" env -u HTTPS_PROXY -u https_proxy \
-    -u ALL_PROXY -u all_proxy)"
+    -u ALL_PROXY -u all_proxy curl)"
   echo "${url}: ${outside} outside, ${inside} and ${direct} inside"
   if [[ "${outside}" == 000 || "${inside}" != 000 || "${direct}" != 000 ]]; then
     echo "::error::the sandbox does not hold ${url}, or the check saw nothing"
@@ -71,7 +83,7 @@ for url in https://github.com https://raw.githubusercontent.com \
   fi
 done
 url=https://api.anthropic.com/v1/models
-if [[ "$(status "${directory}/run")" != 401 ]]; then
+if [[ "$(status "${directory}/run" curl "${RETRY[@]}")" != 401 ]]; then
   echo "::error::Claude's API is not reachable from the sandbox"
   exit 1
 fi
