@@ -473,21 +473,35 @@ def read_hidden(rest, repository, head, comments, now=None):
             return ("missing", f"{NOT_HIDDEN} in 72 hours") if late else (
                 "running", "waits for the hidden check")
         if path not in found:
-            return "missing", f"{NOT_HIDDEN} for it"
+            return "missing", f"{NOT_HIDDEN} for {os.path.basename(path)}"
         return ("worse" if found[path] == "fail" else "proven",
                 "hidden check: " + found[path].replace("fail", "worse"))
     return verdict
 
 
 def add_hidden(verdicts, hidden):
-    """The verdicts with what the hidden check says of each definition."""
+    """The verdicts with what the hidden check says of each definition. A
+    public "worse" stays one, whatever it says. Where it has no answer, the
+    public result stays in `why`, and `unanswered` says what is missing."""
     result = []
     for part in verdicts:
-        state, why = combine([("proven", part["why"])] + [
-            hidden(path) for path in part["definitions"]])
-        result.append(dict(part, state=state, why=why)
-                      if part["definitions"] else part)
+        if part["definitions"]:
+            public = part["state"], part["why"]
+            state, why = combine([public] + [
+                hidden(path) for path in part["definitions"]])
+            if public[0] == "proven" and state in ("running", "missing"):
+                part = dict(part, unanswered=why if state == "missing" else "")
+                why = f"{public[1]}; {why}"
+            part = dict(part, state=state, why=why)
+        result.append(part)
     return result
+
+
+def unanswered(verdicts):
+    """What the hidden check has no result for, or "" when it is not what is
+    missing."""
+    return "; ".join(sorted({part["unanswered"] for part in verdicts
+                             if part.get("unanswered")}))
 
 
 def combine(verdicts):
@@ -682,6 +696,9 @@ def report(verdicts, approved):
         now = "Not ready to merge: evaluations are running."
     elif states & {"unproven", "worse"}:
         now = "Not ready to merge: the ❌ changes are reverted next."
+    elif unanswered(verdicts):
+        now = ("Ready for the owner: no public task did clearly worse, but "
+               f"{NOT_HIDDEN}.")
     elif "missing" in states:
         now = "Ready for the owner: the check for harm has no result."
     elif approved:
@@ -714,19 +731,23 @@ def to_post(verdicts, approved, head, issue_comments, asks=False):
     and nothing left to wait for, a new one that says so, since an edit
     tells nobody. The LGTM announces that one, so it also comes when nothing
     needed a proof, what did was reverted, or a check left no result.
-    `asks`: the hidden check comes next, which one more comment asks for."""
+    `asks`: the hidden check comes next, which one more comment asks for. It
+    says not to merge yet, so an end told before it is told again."""
     mine = [entry for entry in issue_comments
             if (entry.get("user") or {}).get("login") == BOT]
 
-    def find(marker):
-        return next((entry for entry in mine if
+    # GitHub lists the oldest first.
+    def find(marker, after=None):
+        start = mine.index(after) + 1 if after else 0
+        return next((entry for entry in mine[start:] if
                      (entry.get("body") or "").startswith(marker)), None)
 
     posts, body, old = [], report(verdicts, approved), find(MARKER)
     if (old["body"].replace("\r", "").strip() != body.strip() if old
             else verdicts):
         posts.append({"id": old["id"] if old else None, "body": body})
-    if asks and not find(ASKED.format(head[:12])):
+    asked = find(ASKED.format(head[:12]))
+    if asks and not asked:
         posts.append({"id": None, "body": (
             f"{ASKED.format(head[:12])}\n**Evaluations: the hidden check "
             f"comes next.** At {head[:7]} no public task did clearly worse "
@@ -736,14 +757,17 @@ def to_post(verdicts, approved, head, issue_comments, asks=False):
     states = {part["state"] for part in verdicts}
     marker = (UNCHECKED if "missing" in states else DONE).format(head[:12])
     if (approved and states <= {"proven", "missing", UNMEASURED} and
-            not find(marker)):
-        if "missing" in states:
-            why = "; ".join(sorted({part["why"] for part in verdicts
-                                    if part["state"] == "missing"}))
+            not find(marker, asked)):
+        if unanswered(verdicts):
+            text = ("ready for the owner.** At {} the review gave its LGTM "
+                    "and no public task did clearly worse than on main, but "
+                    f"{unanswered(verdicts)}. A later result gets a comment.")
+        elif "missing" in states:
             text = ("ready for the owner.** At {} the review gave its LGTM, "
-                    f"but the check for harm did not run: {why}. " +
-                    ("A later result gets a comment." if NOT_HIDDEN in why
-                     else "The label `auto-research-retry` runs it again."))
+                    "but the check for harm did not run: " + "; ".join(sorted(
+                        {part["why"] for part in verdicts
+                         if part["state"] == "missing"})) +
+                    ". The label `auto-research-retry` runs it again.")
         else:
             text = "ready to merge.** At {} " + (
                 "no task did clearly worse than on main"

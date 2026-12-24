@@ -2095,6 +2095,12 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(options["released"], {})
         self.assertIsNone(options["waits"]())
         self.assertIn("evals=true\n", self.outputs())
+        for value, asked in (("", False), ("off", False), ("on", True)):
+            with self.subTest(value), unittest.mock.patch.dict(
+                    os.environ, {"AUTOMATION_LOOP": "review",
+                                 "HIDDEN_CHECK": value}):
+                self.decide(REVIEW)
+                self.assertIs(self.evals.call_args[1]["hidden"], asked)
         self.assertIn(f"model={coordinator.models.live()}\n", self.outputs())
         with open(self.summary, encoding="utf-8") as file:
             self.assertIn("| Evaluations | #240: running; starts review-eval "
