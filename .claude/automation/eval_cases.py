@@ -37,6 +37,7 @@ Usage:
 import argparse
 import collections
 import datetime
+import itertools
 import json
 import os
 import shutil
@@ -67,6 +68,8 @@ AGENT = "review"
 MOST = {"bug": 8, "clean": 4}
 # How many a week may replace once there are as many.
 RENEWED = {"bug": 2, "clean": 1}
+# More are looked for, since some leads prove to be none.
+SPARE = {"bug": 4, "clean": 1}
 TRUTH = {"missed": "bug", "caught": "bug", "clean": "clean"}
 # Fewer changed lines ask nothing of a reviewer, and more cost too much to
 # read in every evaluation.
@@ -198,7 +201,7 @@ def real_tasks():
 
 
 def wanted():
-    """How many new cases of each answer a run asks for."""
+    """How many new cases of each answer a run may add."""
     have = collections.Counter(task["truth"]
                                for task in real_tasks().values())
     return {truth: max(most - have[truth], RENEWED[truth])
@@ -206,18 +209,20 @@ def wanted():
 
 
 def candidates(rest, since, now):
-    """[(pull request, case, evidence)], the missed ones first, then the
-    newest. A case is taken once: what an earlier run looked at is older
-    than `since`."""
-    room, found = wanted(), []
+    """[(pull request, case, evidence)], the newest first, and a missed one
+    and a caught one in turn: the missed are worth more, and the caught are
+    surer. A case is taken once: what an earlier run looked at is older than
+    `since`."""
+    room = {truth: count + SPARE[truth] for truth, count in wanted().items()}
+    found = {kind: [] for kind in TRUTH}
     used = {task["source"]["pr"] for task in real_tasks().values()}
     pulls = {pull["number"]: pull for pull in merged(rest, now - 3 * FIRST)
              if pull["number"] not in used}
     everything = corrections(now - 3 * FIRST)
     for number in sorted(corrections(since), reverse=True):
         if number in pulls:
-            found.append((pulls[number], *missed(pulls[number],
-                                                 everything[number])))
+            found["missed"].append((pulls[number], *missed(
+                pulls[number], everything[number])))
     for number, pull in pulls.items():
         at = review_step.parse_time(pull["merged_at"])
         if number in everything or at < since - SETTLED:
@@ -226,11 +231,12 @@ def candidates(rest, since, now):
         if not rounds:
             continue
         if at >= since and (case := caught(*rounds)):
-            found.append((pull, *case))
+            found["caught"].append((pull, *case))
         elif at < now - SETTLED and (case := clean(pull, rounds[0])):
-            found.append((pull, *case))
+            found["clean"].append((pull, *case))
     kept = []
-    for pull, case, evidence in found:
+    for pull, case, evidence in filter(None, itertools.chain(
+            *itertools.zip_longest(*found.values()))):
         truth = TRUTH[case["kind"]]
         if room[truth] and change(case["base"], case["head"]):
             room[truth] -= 1
@@ -380,10 +386,14 @@ right, and whether its title and body give it away.
 def keep(arguments):
     root = Path(arguments.written)
     tasks = hidden.tasks_of(AGENT, root)
-    names = write.believed(Path(arguments.answers), tasks)
-    have, gone = real_tasks(), []
+    proven = write.believed(Path(arguments.answers), tasks)
+    have, gone, names, room = real_tasks(), [], [], wanted()
     for truth, most in MOST.items():
-        new = [name for name in names if tasks[name]["truth"] == truth]
+        new = sorted((name for name in proven
+                      if tasks[name]["truth"] == truth),
+                     key=lambda name: tasks[name]["source"]["kind"] !=
+                     "missed")[:room[truth]]
+        names += new
         old = sorted((name for name in have if have[name]["truth"] == truth),
                      key=lambda name: (have[name]["source"]["found"], name))
         gone += old[:max(0, len(old) + len(new) - most)]
@@ -391,8 +401,8 @@ def keep(arguments):
         shutil.rmtree(TASKS / name)
     for name in names:
         shutil.copytree(root / AGENT / name, TASKS / name)
-    hidden.summary(f"{len(tasks)} held, {len(names)} proven, "
-                   f"{len(gone)} replaced.")
+    hidden.summary(f"{len(tasks)} held, {len(proven)} proven, "
+                   f"{len(names)} taken, {len(gone)} replaced.")
     hidden.output("count", str(len(names)) if names else "")
     if names:
         Path(arguments.body).write_text(body(names, gone, tasks))

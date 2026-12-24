@@ -194,7 +194,10 @@ class FindTest(Folder):
             number: 8 for number in range(2, 40, 2)}
         kinds = list(self.choose(many).values())
         self.assertEqual((kinds.count("caught"), kinds.count("clean")),
-                         (8, 4))
+                         (12, 5))
+        kinds = list(self.choose(many, later=range(2, 40, 2)).values())
+        self.assertEqual((kinds.count("caught"), kinds.count("missed")),
+                         (6, 6))
         for number in range(101, 109):
             self.put(self.tasks, f"real-{number}", task("caught", number))
         for number in range(109, 112):
@@ -204,7 +207,7 @@ class FindTest(Folder):
         kinds = self.choose(many)
         self.assertNotIn(1, kinds)          # it is a task already
         self.assertEqual(sorted(kinds.values()),
-                         ["caught", "caught", "clean"])
+                         ["caught"] * 6 + ["clean"] * 2)
 
     def test_the_candidates_are_written_also_when_there_are_none(self):
         pull = {"number": 5, "title": "Add b", "body": None}
@@ -321,6 +324,12 @@ class AnswersTest(Folder):
         self.assertIn("as the oldest of their kind: `real-8`.", text)
         self.assertIn("nothing merges this but you", text)
         self.assertTrue(text.rstrip().endswith(cases.coordinator.PR_FOOTER))
+
+    def test_never_more_than_there_may_be(self):
+        self.keep(*["caught"] * 7, *["missed"] * 4, *["clean"] * 5)
+        found = [one["source"]["kind"] for one in cases.real_tasks().values()]
+        self.assertEqual([found.count(kind) for kind in cases.TRUTH],
+                         [4, 4, 4])
 
     def test_nothing_proven_opens_nothing(self):
         self.keep("caught", right=False)
