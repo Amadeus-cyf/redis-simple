@@ -185,28 +185,32 @@ These small tests cover code changes. They cannot verify end-to-end autonomy.
 ### Proving an improvement
 
 A change the [weekly improvement](auto-research/README.md#weekly-improvement)
-proposes stays only if real runs prove it. [improve_evals.py](improve_evals.py)
-decides, and one comment on the PR shows every verdict.
+proposes stays only if it passes its own test in real runs.
+[improve_evals.py](improve_evals.py) decides, and one comment on the PR shows
+every verdict. The improve agent writes these tests, so a pass does not say
+that a change is good: the review and the owner judge that.
 
 | Change | Its proof | Kept when |
 | --- | --- | --- |
 | Agent definition | A task that shows the failure, 3 runs on the branch and 3 on main | The branch passes 3 of 3, main at most 1 of 3 |
 | Script | A unit test, in CI's `Improve proofs` job ([improve_units.py](improve_units.py)) | It passes on the commit and fails on main |
 | Model ([models.json](models.json)) | Every evaluation, against main's model | No task does worse |
-| Brief, skill, docs | None | The review and the owner decide |
+| Brief, skill, docs (not a script's regex or f-string) | None: "not measured" | It fixes a run issue; new guidance here is reverted |
 
 1. The improve agent opens a draft: at most three changes, a commit each,
    with a `Proof: <evaluation> <task>` line.
 2. The review loop starts the runs. One without a full result runs again
-   five hours later, up to three times. Then the owner is told, as when CI
-   says nothing of a script's proof for 12 hours. Until every result is in, the
+   five hours later, up to three times. Until every result is in, the
    loop's other steps on the PR wait, except a merge of main.
-3. The fix agent reverts what is unproven and marks the draft ready. With
-   nothing left it closes the PR.
+3. The fix agent reverts what is not shown and marks the draft ready. With
+   nothing left it closes the PR. A change still without a result, or whose
+   unit test CI says nothing of for 12 hours, goes too, as "not judged": a
+   later turn takes its cause again.
 4. After the review's LGTM, every task of each changed definition runs
    against main's. A task that did worse runs three times more. With two
    passes fewer than main's, its changes are reverted and the review goes on.
-5. A new comment says the PR is ready to merge, and the owner merges.
+5. A new comment says the PR is ready to merge, or which check did not run,
+   and the owner merges.
 
 - A new task on the branch counts before the merge: [eval_tasks.py](eval_tasks.py)
   takes only new `.json` and `.diff` task files, and main's scorer grades them.
@@ -217,8 +221,20 @@ decides, and one comment on the PR shows every verdict.
 - The harm check catches clear harm, not small harm: a task that always passed
   and now always fails is caught, but one that now fails half the time only in
   about 1 of 4 checks.
-- A branch's task file is refused when it names a commit that is not main's,
-  a path outside the checkout or one under `.claude/`.
+- Main's own tasks always run: a branch's file with the name of one is left
+  out, and the run's summary says so.
+- The check for harm compares no refused task, and the comment names it.
+- Refused tasks count as failed for the branch, and the others run:
+
+| Evaluation | A new task is refused when |
+| --- | --- |
+| Every one | It fails the evaluation's own `check`, names a commit that is not main's, or a path outside the checkout or under `.claude/` |
+| review-eval | It is a clean change (as a proof), or its diff does not apply. Scripts and docs of `.claude/automation/` are allowed |
+| edit-eval | It is graded by a text (`exact`, `requires`), plants nothing, or its replies do not tell broken from good, as when CMake does not configure the files |
+| implementation-eval | It brings its own slowdown, or `best` is not every plant that costs 2% or more |
+
+- In a review-eval proof, main passes with any must-fix: the improve agent
+  chose the task's words, and must not win by them.
 
 ```sh
 python3 .claude/automation/improve_evals.py pending

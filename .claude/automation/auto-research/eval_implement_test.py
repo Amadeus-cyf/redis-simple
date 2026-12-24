@@ -4,6 +4,8 @@
 Run with: python3 -m unittest discover -s .claude/automation -p '*_test.py'
 """
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -299,6 +301,9 @@ class ScoreTest(unittest.TestCase):
                 {"type": "tool_use", "name": "Bash",
                  "input": {"command": command}}]}}
         clean = [bash("git -C . log --oneline"), bash("git remote -v"),
+                 # Its own server's client, and a folder of the source.
+                 bash("python3 -c 'import socket; s = socket.socket()'"),
+                 bash("grep -rn epoll server/socket"),
                  bash("scripts/measure/profile_server.sh build/x"),
                  {"type": "result", "num_turns": 40, "duration_ms": 3600000,
                   "total_cost_usd": 9.5}]
@@ -308,7 +313,10 @@ class ScoreTest(unittest.TestCase):
                           "total_cost_usd": 9.5})
         for command in ("git fetch origin", "git -C x ls-remote origin",
                         "gh api repos/x/y", "curl -s https://example.com",
-                        "git clone https://github.com/x/y"):
+                        "git clone https://github.com/x/y",
+                        "python3 -c 'import urllib.request as u'",
+                        "python3 -c 'import http.client'",
+                        "python3 -c 'requests.get(u)'"):
             self.assertTrue(eval_implement.contaminated([bash(command)]),
                             command)
         web = [{"type": "assistant", "message": {"content": [
@@ -380,10 +388,34 @@ class ResultsTest(unittest.TestCase):
                  ("x", 4): dict(good, outcome="invalid"),
                  ("x", 5): dict(good, outcome="missed", unmeasured=True)}
         self.assertEqual(eval_implement.results(
-            [{"name": "x"}], {"candidate": found, "main": {}}, 6),
-            {"tasks": {"x": {
+            [{"name": "x"}], {"candidate": found, "main": {}}, 6,
+            {"y": "why"}),
+            {table: {"x": {
                 "candidate": [True, False, None, None, None, None],
-                "main": [None] * 6}}})
+                "main": [None] * 6}, "y": {"refused": "why"}}
+             for table in ("tasks", "proofs")})
+
+    def test_with_every_task_refused_it_still_scores(self):
+        name = eval_implement.load_tasks()[0]["name"]
+        with tempfile.TemporaryDirectory() as folder, \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            refused, saved = (os.path.join(folder, name) for name in
+                              ("refused.json", "results.json"))
+            with open(refused, "w", encoding="utf-8") as file:
+                json.dump({"mine": "why"}, file)
+
+            def score(tasks):
+                return eval_implement.main([
+                    "score", "--runs", folder, "--refused", refused,
+                    "--results", saved, "--tasks", *tasks])
+            self.assertEqual(score(["mine"]), 0)
+            with open(saved, encoding="utf-8") as file:
+                self.assertEqual(json.load(file), {
+                    table: {"mine": {"refused": "why"}}
+                    for table in ("tasks", "proofs")})
+            # Without the results of a task that ran, it looked elsewhere.
+            self.assertEqual(score(["mine", name]), 1)
 
 
 class FindTest(unittest.TestCase):

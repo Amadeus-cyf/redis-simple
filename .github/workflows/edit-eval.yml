@@ -52,7 +52,8 @@ jobs:
   plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    # Each new task builds the server twice (eval_edits.vet).
+    timeout-minutes: 90
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       model: ${{ steps.plan.outputs.model }}
@@ -72,6 +73,7 @@ jobs:
           ATTEMPTS: ${{ inputs.attempts }}
           BASELINE: ${{ inputs.baseline }}
           MODEL: ${{ inputs.model }}
+        shell: bash
         run: |
           [[ "$REF" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$ ]]
           git fetch --quiet --no-tags origin "$REF"
@@ -82,7 +84,10 @@ jobs:
           python3 .claude/automation/eval_tasks.py take --evaluation edit-eval \
             --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
           cp -R added/tasks/. .claude/automation/
-          python3 .claude/automation/eval_edits.py plan --candidate "$candidate" --into inputs
+          # A new task whose replies do not tell broken from good is refused.
+          python3 .claude/automation/eval_edits.py vet --into added | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 .claude/automation/eval_edits.py plan --candidate "$candidate" --into inputs \
+            --refused added/refused.json
           echo "schema=$(python3 .claude/automation/eval_edits.py schema)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
@@ -98,6 +103,8 @@ jobs:
   edit:
     name: Propose ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
     needs: plan
+    # Every task may be refused: an empty matrix is an error.
+    if: needs.plan.outputs.matrix != '[]'
     environment: auto-research
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -164,7 +171,9 @@ jobs:
   grade:
     name: Check ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
     needs: [plan, edit]
-    if: always() && !cancelled() && needs.plan.result == 'success'
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      needs.plan.outputs.matrix != '[]'
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     strategy:
@@ -195,11 +204,7 @@ jobs:
           path: proposal
       - name: Build the grading environment before running any proposed code
         if: matrix.build
-        run: |
-          docker build --tag redis-simple-edit-check - <<'DOCKERFILE'
-          FROM ubuntu:26.04
-          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake python3
-          DOCKERFILE
+        run: python3 .claude/automation/eval_edits.py image
       - name: Grade on a disposable runner without model or publishing credentials
         env:
           TASK: ${{ matrix.task }}
@@ -231,11 +236,18 @@ jobs:
           pattern: score-*
           path: scores
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: added-tasks
+          path: ${{ runner.temp }}/added
       - name: Compare every planned attempt
         env:
           MATRIX: ${{ needs.plan.outputs.matrix }}
         shell: bash
-        run: python3 .claude/automation/eval_edits.py score --into scores --results results.json | tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          mkdir -p scores
+          python3 .claude/automation/eval_edits.py score --into scores --results results.json \
+            --refused "${RUNNER_TEMP}/added/refused.json" | tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

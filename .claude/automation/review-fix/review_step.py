@@ -330,6 +330,21 @@ def review_events(reviews, review_comments=()):
     return events
 
 
+def lgtm(pull, reviews, review_comments, issue_comments):
+    """Whether the review loop's LGTM is on the pull request's head: the
+    review agent's last tagged review is an LGTM on it, and its LGTM
+    comment names it, as when decide_pr() leaves it to the owner to
+    merge."""
+    head = pull["head"]["sha"]
+    events = review_events(reviews, review_comments)
+    if (not events or events[-1]["kind"] != "lgtm" or
+            not same_commit(events[-1]["head"], head)):
+        return False
+    return any((entry.get("body") or "").startswith(
+        LGTM_COMMENT) and head in entry["body"]
+        for entry in issue_comments)
+
+
 def posts(reviews, issue_comments, review_comments):
     """(time, who) for every post on the pull request, oldest first, but
     the fix agent's word that it cannot make a merge

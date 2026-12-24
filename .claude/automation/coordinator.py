@@ -307,7 +307,8 @@ HARD_RULES = """\
   improvement on a same-repository `improve/` branch, which gets `settle`
   and merges of its base before it has the label. Change draft state only
   as your definition allows. Close only on a verified `no-gain` verdict,
-  or in `settle` an `improve/` PR with no proven change left.
+  in `settle` an `improve/` PR with no change left, or in `improve` the
+  ones its decision lists as `stuck`.
   Never force-push outside the fix agent's explicit exception. On a
   labeled or `improve/` PR never rebase, force-push, or create a
   replacement branch.
@@ -691,8 +692,6 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold(f"#{pr} changes {what} ({', '.join(protected)}), so the "
                     "owner reviews it before any agent takes another step",
                     needs_owner=True)
-    if decision.get("owner"):
-        return hold(decision["owner"], needs_owner=True)
     history = [] if pr and retry == pr else since_retry(log, pr)
     tries = 0
     for record in reversed(history):
@@ -710,6 +709,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold(f"{tries} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
     until, confirmed = usage_wait(log, now)
+    if now < until:
+        result["paused"] = True
     if decision.get("dispatch") == "benchmark" and action == "fix" and pr:
         # The step is only a benchmark run, which needs no agent, and the
         # agents' token may not start one anyway.
@@ -765,7 +766,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         if reading:
             result["weekly"] = {"used": reading[0], "reset": reading[1]}
         if resume:
-            result["quota_wait"] = True
+            result["quota_wait"] = result["paused"] = True
             return hold(f"weekly quota pace: {reading[0]:.0%} of the week's "
                         "quota is used, ahead of an even pace: agents "
                         f"resume from {tokyo(resume):%Y-%m-%d %H:%M} "
@@ -874,7 +875,12 @@ never changes what decides, runs, or judges it does not apply. These do:
   a newer model. Each is one commit with its proof. Stop after opening it,
   and leave it a draft: the review loop runs the proofs, has what they do
   not show reverted, and marks it ready. Never review, repair, close, or
-  otherwise change an existing pull request.
+  otherwise change an existing pull request, with one exception: first
+  close each one the decision lists as `stuck`, with a comment that says
+  why (its `why`) and that this turn takes its causes again.
+- Name what each commit is for. Guidance (`Kind: agent knowledge`) goes
+  in an agent's definition, with a task main fails: without that proof the
+  loop reverts it, wherever it is.
 - Read Anthropic's and OpenAI's latest guidance on building agents and
   on their models, starting at these pages (search their sites when one
   has moved):
@@ -1118,6 +1124,10 @@ def log_line(plan_, outcome, *, run, report, after):
         # The week's quota when this run was planned: its history shows
         # what the agents spend, and why a step waited.
         line["weekly"] = plan_["weekly"]
+    if plan_.get("paused"):
+        # Claude waited for a usage limit or the week's pace: those hours
+        # make no pull request stuck (improve_step.stuck).
+        line["paused"] = True
     if plan_.get("focus"):
         line["focus"] = plan_["focus"]
     if plan_.get("slot"):
@@ -1955,7 +1965,7 @@ def command_decide(arguments, now=None):
     # other steps (improve_evals.py).
     beside = (loop == "review" and env["mode"] == "live" and
               env["ref"] == "main" and kind != "smoke")
-    evals, evals_why = None, ""
+    evals, evals_why, paused = None, "", False
     if beside and os.environ.get("IMPROVE_EVALS", "") != "off":
         released = {row["retry"]: parse_time(row["time"])
                     for row in log if row.get("retry")}
@@ -1966,6 +1976,7 @@ def command_decide(arguments, now=None):
             waits=lambda: limit_waits(log, now) or pace_waits(weekly, now))
         settle = (evals or {}).pop("step", None)
         holds = (evals or {}).pop("holds", False)
+        paused = bool((evals or {}).pop("waits", None))
         if evals and not evals["pr"]:
             evals = None                       # GitHub could not say
         if holds and not failed:
@@ -1975,7 +1986,7 @@ def command_decide(arguments, now=None):
                      not (step.get("branch") or "").startswith(
                          improve_step.BRANCH_PREFIX)] or [
                 {"action": "none", "reason": evals_why}]
-        if settle and settle.get("owner") and any(
+        if settle and settle.get("missing") and any(
                 step.get("merge") and step.get("pr") == settle["pr"]
                 for step in steps):
             settle = None                      # the merge may bring it
@@ -1984,8 +1995,8 @@ def command_decide(arguments, now=None):
         if settle and not held and not retry and not failed:
             others = [step for step in steps if step["action"] != "none" and
                       step.get("pr") != settle["pr"]]
-            if (others and not settle.get("owner") and
-                    kind != "scheduled" and capped(settle, log, now)):
+            if (others and kind != "scheduled" and
+                    capped(settle, log, now)):
                 steps = others
                 waiting = [pr for pr in waiting if pr != settle["pr"]] + [
                     settle["pr"]]
@@ -2009,6 +2020,7 @@ def command_decide(arguments, now=None):
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse, codex_limit=limit,
                   weekly=weekly)
+    paused = paused or bool(result.get("paused"))
     # A paused agent cannot use slot one, the only slot that dispatches
     # benchmarks. Consider the other due steps with all normal checks.
     if (result.get("quota_wait") and not result["agent"] and
@@ -2036,6 +2048,8 @@ def command_decide(arguments, now=None):
                 break
     if loop:
         result["loop"] = loop
+    if paused:
+        result["paused"] = True
     if result.get("provider") == "codex":
         result["skip"] = skip
     result["hint"] = env["hint"][:300]
@@ -2052,7 +2066,7 @@ def command_decide(arguments, now=None):
     # The owner's release starts its own pull request's agent ahead of the
     # week's pace, not the one beside it.
     if second and model_quota.pace(weekly(), now):
-        second = None
+        second, result["paused"] = None, True
     relay(result, env["event"])
     if result.get("relayed"):
         # The run it dispatches honors the label, which stays on until then.

@@ -20,6 +20,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import eval_change  # noqa: E402
 import eval_edits  # noqa: E402
+import eval_tasks  # noqa: E402
 import improve_evals as evals  # noqa: E402
 import models  # noqa: E402
 import review_step  # noqa: E402
@@ -70,13 +71,18 @@ def rows(ours, mains):
     return {"candidate": ours, "main": mains}
 
 
+def saved(tasks, refused=None, proofs=None):
+    """What a scorer leaves for the loop."""
+    return tasks and eval_tasks.outcomes(tasks, refused or {}, proofs)
+
+
 def run(start, number=240, status="completed", results=None, **fields):
     """The run GitHub lists for one of the loop's starts."""
     name = start["workflow"][:-4]
     return dict({"display_title": f"{name} #{number} {start['key']} on "
                  f"{start['inputs']['model'] or 'the live model'}",
                  "event": "workflow_dispatch", "head_branch": "main",
-                 "status": status, "results": results,
+                 "status": status, "results": saved(results),
                  "created_at": "2026-12-20T01:00:00Z",
                  "updated_at": "2026-12-20T02:00:00Z"}, **fields)
 
@@ -93,10 +99,13 @@ class PartsTest(unittest.TestCase):
             commit("d", "A script", ".claude/automation/next_step.py"),
             commit("e", "Its test", ".claude/automation/next_step_test.py"),
             commit("f", "Merge main", evals.FIX, parents=2)])
-        self.assertEqual([part["sha"][0] for part in found], ["a", "b", "d"])
+        self.assertEqual([(part["sha"][0], part["unmeasured"])
+                          for part in found], [
+            ("a", False), ("b", False), ("c", True), ("d", False)])
         self.assertEqual(found[0]["proofs"],
                          [("review-eval", "append-empty")])
-        self.assertEqual([(part["model"], part["script"]) for part in found],
+        self.assertEqual([(part["model"], part["script"]) for part in found
+                          if not part["unmeasured"]],
                          [(False, False), (True, False), (False, True)])
 
     def test_a_revert_takes_both_commits_out_and_its_own_revert_back(self):
@@ -172,6 +181,13 @@ class TasksTest(unittest.TestCase):
                                              files))
         self.assertNotIn("plants", evals.tasks_of(
             "implementation-eval", {evals.RESEARCH}, ()))
+        # The scorer runs main's task of that name, which scores the other
+        # agent, and not the branch's (eval_tasks.added).
+        taken = changed(".claude/automation/auto-research/eval/edit-tasks/"
+                        "mget-null.json", status="added")
+        self.assertIn("mget-null", fix)
+        self.assertEqual(evals.tasks_of("edit-eval", {evals.RESEARCH},
+                                        [taken]), research)
 
     def test_a_version_is_what_the_run_scores(self):
         task = changed(TASKS + "edit-tasks/new-case.json", status="added")
@@ -188,6 +204,10 @@ class TasksTest(unittest.TestCase):
             self.assertNotEqual(
                 evals.version("edit-eval", files, evals.FIX,
                               ("new-case",)), key)
+        # A run from before a change to how results count does not count.
+        with unittest.mock.patch.object(evals, "RULES", evals.RULES + 1):
+            self.assertNotEqual(evals.version("edit-eval", [fix, task],
+                                              evals.FIX, ("new-case",)), key)
 
     def test_a_corrected_slowdown_is_another_version(self):
         # A plant's file is named for the slowdown, not for its task.
@@ -246,15 +266,15 @@ class RunsTest(unittest.TestCase):
                 run(self.START), now=ended + datetime.timedelta(
                     hours=hours))[0], state)
 
-    def test_a_run_that_keeps_failing_is_the_owners_until_a_release(self):
+    def test_a_run_that_keeps_failing_gives_no_result_until_a_release(self):
         failed = run(self.START, conclusion="failure")
         self.assertEqual(self.state(failed, failed)[0], "start")
         state, why = self.state(failed, failed, failed)
-        self.assertEqual(state, "owner")
+        self.assertEqual(state, "missing")
         self.assertIn("left no full result in 3 runs", why)
         other = dict(self.START, key="harm-0123456789ab")
         many = [run(other)] * evals.PER_PULL
-        self.assertEqual(self.state(*many)[0], "owner")
+        self.assertEqual(self.state(*many)[0], "missing")
         # The retry label counts from zero, and keeps the results.
         released = datetime.datetime(2026, 12, 20, 3, tzinfo=UTC)
         for runs in ([failed] * 3, many):
@@ -297,7 +317,7 @@ class LgtmTest(unittest.TestCase):
     HEAD = pull(240)["head"]["sha"]
 
     def lgtm(self, reviews, comments):
-        return evals.lgtm(pull(240), reviews, [], comments)
+        return review_step.lgtm(pull(240), reviews, [], comments)
 
     def test_the_review_agents_lgtm_on_the_head_with_its_comment(self):
         self.assertTrue(self.lgtm([review(self.HEAD)],
@@ -372,7 +392,7 @@ class FakeRest:
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as archive:
             archive.writestr("results.json",
-                             json.dumps({"tasks": found["results"]}))
+                             json.dumps(found["results"]))
         return data.getvalue()
 
     def next_id(self):
@@ -403,9 +423,15 @@ class LifeTest(unittest.TestCase):
         return FakeRest(pull(240, draft=True), list(commits), list(files),
                         model)
 
+    # What the comment calls each state, and the state.
+    STATES = {"passes its own test": "proven", "no clear harm": "proven",
+              "reviewed": "proven", "not shown": "unproven",
+              "no result": "missing"}
+
     def states(self, choice):
-        return re.findall(r"^\| \S+ (\w+) \| (\w)",
-                          self.table(choice)["body"], re.MULTILINE)
+        return [(self.STATES.get(state, state), commit) for state, commit in
+                re.findall(r"^\| \S+ ([a-z ]+) \| (\w)",
+                           self.table(choice)["body"], re.MULTILINE)]
 
     def table(self, choice):
         """The comment with every verdict: posted now, or as it stands."""
@@ -500,7 +526,7 @@ class LifeTest(unittest.TestCase):
         self.assertEqual(choice["start"], [])
         self.assertFalse(choice["holds"])
         table, done = choice["comments"]
-        self.assertIn("every change is proven, and no task did clearly worse",
+        self.assertIn("Ready to merge: no task did clearly worse.",
                       table["body"])
         # An edit tells nobody, so the end is a comment of its own.
         self.assertIsNone(done["id"])
@@ -532,7 +558,7 @@ class LifeTest(unittest.TestCase):
         choice, _ = evals.pending(rest)
         self.assertEqual((choice["step"], choice["holds"]), (None, False))
 
-    def test_a_result_nobody_can_get_is_the_owners(self):
+    def test_before_the_review_a_change_without_a_result_goes(self):
         rest = self.fake(
             commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
             files=[changed(evals.FIX)])
@@ -540,15 +566,106 @@ class LifeTest(unittest.TestCase):
         for _ in range(evals.TRIES):
             rest.finish(start, lambda *_: None)
         choice, _ = evals.pending(rest)
-        self.assertIn("left no full result in 3 runs",
-                      choice["step"]["owner"])
-        self.assertNotIn("drop", choice["step"])
+        drop, = choice["step"]["drop"]
+        # A later turn may take its cause again: nothing judged it.
+        self.assertEqual(drop["why"], "no result, not judged: edit-eval left "
+                         "no full result in 3 runs")
+        self.assertEqual(choice["step"]["missing"], drop["why"])
         self.assertTrue(choice["holds"])
-        self.assertIn("the owner decides", self.table(choice)["body"])
+        self.assertIn("reverted next", self.table(choice)["body"])
         released = {240: datetime.datetime(2026, 12, 21, tzinfo=UTC)}
         choice, _ = evals.pending(rest, released=released)
         self.assertEqual(choice["start"], [start])
         self.assertIsNone(choice["step"])
+
+    def test_after_the_lgtm_a_check_without_a_result_is_the_owners(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX)])
+        rest.approve()
+        proof, = evals.pending(rest)[0]["start"]
+        self.assertRegex(proof["key"], "^proof-")
+        rest.finish(proof, lambda _, label, __: label == "candidate")
+        harm, = evals.pending(rest)[0]["start"]
+        self.assertRegex(harm["key"], "^harm-")
+        for _ in range(evals.TRIES):
+            rest.finish(harm, lambda *_: None)
+        choice, _ = evals.pending(rest)
+        # The review passed it, so nothing takes it out.
+        self.assertIsNone(choice["step"])
+        self.assertEqual(self.states(choice), [("missing", "a")])
+        table, told = choice["comments"]
+        self.assertIn("Ready for the owner", table["body"])
+        self.assertIn("the check for harm did not run", told["body"])
+        self.assertIn("edit-eval left no full result", told["body"])
+        rest.comments.append({"id": 9, "user": {"login": evals.BOT},
+                              "body": told["body"]})
+        self.assertEqual(len(evals.pending(rest)[0]["comments"]), 1)
+        # A result after a release says so in a comment of its own.
+        rest.finish(harm, lambda *_: True)
+        told = evals.pending(rest)[0]["comments"][-1]
+        self.assertIn("**Evaluations: ready to merge.**", told["body"])
+
+    def test_a_task_the_scorer_refused_proves_nothing_and_harms_nothing(self):
+        rest = self.fake(
+            commit("a", "Rigged\n\nProof: edit-eval new-case", evals.FIX,
+                   TASKS + "edit-tasks/new-case.json"),
+            files=[changed(evals.FIX), changed(
+                TASKS + "edit-tasks/new-case.json", status="added")])
+        start, = evals.pending(rest)[0]["start"]
+        rest.runs["edit-eval"] = [run(start, id=5)]
+        rest.runs["edit-eval"][0]["results"] = saved(
+            {"mget-null": rows([True], [True])}, {"new-case": "a text"})
+        drop, = evals.pending(rest)[0]["step"]["drop"]
+        self.assertEqual(drop["why"], "edit-eval new-case: refused: a text")
+        self.assertEqual(evals.worse({"x": {
+            "refused": "a text", "candidate": [], "main": [True]}}), ())
+
+    def test_the_check_for_harm_says_which_new_task_it_left_out(self):
+        rest = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX), changed(
+                TASKS + "edit-tasks/new-case.json", status="added")])
+        rest.approve()
+        rest.finish(evals.pending(rest)[0]["start"][0],
+                    lambda _, label, __: label == "candidate")
+        for worse in ((), ("set-get",)):
+            with self.subTest(worse):
+                del rest.runs["edit-eval"][:-1]          # but the proof's
+                start, = evals.pending(rest)[0]["start"]
+                self.assertIn("new-case", start["inputs"]["tasks"].split())
+                while start:
+                    rest.finish(start, lambda task, label, _: (
+                        label == "main" or task not in worse))
+                    tasks = rest.runs["edit-eval"][0]["results"]
+                    if "new-case" in tasks["tasks"]:
+                        rest.runs["edit-eval"][0]["results"] = saved(
+                            {name: rows for name, rows in
+                             tasks["tasks"].items() if name != "new-case"},
+                            {"new-case": "a text"})
+                    choice, _ = evals.pending(rest)
+                    start = next(iter(choice["start"]), None)
+                self.assertEqual(self.states(choice), [
+                    ("worse" if worse else "proven", "a")])
+                self.assertIn("edit-eval new-case is not compared, refused: "
+                              "a text", self.table(choice)["body"])
+
+    def test_a_proof_reads_its_own_table(self):
+        # Main named the bug without the task's word for it: that counts for
+        # main in a proof, and not in the check for harm.
+        rest = self.fake(
+            commit("a", "A word\n\nProof: review-eval mget-null",
+                   evals.REVIEW), files=[changed(evals.REVIEW)])
+        start, = evals.pending(rest)[0]["start"]
+        rest.runs["review-eval"] = [run(start, id=5)]
+        rest.runs["review-eval"][0]["results"] = saved(
+            {"mget-null": rows([True] * 3, [False] * 3)},
+            proofs={"mget-null": rows([True] * 3, [True] * 3)})
+        drop, = evals.pending(rest)[0]["step"]["drop"]
+        self.assertIn("main 3 of 3", drop["why"])
+        # A scorer that leaves no such table left no result.
+        del rest.runs["review-eval"][0]["results"]["proofs"]
+        self.assertIsNone(evals.pending(rest)[0]["step"])
 
     def test_one_definitions_push_keeps_the_others_results(self):
         rest = self.fake(
@@ -631,7 +748,7 @@ class LifeTest(unittest.TestCase):
         rest.checks = [{"id": 5, "status": "completed",
                         "conclusion": "failure"}]
         self.assertEqual(self.states(evals.pending(rest)[0])[0],
-                         ("owner", "a"))
+                         ("running", "a"))
         rest.annotations = [{"title": f"unproven {sha('b')}",
                              "message": "it passes on main too"},
                             {"title": None, "message": "exit code 1"}]
@@ -647,23 +764,59 @@ class LifeTest(unittest.TestCase):
         rest.annotations = []
         self.assertEqual(evals.pending(rest)[0]["step"]["drop"], [])
 
-    def test_briefs_skills_and_docs_go_straight_to_the_review(self):
-        rest = self.fake(commit("a", "Docs", "CLAUDE.md"))
+    def test_briefs_skills_and_docs_are_not_measured_and_go_on(self):
+        rest = self.fake(commit("a", "Docs\n\nKind: run issue", "CLAUDE.md"),
+                         commit("b", "A task alone",
+                                TASKS + "edit-tasks/new-case.json"))
         choice, why = evals.pending(rest)
-        self.assertEqual((choice["start"], choice["comments"]), ([], []))
+        self.assertEqual(choice["start"], [])
+        self.assertEqual(self.states(choice), [("not measured", "a")])
         self.assertEqual(choice["step"]["drop"], [])
         self.assertTrue(choice["step"]["mark_ready"])
-        self.assertEqual(why, "#240: nothing needs a proof")
+        self.assertEqual(why, "#240: aaaaaaa not measured")
         rest.approve()
         choice, _ = evals.pending(rest)
         self.assertIsNone(choice["step"])
         # The LGTM said this comment comes.
-        done, = choice["comments"]
+        _, done = choice["comments"]
         self.assertIn("**Evaluations: ready to merge.**", done["body"])
-        self.assertIn("no change needs a proof", done["body"])
+        self.assertIn("Some changes are not measured", done["body"])
+
+    def test_guidance_that_nothing_proves_goes(self):
+        script = ".claude/automation/coordinator.py"
+        guidance = "X\n\nKind: agent knowledge\n"
+        rest = self.fake(commit("a", guidance, ".claude/skills/a/SKILL.md"),
+                         commit("b", guidance, script),
+                         commit("c", "Reword\n\nKind: run issue", script),
+                         files=[changed(script)])
+        rest.checks = [{"id": 5, "status": "completed",
+                        "conclusion": "success"}]
+        # CI found that both change only the script's text.
+        rest.annotations = [{"title": f"text only {sha(name)}",
+                             "message": "x"} for name in "bc"]
+        choice, _ = evals.pending(rest)
+        self.assertEqual(self.states(choice), [
+            ("unproven", "a"), ("unproven", "b"), ("not measured", "c")])
+        self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
+                         ["b", "a"])
+        self.assertIn("guidance without a proof",
+                      choice["step"]["drop"][0]["why"])
+        # The review's answers are not judged by it.
+        rest.approve()
+        self.assertEqual({state for state, _ in self.states(
+            evals.pending(rest)[0])}, {"not measured", "proven"})
+
+    def test_what_is_not_measured_takes_none_of_the_three_changes(self):
+        rest = self.fake(
+            commit("a", "Docs", "CLAUDE.md"),
+            *[commit(name, "X\n\nProof: edit-eval mget-null", evals.FIX)
+              for name in "bcd"], files=[changed(evals.FIX)])
+        rest.finish(evals.pending(rest)[0]["start"][0],
+                    lambda _, label, __: label == "candidate")
+        self.assertEqual(evals.pending(rest)[0]["step"]["drop"], [])
 
     def test_with_every_unproven_change_gone_the_table_says_so(self):
-        rest = self.fake(commit("a", "Docs", "CLAUDE.md"),
+        rest = self.fake(commit("a", "A test", ".claude/automation/x_test.py"),
                          commit("b", "No proof named", evals.FIX),
                          files=[changed(evals.FIX)])
         table = self.table(evals.pending(rest)[0])
@@ -682,22 +835,24 @@ class LifeTest(unittest.TestCase):
                       table["body"])
         self.assertIsNone(done["id"])
 
-    def test_a_script_ci_never_checks_goes_to_the_owner(self):
+    def test_a_script_ci_never_checks_goes_as_not_judged(self):
         # GitHub runs no CI on a pull request that conflicts with main.
         script = ".claude/automation/next_step.py"
         made = commit("a", "Fix", script)
         rest = self.fake(made, files=[changed(script)])
         now = datetime.datetime.now(UTC)
-        for hours, state in ((11, "running"), (13, "owner")):
+        for hours, state in ((11, "running"), (13, "unproven")):
             made["commit"]["committer"] = {
                 "date": (now - datetime.timedelta(hours=hours)).isoformat()}
-            for checks in ([], [{"id": 5, "status": "queued"}]):
+            for checks in ([], [{"id": 5, "status": "queued"}],
+                           [{"id": 5, "status": "completed",
+                             "conclusion": "failure"}]):
                 rest.checks = checks
                 choice, _ = evals.pending(rest)
                 self.assertEqual(self.states(choice), [(state, "a")])
                 self.assertTrue(choice["holds"])
-        self.assertIn("a conflict with main stops CI",
-                      choice["step"]["owner"])
+        # The merge that would bring CI back comes first (coordinator.py).
+        self.assertIn("not judged", choice["step"]["missing"])
 
     def test_a_fourth_change_waits_for_another_week(self):
         rest = self.fake(*[commit(name, "X\n\nProof: edit-eval mget-null",

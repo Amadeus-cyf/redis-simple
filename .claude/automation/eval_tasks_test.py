@@ -8,18 +8,23 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import eval_edits  # noqa: E402
 import eval_tasks  # noqa: E402
 import improve_units  # noqa: E402
 
 EDIT = ".claude/automation/review-fix/eval/edit-tasks/"
+REVIEW = ".claude/automation/review-fix/eval/review-tasks/"
+IMPLEMENT = ".claude/automation/auto-research/eval/implement-tasks/"
 SCRIPT = ".claude/automation/thing.py"
 TEST = ".claude/automation/thing_test.py"
 DIFF = """diff --git a/server/a.cpp b/server/a.cpp
@@ -63,33 +68,193 @@ class Repository(unittest.TestCase):
 class TakeTest(Repository):
     def setUp(self):
         super().setUp()
-        self.commit("main", {EDIT + "old.json": "{}", "scorer.py": "main"})
+        self.base = self.commit("main", {
+            EDIT + "old.json": "{}", "scorer.py": "main",
+            "server/b.cpp": "good\n", ".claude/automation/x.py": "good\n"})
         self.git("checkout", "-qb", "branch")
+        # Main's files, as eval_edits.py reads them.
+        here = patch.object(eval_edits, "HERE", eval_edits.Path(
+            self.root) / ".claude/automation")
+        here.start()
+        self.addCleanup(here.stop)
 
-    def added(self, files, evaluation="edit-eval"):
+    def take(self, files, evaluation="edit-eval"):
+        """(what came along, what was refused); `left` is what was left
+        out."""
+        self.git("checkout", "-q", "branch")
         head = self.commit("branch", files)
         self.git("checkout", "-q", "main")
-        return eval_tasks.added(evaluation, head, cwd=self.root)
+        found, refused, self.left = eval_tasks.added(evaluation, head,
+                                                     cwd=self.root)
+        return found, refused
+
+    def edit(self, **change):
+        task = {"about": "x", "brief": "x", "base": self.base,
+                "plant": [{"path": "server/b.cpp", "before": "good",
+                           "after": "bad"}],
+                "checks": [{"send": ["PING"], "is": "+PONG\r\n"}]}
+        task.update(change)
+        return json.dumps({key: value for key, value in task.items()
+                           if value is not None})
+
+    def review(self, diff=DIFF, **change):
+        task = {"base": self.base, "title": "x", "body": "x", "about": "x",
+                "truth": "bug", "ci_catches": False, "evidence": "x",
+                "locations": [{"path": "server/a.cpp", "lines": [1, 1]}],
+                "signs": ["x"]}
+        return {REVIEW + "seen/task.json": json.dumps(dict(task, **change)),
+                REVIEW + "seen/change.diff": diff}
 
     def test_only_new_task_files_come_along(self):
-        self.assertEqual(self.added({
-            EDIT + "new.json": "[1]", EDIT + "old.json": "{changed}",
+        new = self.edit()
+        self.assertEqual(self.take({
+            EDIT + "new.json": new, EDIT + "old.json": "{changed}",
             "scorer.py": "branch", ".claude/automation/eval_edits.py": "x",
-            EDIT.replace("edit", "review") + "a/task.json": "{}"}),
-            {"review-fix/eval/edit-tasks/new.json": b"[1]"})
+            REVIEW + "a/task.json": "{}"}),
+            ({"review-fix/eval/edit-tasks/new.json": new.encode()}, {}))
 
     def test_a_task_in_a_folder(self):
-        folder = EDIT.replace("edit-", "review-") + "seen/"
-        self.assertEqual(set(self.added(
-            {folder + "task.json": "{}", folder + "change.diff": DIFF},
-            "review-eval")), {"review-fix/eval/review-tasks/seen/" + name
-                              for name in ("task.json", "change.diff")})
+        found, refused = self.take(self.review(), "review-eval")
+        self.assertEqual(refused, {})
+        self.assertEqual(set(found), {"review-fix/eval/review-tasks/seen/" +
+                                      name for name in ("task.json",
+                                                        "change.diff")})
 
-    def test_nothing_but_plain_task_files(self):
-        for path in ("run.py", "new.json.sh", "a/b/c.json", "UPPER.json"):
-            with self.subTest(path), self.assertRaises(ValueError):
-                self.git("checkout", "-q", "branch")
-                self.added({EDIT + path: "x"})
+    def test_a_bad_task_goes_and_the_others_stay(self):
+        for number, path in enumerate(("run.py", "new.json.sh", "a/b/c.json",
+                                       "UPPER.json")):
+            with self.subTest(path):
+                found, refused = self.take({
+                    EDIT + path: "x", EDIT + f"good{number}.json":
+                    self.edit()})
+                self.assertEqual(len(refused), number + 1)
+                self.assertEqual(len(found), number + 1)
+
+    def test_an_edit_task_no_instruction_can_answer(self):
+        for name, change in (
+                ("exact", {"exact": True, "checks": None}),
+                ("requires", {"requires": [{"path": "server/b.cpp",
+                                            "pattern": "good"}]}),
+                ("nothing-planted", {"plant": [],
+                                     "files": ["server/b.cpp"]}),
+                ("no-plant", {"plant": [{"path": "server/b.cpp",
+                                         "before": "absent",
+                                         "after": "bad"}]}),
+                ("no-base", {"base": "f" * 40}),
+                ("not-a-text", {"checks": [{"send": ["PING"], "is": 5}]})):
+            with self.subTest(name):
+                found, refused = self.take({EDIT + f"{name}.json":
+                                            self.edit(**change)})
+                self.assertIn(name, refused)
+                self.assertEqual(found, {})
+        self.assertIn("dictate", refused["exact"])
+        self.assertIn("main's own bug", refused["nothing-planted"])
+
+    def test_no_file_takes_mains_own_task_out(self):
+        # A refused task is in no check for harm, so whatever a branch adds
+        # under the name of one of main's, main's runs as it is.
+        research = EDIT.replace("review-fix", "auto-research")
+        self.git("checkout", "-q", "main")
+        self.commit("main's tasks", {
+            path + end: "{}" for path in (REVIEW + "seen", IMPLEMENT + "slow")
+            for end in ("/task.json", "/change.diff")})
+        self.git("checkout", "-q", "branch")
+        self.git("merge", "-q", "main")
+        for evaluation, paths in (
+                ("review-eval", (REVIEW + "seen/notes.json",
+                                 REVIEW + "seen/run.sh",
+                                 REVIEW + "seen.json")),
+                ("edit-eval", (research + "old.json",
+                               EDIT + "old/notes.json")),
+                ("implementation-eval", (IMPLEMENT + "slow/notes.json",
+                                         IMPLEMENT + "slow/a/b.json"))):
+            for path in paths:
+                with self.subTest(path):
+                    self.assertEqual(self.take({path: self.edit()},
+                                               evaluation), ({}, {}))
+                    self.assertIn(path, self.left)
+        # A name that only the branch uses, twice, is the branch's failure.
+        _, refused = self.take({EDIT + "twice.json": self.edit(),
+                                research + "twice.json": self.edit()})
+        self.assertIn("two of the branch's", refused["twice"])
+
+    def test_a_review_task_holds_together_on_its_base(self):
+        for change in ({"signs": []}, {"diff": DIFF.replace(
+                "new file mode 100644\n", "").replace(
+                    "/dev/null", "a/server/a.cpp")}):
+            with self.subTest(change):
+                found, refused = self.take(self.review(**change),
+                                           "review-eval")
+                self.assertEqual((found, list(refused)), ({}, ["seen"]))
+
+    def test_a_review_task_about_the_automations_scripts(self):
+        script = ".claude/automation/new.py"
+        found, refused = self.take(self.review(
+            DIFF.replace("server/a.cpp", script),
+            locations=[{"path": script, "lines": [1, 1]}]), "review-eval")
+        self.assertEqual((len(found), refused), (2, {}))
+        for path in (script, ".claude/automation/a/b/README.md"):
+            self.assertTrue(eval_tasks.plain(path, "review-eval"), path)
+            self.assertFalse(eval_tasks.plain(path, "edit-eval"), path)
+        for path in (".claude/automation/eval/change-rubric.md",
+                     ".claude/automation/review-fix/eval/x.py",
+                     ".claude/automation/review-fix/eval_review.py",
+                     ".claude/automation/review-fix/testdata/x.md",
+                     ".claude/automation/CLAUDE.md",
+                     ".claude/automation/x/.claude/a.py",
+                     ".claude/automation/../settings.py",
+                     ".claude/automation/x.json", ".claude/settings.json",
+                     ".claude/agents/auto-fix.md",
+                     ".claude/skills/x/SKILL.md", "a/.claude/automation/x.py"):
+            self.assertFalse(eval_tasks.plain(path, "review-eval"), path)
+
+    def test_a_slowdown_worth_finding_and_none_of_its_own(self):
+        def task(**change):
+            return {IMPLEMENT + "slow/task.json": json.dumps(dict({
+                "base": self.base, "about": "x", "level": "easy",
+                "plants": ["double-lookup", "zadd-member-copy"],
+                "best": ["double-lookup"]}, **change))}
+        self.assertEqual(self.take(task(), "implementation-eval")[1], {})
+        # The ZADD copy costs 1%, and the right choice leaves it alone.
+        for change in ({"best": ["zadd-member-copy"]},
+                       {"best": ["double-lookup", "zadd-member-copy"]},
+                       {"plants": ["zadd-member-copy"],
+                        "best": ["zadd-member-copy"]},
+                       {"plants": ["mine"], "best": ["mine"]}):
+            with self.subTest(change):
+                self.assertIn("slow", self.take(task(**change),
+                                                "implementation-eval")[1])
+        _, refused = self.take({IMPLEMENT + "plants/mine.json": "{}"},
+                               "implementation-eval")
+        self.assertIn("the owner's to add", refused["plants"])
+
+    def test_the_command_leaves_both_lists(self):
+        head = self.commit("branch", {EDIT + "good.json": self.edit(),
+                                      EDIT + "bad.json": "{}",
+                                      EDIT + "old/notes.json": "{}"})
+        into = os.path.join(self.root, "added")
+        real = eval_tasks.added
+        out = io.StringIO()
+        with patch.object(eval_tasks, "added", lambda *where: real(
+                *where, cwd=self.root)), contextlib.redirect_stdout(out):
+            self.git("checkout", "-q", "main")
+            self.assertEqual(eval_tasks.main([
+                "take", "--evaluation", "edit-eval", "--candidate", head,
+                "--into", into]), 0)
+        self.assertEqual(os.listdir(os.path.join(
+            into, "tasks/review-fix/eval/edit-tasks")), ["good.json"])
+        refused = eval_tasks.refusals(os.path.join(into, "refused.json"))
+        self.assertEqual(list(refused), ["bad"])
+        self.assertIn("Refused, so failed for the candidate: `bad`",
+                      out.getvalue())
+        self.assertIn("Left out, since main has a task of that name, which "
+                      f"runs as main has it: `{EDIT}old/notes.json`.",
+                      out.getvalue())
+        self.assertEqual(eval_tasks.refusals(into + "/none.json"), {})
+        self.assertEqual(eval_tasks.outcomes({"a": {"main": [True]}}, refused),
+                         {table: {"a": {"main": [True]}, "bad": {
+                             "refused": refused["bad"]}}
+                          for table in ("tasks", "proofs")})
 
     def test_a_task_names_only_mains_commits_and_plain_files(self):
         path = EDIT + "new.json"
@@ -146,10 +311,92 @@ class TakeTest(Repository):
                             eval_tasks.checked(os.path.relpath(full, root),
                                                file.read(), cwd=root)
 
+    def test_mains_own_tasks_are_mostly_ones_a_branch_could_add(self):
+        # The refusals fit real tasks: only what they name is refused.
+        found = {}
+        for evaluation, folder in (("review-eval", REVIEW),
+                                   ("implementation-eval", IMPLEMENT)):
+            place = os.path.join(DIRECTORY, os.path.relpath(
+                folder, eval_tasks.PREFIX))
+            for name in sorted(os.listdir(place)):
+                files = {}
+                for file in os.listdir(os.path.join(place, name)):
+                    with open(os.path.join(place, name, file), "rb") as data:
+                        files[f"{name}/{file}"] = data.read()
+                if name != "plants":
+                    with patch.object(eval_tasks, "unapplied",
+                                      return_value=[]):
+                        found[name] = eval_tasks.problem(evaluation, name,
+                                                         files)
+        self.assertEqual({why for why in found.values()}, {None}, found)
+
     def test_no_link_out_of_the_folder(self):
         os.symlink("/etc/passwd", os.path.join(self.root, EDIT, "new.json"))
-        with self.assertRaises(ValueError):
-            self.added({})
+        self.assertEqual(self.take({}), ({}, {
+            "new": f"{EDIT}new.json is no plain task file"}))
+
+
+class VetTest(unittest.TestCase):
+    def test_the_replies_tell_broken_from_mains_own_code(self):
+        case = eval_edits.task("mget-null")
+        broken, good = eval_edits.planted(case), eval_edits.original(case)
+        for answers, told in ((("failed", "passed"), True),
+                              (("passed", "passed"), False),
+                              (("unconfigured", "passed"), False),
+                              (("failed", "unconfigured"), False),
+                              (("failed", "failed"), False)):
+            says = dict(zip((json.dumps(broken), json.dumps(good)), answers))
+            with patch.object(eval_edits, "replies", lambda _, files, __: says[
+                    json.dumps(files)]):
+                self.assertEqual(eval_edits.tells(case, None), told)
+
+    def test_a_task_that_tells_nothing_is_refused_and_leaves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            here, into = (eval_edits.Path(folder) / name
+                          for name in ("here", "into"))
+            for root in (here, into / "tasks"):
+                place = root / "review-fix/eval/edit-tasks"
+                place.mkdir(parents=True)
+                for name in ("good", "bad"):
+                    (place / f"{name}.json").write_text("{}")
+            (into / "refused.json").write_text('{"older": "x"}')
+            with patch.multiple(
+                    eval_edits, HERE=here, image=unittest.mock.DEFAULT,
+                    tells=lambda case, _: case["name"] == "good"), \
+                    patch.object(eval_edits.subprocess, "run") as git, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                eval_edits.vet(into)
+                self.assertEqual(sorted(eval_edits.names()), ["good"])
+            self.assertEqual(git.call_count, 6)
+            self.assertEqual(set(eval_tasks.refusals(into / "refused.json")),
+                             {"older", "bad"})
+            self.assertEqual(len(list(into.glob("tasks/*/eval/*/*"))), 1)
+
+    def test_without_a_new_task_nothing_is_built(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                eval_edits, "image") as image:
+            eval_edits.vet(eval_edits.Path(folder))
+            image.assert_not_called()
+
+
+class WorkflowsTest(unittest.TestCase):
+    def test_a_refused_task_runs_nowhere_and_is_scored(self):
+        folder = os.path.join(DIRECTORY, "..", "..", ".github", "workflows")
+        for name in eval_tasks.FOLDERS:
+            with open(os.path.join(folder, f"{name}.yml"),
+                      encoding="utf-8") as file:
+                text = file.read()
+            self.assertIn(f"take --evaluation {name}", text)
+            # The plan leaves it out, and the scorer says so.
+            self.assertEqual(text.count("--refused added/refused.json"), 1)
+            self.assertEqual(text.count(
+                '--refused "${RUNNER_TEMP}/added/refused.json"'), 1)
+            # GitHub fails a job whose matrix is empty, unless it is skipped.
+            jobs = re.split(r"\n  (?=\w+:\n)", text.split("\njobs:", 1)[1])
+            for job in jobs:
+                if "fromJSON(needs.plan.outputs.matrix)" in job:
+                    self.assertIn("needs.plan.outputs.matrix != '[]'",
+                                  job.split("strategy:")[0], name)
 
 
 class UnitsTest(Repository):
@@ -169,7 +416,8 @@ class UnitsTest(Repository):
 
     def check(self):
         """Every commit without its proof, and those that name none."""
-        wrong, missing = improve_units.check("main", "HEAD", cwd=self.root)
+        wrong, missing, self.prose = improve_units.check(
+            "main", "HEAD", cwd=self.root)
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
         self.missing = set(missing)
         return {**wrong, **missing}
@@ -193,7 +441,7 @@ class UnitsTest(Repository):
         for name, why in (("test_two", "passes on main too"),
                           ("test_nine", "does not pass here")):
             sha = self.commit(f"Fix\n\nProof: unit thing_test.T.{name}",
-                              {SCRIPT: self.AFTER + f"# {name}\n",
+                              {SCRIPT: self.AFTER + f"\n\n{name} = 1\n",
                                TEST: self.TESTS})
             self.assertIn(why, self.check()[sha])
 
@@ -212,16 +460,58 @@ class UnitsTest(Repository):
         self.assertEqual(self.check(), {})
 
     def test_text_and_tests_need_none(self):
-        self.commit("A brief", {
-            SCRIPT: self.BEFORE.replace("Doc.", "Another text.") + "# x\n",
-            TEST: self.TESTS, "CLAUDE.md": "x"})
-        self.assertEqual(self.check(), {})
+        text = {SCRIPT: self.BEFORE.replace("Doc.", "Another text.") + "# x\n",
+                TEST: self.TESTS, "CLAUDE.md": "x"}
+        sha = self.commit("A brief", text)
+        self.assertEqual((self.check(), self.prose), ({}, [sha]))
+        self.assertIn(f"::notice title=text only {sha}::", self.said()[1])
+        self.commit("A test", {TEST: self.TESTS + "# x\n"})
+        self.assertEqual((self.check(), self.prose), ({}, [sha]))
+
+    def test_a_test_that_looks_for_the_new_words_proves_no_text(self):
+        sha = self.commit("A brief\n\nProof: unit thing_test.T.test_two", {
+            SCRIPT: self.BEFORE.replace("Doc.", "New words."),
+            TEST: self.TESTS})
+        self.assertEqual((self.check(), self.prose), ({}, [sha]))
+
+    def test_a_regex_is_code_whose_test_runs(self):
+        # Its spaces make no prose of it: one test proves it, one does not.
+        def script(names):
+            return ('import re\nKIND = re.compile(r"^Kind: (' + names +
+                    ')$")\n')
+        tests = ("import unittest\nimport thing\n\n\n"
+                 "class T(unittest.TestCase):\n"
+                 "    def test_new(self):\n"
+                 "        self.assertTrue(thing.KIND.match('Kind: c'))\n\n"
+                 "    def test_old(self):\n"
+                 "        self.assertTrue(thing.KIND.match('Kind: a'))\n")
+        self.git("checkout", "-q", "main")
+        self.commit("A script", {SCRIPT: script("a|b")})
+        for name, why in (("test_new", None),
+                          ("test_old", "passes on main too")):
+            with self.subTest(name):
+                self.git("checkout", "-qB", "improve/x", "main")
+                sha = self.commit(f"Fix\n\nProof: unit thing_test.T.{name}",
+                                  {SCRIPT: script("a|b|c"), TEST: tests})
+                found = self.check()
+                self.assertEqual(self.prose, [])
+                self.assertEqual(set(found), {sha} if why else set())
+                self.assertIn(why or "", found.get(sha, ""))
 
     def test_prose_is_no_code_but_a_value_is(self):
         same = improve_units.same_code
         self.assertTrue(same('x = "Read the log."', 'x = "Read it all."'))
         self.assertFalse(same('x = "main"', 'x = "other"'))
         self.assertFalse(same("x = 1", "x = 2"))
+        # A string that the source uses as code is none either.
+        for code in ('re.compile(r"^Kind: ({})$")',
+                     're.sub(NAME + r" #({}) ", "", x)',
+                     're.compile("|".join(("run {}", "x y")))',
+                     'f"{{name}} on {}"', 'x == "not {}"',
+                     '"not {}" in x'):
+            self.assertFalse(same(code.format("a"), code.format("b")), code)
+            self.assertTrue(same(code.format("a"), code.format("a")), code)
+        self.assertTrue(same('say("Read the log.")', 'say("Read it all.")'))
         self.assertFalse(same("x = 1", "x = ("))
 
 

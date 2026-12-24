@@ -113,7 +113,7 @@ jobs:
           git show "${candidate}:.claude/agents/auto-review.md" > definitions/candidate.md
           cp .claude/agents/auto-review.md definitions/main.md
           printf 'candidate %s\nmain %s\n' "${candidate}" "${GITHUB_SHA}" > definitions/commits.txt
-          arguments=(--attempts "${ATTEMPTS}")
+          arguments=(--attempts "${ATTEMPTS}" --refused added/refused.json)
           [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
@@ -143,6 +143,8 @@ jobs:
   review:
     name: Review ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
     needs: plan
+    # Every task may be refused: an empty matrix is an error.
+    if: needs.plan.outputs.matrix != '[]'
     environment: auto-research
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -294,7 +296,9 @@ jobs:
           TASKS: ${{ inputs.tasks }}
         run: |
           [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." .claude/automation/
-          arguments=(--attempts "${ATTEMPTS}" --results results.json)
+          mkdir -p findings
+          arguments=(--attempts "${ATTEMPTS}" --results results.json
+                     --refused "${RUNNER_TEMP}/added/refused.json")
           # Word splitting is wanted: labels and task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})

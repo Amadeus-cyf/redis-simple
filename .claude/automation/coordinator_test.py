@@ -1348,8 +1348,9 @@ class ImproveTest(unittest.TestCase):
                       "improvement on a same-repository `improve/` branch, "
                       "which gets `settle` and merges of its base before it "
                       "has the label.", rules)
-        self.assertIn("Close only on a verified `no-gain` verdict, or in "
-                      "`settle` an `improve/` PR with no proven change left.",
+        self.assertIn("Close only on a verified `no-gain` verdict, in "
+                      "`settle` an `improve/` PR with no change left, or in "
+                      "`improve` the ones its decision lists as `stuck`.",
                       rules)
 
     def test_its_definition_aims_at_every_other_agent(self):
@@ -1934,6 +1935,7 @@ class CommandsTest(unittest.TestCase):
                 self.assertIsNone(plan_["agent"])
                 line, _ = self.record(plan_, {}, DISPATCHED="success")
                 self.assertEqual(line["outcome"], "dispatched")
+                self.assertTrue(line["paused"])
                 self.assertTrue(coordinator.scheduled_due(reset, [limited, line]))
             plan_, _ = self.decide([REVIEW, step], now=reset)
             self.assertEqual(plan_["agent"], "auto-review")
@@ -1950,6 +1952,7 @@ class CommandsTest(unittest.TestCase):
         self.weekly.assert_called_once()
         self.assertIsNone(plan_["agent"])
         self.assertIn("weekly quota pace: 30%", plan_["why"])
+        self.assertTrue(plan_["paused"])
         self.assertIn("run=false\n", self.outputs())
         self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
         with open(self.summary, encoding="utf-8") as file:
@@ -1980,6 +1983,7 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide([REVIEW, fix])
         self.assertEqual(plan_["agent"], "auto-review")
         self.assertNotIn("weekly", plan_)
+        self.assertTrue(plan_["paused"])
         self.assertFalse(os.path.exists(second))
         self.assertIn("run_2=false\n", self.outputs())
         self.weekly.assert_called_once()
@@ -2008,6 +2012,8 @@ class CommandsTest(unittest.TestCase):
             line, _ = self.record(plan_, {}, DISPATCHED="success")
             self.assertEqual(line["outcome"], "dispatched")
             self.assertTrue(line["quota_wait"])
+            # Its step went out, but Claude still waited.
+            self.assertTrue(line["paused"])
             later = SUNDAY_0107 + datetime.timedelta(hours=1)
             self.assertTrue(coordinator.scheduled_due(later, [line]))
 
@@ -2136,18 +2142,34 @@ class CommandsTest(unittest.TestCase):
                 plan_, _ = self.decide(REVIEW)
             self.assertEqual(plan_["action"], "review", held)
 
-    def test_a_missing_result_tells_the_owner_and_starts_no_agent(self):
+    def test_a_missing_result_is_the_fix_agents_to_revert(self):
         step = {"action": "settle", "pr": 240, "reason": "", "draft": True,
-                "head": "e" * 40, "owner": "edit-eval left no full result"}
-        self.evals.return_value = (self.improvement(step), "#240: owner")
+                "head": "e" * 40, "missing": "no result, not judged: x",
+                "drop": [{"sha": "a" * 40, "subject": "Lost",
+                          "why": "no result, not judged: x"}]}
+        self.evals.return_value = (self.improvement(step), "#240: settled")
         with unittest.mock.patch.dict(os.environ,
                                       {"AUTOMATION_LOOP": "review"}):
-            plan_, _ = self.decide(REVIEW)
-        self.assertIsNone(plan_["agent"])
-        self.assertTrue(plan_["needs_owner"])
-        self.assertTrue(plan_["notify"])
-        self.assertIn("edit-eval left no full result",
-                      coordinator.notice(plan_, "url"))
+            plan_, out = self.decide(REVIEW)
+        self.assertEqual((plan_["action"], plan_["agent"]),
+                         ("settle", "auto-fix"))
+        self.assertFalse(plan_["needs_owner"])
+        with open(os.path.join(out, "brief.md"), encoding="utf-8") as file:
+            self.assertIn("no result, not judged: x", file.read())
+
+    def test_the_log_says_that_claude_waited_with_evaluations_to_start(self):
+        for waits, paused in (("a usage limit, until 05:00", True),
+                              ("the week's quota runs ahead of an even pace",
+                               True), (None, False)):
+            self.evals.return_value = (dict(self.improvement(), waits=waits),
+                                       "#240: running")
+            with unittest.mock.patch.dict(os.environ,
+                                          {"AUTOMATION_LOOP": "review"}):
+                plan_, _ = self.decide(REVIEW)
+            self.assertNotIn("waits", plan_["evals"])
+            line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success",
+                                  REPORT=json.dumps({"done": True}))
+            self.assertEqual(line.get("paused", False), paused, waits)
 
     def test_the_review_of_an_improvement_waits_for_its_proofs(self):
         early = {"action": "review", "pr": 240, "round": 1, "reason": "r",
@@ -2167,15 +2189,23 @@ class CommandsTest(unittest.TestCase):
         merge = {"action": "fix", "pr": 240, "reason": "conflicts",
                  "branch": "improve/2026-12-20-41",
                  "merge": {"branch": "main"}}
-        owner = {"action": "settle", "pr": 240, "reason": "", "draft": True,
-                 "head": "e" * 40, "owner": "no Improve proofs result"}
-        for step in (None, owner):
+        lost = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                "head": "e" * 40, "missing": "no Improve proofs result"}
+        for step in (None, lost):
             self.evals.return_value = (self.improvement(step), "#240: x")
             with unittest.mock.patch.dict(os.environ,
                                           {"AUTOMATION_LOOP": "review"}):
                 plan_, _ = self.decide([merge])
             self.assertEqual((plan_["action"], plan_["pr"]), ("fix", 240))
             self.assertFalse(plan_["needs_owner"])
+        # With every result there, the settling waits for no merge.
+        done = {key: value for key, value in lost.items() if key != "missing"}
+        for step in (done, dict(done, missing="")):
+            self.evals.return_value = (self.improvement(step), "#240: x")
+            with unittest.mock.patch.dict(os.environ,
+                                          {"AUTOMATION_LOOP": "review"}):
+                plan_, _ = self.decide([merge])
+            self.assertEqual((plan_["action"], plan_["pr"]), ("settle", 240))
 
     def test_an_unread_page_does_not_let_the_review_come_first(self):
         early = {"action": "review", "pr": 240, "round": 1, "reason": "r",
@@ -2201,11 +2231,6 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide(REVIEW)
             self.assertEqual((plan_["pr"], plan_["capped"]),
                              (REVIEW["pr"], [240]))
-            # The owner's turn starts no agent, so no cap holds it.
-            self.evals.return_value = (
-                self.improvement(dict(step, owner="lost")), "#240: x")
-            plan_, _ = self.decide(REVIEW)
-            self.assertEqual((plan_["pr"], plan_["needs_owner"]), (240, True))
 
     def test_only_mains_live_review_runs_start_evaluations(self):
         for environment in ({"AUTOMATION_LOOP": "research",

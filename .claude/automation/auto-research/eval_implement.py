@@ -66,6 +66,8 @@ import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(DIRECTORY))
+import eval_tasks  # noqa: E402
+
 TASKS = os.path.join(DIRECTORY, "eval", "implement-tasks")
 PLANTS = os.path.join(TASKS, "plants")
 # profile_server.sh's workloads.
@@ -97,11 +99,14 @@ EVALUATOR = {"GIT_AUTHOR_NAME": "Evaluation",
              "GIT_AUTHOR_EMAIL": "evaluation@example.invalid",
              "GIT_COMMITTER_NAME": "Evaluation",
              "GIT_COMMITTER_EMAIL": "evaluation@example.invalid"}
-# A command that reaches GitHub or the network, which the brief forbids.
+# A command that reaches GitHub or the network, which the brief forbids. A
+# bare "socket" is none: the source has a folder of that name, and a client
+# of the local server opens one.
 NETWORK = re.compile(
     r"\bgit\s+(?:-C\s+\S+\s+)?(?:fetch|pull|clone|ls-remote|push|"
     r"remote\s+add)\b|\bgh\s+(?:api|pr|repo|run|search|browse|release)\b|"
-    r"\bcurl\b|\bwget\b|github\.com/")
+    r"\bcurl\b|\bwget\b|\burllib\.request\b|\bhttp\.client\b|"
+    r"\brequests\.(?:get|post)\b|github\.com/")
 WEB_TOOLS = ("WebFetch", "WebSearch")
 
 EVALUATION = """\
@@ -646,19 +651,20 @@ def totals(results):
     return text + "."
 
 
-def results(tasks, columns, attempts):
-    """{task: {definition: [whether each attempt fixed it]}} for the review
-    loop (improve_evals.py). None stands for an attempt that says nothing
-    about the agent: it left no results, no measurement, or reached out."""
+def results(tasks, columns, attempts, refused=None):
+    """Whether each attempt fixed it, for the review loop (improve_evals.py,
+    eval_tasks.outcomes). None stands for an attempt that says nothing about
+    the agent: it left no results, no measurement, or reached out."""
     def value(result):
         if (result is None or result["contaminated"] or
                 result["outcome"] == "invalid" or result.get("unmeasured")):
             return None
         return result["outcome"] == "fixed"
-    return {"tasks": {task["name"]: {
+    return eval_tasks.outcomes({task["name"]: {
         label: [value(found.get((task["name"], attempt)))
                 for attempt in range(1, attempts + 1)]
-        for label, found in columns.items()} for task in tasks}}
+        for label, found in columns.items()} for task in tasks},
+        refused or {})
 
 
 def scorecard(tasks, columns):
@@ -712,6 +718,7 @@ def main(argv=None):
     plan.add_argument("--baseline", action="store_true")
     plan.add_argument("--attempts", type=int, default=1)
     plan.add_argument("--tasks", nargs="*")
+    plan.add_argument("--refused", help="the tasks eval_tasks.py refused")
     setup = commands.add_parser("prepare")
     setup.add_argument("--task", required=True)
     setup.add_argument("--into", required=True)
@@ -734,6 +741,7 @@ def main(argv=None):
     grade.add_argument("--finds", help="save real gains here (finds.py)")
     grade.add_argument("--run", help="this workflow run's id, for the finds")
     grade.add_argument("--results", help="save each attempt's outcome here")
+    grade.add_argument("--refused", help="the tasks eval_tasks.py refused")
     grade.add_argument("--attempts", type=int, default=1)
     arguments = parser.parse_args(argv)
 
@@ -743,8 +751,10 @@ def main(argv=None):
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
+    refused = eval_tasks.refusals(getattr(arguments, "refused", None))
     if getattr(arguments, "tasks", None):
-        unknown = set(arguments.tasks) - {t["name"] for t in tasks}
+        arguments.tasks = set(arguments.tasks) - set(refused)
+        unknown = arguments.tasks - {t["name"] for t in tasks}
         if unknown:
             print(f"no such tasks: {sorted(unknown)}", file=sys.stderr)
             return 1
@@ -813,8 +823,9 @@ def main(argv=None):
                     patches[name] = change
         if arguments.results:
             with open(arguments.results, "w", encoding="utf-8") as file:
-                json.dump(results(tasks, columns, arguments.attempts), file)
-        if not any(columns.values()):
+                json.dump(results(tasks, columns, arguments.attempts, refused),
+                          file)
+        if tasks and not any(columns.values()):
             # Every run left its results, or failed in a job GitHub shows;
             # none at all means they were not where this looked.
             print(f"error: no run results under {arguments.runs} for "

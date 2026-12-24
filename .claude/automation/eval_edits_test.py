@@ -1,5 +1,7 @@
 """Offline controls for the fix, feature and upgrade comparison."""
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 import eval_edits as edits
@@ -150,9 +153,18 @@ class EditEvaluation(unittest.TestCase):
         self.assertIn("| candidate | 1 | 1 | 0 | 0 |", report)
         self.assertIn("| main | 0 | 0 | 1 | 1 |", report)
         # An attempt without a grade says nothing about the agent.
-        self.assertEqual(edits.results(rows, self.folder), {"tasks": {
-            "strlen": {"candidate": [True, False], "main": [False, None]}}})
-        for names, count in ((["strlen"] * 2, 1), (["strlen"], 0), ([], 1), (["strlen"], 6)):
+        found = {"strlen": {"candidate": [True, False],
+                            "main": [False, None]}}
+        self.assertEqual(edits.results(rows, self.folder),
+                         {"tasks": found, "proofs": found})
+        refused = {"new": {"refused": "it plants nothing"}}
+        found.update(refused)
+        self.assertEqual(edits.results(rows, self.folder,
+                                       {"new": "it plants nothing"}),
+                         {"tasks": found, "proofs": found})
+        # Every task may be refused.
+        self.assertEqual(edits.matrix([], False, 1), [])
+        for names, count in ((["strlen"] * 2, 1), (["strlen"], 0), (["strlen"], 6)):
             with self.assertRaises(ValueError):
                 edits.matrix(names, False, count)
 
@@ -183,6 +195,25 @@ class EditEvaluation(unittest.TestCase):
                 edits.grade(case, files, tree)
             run.return_value.returncode = 0
             self.assertEqual(edits.grade(case, files, tree), "passed")
+            # An answer that CMake does not configure is wrong, and a new
+            # task's own files that it does not are no failing reply.
+            run.return_value.returncode = commands.UNCONFIGURED
+            self.assertEqual(edits.grade(case, files, tree), "failed")
+            self.assertEqual(edits.replies(case, files, tree), "unconfigured")
+
+    def test_the_container_says_what_stopped_it(self):
+        broken = subprocess.CalledProcessError(1, "cmake")
+        slow = subprocess.TimeoutExpired("cmake", 1)
+        built = unittest.mock.DEFAULT
+        for ends, status in (([broken], commands.UNCONFIGURED),
+                             ([slow], commands.UNCONFIGURED),
+                             ([built, broken], commands.FAILED),
+                             ([built, slow], commands.FAILED),
+                             ([built, built], 0)):
+            with patch.object(commands.subprocess, "run", side_effect=ends), \
+                    patch.object(commands, "check"), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(commands.main([]), status, ends)
 
     def test_only_the_manual_model_job_uses_credentials(self):
         workflow = (edits.HERE.parents[1] / ".github/workflows/edit-eval.yml").read_text()

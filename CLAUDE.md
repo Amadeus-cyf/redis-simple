@@ -925,7 +925,11 @@ Before committing, run the relevant build and tests.
   `improve`, goes to the improve agent when
   `.claude/automation/improve_step.py` finds an improvement due: no
   `improve/` pull request open or opened in the last six days, and green
-  CI on main. Its evidence is what went wrong in the last two weeks
+  CI on main. An open one that nothing moved for 72 hours (a push, a post
+  of the agents or the owner, an agent's run, the owner's release), without
+  the loop's LGTM, is stuck: the improve agent closes it and takes its
+  causes again. Hours in which Claude waited do not count. Its evidence is
+  what went wrong in the last two weeks
   (failed or held runs, repeated usage limits, the owner's posts on
   driven pull requests, and driven ones closed unmerged), with the
   agents' notes for the owner and the pull requests merged by hand that
@@ -938,30 +942,43 @@ Before committing, run the relevant build and tests.
   on their own pages (`improve_step.GUIDANCE`), shows the agents lack,
   citing the post, and a newer Claude model.
 - A change to the automation's agents that the improve agent proposes
-  stays only if real runs prove it (`improve_evals.py`, from a live
+  stays only if it passes its own test in real runs, which does not make
+  it good: the review and the owner judge that (`improve_evals.py`, from a live
   Decide on `main`, and the worker's `evals` job, which starts the
   evaluations and keeps one comment with the verdicts). No other pull
   request gets these runs.
   - Proof: the commit's `Proof:` line names the evaluation task it
     fixes. That task runs three times on the branch and three on main:
-    proven is 3 of 3 on the branch and at most 1 of 3 on main. A script
-    change names a unit test instead, which CI's `Improve proofs` job
-    runs on the commit and on main (`improve_units.py`). Briefs, skills
-    and docs need none.
+    it passes with 3 of 3 on the branch and at most 1 of 3 on main. A
+    script change names a unit test instead, which CI's `Improve proofs`
+    job runs on the commit and on main (`improve_units.py`). Text (a
+    brief, a skill, a doc) is "not measured", and stays unless it adopts
+    guidance (`Kind: agent knowledge`), which always needs a proof. A
+    regex and an f-string in a script are code, not text.
+  - The improve agent writes its own tests, so `eval_tasks.problem`
+    refuses the cheap ways to rig one, and in a proof any must-fix counts
+    for main (`eval_review.results`). A refused task is failed for the
+    branch. Never refuse a name that main has: a refused task is in no
+    check for harm, so main's runs and the branch's file is left out
+    (`eval_tasks.added`). Raise `improve_evals.RULES` when a result starts
+    to count differently.
   - Harm: at the head the review loop gave an LGTM, every task of each
     changed definition runs against main's. A task that did worse runs
     three times more, and two passes fewer than main's counts as worse:
     one fewer is often luck.
   - A newer model runs every evaluation against main's model, and a tie
     keeps it.
-  - What is unproven or worse is reverted by the fix agent (`settle`),
+  - What is not shown or worse is reverted by the fix agent (`settle`),
     commit by commit. When nothing is left, it closes the pull request.
     The owner merges what remains.
   - A run without a full result runs again after five hours (a usage
-    limit's window), up to three runs. Then the owner is told, and the
-    label `auto-research-retry` counts the tries from zero. Nothing starts while Claude waits, while that
-    evaluation has a run queued or running (a new one would cancel the
-    waiting one), or when the variable `IMPROVE_EVALS` is `off`.
+    limit's window), up to three runs. Before the review a change still
+    without a result is reverted as "not judged", which a later turn takes
+    again; after the LGTM it stays, and a comment tells the owner which
+    check did not run. The label `auto-research-retry` counts the tries
+    from zero. Nothing starts while Claude waits, while that evaluation
+    has a run queued or running (a new one would cancel the waiting one),
+    or when the variable `IMPROVE_EVALS` is `off`.
   - A branch supplies data only: definitions, a model's name and new
     task files (`eval_tasks.py`). Main's workflows and scorers run them.
 - Each later improve turn gets the improve pull requests merged in the

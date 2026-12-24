@@ -353,7 +353,7 @@ class Coordinator(unittest.TestCase):
                  "closed on its `no-gain` verdict, unless the pull request "
                  "states a new reason", "never commit notes, logs, or status files",
                  "the week's improvement", "`improve/`", "`settle`",
-                 "no proven change", "`claude.md` wins over this",
+                 "no change left", "`claude.md` wins over this",
                  "pull request state always comes from github, never from the notes",
                  *(path.rsplit("/", 2)[-2] + "/" if path.endswith("/")
                    else path.rsplit("/", 1)[-1] for path in c.PROTECTED))

@@ -32,6 +32,7 @@ import time
 
 import coordinator
 import eval_commands
+import eval_tasks
 
 BASE = "d59402184afd8bfe24480fb0e4ea709c314489a9"
 HERE = Path(__file__).resolve().parent
@@ -46,6 +47,11 @@ SCHEMA = {
         "properties": {key: {"type": "string"} for key in FIELDS}}}},
 }
 OUTCOMES = ("passed", "failed", "invalid", "unavailable")
+DOCKERFILE = """\
+FROM ubuntu:26.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
+    -y --no-install-recommends build-essential cmake python3
+"""
 
 
 def names():
@@ -59,11 +65,15 @@ def names():
     return found
 
 
-def task(name):
-    loop = names()[name]
-    data = json.loads((HERE / loop / f"eval/edit-tasks/{name}.json").read_text())
+def case_of(name, loop, data):
     return dict({"base": BASE, "files": [], "requires": []}, **data,
                 agent=ROLES[loop], name=name)
+
+
+def task(name):
+    loop = names()[name]
+    return case_of(name, loop, json.loads(
+        (HERE / loop / f"eval/edit-tasks/{name}.json").read_text()))
 
 
 def problems(case):
@@ -90,6 +100,8 @@ def problems(case):
     for step in steps or ():
         sent = step.get("send") or [0]
         if (len({"is", "starts", "has"} & set(step)) != 1 or len(step) != 2 or
+                any(not isinstance(value, str) for key, value in step.items()
+                    if key != "send") or
                 not (command(sent) or all(map(command, sent)))):
             found.append(f"a check sends a command and wants one reply: {step}")
     if found:
@@ -105,7 +117,7 @@ def problems(case):
 
 
 def matrix(tasks, baseline, attempts):
-    if not 1 <= attempts <= 5 or not tasks or len(set(tasks)) != len(tasks):
+    if not 1 <= attempts <= 5 or len(set(tasks)) != len(tasks):
         raise ValueError("choose distinct tasks and one to five attempts")
     return [dict(task=name, agent=task(name)["agent"], label=label, attempt=i,
                  key=f"{label}-{name}-{i}", base=task(name)["base"],
@@ -192,6 +204,13 @@ def grade(case, files, source):
         return "passed" if files == original(case) else "failed"
     if not matches(case, files):
         return "failed"
+    return "passed" if replies(case, files, source) == "passed" else "failed"
+
+
+def replies(case, files, source):
+    """Whether a server built with `files` "passed" or "failed" the task's
+    checks, in a container, or "unconfigured" when CMake does not configure
+    them: no server was built, so nothing was checked."""
     for name, content in files.items():
         path = source / name
         if path.read_text() != content:
@@ -220,9 +239,53 @@ def grade(case, files, source):
         # Keep untrusted compiler output out of the Actions command stream.
         result = subprocess.run(command, timeout=1100, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-    if result.returncode not in (0, 42):
+    said = {0: "passed", eval_commands.FAILED: "failed",
+            eval_commands.UNCONFIGURED: "unconfigured"}
+    if result.returncode not in said:
         raise RuntimeError(f"isolated grader unavailable ({result.returncode})")
-    return "passed" if result.returncode == 0 else "failed"
+    return said[result.returncode]
+
+
+def tells(case, source):
+    """Whether the checks fail on the broken files and pass on the good
+    ones, which are main's own code: a wrong reply cannot pass there."""
+    return (replies(case, planted(case), source) == "failed" and
+            replies(case, original(case), source) == "passed")
+
+
+def image():
+    """Builds the container that replies() runs in."""
+    subprocess.run(["docker", "build", "--tag", "redis-simple-edit-check",
+                    "-"], input=DOCKERFILE, text=True, check=True)
+
+
+def vet(into):
+    """Refuses each new task that eval_tasks.py took to `into` and that does
+    not tell broken from good, before any model runs."""
+    root, refused = into / "tasks", eval_tasks.refusals(into / "refused.json")
+    new = sorted(root.glob("*/eval/edit-tasks/*.json"))
+    if new:
+        image()
+    for path in new:
+        case = task(path.stem)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "base"
+            for command in (["worktree", "add", "--quiet", "--detach",
+                             str(source), case["base"]],
+                            ["-C", str(source), "submodule", "--quiet",
+                             "update", "--init", "--depth", "1"]):
+                subprocess.run(["git", *command], cwd=HERE, check=True)
+            good = tells(case, source)
+            subprocess.run(["git", "worktree", "remove", "--force",
+                            str(source)], cwd=HERE, check=True)
+        if not good:
+            refused[path.stem] = ("its replies do not fail on the broken "
+                                  "files and pass on main's good ones, or "
+                                  "CMake does not configure them")
+            (HERE / path.relative_to(root)).unlink()
+            path.unlink()
+            print(f"Refused `{path.stem}`: {refused[path.stem]}.")
+    (into / "refused.json").write_text(json.dumps(refused, indent=1))
 
 
 def evaluate(case, answer, source):
@@ -254,7 +317,7 @@ def summarize(rows, results):
     return "\n".join(report), missing
 
 
-def results(rows, folder):
+def results(rows, folder, refused=None):
     """{task: {definition: [whether each attempt passed]}} for the review
     loop (improve_evals.py). None stands for an attempt without a grade,
     which says nothing about the agent."""
@@ -264,7 +327,7 @@ def results(rows, folder):
         value = path.read_text().strip() if path.is_file() else ""
         found.setdefault(row["task"], {}).setdefault(row["label"], []).append(
             value == "passed" if value in OUTCOMES[:3] else None)
-    return {"tasks": found}
+    return eval_tasks.outcomes(found, refused or {})
 
 
 def verify(case, source):
@@ -296,10 +359,12 @@ def verify(case, source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "verify", "names", "bases",
-                                           "schema", "plan", "grade", "score"))
+                                           "schema", "plan", "grade", "score",
+                                           "image", "vet"))
     parser.add_argument("--agent", choices=ROLES.values())
     parser.add_argument("--task", choices=names())
     parser.add_argument("--results", type=Path)
+    parser.add_argument("--refused", type=Path)
     parser.add_argument("--candidate")
     parser.add_argument("--source", type=Path)
     parser.add_argument("--file", type=Path)
@@ -324,7 +389,9 @@ def main():
                         for name in wrong) or "every task tells broken from good")
         return int(bool(wrong))
     elif args.action == "plan":
-        tasks = os.environ.get("TASKS", "").split() or list(names())
+        gone = eval_tasks.refusals(args.refused)
+        tasks = [name for name in os.environ.get("TASKS", "").split() or
+                 names() if name not in gone]
         rows = matrix(tasks, os.environ.get("BASELINE") == "true",
                       int(os.environ.get("ATTEMPTS", "1")))
         if not re.fullmatch("[a-f0-9]{40}", args.candidate or ""):
@@ -338,6 +405,10 @@ def main():
                 ["git", "show", f"{ref}:.claude/agents/{row['agent']}.md"], cwd=HERE).decode()
             prepare(task(row["task"]), definition, args.into / row["key"])
         coordinator.write_output("matrix", json.dumps(rows, separators=(",", ":")))
+    elif args.action == "image":
+        image()
+    elif args.action == "vet":
+        vet(args.into)
     elif args.action == "grade":
         if (not task(args.task).get("exact") and
                 subprocess.check_output(["git", "-C", args.source, "rev-parse", "HEAD"],
@@ -354,7 +425,8 @@ def main():
         rows = json.loads(os.environ["MATRIX"])
         report, missing = summarize(rows, args.into)
         if args.results:
-            args.results.write_text(json.dumps(results(rows, args.into)) + "\n")
+            args.results.write_text(json.dumps(results(
+                rows, args.into, eval_tasks.refusals(args.refused))) + "\n")
         print(report)
         return int(missing)
 

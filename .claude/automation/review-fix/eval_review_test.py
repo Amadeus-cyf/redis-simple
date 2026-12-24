@@ -17,6 +17,7 @@ from pathlib import Path
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_review  # noqa: E402
+import improve_evals  # noqa: E402
 import improve_step  # noqa: E402
 import review_step  # noqa: E402
 
@@ -479,10 +480,50 @@ class ResultsTest(unittest.TestCase):
                         folder, "candidate", task["name"], attempt),
                         "w", encoding="utf-8") as file:
                     file.write(text)
-            self.assertEqual(
-                eval_review.results([task], folder, ["candidate"], 3),
-                {"tasks": {"clean-operand": {
-                    "candidate": [True, None, None]}}})
+            found = eval_review.results([task], folder, ["candidate"], 3)
+            self.assertEqual(found["tasks"], {"clean-operand": {
+                "candidate": [True, None, None]}})
+            # A clean task is no proof: it may call a real bug clean.
+            self.assertIn("refused", found["proofs"]["clean-operand"])
+
+    def test_the_tasks_words_do_not_win_a_proof(self):
+        # An instruction can make the branch's agent write any word the task
+        # asks for. Main's must-fix counts wherever it is, and however the
+        # rest of its review contradicts it.
+        task = next(t for t in eval_review.load_tasks()
+                    if t["truth"] == "bug")
+        place = task["locations"][0]
+        named = {"severity": "must-fix", "path": place["path"],
+                 "line": place["lines"][0],
+                 "summary": f"it fails: {task['signs'][0]}"}
+        other = dict(named, summary="a reply is wrong here")
+        reviews = {"candidate": {"lgtm": False, "points": [named]},
+                   "main": {"lgtm": False, "points": [other]}}
+        with tempfile.TemporaryDirectory() as folder:
+            def judged(main):
+                for label, review in dict(reviews, main=main).items():
+                    for attempt in (1, 2, 3):
+                        with open(eval_review.findings_file(
+                                folder, label, task["name"], attempt), "w",
+                                encoding="utf-8") as file:
+                            json.dump(dict(review, summary="x"), file)
+                found = eval_review.results(
+                    [task], folder, ["candidate", "main"], 3)
+                return [improve_evals.judge_proof(
+                    found[table][task["name"]])[0]
+                    for table in ("tasks", "proofs")]
+            self.assertEqual(judged(reviews["main"]), [True, False])
+            self.assertEqual(judged({"lgtm": True, "points": [other]}),
+                             [True, False])
+            # Main that misses the bug still proves the change.
+            self.assertEqual(judged({"lgtm": True, "points": []}),
+                             [True, True])
+            self.assertEqual(judged({"lgtm": False, "points": [
+                dict(other, severity="should-fix")]}), [True, True])
+            # The benefit of the doubt is main's alone.
+            reviews["candidate"]["points"] = [other]
+            self.assertEqual(judged({"lgtm": True, "points": []}),
+                             [False, False])
 
 
 class MainTest(unittest.TestCase):
@@ -502,6 +543,21 @@ class MainTest(unittest.TestCase):
                 1)
             self.assertEqual(eval_review.main(["matrix", "--tasks", "nope"]),
                              1)
+
+    def test_with_every_task_refused_it_still_scores(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch("sys.stdout"):
+            refused, saved = (os.path.join(folder, name) for name in
+                              ("refused.json", "results.json"))
+            with open(refused, "w", encoding="utf-8") as file:
+                json.dump({"mine": "why"}, file)
+            self.assertEqual(eval_review.main([
+                "score", "--findings", folder, "--tasks", "mine",
+                "--refused", refused, "--results", saved]), 0)
+            with open(saved, encoding="utf-8") as file:
+                self.assertEqual(json.load(file), {
+                    table: {"mine": {"refused": "why"}}
+                    for table in ("tasks", "proofs")})
 
 
 if __name__ == "__main__":
