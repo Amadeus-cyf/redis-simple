@@ -333,3 +333,6 @@
 - 2026-12-24 · #246 · the runner's event.json and Worker log could still be read by the comparison's agents; the sandbox now hides both folders and the job stops if either can be read (bcf6569, cd54ba9) · should-fix, verified · 9 of 9 mistakes planted in the script and 5 of 5 in the workflow fail a test
 - 2026-12-24 · #246 · the description omits the sandbox change, which also applies to implementation-eval and hidden-write · nit, left for the owner
 - 2026-12-24 · #246 · LGTM at 60d5c0b in round 2 of 3 · CI passed, benchmark not needed, 963 automation tests pass
+- 2026-12-24 · #247 · LGTM at 7fe905a in round 1 of 3: 13 of 13 jobs with an environment secret use `agents` and `deployment: false`; server unchanged, not measured · 0 must-fix, 0 should-fix, 2 nits
+- 2026-12-24 · #247 · tests check `deployment: false` only in automation.yml (7 of 13 jobs), and the environment's name only in change-eval.yml; 10 of 12 planted mistakes passed every test · nit
+- 2026-12-24 · #247 · operations.md does not say that a job with `deployment: false` fails at once if its environment has a custom protection rule · nit
