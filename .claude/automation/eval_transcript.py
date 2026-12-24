@@ -26,6 +26,15 @@ def commands(events):
     return found
 
 
+def report(events):
+    """The structured report a transcript ends with, or None. A step that
+    took it from the action's output would print it in its log."""
+    for event in reversed(events if isinstance(events, list) else []):
+        if isinstance(event, dict) and event.get("type") == "result":
+            return event.get("structured_output")
+    return None
+
+
 def ran(answer, calls):
     """Whether the agent ran the answer's command and it printed one of the
     output's lines."""

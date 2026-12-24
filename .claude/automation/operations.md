@@ -341,9 +341,13 @@ the diff, expected rows and controls where available.
   when the owner wants new tasks. No session may see them, a local one that
   works on the agents included, so an agent writes them there. Nothing is
   posted on a task that it did not write, or while another account can read
-  the repository. The owner's machine blocks Claude sessions from it, so
-  only the owner reads its results, in a browser. Do not paste them into a
-  session.
+  the repository.
+- **Who can read those tasks:** the owner's machine blocks Claude sessions
+  from the repository, so only the owner reads its results, in a browser. Do
+  not paste them into a session. Leave the repository out of every GitHub
+  App's access, Claude's too (choose "Only select repositories" in the App's
+  settings): a cloud session could read it through the App, and the check of
+  its collaborators does not see Apps.
 - **`/code-review` against the review agent** is off until
   `gh variable set REVIEW_COMPARE --body on --repo Amadeus-cyf/redis-simple`.
   Each pull request costs one more review and one run that tries to prove

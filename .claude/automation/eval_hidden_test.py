@@ -17,6 +17,10 @@ import eval_transcript
 
 FIX = "review-fix/eval/edit-tasks/expire-overflow.json"
 REVIEW = "review-fix/eval/review-tasks/append-empty"
+CLEAN_REVIEW = "review-fix/eval/review-tasks/clean-operand"
+# What makes a task from FIX no copy of it.
+OWN = {"plant": [], "files": ["CMakeLists.txt"],
+       "brief": "The build should not name its C++ standard twice."}
 
 BUG = {"truth": "bug", "about": "the loop ends one short",
        "locations": [{"path": "a.py", "lines": [10, 12]}],
@@ -197,6 +201,10 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(len({key, hidden.key_of("fix", "x", MODEL, "tasks"),
                               hidden.key_of("fix", "text", "x", "tasks"),
                               hidden.key_of("fix", "text", MODEL, "x")}), 4)
+        # And to how it was graded.
+        with patch.object(hidden, "GRADING", hidden.GRADING + 1):
+            self.assertNotEqual(
+                key, hidden.key_of("fix", "text", MODEL, "tasks"))
 
 
 class ImprovementTest(unittest.TestCase):
@@ -277,6 +285,126 @@ class RoundTest(unittest.TestCase):
                                   kept["attempts"].items()}, results)
             self.assertEqual(kept["rounds"], 2)
             self.assertTrue(kept["attempts"]["vague"][0]["caught"])
+
+
+class GradeTest(unittest.TestCase):
+    """What an answer can and cannot do to the round it is graded in."""
+    UNIT = {"base": "b", "plant": [{"path": "a", "before": "good",
+                                    "after": "bad"}],
+            "files": [], "requires": [],
+            "unit": {"test": "x", "run": "T.test_x"}}
+    RIGHT = {"edits": [{"path": "a", "before": "bad", "after": "good"}]}
+
+    def grade(self, results):
+        """{task: passed} of a round whose tasks' grades are `results`."""
+        tasks = {name: dict(self.UNIT, name=name) for name in results}
+
+        def graded(case, answer, source):
+            result = results[case["name"]]
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(hidden, "tasks_of", side_effect=(
+                    lambda agent: tasks if agent == "fix" else
+                    {"seen": BUG})), \
+                patch.object(hidden, "checkout"), \
+                patch.object(hidden, "summary") as said, \
+                patch.object(hidden, "grade_edit", side_effect=graded):
+            root = Path(folder)
+            for name in results:
+                (root / f"fix--{name}.json").write_text("{}")
+            (root / "review--seen.json").write_text(json.dumps(
+                review(point(summary="half a character: \ud800"))))
+            (root / "plan.json").write_text(json.dumps({"rounds": [
+                {"agent": "fix", "tasks": list(results)},
+                {"agent": "review", "tasks": ["seen"]}]}))
+            hidden.main(["grade", "--plan", f"{folder}/plan.json", "--runs",
+                         folder, "--source", folder, "--into", folder])
+            found = json.loads((root / "graded.json").read_text())
+            self.assertTrue(found["reviews"]["seen"])
+        self.said = [call.args[0] for call in said.call_args_list]
+        return {name: row["passed"] for name, row in
+                found["edits"].get("fix", {}).items()}
+
+    def test_a_grade_that_fails_costs_no_other_its_result(self):
+        self.assertEqual(self.grade({
+            "right": True, "wrong": False, "docker": RuntimeError("x"),
+            "git": subprocess.CalledProcessError(128, "git"),
+            "slow": subprocess.TimeoutExpired("docker", 1),
+            "gone": FileNotFoundError("x"), "last": True}),
+            {"right": True, "wrong": False, "last": True})
+        self.assertIn("4 answers have no grade", self.said[0])
+        self.assertEqual(self.grade({"right": True}), {"right": True})
+        self.assertEqual(self.said, [])
+
+    def test_an_answer_that_does_not_apply_is_wrong(self):
+        with patch.object(hidden.eval_edits, "original",
+                          return_value={"a": "good"}), \
+                patch.object(hidden, "unit_passes",
+                             return_value=True) as ran:
+            def grade(answer):
+                return hidden.grade_edit(self.UNIT, answer, "x")
+            for answer in (None, {"edits": []}, {"edits": [
+                    {"path": "b", "before": "bad", "after": "good"}]}):
+                self.assertIs(grade(answer), False, answer)
+            ran.assert_not_called()
+            self.assertIs(grade(self.RIGHT), True)
+            ran.side_effect = UnicodeEncodeError("utf-8", "x", 0, 1, "x")
+            self.assertIs(grade(self.RIGHT), False)
+            ran.side_effect = RuntimeError("Docker failed")
+            with self.assertRaises(RuntimeError):
+                grade(self.RIGHT)
+
+    def unit(self, status):
+        """unit_passes() when `docker run` ends so, and what it ran."""
+        ran = []
+
+        def run(command, **options):
+            ran.append(command)
+            if command[:2] == ["docker", "run"]:
+                if isinstance(status, Exception):
+                    raise status
+                return subprocess.CompletedProcess(command, status)
+            if "add" in command:
+                (Path(command[-2]) / ".claude/automation").mkdir(parents=True)
+            return subprocess.CompletedProcess(command, 0)
+        with patch.object(subprocess, "run", side_effect=run):
+            try:
+                return hidden.unit_passes(self.UNIT, {"a": "good"}, "x"), ran
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                return type(error).__name__, ran
+
+    def test_only_docker_can_fail_without_an_answer(self):
+        for status, result in (
+                (0, True), (1, False), (125, "RuntimeError"),
+                (137, "RuntimeError"),
+                (subprocess.TimeoutExpired("docker", 1), "TimeoutExpired")):
+            found, ran = self.unit(status)
+            self.assertEqual(found, result, status)
+            _, run, remove, tree = ran
+            # Whatever happens, no container and no checkout is left.
+            self.assertEqual(remove, ["docker", "rm", "--force",
+                                      run[run.index("--name") + 1]])
+            self.assertIn("remove", tree)
+
+    def test_code_that_hangs_or_ends_python_has_failed(self):
+        # The container's own command, with the timeout and the shell that
+        # are here, on a stand-in for Python.
+        _, ran = self.unit(0)
+        command = ran[1][ran[1].index("-c") + 1:]
+        with tempfile.TemporaryDirectory() as folder:
+            python = Path(folder) / "python"
+            for code, status in (("exit 0", 0), ("exit 1", 1), ("exit 3", 1),
+                                 ("exit 125", 1), ("kill -9 $$", 1),
+                                 ("exec sleep 60", 1)):
+                python.write_text(f"#!/bin/sh\n{code}\n")
+                python.chmod(0o755)
+                self.assertEqual(subprocess.run(
+                    ["/bin/sh", "-c", command[0].replace(
+                        "/usr/bin/python3", str(python)), "sh", "0.5",
+                     *command[3:]], check=False, timeout=30,
+                    stderr=subprocess.DEVNULL).returncode, status, code)
 
 
 HOME = "Amadeus-cyf/private"
@@ -441,21 +569,43 @@ class WriteTest(Tasks):
 
     def test_a_script_finds_a_bad_task(self):
         new = self.root / "new"
+        unit = {"test": "x", "run": "T.test_x"}
         for name, fields in (
-                ("good-task", {"plant": [], "files": ["CMakeLists.txt"]}),
-                ("no-brief", {"brief": ""}), ("same-lines", {}),
-                ("no-base", {"base": "f" * 40}),
+                ("good-task", {}), ("no-brief", {"brief": ""}),
+                ("same-lines", {"plant": json.loads(
+                    (hidden.AUTOMATION / FIX).read_text())["plant"]}),
+                ("no-base", {"base": "f" * 40}), ("two-graders",
+                                                  {"unit": unit}),
+                ("no-grader", {"checks": []}),
+                ("odd-unit", {"checks": [], "unit": dict(unit, test=1)}),
+                ("no-unit", {"checks": [], "unit": {}}),
+                ("exact-task", {"checks": [], "exact": True}),
+                ("unit-task", {"checks": [], "unit": unit}),
                 ("BAD", {})):
-            self.take(new, "fix", name, FIX, **fields)
-        (new / "fix/not-json.json").write_text("x")
+            self.take(new, "fix", name, FIX, **dict(OWN, **fields))
+        self.break_some(new / "fix")
         found = write.faults("fix", new)
-        self.assertIsNone(found["good-task"])
-        self.assertIn("same lines", found["same-lines"])
-        for name in ("no-brief", "no-base", "BAD", "not-json"):
-            self.assertTrue(found[name], name)
+        self.assertEqual({name for name, said in found.items() if not said},
+                         {"good-task.json", "unit-task.json"})
+        self.assertEqual(found["same-lines.json"],
+                         ("it is like a public task", "expire-overflow"))
+        for name in ("two-graders", "no-grader", "exact-task"):
+            self.assertIn("either `checks` or `unit`",
+                          found[f"{name}.json"][1])
+        for name in ("odd-unit", "no-unit"):
+            self.assertIn("as text", found[f"{name}.json"][1])
         self.assertEqual(write.faults("fix", self.root / "none"), {})
         self.assertEqual(write.main(["check", "--agent", "fix", "--new",
                                      str(new)]), 1)
+
+    @staticmethod
+    def break_some(folder):
+        """What a model may leave beside its tasks."""
+        for name, text in (("cut-short.json", "{"), ("list-task.json", "[]"),
+                           ("notes.md", "x")):
+            (folder / name).write_text(text)
+        for name in ("__pycache__", "a-folder.json", "good-task"):
+            (folder / name).mkdir()
 
     def test_a_change_applies_whatever_the_folder_it_is_checked_from(self):
         self.take(self.root / "new", "review", "moved-lines", REVIEW,
@@ -464,71 +614,156 @@ class WriteTest(Tasks):
         here = os.getcwd()
         self.addCleanup(os.chdir, here)
         os.chdir(self.root)
-        self.assertEqual(write.faults("review", "new"),
-                         {"moved-lines": None})
+        # It holds together, and only its text is known.
+        self.assertEqual(write.faults("review", "new"), {
+            "moved-lines": ("it is like a public task", "append-empty")})
 
-    def test_a_copy_of_a_public_review_task_is_found(self):
+    def test_a_copy_of_a_public_task_is_found_on_another_commit(self):
+        for agent, folders in write.PUBLIC_TASKS.items():
+            new, copies = self.root / f"new-{agent}", {}
+            for folder in folders:
+                for path in (hidden.AUTOMATION / folder).iterdir():
+                    copies[f"copy-{path.stem}"[:30].rstrip("-")] = path.stem
+                    self.take(new, agent, f"copy-{path.stem}"[:30].rstrip(
+                        "-"), path, base=write.head())
+            self.assertGreaterEqual(len(copies), 6)
+            # Whether a change applies there is another question.
+            with patch.object(hidden, "problems", return_value=[]):
+                found = write.faults(agent, new)
+            self.assertEqual({name.removesuffix(".json"): said
+                              for name, said in found.items()}, {
+                name: ("it is like a public task", public)
+                for name, public in copies.items()})
+
+    def test_what_makes_two_tasks_alike(self):
+        def review_task(*lines, base="a", first=1):
+            return {"base": base, "changed": set(lines), "locations": [
+                {"path": "x", "lines": [first, first + 1]}]}
+        public = review_task("one", "two", "three", "four")
+        for other, found in (
+                (review_task("one", "two", "x", "y", base="b"), True),
+                # Two changes may share an idiom, or line numbers of two
+                # commits.
+                (review_task("one", "x", "y", "z", base="b"), False),
+                (review_task("x", first=2), True),
+                (review_task("x", first=9), False),
+                (review_task(base="b"), False)):
+            self.assertIs(write.alike("review", other, public), found, other)
+        # The public tasks themselves are different ones.
+        for agent in ("review", "fix"):
+            tasks = write.public_tasks(agent)
+            for name, task in tasks.items():
+                self.assertEqual([other for other in tasks if write.alike(
+                    agent, task, tasks[other])], [name])
+
+    def vet(self, agent, new, **ran):
+        """The log of vet(), when the graders say `ran`."""
+        with patch.object(write.eval_edits, "image"), \
+                patch.object(hidden, "checkout"), \
+                patch.object(write.eval_edits, "replies",
+                             side_effect=ran.get("replies")), \
+                patch.object(hidden, "unit_passes",
+                             side_effect=ran.get("unit_passes")), \
+                patch.object(hidden, "summary") as said:
+            write.main(["vet", "--agent", agent, "--new", str(new),
+                        "--source", "x"])
+        return "\n".join(call.args[0] for call in said.call_args_list)
+
+    def test_vetting_drops_what_cannot_be_read_and_keeps_the_rest(self):
         new = self.root / "new"
-        self.take(new, "review", "empty-write", REVIEW)
-        self.assertIn("same lines", write.faults(
-            "review", new)["empty-write"])
+        self.take(new, "fix", "good-task", FIX, **OWN)
+        self.take(new, "fix", "exact-task", FIX,
+                  **dict(OWN, checks=[], exact=True))
+        self.take(new, "fix", "secret-key", FIX, **dict(OWN, checks=[
+            {"send": ["GET", "secret-key"], "is": "x", "has": "x"}]))
+        self.break_some(new / "fix")
+        text = self.vet("fix", new, replies=lambda *_: "passed")
+        self.assertEqual([path.name for path in (new / "fix").iterdir()],
+                         ["good-task.json"])
+        # A log has the kinds of fault, and nothing of a task.
+        self.assertEqual(text.split("\n")[0], "fix: 9 written, 1 hold.")
+        self.assertEqual(sorted(text.split("\n")[1:]), [
+            "- 2 dropped: it cannot be read",
+            "- 2 dropped: it does not hold together",
+            "- 4 dropped: it is no task"])
+
+        self.take(new, "review", "same-task", REVIEW)
+        (new / "review/loose.diff").write_text("x")
+        (new / "review/no-files").mkdir()
+        self.assertIn("review: 3 written, 0 hold.", self.vet("review", new))
+        self.assertEqual(list((new / "review").iterdir()), [])
 
     def test_vetting_drops_what_does_not_tell(self):
-        new, planted = self.root / "new", []
-        for name in ("tells-both", "passes-broken", "refuses-good", "breaks"):
-            self.take(new, "fix", name, FIX, about=name)
-        self.take(new, "fix", "wrong-point", FIX, about="wrong-point",
-                  plant=[], files=["CMakeLists.txt"])
+        new, plant = self.root / "new", [{
+            "path": "CMakeLists.txt", "before": "", "after": ""}]
+        graders = {     # what the broken files give, and the good ones
+            "tells-both": ("failed", "passed"),
+            "passes-broken": ("passed", "passed"),
+            "refuses-good": ("failed", "failed"),
+            "builds-nothing": ("unconfigured", "passed"),
+            "docker-fails": (RuntimeError("x"), "passed"),
+            "wrong-point": (None, "passed"),
+            "wrong-checks": (None, "failed")}
+        for kind, names in (("checks", graders), ("unit", (
+                "tells-both", "passes-broken", "refuses-good",
+                "wrong-point", "wrong-checks"))):
+            for name in names:
+                self.take(new, "fix", f"{name}-{kind}", FIX, **dict(
+                    OWN, **({} if kind == "checks" else {
+                        "checks": [], "unit": {"test": "x", "run": "T.t"}})))
 
-        def grades(case, files, source):
-            planted.append(case["name"])
-            if case["name"] == "breaks":
-                raise RuntimeError("its test is no test")
-            return case["name"] == "passes-broken"
-        with patch.object(write, "faults", return_value=dict.fromkeys((
-                "tells-both", "passes-broken", "refuses-good", "breaks",
-                "wrong-point"), None)), \
-                patch.object(write, "grades", side_effect=grades), \
-                patch.object(write, "checkout"), \
-                patch.object(write.eval_edits, "image"), \
-                patch.object(hidden, "grade_edit", side_effect=(
-                    lambda case, answer, source:
-                    case["name"] != "refuses-good")):
-            with patch.object(hidden, "summary") as said:
-                write.main(["vet", "--agent", "fix", "--new", str(new),
-                            "--source", "x"])
-        text = " ".join(str(call) for call in said.call_args_list)
-        self.assertIn("5 written, 2 hold", text)
-        self.assertIn("3 dropped: its grader does not tell", text)
-        self.assertNotIn("passes-broken", text)
-        self.assertEqual(sorted(hidden.tasks_of("fix", new)),
-                         ["tells-both", "wrong-point"])
-        self.assertNotIn("wrong-point", planted)
+        def answer(case, files, _):
+            found = graders[case["name"].rpartition("-")[0]][files == "good"]
+            if isinstance(found, Exception):
+                raise found
+            self.assertIsNotNone(found, "nothing is planted there")
+            return found
+
+        def loaded(agent, root):
+            return {name: dict(case, plant=[] if "wrong" in name else plant)
+                    for name, case in tasks_of(agent, root).items()}
+        tasks_of = hidden.tasks_of
+        found = write.faults("fix", new)
+        self.assertEqual(set(found.values()), {None})
+        with patch.object(write, "faults", return_value=found), \
+                patch.object(hidden, "tasks_of", side_effect=loaded), \
+                patch.object(write.eval_edits, "planted",
+                             return_value="broken"), \
+                patch.object(write.eval_edits, "original",
+                             return_value="good"):
+            text = self.vet("fix", new, replies=answer, unit_passes=(
+                lambda *arguments: answer(*arguments) == "passed"))
+        self.assertIn("12 written, 4 hold", text)
+        self.assertIn("8 dropped: its grader does not tell", text)
+        self.assertEqual(sorted(hidden.tasks_of("fix", new)), [
+            "tells-both-checks", "tells-both-unit", "wrong-point-checks",
+            "wrong-point-unit"])
 
     def keep(self, verdict="right", ran=True, least=1):
-        written, answers = self.root / "written", self.root / "answers"
         for agent, source in (("review", REVIEW), ("fix", FIX),
                               ("research", FIX)):
+            root = self.root / "written" / agent
             for name in ("one-task", "other-task"):
-                if not write.folder_of(written / agent, agent, name).exists():
-                    self.take(written / agent, agent, name, source)
-            (answers / agent).mkdir(parents=True, exist_ok=True)
-            (answers / agent / "report.json").write_text(json.dumps({
-                "answers": [
+                if not write.folder_of(root, agent, name).exists():
+                    self.take(root, agent, name, source)
+            answers = self.root / "answers" / agent
+            answers.mkdir(parents=True, exist_ok=True)
+            (answers / eval_transcript.FILE).write_text(json.dumps([
+                {"message": {"content": [
+                    {"type": "tool_use", "id": "1", "name": "Bash",
+                     "input": {"command": "go"}}]}},
+                {"message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "1",
+                     "content": "it is so" if ran else ""}]}},
+                {"type": "result", "structured_output": {"answers": [
                     {"name": "one-task", "verdict": verdict, "command": "go",
                      "output": "it is so", "why": "x"},
                     {"name": "other-task", "verdict": "right",
-                     "command": "never ran", "output": "it", "why": "x"}]}))
-            (answers / agent / eval_transcript.FILE).write_text(
-                json.dumps([
-                    {"message": {"content": [
-                        {"type": "tool_use", "id": "1", "name": "Bash",
-                         "input": {"command": "go"}}]}},
-                    {"message": {"content": [
-                        {"type": "tool_result", "tool_use_id": "1",
-                         "content": "it is so" if ran else ""}]}}]))
-        write.main(["keep", "--written", str(written), "--answers",
-                    str(answers), "--least", str(least)])
+                     "command": "never ran", "output": "it",
+                     "why": "x"}]}}]))
+        write.main(["keep", "--written", str(self.root / "written"),
+                    "--answers", str(self.root / "answers"), "--least",
+                    str(least)])
 
     def test_only_proven_tasks_are_kept_and_the_earlier_ones_go(self):
         self.take(self.tasks, "fix", "seen-before", FIX)
@@ -537,16 +772,40 @@ class WriteTest(Tasks):
                                                     "review, fix, research"):
                 self.keep(**change)
             self.assertEqual(list(hidden.tasks_of("fix")), ["seen-before"])
+        # A job that did not get to its end left nothing.
+        none = str(self.root / "none")
+        with self.assertRaisesRegex(SystemExit, "Too few"):
+            write.main(["keep", "--written", none, "--answers", none])
         self.keep()
         for agent in hidden.AGENTS:
             self.assertEqual(list(hidden.tasks_of(agent)), ["one-task"])
         self.assertIsNone(hidden.exposed(Github()))
 
+    def test_reviews_need_enough_of_both_answers(self):
+        self.assertEqual({agent: set(least) for agent, least in
+                          write.LEAST.items()}, {
+            "review": {"bug", "clean"}, "fix": {"task"},
+            "research": {"task"}})
+        with patch.object(write, "LEAST", {
+                "review": {"bug": 1, "clean": 1}, "fix": {"task": 1},
+                "research": {"task": 1}}):
+            with self.assertRaisesRegex(SystemExit, "Too few tasks for "
+                                                    "review: "):
+                self.keep(least=0)
+        with patch.object(write, "LEAST", {
+                "review": {"clean": 1}, "fix": {"task": 1},
+                "research": {"task": 1}}):
+            root = self.root / "written/review"
+            shutil.rmtree(root / "review/one-task")
+            self.take(root, "review", "one-task", CLEAN_REVIEW)
+            self.keep(least=0)
+        self.assertEqual(list(hidden.tasks_of("review")), ["one-task"])
+
     def test_a_log_names_no_task(self):
         with patch.object(hidden, "summary") as said:
             self.keep()
         text = " ".join(str(call) for call in said.call_args_list)
-        self.assertIn("2 held, 1 proven", text)
+        self.assertIn("2 held; task: 1 proven, 1 needed", text)
         self.assertNotIn("one-task", text)
 
 
@@ -583,6 +842,15 @@ class TranscriptTest(unittest.TestCase):
             result(1, "a"), {"type": "user", "message": {"content": "y"}},
             {"type": "result"}]), [("run 3", "b"), ("run 1", "a")])
         self.assertEqual(eval_transcript.commands(None), [])
+
+    def test_the_report_is_the_results(self):
+        self.assertEqual(eval_transcript.report([
+            {"type": "result", "structured_output": {"a": 1}}, None,
+            {"type": "result", "structured_output": {"a": 2}},
+            {"type": "system"}]), {"a": 2})
+        for events in (None, [], {}, [{"type": "user"}],
+                       [{"type": "result", "is_error": True}]):
+            self.assertIsNone(eval_transcript.report(events), events)
 
 
 class WorkflowTest(unittest.TestCase):

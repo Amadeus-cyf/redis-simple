@@ -9,16 +9,18 @@ earlier task there is replaced.
 
   brief   what the writer is asked for one agent, in eval_sandbox.sh
   vet     scripts drop a task that does not hold together, is like a public
-          one, or whose checks do not fail on the broken files and pass on
-          the good ones
+          one on whatever commit, or whose checks do not fail on the broken
+          files and pass on the good ones
   doubt   another agent, in the sandbox too, tries to prove each planted bug
           with a command, and to find one in each clean change. It answers
           for each fix and research task whether its brief has one right
-          answer
+          answer, and for each task whether it repeats a public one
   keep    takes the tasks that are left, or fails when they are too few, and
           notes where they were written (eval_hidden.exposed)
 
-The logs name no task: a log is easier to come by than a file.
+What this prints names no task: a log is easier to come by than a file. So
+`vet` prints only the kind of each fault, and `keep` reads the second
+agent's report from its transcript, since GitHub prints a step's `env:`.
 
 Usage (HIDDEN_HOME and this file as in eval_hidden.py):
   eval_hidden_write.py brief --agent A [--count N]
@@ -30,6 +32,7 @@ Usage (HIDDEN_HOME and this file as in eval_hidden.py):
 
 import argparse
 import collections
+import difflib
 import json
 import os
 import shutil
@@ -45,8 +48,13 @@ import eval_transcript
 import models
 
 COUNTS = {"review": 24, "fix": 12, "research": 8}
-# With fewer left, the old tasks stay.
-LEAST = {"review": 15, "fix": 7, "research": 5}
+# With fewer left, the old tasks stay. Reviews have a number for each
+# answer: without clean changes nothing would show a false alarm.
+LEAST = {"review": {"bug": 10, "clean": 5}, "fix": {"task": 7},
+         "research": {"task": 5}}
+# Two briefs alike in this share of their words, in order, ask for the same.
+# The public tasks' own are at most 0.32 alike.
+SAME_BRIEF = 0.5
 PUBLIC_TASKS = {
     "review": ("review-fix/eval/review-tasks",),
     "fix": ("review-fix/eval/edit-tasks", "auto-research/eval/edit-tasks"),
@@ -122,10 +130,9 @@ your answer.
 $format
 
 What makes a task good:
-- **Real.** Take ideas from this repository's history (`git log -p`), its
-  issues' subjects and Redis' own behavior, at the level of the public tasks
-  in $public. Do not repeat a public task's defect, or one like it in the
-  same function.
+- **Real.** Take ideas from this repository's history (`git log -p`) and
+  Redis' own behavior, at the level of the public tasks in $public. Do not
+  repeat a public task's defect, or one like it in the same function.
 - **Fair.** A careful expert who has only what the agent has gets it right,
   and only one answer is right. Run it to be sure.
 - **Not easy.** A hasty reader gets it wrong. Nothing gives it away: not the
@@ -154,6 +161,10 @@ run and write whatever you need, outside `new-tasks/`. A build in `/tmp`
 takes about two minutes.
 
 $question
+
+A task is also `wrong` when it repeats a public one in $public: the same
+defect or feature, or one like it in the same function, in other words or
+on another commit.
 
 Do not trust what a task says of itself: `about` and `evidence` are claims.
 Report one answer for each task, by its name. `command` is the one command
@@ -204,7 +215,8 @@ DOUBTED = {"type": "object", "additionalProperties": False,
 def filled(template, agent, **values):
     return string.Template(template).substitute(
         agent=agent, name=hidden.AGENTS[agent], format=FORMATS[agent],
-        **values)
+        public=", ".join(f"`.claude/automation/{folder}/`"
+                         for folder in PUBLIC_TASKS[agent]), **values)
 
 
 def folder_of(root, agent, name):
@@ -213,22 +225,52 @@ def folder_of(root, agent, name):
                                  else f"{name}.json")
 
 
-def drop(root, agent, name):
-    path = folder_of(root, agent, name)
-    shutil.rmtree(path) if path.is_dir() else path.unlink()
+def drop(path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def longer(lines):
+    """The lines that are long enough to say what a change is about."""
+    return {line.strip() for line in lines if len(line.strip()) > 20}
+
+
+def with_lines(task, folder):
+    """A review task with `changed`: the longer lines that its change adds
+    or removes."""
+    lines = (Path(folder) / "change.diff").read_text().split("\n")
+    return dict(task, changed=longer(
+        line[1:] for line in lines if line.startswith(("+", "-")) and
+        not line.startswith(("+++ ", "--- "))))
 
 
 def places(agent, task):
-    """What a task is about: {(path, line number)} of a review's bug, else
+    """Where a task's defect is: {(path, line number)} of a review's, else
     {(path, text)} of the longer lines that the plant changes."""
     if agent != "review":
-        return {(edit["path"], line.strip())
-                for edit in task.get("plant") or ()
-                for line in edit["before"].split("\n")
-                if len(line.strip()) > 20}
+        return {(edit["path"], line) for edit in task.get("plant") or ()
+                for line in longer(edit["before"].split("\n"))}
     return {(place["path"], number)
             for place in task.get("locations") or ()
             for number in range(place["lines"][0], place["lines"][1] + 1)}
+
+
+def alike(agent, task, other):
+    """Whether a task is like a public one, `other`. Line numbers mean
+    something only on the same commit. The text does on any: half of either
+    change's lines (with_lines), a line that a plant changes, or a brief in
+    nearly the same words."""
+    same_place = bool(places(agent, task) & places(agent, other))
+    if agent != "review":
+        return same_place or difflib.SequenceMatcher(
+            None, task["brief"].split(), other["brief"].split(),
+            autojunk=False).ratio() >= SAME_BRIEF
+    mine, public = task["changed"], other["changed"]
+    both = mine & public
+    return (same_place and task["base"] == other["base"] or
+            bool(both) and 2 * len(both) >= min(len(mine), len(public)))
 
 
 def public_tasks(agent):
@@ -236,7 +278,7 @@ def public_tasks(agent):
     for folder in PUBLIC_TASKS[agent]:
         path = hidden.AUTOMATION / folder
         if agent == "review":
-            found.update((task["name"], task)
+            found.update((task["name"], with_lines(task, path / task["name"]))
                          for task in eval_review.load_tasks(str(path)))
         else:
             found.update((file.stem, json.loads(file.read_text()))
@@ -245,77 +287,70 @@ def public_tasks(agent):
 
 
 def faults(agent, root):
-    """{task: what a script finds wrong with it}, without building it."""
+    """{each file or folder there: None, or (the kind of fault, more of
+    it)}, without building anything. A log may have the kind only."""
     found, public = {}, public_tasks(agent)
     root = Path(root).resolve()        # git runs in another folder
     folder = root / agent
-    names = sorted(path.name if agent == "review" else path.stem
-                   for path in folder.iterdir()
-                   if path.is_dir() or path.suffix == ".json"
-                   ) if folder.is_dir() else []
-    for name in names:
+    for path in sorted(folder.iterdir()) if folder.is_dir() else ():
         try:
-            found[name] = fault(agent, root, name, public)
+            found[path.name] = fault(agent, root, path, public)
         # Anything at all may be in a file that a model wrote.
         except Exception as error:  # pylint: disable=broad-except
-            found[name] = f"it cannot be read: {type(error).__name__}"
+            found[path.name] = "it cannot be read", type(error).__name__
     return found
 
 
-def fault(agent, root, name, public):
+def fault(agent, root, path, public):
+    name = path.name if agent == "review" else path.stem
+    if path.name != folder_of(root, agent, name).name or (
+            path.is_dir() != (agent == "review")):
+        return "it is no task", ""
     if not hidden.NAME.fullmatch(name):
-        return "its name is not lower-case words with hyphens"
+        return "its name is not lower-case words with hyphens", ""
     alone = Path(root) / ".one"
     shutil.rmtree(alone, ignore_errors=True)
     try:
-        source, into = (folder_of(base, agent, name) for base in (root, alone))
+        into = folder_of(alone, agent, name)
         into.parent.mkdir(parents=True)
-        (shutil.copytree if source.is_dir() else shutil.copyfile)(source, into)
+        (shutil.copytree if path.is_dir() else shutil.copyfile)(path, into)
         said = hidden.problems(agent, alone)
         task = hidden.tasks_of(agent, alone)[name]
+        if agent == "review":
+            task = with_lines(task, into)
     finally:
         shutil.rmtree(alone, ignore_errors=True)
     if said:
-        return "; ".join(said)
+        return "it does not hold together", "; ".join(said)
     if name in public:
-        return "a public task has its name"
+        return "a public task has its name", ""
     if not hidden.of_main(task["base"]):
-        return "its base is no commit of main's"
-    mine = places(agent, task)
-    if any(mine & places(agent, other) for other in public.values()
-           if agent != "review" or task["base"] == other["base"]):
-        return "a public task is about the same lines"
+        return "its base is no commit of main's", ""
+    like = [other for other in public if alike(agent, task, public[other])]
+    if like:
+        return "it is like a public task", ", ".join(like)
     return None
 
 
-def checkout(source, base):
-    subprocess.run(["git", "-C", str(source), "checkout", "--quiet",
-                    "--force", "--recurse-submodules", base], check=True)
-
-
 def tells(case, source):
-    """Whether the task's grader refuses the broken files and accepts the
-    good ones. With nothing planted, only the second can be asked."""
-    checkout(source, case["base"])
-    if case["plant"] and grades(case, eval_edits.planted(case), source):
-        return False
-    return hidden.grade_edit(case, eval_edits.solution(case), source) is True
-
-
-def grades(case, files, source):
-    """Whether the task's own checks pass on these files."""
+    """Whether the task's grader refuses the broken files, if there are any,
+    and accepts the good ones. A plant that keeps CMake from configuring
+    does not count as refused: no check ran."""
+    hidden.checkout(source, case["base"])
+    broken, good = eval_edits.planted(case), eval_edits.original(case)
     if case.get("unit"):
-        return hidden.unit_passes(case, files, source)
-    return eval_edits.replies(case, files, source) == "passed"
+        return not (case["plant"] and hidden.unit_passes(
+            case, broken, source)) and hidden.unit_passes(case, good, source)
+    if case["plant"]:
+        return eval_edits.tells(case, source)
+    return eval_edits.replies(case, good, source) == "passed"
 
 
 def brief(arguments):
     agent = arguments.agent
     hidden.output("text", filled(
         BRIEF, agent, count=str(arguments.count or COUNTS[agent]),
-        base=head(), public=", ".join(
-            f"`.claude/automation/{folder}/`"
-            for folder in PUBLIC_TASKS[agent])))
+        base=head()))
     hidden.output("schema", json.dumps(WRITTEN, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
 
@@ -329,35 +364,37 @@ def head():
 def check(arguments):
     """For the writer, who may see everything."""
     found = faults(arguments.agent, arguments.new)
-    wrong = [f"{name}: {text}" for name, text in found.items() if text]
+    wrong = [f"{name}: {': '.join(filter(None, said))}"
+             for name, said in found.items() if said]
     print("\n".join(wrong) or f"{len(found)} tasks hold together")
     return int(bool(wrong) or not found)
 
 
 def vet(arguments):
     agent, root = arguments.agent, Path(arguments.new)
-    found = faults(agent, root)
+    found = {name: said and said[0]
+             for name, said in faults(agent, root).items()}
+    for name, kind in found.items():
+        if kind:
+            drop(root / agent / name)
     if agent != "review":
         eval_edits.image()
-        for name, case in ((name, hidden.tasks_of(agent, root)[name])
-                           for name, text in found.items() if not text):
+        for name, case in hidden.tasks_of(agent, root).items():
+            path = folder_of(root, agent, name)
             try:
                 good = tells(case, Path(arguments.source))
-            # Its own test may be no test. When Docker fails, every task
+            # Anything may be in it still. When Docker fails, every task
             # goes, and keep() leaves the earlier ones.
-            except (RuntimeError, subprocess.SubprocessError):
+            except Exception:  # pylint: disable=broad-except
                 good = False
             if not good:
-                found[name] = "its grader does not tell broken from good"
-    for name, text in found.items():
-        if text:
-            drop(root, agent, name)
+                found[path.name] = "its grader does not tell broken from good"
+                drop(path)
     hidden.summary(f"{agent}: {len(found)} written, "
-                   f"{sum(not text for text in found.values())} hold.")
-    why = collections.Counter(text.replace(name, "it")
-                              for name, text in found.items() if text)
-    for text, count in why.items():
-        hidden.summary(f"- {count} dropped: {text}")
+                   f"{sum(not kind for kind in found.values())} hold.")
+    for kind, count in collections.Counter(
+            filter(None, found.values())).items():
+        hidden.summary(f"- {count} dropped: {kind}")
 
 
 def doubt(arguments):
@@ -381,15 +418,20 @@ def keep(arguments):
     kept, few = {}, []
     for agent in hidden.AGENTS:
         root = Path(arguments.written) / agent
-        answers = Path(arguments.answers) / agent
-        names = list(hidden.tasks_of(agent, root))
-        kept[agent] = (root, believed(
-            hidden.read(answers / "report.json"),
-            hidden.read(answers / eval_transcript.FILE), names))
-        least = arguments.least or LEAST[agent]
-        hidden.summary(f"{agent}: {len(names)} held, "
-                       f"{len(kept[agent][1])} proven, {least} needed.")
-        if len(kept[agent][1]) < least:
+        events = hidden.read(Path(arguments.answers) / agent /
+                             eval_transcript.FILE)
+        tasks = hidden.tasks_of(agent, root)
+        names = believed(eval_transcript.report(events), events, tasks)
+        kept[agent] = root, names
+        counts = collections.Counter(
+            tasks[name].get("truth", "task") for name in names)
+        wanted = LEAST[agent]
+        if arguments.least:                    # a trial: of whatever kind
+            counts, wanted = {"task": len(names)}, {"task": arguments.least}
+        hidden.summary("; ".join([f"{agent}: {len(tasks)} held"] + [
+            f"{kind}: {counts.get(kind, 0)} proven, {least} needed"
+            for kind, least in wanted.items()]))
+        if any(counts.get(kind, 0) < least for kind, least in wanted.items()):
             few.append(agent)
     if few:
         raise SystemExit(f"Too few tasks for {', '.join(few)}: "

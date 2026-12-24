@@ -47,6 +47,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 AUTOMATION = Path(__file__).resolve().parent
@@ -65,8 +66,13 @@ REPOSITORY = "Amadeus-cyf/redis-simple"
 AGENTS = {"review": "auto-review", "fix": "auto-fix",
           "research": "auto-research"}
 LOOPS = {"fix": "review-fix", "research": "auto-research"}
+# Part of every key: raise it when an answer starts to be graded in another
+# way, here or in eval_edits.py, eval_commands.py or eval_review.py, or
+# main's kept results would be compared with ones graded differently.
+GRADING = 1
 ROUNDS, BASE_ROUNDS = 3, 6
 MOST_ROUNDS = 10      # of one definition: a dead token must not go on
+UNIT_SECONDS = 300    # for one unit test
 LEVEL = 0.05
 CONTEXT = "hidden-check"
 BOT = "github-actions[bot]"
@@ -96,8 +102,8 @@ def tasks_of(agent, root=None):
 
 
 def tasks_digest(agent, root=None):
-    """What the tasks are and how they are graded: new runs when either
-    changes."""
+    """What the tasks are, with the checks in their files: new runs when
+    one changes."""
     root = root or TASKS
     return digest([[str(path.relative_to(root)), path.read_text()]
                    for path in sorted((root / agent).rglob("*"))
@@ -120,11 +126,16 @@ def problems(agent, root=None):
                 found.append(f"{name}: its change does not apply")
         return found
     for name, case in tasks.items():
-        unit = case.pop("unit", None)
-        if unit:
+        # `exact` is for the public tasks: nothing here grades by it.
+        if "exact" in case or bool(case.get("checks")) == ("unit" in case):
+            found.append(f"{name}: needs either `checks` or `unit`")
+            continue
+        if "unit" in case:
+            unit = case.pop("unit")
             case["checks"] = [{"send": ["PING"], "is": ""}]
-            if set(unit) != {"test", "run"}:
-                found.append(f"{name}: unit needs `test` and `run`")
+            if not (isinstance(unit, dict) and set(unit) == {"test", "run"}
+                    and all(isinstance(text, str) for text in unit.values())):
+                found.append(f"{name}: unit needs `test` and `run`, as text")
         found += [f"{name}: {text}" for text in eval_edits.problems(case)]
     return found
 
@@ -174,7 +185,7 @@ def exposed(rest):
 # What is due.
 
 def key_of(agent, definition, model, tasks):
-    return f"{agent}-{digest(definition, model, tasks)}"
+    return f"{agent}-{digest(GRADING, definition, model, tasks)}"
 
 
 def load(results, key):
@@ -311,27 +322,34 @@ def answered(asked, judged):
     return found
 
 
+def checkout(source, base):
+    subprocess.run(["git", "-C", str(source), "checkout", "--quiet",
+                    "--force", "--recurse-submodules", base], check=True)
+
+
 def grade_edit(case, answer, source):
-    """Whether an answer is right, or None when nothing could tell."""
-    unit = case.get("unit")
-    if not unit:
-        value = eval_edits.evaluate(case, answer, source)
-        return None if value == "unavailable" else value == "passed"
+    """Whether an answer is right. It raises when nothing could tell, since
+    Docker or the machine failed."""
     try:
-        files = eval_edits.apply(eval_edits.planted(case), answer)
-    except ValueError:
+        if not case.get("unit"):
+            return eval_edits.evaluate(case, answer, source) == "passed"
+        planted = eval_edits.planted(case)
+        files = eval_edits.apply(planted, answer)
+        if files == planted and case["plant"]:
+            return False
+        return (eval_edits.matches(case, files) and
+                unit_passes(case, files, source))
+    except ValueError:      # it does not apply, or its text fits in no file
         return False
-    if files == eval_edits.planted(case) and case["plant"]:
-        return False
-    if not eval_edits.matches(case, files):
-        return False
-    return unit_passes(case, files, source)
 
 
 def unit_passes(case, files, source):
     """Whether the task's own unit test passes on the edited scripts, in a
-    container that has nothing else."""
-    unit = case["unit"]
+    container that has nothing else. It does not when the code hangs or
+    ends Python, whatever the status: the shell answers 1 for all of it, so
+    any other status, and a container that outlives UNIT_SECONDS, is
+    Docker's failure."""
+    unit, container = case["unit"], f"unit-check-{uuid.uuid4().hex}"
     with tempfile.TemporaryDirectory() as folder:
         tree = Path(folder) / "tree"
         subprocess.run(["git", "-C", str(source), "worktree", "add",
@@ -343,22 +361,29 @@ def unit_passes(case, files, source):
             place = tree / ".claude/automation/hidden_test.py"
             place.write_text(unit["test"])
             done = subprocess.run(
-                ["docker", "run", "--rm", "--pull=never", "--network=none",
+                ["docker", "run", "--rm", "--name", container,
+                 "--pull=never", "--network=none",
                  "--read-only", "--user=65534:65534", "--cap-drop=ALL",
                  "--security-opt=no-new-privileges", "--pids-limit=128",
                  "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
                  "--mount", f"type=bind,src={tree},dst=/tree,readonly",
                  "--workdir", "/tree/.claude/automation",
                  "--env", "PYTHONDONTWRITEBYTECODE=1",
-                 "--entrypoint", "/usr/bin/python3", eval_edits.IMAGE,
-                 "-m", "unittest", f"hidden_test.{unit['run']}"],
-                timeout=300, stdout=subprocess.DEVNULL,
+                 "--entrypoint", "/bin/sh", eval_edits.IMAGE, "-c",
+                 'timeout -s KILL "$1" /usr/bin/python3 -m unittest "$2" '
+                 "|| exit 1", "sh", str(UNIT_SECONDS),
+                 f"hidden_test.{unit['run']}"],
+                timeout=UNIT_SECONDS + 60, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, check=False)
         finally:
+            # Killing `docker run` leaves its container running.
+            subprocess.run(["docker", "rm", "--force", container],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False)
             subprocess.run(["git", "-C", str(source), "worktree", "remove",
                             "--force", str(tree)], check=True)
     if done.returncode not in (0, 1):
-        raise RuntimeError(f"the unit test did not run ({done.returncode})")
+        raise RuntimeError(f"Docker failed ({done.returncode})")
     return done.returncode == 0
 
 
@@ -524,7 +549,7 @@ def grade(arguments):
     """Everything a script can say of a round, and what the judge is asked."""
     into = Path(arguments.into)
     into.mkdir(parents=True, exist_ok=True)
-    graded, reviews = {}, {}
+    graded, reviews, failed = {}, {}, 0
     for row in read(arguments.plan)["rounds"]:
         tasks = tasks_of(row["agent"])
         for name in row["tasks"]:
@@ -535,20 +560,25 @@ def grade(arguments):
                 continue
             if not path.is_file() or not path.read_text().strip():
                 continue                       # no answer: no result
-            case, checkout = tasks[name], Path(arguments.source)
-            subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet",
-                            "--force", "--recurse-submodules", case["base"]],
-                           check=True)
-            passed = grade_edit(case, answer, checkout)
-            if passed is not None:
-                graded.setdefault(row["agent"], {})[name] = {"passed": passed}
+            case, source = tasks[name], Path(arguments.source)
+            try:
+                checkout(source, case["base"])
+                passed = grade_edit(case, answer, source)
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                # Docker or git failed: no result for this one, and the
+                # round keeps the others'.
+                failed += 1
+                continue
+            graded.setdefault(row["agent"], {})[name] = {"passed": passed}
+    if failed:
+        summary(f"{failed} answers have no grade: Docker or git failed.")
     asked = questions(tasks_of("review"), reviews)
     (into / "graded.json").write_text(json.dumps(
         {"edits": graded, "reviews": reviews, "asked": asked}, indent=1))
     pairs = [{key: pair[key] for key in ("id", "bug", "said")}
              for pair in asked]
     (into / "question.md").write_text(QUESTION + json.dumps(
-        pairs, indent=1, ensure_ascii=False) + "\n")
+        pairs, indent=1, ensure_ascii=False) + "\n", errors="replace")
     output("ask", str(bool(asked)).lower())
 
 
