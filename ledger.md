@@ -264,3 +264,9 @@
 - 2026-12-24 · #239 · six busy weeks in a row could end the scheduled report with an error at its cap · 142 requests for PRs in the busiest recent week, 77 and 72 in the last two · nit, left for the owner
 - 2026-12-24 · #239 · the PR body's "Checked" paragraph describes the first version · nit, left for the owner
 - 2026-12-24 · #239 · before #216, auto-implement made the review loop's fixes, so filtering the run log by agent name alone hides them · 31 of its 32 runs are fix or fix-ci · correction to round 1
+- 2026-12-24 · #241 · the test for a checker that reaches a late server never exercises the retry · should-fix · eval_edits_test passes with tries=1
+- 2026-12-24 · #241 · no test covers a successful build() in eval_commands.py, and the case depends on /tmp/build · should-fix · 3 of 3 mutations of build() survive
+- 2026-12-24 · #241 · .claude/automation/README.md still describes one grading container · should-fix · lines 178-180
+- 2026-12-24 · #241 · the description names eval_commands.py as newly protected, but the diff adds loop_paths.py · nit · improve_step.py:137
+- 2026-12-24 · #241 · a server over MAX_SERVER is graded unavailable, not failed · nit · 257 MiB written, docker client exits 1
+- 2026-12-24 · #241 · the review loop table leaves a body-only should-fix out of its count · automation note · 2 shown, 3 raised
