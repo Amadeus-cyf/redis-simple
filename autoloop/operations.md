@@ -447,7 +447,7 @@ event delivery. The schedule is configured separately.
 1. **The prompt.** The routine's text is this bootstrap. Change it, at
    <https://claude.ai/code/routines> (the routine's menu, **Edit**) or with
    the RemoteTrigger API (whose `update` replaces the whole `job_config`),
-   only when the bootstrap itself changes.
+   only when the bootstrap itself changes, as when `routine-prompt.md` moves.
 
    ```text
    You coordinate one run of the auto-research automation for **Amadeus-cyf/redis-simple**. Your instructions are the repository's `autoloop/routine-prompt.md` as it is on `main`, which the owner reviews; this message only brings you to it, so a merged change to it takes effect on the next run.

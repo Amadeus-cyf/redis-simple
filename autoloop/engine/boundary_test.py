@@ -4,6 +4,8 @@ Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import ast
+import concurrent.futures
+import os
 import re
 import subprocess
 import sys
@@ -46,21 +48,23 @@ class BoundaryTest(unittest.TestCase):
                 self.assertNotRegex(path.read_text(encoding="utf-8"),
                                     re.compile("redis|amadeus", re.I))
 
-    def test_every_script_starts_alone(self):
-        # The other tests share one import path, which hides a missing one.
+    def test_every_script_and_test_loads_alone(self):
+        # One run of the tests shares its import path, which hides a missing
+        # one. An improvement's proof runs a test alone (improve_units.py).
         load = ("import runpy, sys; sys.path[0] = sys.argv[1]; "
                 "runpy.run_path(sys.argv[2], run_name='loaded')")
-        scripts = [path for path in [*SCRIPTS, *PROJECT.glob("*.py")]
-                   if path.suffix == ".py" and
-                   '__name__ == "__main__"' in path.read_text(
-                       encoding="utf-8")]
-        self.assertGreater(len(scripts), 20)
-        for path in scripts:
-            with self.subTest(path=path.name):
-                done = subprocess.run(
-                    [sys.executable, "-c", load, str(path.parent), str(path)],
-                    cwd="/", capture_output=True, text=True, check=False)
-                self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        paths = sorted({*ENGINE.rglob("*.py"), *PROJECT.glob("*.py")})
+        self.assertGreater(len(paths), 60)
+
+        def alone(path):
+            return subprocess.run(
+                [sys.executable, "-c", load, str(path.parent), str(path)],
+                cwd="/", capture_output=True, text=True, check=False)
+
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+            for path, done in zip(paths, pool.map(alone, paths)):
+                with self.subTest(path=path.name):
+                    self.assertEqual(done.returncode, 0, done.stderr[-300:])
 
 
 if __name__ == "__main__":

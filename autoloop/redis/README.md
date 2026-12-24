@@ -202,6 +202,7 @@ starting a model.
 
 ```sh
 python3 -m unittest discover -s autoloop/engine/auto-research -p '*_test.py'
+python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 python3 autoloop/engine/auto-research/eval_implement.py check
 python3 autoloop/engine/auto-research/eval_implement.py matrix --baseline --attempts 2
 ```

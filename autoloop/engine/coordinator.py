@@ -170,8 +170,9 @@ ALTERNATIVES = 4
 ALL_STEPS = 100
 # What decides, runs, or judges the automation. An auto/ pull request that
 # changes one of these goes to the owner. A path that ends in "/" covers
-# its folder.
-PROTECTED = (".claude/agents/", "autoloop/",
+# its folder. autoloop/ was .claude/automation/, which an older branch and
+# the implementation evaluation's snapshots still have.
+PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
              ".github/workflows/auto-research.yml",
              ".github/workflows/auto-review-fix.yml",
              ".github/workflows/auto-loop.yml",
@@ -332,7 +333,7 @@ HARD_RULES = """\
   closed on its `no-gain` verdict, unless the pull request states a new
   reason.
 - An `auto/` pull request never changes what decides, runs, or judges this
-  automation: `.claude/agents/`, `autoloop/`,
+  automation: `.claude/agents/`, `autoloop/` (formerly `.claude/automation/`),
   `.github/workflows/auto-research.yml`, `.github/workflows/auto-review-fix.yml`,
   `.github/workflows/edit-eval.yml`, `.github/workflows/change-eval.yml`,
   `.github/workflows/review-eval.yml`,

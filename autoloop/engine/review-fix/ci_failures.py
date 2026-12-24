@@ -64,9 +64,15 @@ read is listed in "ci_errors", and that part of the scan is skipped.
 """
 
 import datetime
+import os
+import sys
 
-import project
-from gh_rest import RestError
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.PROJECT)
+import project  # noqa: E402
+from gh_rest import RestError  # noqa: E402
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
 BENCHMARK_WORKFLOW = ".github/workflows/benchmark.yml"

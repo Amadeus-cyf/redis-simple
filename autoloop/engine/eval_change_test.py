@@ -336,7 +336,8 @@ class PrepareTest(unittest.TestCase):
     OLD = ".claude/skills/old.md"
     BEFORE = {RULES: "Fix once.\nThen stop.\n", "CLAUDE.md": "Rules.\n",
               OLD: "Old.\n",
-              "autoloop/redis/eval/change-tasks/other/task.json": "{}"}
+              "autoloop/redis/eval/change-tasks/other/task.json": "{}",
+              ".claude/automation/eval/change-tasks/other/task.json": "{}"}
     AFTER = {RULES: "Fix until green.\nThen stop.\n", CODE: "CAP = 40\n",
              OLD: None}
 
@@ -386,11 +387,14 @@ class PrepareTest(unittest.TestCase):
                 self.assertEqual(os.stat(path).st_mode & 0o222, 0, path)
 
     def test_the_known_answers_leave_the_checkout(self):
-        answers = os.path.join(self.repo,
-                               "autoloop/redis/eval/change-tasks")
-        self.assertTrue(os.path.isdir(answers))
+        # Where a base has them: in autoloop/, or where it was.
+        places = [os.path.join(self.repo, folder, "eval/change-tasks")
+                  for folder in ("autoloop/redis", ".claude/automation")]
+        for answers in places:
+            self.assertTrue(os.path.isdir(answers), answers)
         eval_change.prepare(self.task, "Rubric.\n", self.repo, self.tasks)
-        self.assertFalse(os.path.exists(answers))
+        for answers in places:
+            self.assertFalse(os.path.exists(answers), answers)
 
     def test_a_pull_request_keeps_the_checkout_and_lists_what_is_not_shown(
             self):

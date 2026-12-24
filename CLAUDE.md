@@ -710,9 +710,9 @@ Before committing, run the relevant build and tests.
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
 - The automation's code is in `autoloop/`. `engine/` works for any
-  repository and never names Redis or this one. What only this project
-  knows is in `redis/`, and the engine imports `redis/project.py` alone
-  (`boundary_test.py`). Put a new fact, limit, agent text, build step or
+  repository, and its scripts never name Redis or this one. What only this
+  project knows is in `redis/`, and the engine imports `redis/project.py`
+  alone (`boundary_test.py`). Put a new fact, limit, agent text, build step or
   evaluation task on the side it belongs to.
 - Use `evaluate-autoresearch` to screen optimization ideas before coding
   and to evaluate the agent across PRs. Keep forecasts, independent

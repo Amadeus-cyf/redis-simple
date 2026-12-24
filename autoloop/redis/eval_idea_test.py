@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 DIRECTORY = Path(__file__).resolve().parent
-sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
+sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent / "engine")]
 import agent_evidence
 import coordinator
 import eval_agent

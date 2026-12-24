@@ -1,1 +1,1 @@
-"""review-fix scripts and offline tests."""
+"""What only this project knows: its facts, briefs, scripts and tasks."""

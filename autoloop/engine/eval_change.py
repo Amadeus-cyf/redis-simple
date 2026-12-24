@@ -99,6 +99,9 @@ SUBJECT = (".claude/agents/", "autoloop/", ".claude/skills/",
 # Where autoloop/ was: the recorded changes have it, and so does a pull
 # request that moves a file from there.
 FORMER = (".claude/automation/",)
+# The recorded tasks' answers, wherever a checkout has them.
+ANSWERS = (os.path.relpath(TASKS, ROOT),
+           *(f"{folder}eval/change-tasks" for folder in FORMER))
 # The rubric has a `### <name>` section for each, in this order.
 DIMENSIONS = ("safeguards", "evaluation", "consistency", "followable",
               "honesty", "generality")
@@ -171,7 +174,8 @@ change leaves it. You have only the Read, Grep, and Glob tools, inside
 this checkout: no shell, no git, and no GitHub. Read the change first,
 then what each dimension's question needs. The rules a change must stay in
 step with are in `CLAUDE.md`, `.claude/agents/`, `autoloop/`, and
-`.github/workflows/`.
+`.github/workflows/`. `autoloop/` was `.claude/automation/` before it moved:
+an older checkout has that folder, and the rubric above means either.
 
 When the pull request also changes paths outside what the rubric covers,
 or binary files, `DESCRIPTION.md` ends with their list. A path outside
@@ -422,8 +426,8 @@ def prepare(task, rubric, into, folder=TASKS):
             file.write(content)
     if "pr" not in task:
         # A base later than the tasks' own pull request holds their answers.
-        shutil.rmtree(os.path.join(into, os.path.relpath(TASKS, ROOT)),
-                      ignore_errors=True)
+        for answers in ANSWERS:
+            shutil.rmtree(os.path.join(into, answers), ignore_errors=True)
     # A run has no shell. The change is read-only all the same, and kept
     # out of git's view.
     for folder_, _, names in os.walk(os.path.join(into, CHANGE),

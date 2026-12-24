@@ -596,9 +596,11 @@ class FindTest(unittest.TestCase):
         self.assertIsNone(eval_implement.find(fixed, REPORT, self.PATCH))
         small = dict(result, idea=dict(result["idea"], measured=1.5))
         self.assertIsNone(eval_implement.find(small, report, self.PATCH))
-        guarded = self.PATCH.replace("server/reply.cpp",
-                                     "autoloop/x.py")
-        self.assertIsNone(eval_implement.find(result, report, guarded))
+        for path in ("autoloop/x.py",
+                     ".claude/automation/auto-research/hot_functions.py"):
+            guarded = self.PATCH.replace("server/reply.cpp", path)
+            self.assertIsNone(eval_implement.find(result, report, guarded),
+                              path)
         self.assertIsNone(eval_implement.find(
             dict(result, contaminated=["git fetch"]), report, self.PATCH))
 

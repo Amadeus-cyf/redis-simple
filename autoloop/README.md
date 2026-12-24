@@ -15,7 +15,7 @@
 
 | Folder | What it holds |
 | --- | --- |
-| [engine/](engine/loop_paths.py) | The loops for any repository: steps, limits, reviews, reports and evaluations. It never names Redis. |
+| [engine/](engine/loop_paths.py) | The loops for any repository: steps, limits, reviews, reports and evaluations. Its scripts never name Redis. |
 | [redis/](redis/README.md) | What only this project knows: its facts and limits ([project.py](redis/project.py)), what its agents are told ([briefs.py](redis/briefs.py), [eval_briefs.py](redis/eval_briefs.py)), how it is built and measured ([eval_build.py](redis/eval_build.py)), the scripts that find work, and the evaluations' tasks. |
 
 The engine imports `project.py` and nothing else from `redis/`.
