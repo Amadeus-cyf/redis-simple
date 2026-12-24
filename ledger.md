@@ -324,3 +324,6 @@
 - 2026-12-24 · #245 · eval_edits.evaluate passes an unchanged answer without a build, so the checks of a task without a plant never ran in vet · now run on the good files, 47 s for one build
 - 2026-12-24 · #246 · editing GITHUB_EVENT_PATH in a step has no effect on later steps, since the runner rewrites event.json at the start of every action step (hide it with the sandbox's denyRead instead) · should-fix, 11 rewrites in one job's runner log
 - 2026-12-24 · #246 · the workflow test asserts only the jq text, so deleting the line that writes the event back passes · part of the same should-fix, 7 of 8 planted mistakes caught
+- 2026-12-24 · #246 · review round 1 answered: the evaluations' sandbox hides the event that started the run (event.json and the runner's Worker log) · 1 should-fix fixed in bcf6569, 924 automation tests pass, 5 of 5 planted mistakes caught
+- 2026-12-24 · #246 · cause: the runner writes event.json again before each action step, so a workflow step cannot edit it for a later one, and ~/actions-runner/extracted/_diag/Worker_*.log holds a copy · 11 writes in one job's log
+- 2026-12-24 · #246 · sandbox-runtime 0.0.84 silently hides nothing for a denyRead path that does not exist, so a check must also see the file outside the sandbox · 2 of 2 missing-path cases now stop the script
