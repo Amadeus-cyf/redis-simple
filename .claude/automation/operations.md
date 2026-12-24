@@ -334,6 +334,20 @@ the diff, expected rows and controls where available.
   `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/redis-simple`
   stops them, and an improve draft then stays one; implementation-eval
   costs about an hour of Opus per run.
+- **The hidden check's tasks** are in a private repository of the owner,
+  which holds no code: it calls
+  [hidden-check.yml](../../.github/workflows/hidden-check.yml) every six
+  hours, and [hidden-write.yml](../../.github/workflows/hidden-write.yml)
+  when the owner wants new tasks. No session may see them, a local one that
+  works on the agents included, so an agent writes them there. Nothing is
+  posted on a task that it did not write, or while another account can read
+  the repository.
+- **Who can read those tasks:** the owner's machine blocks Claude sessions
+  from the repository, so only the owner reads its results, in a browser. Do
+  not paste them into a session. Leave the repository out of every GitHub
+  App's access, Claude's too (choose "Only select repositories" in the App's
+  settings): a cloud session could read it through the App, and the check of
+  its collaborators does not see Apps.
 - **`/code-review` against the review agent** is off until
   `gh variable set REVIEW_COMPARE --body on --repo Amadeus-cyf/redis-simple`.
   Each pull request costs one more review and one run that tries to prove

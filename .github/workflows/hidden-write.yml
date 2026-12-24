@@ -1,0 +1,284 @@
+name: hidden-write
+
+# Has an agent write the hidden check's tasks, in the private repository
+# that keeps them (.claude/automation/eval_hidden_write.py). It replaces
+# every earlier task there, or none. That repository calls it, and this one
+# holds nothing of what it writes.
+on:
+  workflow_call:
+    inputs:
+      count:
+        description: 'Tasks for each agent (0: as many as the script says)'
+        type: string
+        default: '0'
+      least:
+        description: 'The fewest proven tasks to keep for each agent (0: as the script says)'
+        type: string
+        default: '0'
+      keep:
+        description: 'Whether to replace the tasks: false only tries the way there'
+        type: boolean
+        default: true
+      ref:
+        description: 'The branch of redis-simple with these scripts'
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  write:
+    name: Write (${{ matrix.agent }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [review, fix, research]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      # To compare replies with Redis', which the sandbox cannot download.
+      - name: Find the latest Redis
+        id: versions
+        run: echo "redis=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Redis ${{ steps.versions.outputs.redis }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/redis
+          key: hidden-redis-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.redis }}
+      - name: Install Redis and valgrind
+        # bash -eo pipefail: a failed build is not hidden by tail.
+        shell: bash
+        run: |
+          scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: .claude/automation/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
+      - name: Write the brief
+        id: brief
+        env:
+          AGENT: ${{ matrix.agent }}
+          COUNT: ${{ inputs.count }}
+        run: >-
+          python3 .claude/automation/eval_hidden_write.py brief
+          --agent "${AGENT}" --count "${COUNT}"
+      - name: Run the agent
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.brief.outputs.text }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+          claude_args: |
+            --model ${{ steps.brief.outputs.model }}
+            --effort xhigh
+            --max-turns 600
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
+      # The transcript holds the report too. The action's output with it may
+      # not go through `env:`, which GitHub prints in the log.
+      - name: Keep the transcript
+        if: always()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/run"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: written-${{ matrix.agent }}
+          path: new-tasks/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: writer-${{ matrix.agent }}
+          path: ${{ runner.temp }}/run/
+          retention-days: 90
+
+  # Builds and runs what the writer wrote, in containers without a network:
+  # no secret here.
+  vet:
+    name: Vet (${{ matrix.agent }})
+    needs: write
+    if: '!cancelled()'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [review, fix, research]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: written-${{ matrix.agent }}
+          path: new-tasks
+      - name: Drop what does not hold
+        env:
+          AGENT: ${{ matrix.agent }}
+        run: |
+          git clone --quiet --recurse-submodules public base
+          python3 public/.claude/automation/eval_hidden_write.py vet \
+            --agent "${AGENT}" --new new-tasks --source base
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vetted-${{ matrix.agent }}
+          path: new-tasks/
+          include-hidden-files: true
+          retention-days: 90
+
+  # Another agent, which does not take the writer's word.
+  doubt:
+    name: Doubt (${{ matrix.agent }})
+    needs: vet
+    if: '!cancelled()'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [review, fix, research]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: vetted-${{ matrix.agent }}
+          path: new-tasks
+      # To compare replies with Redis', which the sandbox cannot download.
+      - name: Find the latest Redis
+        id: versions
+        run: echo "redis=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Redis ${{ steps.versions.outputs.redis }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/redis
+          key: hidden-redis-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.redis }}
+      - name: Install Redis and valgrind
+        # bash -eo pipefail: a failed build is not hidden by tail.
+        shell: bash
+        run: |
+          scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: .claude/automation/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
+      - name: Write the brief
+        id: brief
+        env:
+          AGENT: ${{ matrix.agent }}
+        run: >-
+          python3 .claude/automation/eval_hidden_write.py doubt
+          --agent "${AGENT}" --new new-tasks
+      - name: Run the agent
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.brief.outputs.text }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+          claude_args: |
+            --model ${{ steps.brief.outputs.model }}
+            --effort xhigh
+            --max-turns 600
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
+      # The transcript holds the report too. The action's output with it may
+      # not go through `env:`, which GitHub prints in the log.
+      - name: Keep the transcript
+        if: always()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/run"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: doubt-${{ matrix.agent }}
+          path: ${{ runner.temp }}/run/
+          retention-days: 90
+
+  keep:
+    name: Keep what is proven
+    needs: [vet, doubt]
+    if: '!cancelled()'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write       # the caller's tasks
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: home
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '{vetted,doubt}-*'
+          path: found
+      - name: Take the tasks that hold
+        env:
+          HIDDEN_HOME: ${{ github.workspace }}/home
+          LEAST: ${{ inputs.least }}
+        run: |
+          mkdir -p written answers
+          for agent in review fix research; do
+            mv "found/vetted-${agent}" "written/${agent}"
+            mv "found/doubt-${agent}" "answers/${agent}"
+          done
+          python3 public/.claude/automation/eval_hidden_write.py keep \
+            --written written --answers answers --least "${LEAST}"
+          python3 public/.claude/automation/eval_hidden.py check > /dev/null
+      - name: Replace the earlier ones
+        if: inputs.keep
+        run: |
+          cd home
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A tasks
+          git commit --quiet -m "Tasks written by run ${GITHUB_RUN_ID}"
+          git push --quiet

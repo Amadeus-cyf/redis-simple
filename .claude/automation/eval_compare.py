@@ -40,9 +40,11 @@ import loop_paths
 
 loop_paths.include(loop_paths.REVIEW)
 import coordinator  # noqa: E402
+import eval_transcript  # noqa: E402
 import model_quota  # noqa: E402
 import review_body  # noqa: E402
 import review_step  # noqa: E402
+from eval_transcript import squeezed  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 from review_loop import Writer  # noqa: E402
 
@@ -54,7 +56,6 @@ MARK = "<!-- review-compare "
 TARGET = 20                       # pull requests until the last comment
 TRIES = 2                         # runs that may fail for one of them
 RECENT = datetime.timedelta(days=7)
-TRANSCRIPT = "claude-execution-output.json"
 ABOUT = "pull-request.md"         # the name its title and text are quoted by
 SECTION = re.compile(r"^## Review\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 CODEX = re.compile(r"^Codex review\s*$", re.MULTILINE)  # codex_review.py's
@@ -362,10 +363,6 @@ def pool(first, second, seed):
              for index, (source, _) in enumerate(points, 1)})
 
 
-def squeezed(text):
-    return " ".join(str(text).split())
-
-
 def quoted(tree, about, quote):
     """The place of a quoted line, (path, line), or None when the file does
     not hold it near where the answer says."""
@@ -389,41 +386,11 @@ def quoted(tree, about, quote):
         number - quote["line"]))) if near else None
 
 
-def commands(events):
-    """[(command, what it printed)] of a transcript's shell calls."""
-    calls, found = {}, []
-    for event in events if isinstance(events, list) else []:
-        content = (event.get("message") or {}).get("content") \
-            if isinstance(event, dict) else None
-        for part in content if isinstance(content, list) else []:
-            if part.get("type") == "tool_use" and part.get("name") == "Bash":
-                calls[part["id"]] = str(part["input"].get("command", ""))
-            elif part.get("tool_use_id") in calls:
-                said = part.get("content")
-                if isinstance(said, list):
-                    said = "\n".join(str(entry.get("text", ""))
-                                     for entry in said)
-                found.append((calls[part["tool_use_id"]], str(said or "")))
-    return found
-
-
-def ran(answer, calls):
-    """Whether the agent ran the answer's command and it printed one of the
-    output's lines."""
-    command = squeezed(answer["command"])
-    lines = [line for line in map(squeezed, answer["output"].split("\n"))
-             if len(line) > 2]
-    return bool(command) and any(
-        command in squeezed(call) and
-        any(line in squeezed(printed) for line in lines)
-        for call, printed in calls)
-
-
 def evident(answer, tree, about, calls):
     """Whether an answer has its evidence: a command with what it printed,
     or two different lines that are in the files."""
     places = {quoted(tree, about, quote) for quote in answer["quotes"]}
-    return ran(answer, calls) or len(places - {None}) >= 2
+    return eval_transcript.ran(answer, calls) or len(places - {None}) >= 2
 
 
 def judge(sources, answers, tree, about="", calls=()):
@@ -627,7 +594,7 @@ def record(rest, writer, arguments, url, now):
     if answers is not None and set(sources or ()) - {
             answer["id"] for answer in answers}:
         answers = None  # it skipped a point
-    transcripts = [read(arguments.transcripts, name, TRANSCRIPT)
+    transcripts = [read(arguments.transcripts, name, eval_transcript.FILE)
                    for name in ("second", "proof")]
     limits = [reset for reset in map(model_quota.rejection, transcripts)
               if reset is not None]
@@ -654,7 +621,7 @@ def record(rest, writer, arguments, url, now):
         number, head, points, sources, answers,
         judge(sources, answers, arguments.tree,
               read(arguments.pool, "about", "about.json") or "",
-              commands(transcripts[1])), costs, url))
+              eval_transcript.commands(transcripts[1])), costs, url))
 
 
 def main(argv=None):
