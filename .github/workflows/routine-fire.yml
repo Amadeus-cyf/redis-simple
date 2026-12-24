@@ -25,8 +25,8 @@ name: routine-fire
 # ROUTINE_FIRE_ENABLED variable to true (a secret cannot be read there),
 # a bot's post or another author's, an empty review (each inline reply
 # comes with one), the implementation agent's posts (tagged 🛠) and the
-# design agent's (tagged 📐), the review agent's comments (tagged 🔍) and
-# LGTM reviews, and a routine run's posts (its marker). These checks ignore case and the script's do
+# design agent's (tagged 📐), the review agents' comments (tagged 🔍, or
+# 🧭 on a design) and LGTM reviews, and a routine run's posts (its marker). These checks ignore case and the script's do
 # not, so each drops only posts the script drops in any casing: the tags
 # are emoji, a 🔍 review that is not a round or final check fires nothing,
 # and only a routine run writes the marker.
@@ -76,7 +76,9 @@ jobs:
       !startsWith(github.event.review.body || github.event.comment.body,
       '📐') &&
       !startsWith(github.event.comment.body, '🔍') &&
+      !startsWith(github.event.comment.body, '🧭') &&
       !startsWith(github.event.review.body, '🔍 **Review agent** · LGTM') &&
+      !startsWith(github.event.review.body, '🧭 **Design review agent** · LGTM') &&
       !contains(github.event.review.body || github.event.comment.body,
       '<!-- auto-research:routine -->') &&
       (github.event_name != 'pull_request_review' ||

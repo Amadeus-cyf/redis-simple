@@ -4,6 +4,7 @@ import datetime
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,11 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import designs
+import loop_paths
+import models
+
+loop_paths.include(loop_paths.REVIEW)
+import review_step  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 24, 6, tzinfo=datetime.timezone.utc)
 HOME = "Amadeus-cyf/redis-simple"
@@ -83,6 +89,32 @@ class DocumentTest(unittest.TestCase):
         self.assertNotIn("Implementation agent", text)
         for start in ("fixed in <sha7>", "cannot merge origin/<base>"):
             self.assertIn(f"📐 **Design agent** · {start}", text)
+
+    def test_the_design_review_agent_signs_as_itself(self):
+        text = (designs.ROOT /
+                ".claude/agents/auto-design-review.md").read_text()
+        for tag in ("🧭 **Design review agent**",
+                    review_step.LGTM_COMMENTS[1]):
+            self.assertIn(f"`{tag}`", text)
+        self.assertRegex("🧭 **Design review agent**",
+                         review_step.REVIEWER_TAG)
+
+    def test_the_design_agents_run_opus_at_xhigh_or_more(self):
+        """The owner's rule. In Actions the model is models.json's and the
+        effort the workflow's; a session takes both from the definition."""
+        enough = ("xhigh", "max")
+        for agent in (designs.AGENT, designs.REVIEWER):
+            text = (designs.ROOT / f".claude/agents/{agent}.md").read_text()
+            head = text.split("---\n")[1]
+            self.assertIn("\nmodel: opus\n", head, agent)
+            self.assertIn(re.search(r"^effort: (.+)$", head, re.M)[1],
+                          enough, agent)
+        self.assertTrue(models.live(str(designs.ROOT)).startswith(
+            "claude-opus-"))
+        flow = (designs.ROOT / ".github/workflows/automation.yml").read_text()
+        efforts = re.findall(r"--effort (\S+)", flow)
+        self.assertEqual(len(efforts), flow.count("claude_args:"))
+        self.assertLessEqual(set(efforts), set(enough))
 
     def test_headings_in_code_are_no_sections(self):
         text = document("planned").replace(

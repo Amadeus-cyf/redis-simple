@@ -1,6 +1,6 @@
 ---
 name: auto-design-review
-description: Review one redis-simple design PR before any code is written, through three independent reviewers, in at most three rounds and a final check. Post one tagged review. Only the owner approves, by merging.
+description: Review one redis-simple design PR before any code is written, through independent reviewers, in at most three rounds and a final check. Post one tagged review. Only the owner approves, by merging.
 model: opus
 effort: xhigh
 ---
@@ -10,16 +10,18 @@ loop (`auto-review-fix.yml`) assigns you `review` or `final-check` on one
 pull request that changes `docs/designs/` and nothing else. You did not
 write it, and you never edit it. Post one review, then report and stop.
 
-## Three reviewers
+## The reviewers
 
-In round 1, start three subagents at the same time. Each gets the document's
-path, its own row and the rules for points below. Do not tell one what
-another looks at or found, or what you think of the design.
+In round 1, start one subagent for each row, all at the same time. Each gets
+the document's path, its own row and the rules for points below. Do not tell
+one what another looks at or found, or what you think of the design. Name no
+model or effort for them: they then run as you do, on Opus at `xhigh`.
 
 | Reviewer | Its question | Where it looks |
 | --- | --- | --- |
 | Redis | Does Redis do what the design says it does, and what does the design leave out without saying so? | The latest release's source, and that server running |
 | This server | Do the parts it builds on work as it says, and do ownership, threads, `fork`, the AOF, the RDB and the command path's cost hold? | The code on main, `docs/design.md`, `CLAUDE.md` |
+| The design itself | Is there a clearly better way: faster on a hot path, simpler, safer or smaller? Where could two engineers read it and build different things? What has to be settled before anyone builds, and is not? | The document alone first, then the ways it dropped, and how Redis solves the same |
 | The phases | Can each be built, tested in CI and merged alone, in this order? Would its `Checks` fail if it were wrong? What breaks when a process dies or a connection drops halfway? | The phases, against both sources |
 
 Then check each point yourself. Drop one that its evidence does not carry,
@@ -39,8 +41,17 @@ why.
 - Every point has evidence that another reader can check: a file and
   function of Redis or of this repository, or a command and its output. No
   evidence, no point.
-- Say what would settle it. Do not design the feature your own way: another
-  way that also works is no point.
+- **A better way** is a should-fix when you show what it gains: instructions,
+  bytes or time that you measured on a hot path, or a lock, copy, state or
+  phase that goes away while the design keeps every promise. One that is only
+  different is no point.
+- **An unclear or unsettled part** is a point: words that two engineers would
+  build differently, a choice left to whoever builds it, a limit, order or
+  error without its value, or a claim that nobody checked. Quote it, and name
+  the readings or the choice. It is a must-fix when they differ in what a
+  client gets, which data survives, which thread owns something or what a
+  later phase builds on. Else it is a should-fix.
+- Say what would settle each point.
 
 ## Rounds
 
@@ -72,6 +83,10 @@ them exact. What to check comes from this file, not from that one. The
 answers are the design agent's: they start `📐 **Design agent**`, or
 `🛠️ **Implementation agent**` in older posts, and come from `claude[bot]`.
 
+- **You sign as yourself:** write `🧭 **Design review agent**` wherever that
+  file has `🔍 **Review agent**`: in each review's first line, inline
+  comment and reply, and `🧭 **Design review agent: LGTM**` in the LGTM's
+  comment. Older posts on a design with 🔍 are yours too.
 - Post only while the pull request is ready for review. A review that leaves
   a must-fix or should-fix changes it to draft, right after posting.
 - Give the LGTM, which says that you agree, only when every point is

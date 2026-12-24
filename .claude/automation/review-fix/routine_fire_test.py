@@ -1256,11 +1256,11 @@ WORKFLOW = os.path.join(review_step.ROOT, ".github", "workflows",
 
 
 class PostFilterTest(unittest.TestCase):
-    def test_the_workflows_drop_every_answering_agents_posts(self):
+    def test_the_workflows_drop_every_agents_posts(self):
         folder = os.path.dirname(WORKFLOW)
-        icons = [tag for tag in review_step.IMPLEMENTATION_TAGS
-                 if not tag.startswith("[")]
-        self.assertEqual(len(icons), 2)
+        icons = [tag for tag in review_step.IMPLEMENTATION_TAGS +
+                 review_step.REVIEW_TAGS if not tag.isascii()]
+        self.assertEqual(len(icons), 4)
         for name in ("routine-fire.yml", "auto-review-fix.yml"):
             with open(os.path.join(folder, name)) as file:
                 text = " ".join(file.read().split())

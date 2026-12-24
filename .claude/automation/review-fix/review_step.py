@@ -52,6 +52,9 @@ BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
 DISPATCH_TITLE = "Benchmark pull request #{}"
 DISPATCH_BRANCH = "main"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+# On a design the reviewer is the design review agent (designs.REVIEWER).
+LGTM_COMMENTS = (LGTM_COMMENT, "🧭 **Design review agent: LGTM**")
+REVIEWER_TAG = r"(?:🔍 \*\*Review agent|🧭 \*\*Design review agent)\*\*"
 # improve_step.BRANCH_PREFIX: the week's improvement to the agents, whose
 # evaluations check for harm after the LGTM (improve_evals.py).
 IMPROVE_PREFIX = "improve/"
@@ -87,11 +90,12 @@ FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
 
-_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
+_ROUND = re.compile("^" + REVIEWER_TAG + r" · round (\d+) of (\d+)"
                     r" · head ([0-9a-f]{7,40})(.*)")
-_FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
+_FINAL = re.compile("^" + REVIEWER_TAG + r" · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
-_LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
+_LGTM = re.compile("^" + REVIEWER_TAG +
+                   r" · LGTM · head ([0-9a-f]{7,40})")
 # What follows a round tag's head when the round raised no points.
 _NO_POINTS = re.compile(r"^ · no points\b")
 # How a round posted before that suffix existed said it, in the paragraph
@@ -104,17 +108,17 @@ _DONE = ("verified", "accepted", "left for the owner")
 # The first line of the review agent's inline comment that raises a point,
 # any severity, as review_loop.py's _POINT reads it: to number a review's
 # points as its table labels them (review_points()).
-_POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit)"
+_POINT = re.compile("^" + REVIEWER_TAG + r" · \*\*(must-fix|should-fix|nit)"
                     r"\*\*", re.IGNORECASE)
 # The first line of the review agent's inline comment that raises a point
 # worth a round (auto-review.md; review_loop.py's _POINT reads the same),
 # or of one posted before 2026-12-02 (`[review agent] should-fix: ...`). A
 # nit's thread never holds a round: the final check lists it.
-_BLOCKING_THREAD = re.compile(r"^(?:🔍 \*\*Review agent\*\* · \*\*"
+_BLOCKING_THREAD = re.compile("^(?:" + REVIEWER_TAG + r" · \*\*"
                               r"|\[review agent\] )(must-fix|should-fix)\b",
                               re.IGNORECASE)
 # The review agent's reply that closes one of its inline threads.
-_CLOSED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
+_CLOSED = re.compile("^" + REVIEWER_TAG + r" · (verified in|accepted"
                      r"|left for the owner)")
 _VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
 # The head a benchmark job's report names (benchmark.yml's "Write the
@@ -150,8 +154,9 @@ def started_at(run):
 # posts as the Claude GitHub App. Its tagged posts are the agents'; any other
 # bot's post, and an untagged one of its, is a bot's.
 AGENT_BOT = "claude[bot]"
-REVIEW_TAGS = ("🔍", "[review agent]", "Automated review")
-# The fix agent's posts, and on a design the design agent's (📐).
+REVIEW_TAGS = ("🔍", "🧭", "[review agent]", "Automated review")
+# The fix agent's posts, and on a design the design agent's (📐). The
+# reviews above are the design review agent's there (🧭).
 IMPLEMENTATION_TAGS = ("🛠", "📐", "[implementation agent]")
 
 
@@ -345,7 +350,7 @@ def lgtm(pull, reviews, review_comments, issue_comments):
             not same_commit(events[-1]["head"], head)):
         return False
     return any((entry.get("body") or "").startswith(
-        LGTM_COMMENT) and head in entry["body"]
+        LGTM_COMMENTS) and head in entry["body"]
         for entry in issue_comments)
 
 
@@ -756,7 +761,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
                         (pull.get("body") or "").replace("\r", ""),
                         re.MULTILINE)
     lgtm_comments = [c for c in issue_comments
-                     if (c.get("body") or "").startswith(LGTM_COMMENT)]
+                     if (c.get("body") or "").startswith(LGTM_COMMENTS)]
     commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
     branch = pull["head"]["ref"]
     line = targets[1].strip() if targets else ""

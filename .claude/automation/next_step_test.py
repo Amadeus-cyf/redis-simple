@@ -1618,6 +1618,30 @@ class NextStepTest(unittest.TestCase):
                      time="2026-12-01T22:30:00Z")
         self.assertNotIn(owed, self.decide()["reason"])
 
+    def test_the_design_review_agents_posts_are_read_like_the_reviewers(self):
+        def steps(name):
+            """The step after a round, after its answer, and after an LGTM."""
+            self.setUp()
+            self.reviews().clear()
+            self.review(f"{name}** · round 1 of 3 · head 5505e7a")
+            found = [self.decide()]
+            self.comment("📐 **Design agent** · answered, no change",
+                         time="2026-12-01T22:30:00Z")
+            found.append(self.decide())
+            self.review(f"{name}** · LGTM · head 5505e7a",
+                        time="2026-12-01T23:00:00Z")
+            found.append(self.decide())
+            self.comment(f"{name}: LGTM** — ready to merge\n\nHead {HEAD}",
+                         time="2026-12-01T23:01:00Z")
+            found.append(self.decide())
+            return [(one["action"], one["reason"]) for one in found]
+
+        theirs = steps("🧭 **Design review agent")
+        self.assertEqual([action for action, _ in theirs],
+                         ["fix", "final-check", "final-check", "none"])
+        self.assertIn("LGTM on the head", theirs[-1][1])
+        self.assertEqual(theirs, steps("🔍 **Review agent"))
+
     def test_a_strangers_comment_or_forged_review_moves_nothing(self):
         before = self.decide()
         comments = self.responses[f"{BASE}/issues/123/comments"]

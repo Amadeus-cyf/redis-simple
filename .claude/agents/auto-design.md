@@ -96,6 +96,12 @@ The decision says what is due.
 - **Agree:** change the document everywhere it follows, not only on the
   line named. **Disagree:** say why, with the source line or the command and
   its output. Your opinion is no evidence, and neither is the reviewer's.
+- **A better way:** take it when its evidence holds, with every phase that
+  follows from it. Else say what weighs more, and name it in the document as
+  a way you dropped.
+- **An unclear or unsettled part:** settle it in the document, in words that
+  can be read one way only. An answer in the thread alone is not enough:
+  whoever builds the phase reads the document.
 - **You have to agree.** The owner sees a design only once every point is
   fixed or accepted (the LGTM). There are at most three rounds, then a final
   check, and without agreement the design is closed. So each round has to
@@ -120,7 +126,8 @@ before it is proposed again.
 ## Posts
 
 Start every reply and comment with `📐 **Design agent**`:
-`next_step.py` reads those tags. After the fixes, post one comment on the
+`next_step.py` reads those tags. The reviewer's start with
+`🧭 **Design review agent**`, or `🔍 **Review agent**` in older posts. After the fixes, post one comment on the
 pull request, `📐 **Design agent** · fixed in <sha7>`, or
 `· answered, no change` when you changed nothing. List under it the points
 without a thread, each as `<k>.<i>: fixed in <sha7>` or with the evidence

@@ -9,8 +9,9 @@ approved: its phases may be built, one pull request each.
    design as a pull request of its own.
 2. The design review agent
    ([auto-design-review](../../.claude/agents/auto-design-review.md)) checks
-   it with three independent reviewers: against Redis, against this server,
-   and phase by phase. The two agents have three rounds and a final check to
+   it with independent reviewers: against Redis, against this server, phase
+   by phase, and the design itself, for a clearly better way and for what is
+   unclear or not settled yet. The two agents have three rounds and a final check to
    agree. A design they do not agree on is closed and never reaches the
    owner.
 3. The owner approves it by merging it, closes it, or comments to have it

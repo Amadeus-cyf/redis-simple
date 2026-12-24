@@ -11,7 +11,7 @@ research. Only the owner merges.
 | --- | --- | --- |
 | [auto-review](../../agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
 | [auto-fix](../../agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
-| [auto-design-review](../../agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with three independent reviewers. |
+| [auto-design-review](../../agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with independent reviewers, look for a clearly better way, and name what is unclear or not settled. |
 | [auto-design](../../agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |
 
 ## Pull requests it drives
@@ -120,7 +120,8 @@ and give evidence. The Codex fallback waits for inline threads to close.
 Fixes still use `claude[bot]`. Reviews are comments. Retain the
 original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
 existing threads. On a design the answers are the design agent's, tagged
-`📐 **Design agent**`. Only `OWNER`, `MEMBER` and `COLLABORATOR` posts can
+`📐 **Design agent**`, and the reviews are the design review agent's, tagged
+`🧭 **Design review agent**`. Only `OWNER`, `MEMBER` and `COLLABORATOR` posts can
 speak for the owner. A stranger's tag conveys no authority.
 
 ## Merges, CI fixes, and the benchmark

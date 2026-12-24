@@ -845,7 +845,8 @@ Before committing, run the relevant build and tests.
   `model`. Each commit's `Kind:` line gives it, and Record keeps the title
   and the labels in step with the commits left (`improve_names`).
   The Claude agents run on Opus at `xhigh` effort and refer to this file
-  and the skills. Research implementation turns alternate between a command the
+  and the skills. The design agents never run on less (`designs_test.py`
+  checks it). Research implementation turns alternate between a command the
   latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
   in the command families the server covers, newest first) and a
   performance idea. `.claude/automation/next_step.py` decides each run's step
