@@ -320,7 +320,7 @@ class AnswersTest(Folder):
         self.assertEqual(self.outputs()["count"], "2")
         text = (self.root / "body.md").read_text()
         self.assertIn("| `real-201` | #201 | a defect that its review found |"
-                      " It loses / a key @​someone |", text)
+                      " It loses / a key @\u200bsomeone |", text)
         self.assertIn("as the oldest of their kind: `real-8`.", text)
         self.assertIn("nothing merges this but you", text)
         self.assertTrue(text.rstrip().endswith(cases.coordinator.PR_FOOTER))
