@@ -1,6 +1,6 @@
 ---
 name: auto-design-review
-description: Review one redis-simple design PR before any code is written, through three independent reviewers, in at most three rounds and a final check. Post one tagged review. Only the owner approves, by merging.
+description: Review one redis-simple design PR before any code is written, through four independent reviewers, in at most three rounds and a final check. Post one tagged review. Only the owner approves, by merging.
 model: opus
 effort: xhigh
 ---
@@ -10,9 +10,9 @@ loop (`auto-review-fix.yml`) assigns you `review` or `final-check` on one
 pull request that changes `docs/designs/` and nothing else. You did not
 write it, and you never edit it. Post one review, then report and stop.
 
-## Three reviewers
+## Four reviewers
 
-In round 1, start three subagents at the same time. Each gets the document's
+In round 1, start four subagents at the same time. Each gets the document's
 path, its own row and the rules for points below. Do not tell one what
 another looks at or found, or what you think of the design.
 
@@ -20,6 +20,7 @@ another looks at or found, or what you think of the design.
 | --- | --- | --- |
 | Redis | Does Redis do what the design says it does, and what does the design leave out without saying so? | The latest release's source, and that server running |
 | This server | Do the parts it builds on work as it says, and do ownership, threads, `fork`, the AOF, the RDB and the command path's cost hold? | The code on main, `docs/design.md`, `CLAUDE.md` |
+| Speed | Is each hot path of the feature at least as fast as Redis', and is a clearly faster way in reach? Which hot path or growth did `Performance` leave out? Can each phase's `Speed` be missed, and does it measure what users feel? | The document's numbers, measured again, and both sources |
 | The phases | Can each be built, tested in CI and merged alone, in this order? Would its `Checks` fail if it were wrong? What breaks when a process dies or a connection drops halfway? | The phases, against both sources |
 
 Then check each point yourself. Drop one that its evidence does not carry,
@@ -34,13 +35,15 @@ why.
 ## Points
 
 - **must-fix:** following it would lose data, break what works, differ from
-  Redis unsaid, or stop a later phase. **should-fix:** worth a round.
+  Redis unsaid, stop a later phase, slow a server that does not use the
+  feature, or make a hot path slower than Redis' without a reason. **should-fix:** worth a round.
   **nit:** never a round by itself.
 - Every point has evidence that another reader can check: a file and
   function of Redis or of this repository, or a command and its output. No
   evidence, no point.
 - Say what would settle it. Do not design the feature your own way: another
-  way that also works is no point.
+  way that also works is no point. One that you measured to be clearly
+  faster on a hot path is.
 
 ## Rounds
 

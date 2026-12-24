@@ -108,7 +108,7 @@ from GitHub and [docs/designs](../../../docs/designs/README.md) alone.
 ```mermaid
 flowchart LR
   F["Feature turn"] -->|no design under way| D["auto-design writes it"]
-  D --> R["auto-design-review: three reviewers"]
+  D --> R["auto-design-review: four reviewers"]
   R -->|points| A["auto-design answers"]
   A --> R
   R -->|agreed| O["Owner merges: approved"]

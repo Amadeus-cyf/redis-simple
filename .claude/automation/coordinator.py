@@ -402,6 +402,9 @@ command family). Do not look for another idea.
 2. Do what the phase's `Adds` says, by your definition's rules for a Redis
    feature, and make each of its `Checks` a test that runs in CI. Compare
    with the latest Redis wherever both can answer.
+   Then measure its `Speed` as it says and put the numbers and the command
+   in the body. If it misses the target, make it faster before you open the
+   pull request. A target that turns out wrong is corrected as in step 3.
 3. In the same pull request, set the phase's `Status` line to `built`. Put
    `Design-Phase: {design}/{number}` on a line of its own in the body. If a
    detail of the design turned out wrong, correct it there too, and say so
@@ -419,7 +422,8 @@ This pull request builds a phase of a design that the owner approved:
 Read the design first. Beside your usual checks, each of these is a must-fix
 when it does not hold: it does what the phase's `Adds` says and nothing of a
 later phase, each of the phase's `Checks` is a test that runs in CI, the
-phase's `Status` line is `built`, and `## Design changes` gives evidence for
+body's numbers meet the phase's `Speed`, measured as it says, the phase's
+`Status` line is `built`, and `## Design changes` gives evidence for
 every other change to the design."""
 DESIGN_BRIEF = """\
 ## This run's work: the design of a large Redis feature
