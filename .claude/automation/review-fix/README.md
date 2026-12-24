@@ -11,6 +11,8 @@ research. Only the owner merges.
 | --- | --- | --- |
 | [auto-review](../../agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
 | [auto-fix](../../agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
+| [auto-design-review](../../agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with three independent reviewers. |
+| [auto-design](../../agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |
 
 ## Pull requests it drives
 
@@ -71,9 +73,12 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 | Up to 300 | 3 | 4 | 3 |
 | 301–1,000 | 5 | 6 | 5 |
 | Above 1,000 | 7 | 8 | 7 |
+| A design, at any length | 3 | 4 | 3 |
 
 - Once posted, the round allowance can grow but never shrink. The extra
   review is a final check. At a cap, the owner takes over.
+- A design is closed instead when its rounds end without an LGTM. One that
+  had an LGTM is the owner's, like any other PR.
 - Merges, CI repairs, benchmark fixes, answers to owner comments and a
   final check limited to a merge resolution do not consume those rounds.
 - A review with actionable findings returns the PR to draft. The fixer

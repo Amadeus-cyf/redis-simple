@@ -184,6 +184,7 @@ during a confirmed Claude quota pause, use the following settings.
   patch. Workflows, dependency pointers, the automation and the judge
   cannot change. All current upgrades need files outside this list, so they
   wait for Claude without starting Codex.
+- A large feature's design, and each phase of one, waits for Claude.
 - A step gets at most one Codex attempt per day. A failed fallback updates
   the quota alert and stops further attempts for that day. A step that
   moved on before the model started is `fallback-stale`: no model run, no
@@ -218,8 +219,9 @@ the tools before the next live turn.
 
 - **Weekly improvement:** an `improve/` PR may change only the automation
   and docs, and not the workflows, `scripts/measure/`, the step's own files,
-  an evaluation's scorer, sandbox or existing input, or the coordinator's caps,
-  guardrails and its check and brief for the step ([improve_step.py](improve_step.py)).
+  the design agents' definitions, an evaluation's scorer, sandbox or
+  existing input, or the coordinator's caps, guardrails and its check and
+  brief for the step ([improve_step.py](improve_step.py)).
   One that does goes to the owner. What main changed after the branch last
   had it does not count. The check covers the direct routes; the owner's
   merge decides.

@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import coordinator
 import codex_review as review
+import designs
 from gh_rest import Rest
 import review_loop
 import review_threads
@@ -164,13 +165,23 @@ unverified Redis parity or unresolved threads. Never approve or merge.
 """
 
 
+def prompt(context):
+    """The reviewer's instructions for the PR of a context.json. It reads no
+    brief, so what a phase of a design is also checked for comes here."""
+    parts = [coordinator.agent_definition("auto-review"), PROMPT]
+    if designs.phase_of(json.loads(context)["step"].get("branch")):
+        parts.append(coordinator.PHASE_REVIEW + "\n")
+    return "\n".join(parts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("route", "prepare", "prompt", "publish"))
     parser.add_argument("folder", nargs="?", type=Path)
     args = parser.parse_args()
     if args.action == "prompt":
-        coordinator.write_output("text", coordinator.agent_definition("auto-review") + "\n" + PROMPT)
+        coordinator.write_output("text", prompt(
+            Path("review-input/context.json").read_text()))
         schema = dict(review.SCHEMA, required=["verdict", "body", "threads"],
                       properties=dict(review.SCHEMA["properties"], threads=review_threads.ANSWER))
         coordinator.write_output("schema", json.dumps(schema, separators=(",", ":")))

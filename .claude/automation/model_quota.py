@@ -17,6 +17,8 @@ import os
 import re
 import sys
 
+import designs
+
 FALLBACK = datetime.timedelta(minutes=30)
 LONG_WAIT = datetime.timedelta(hours=1)
 WEEK = datetime.timedelta(days=7)
@@ -147,9 +149,13 @@ def main():
 
 
 def eligible(step, head, branch, main):
-    """Only handle steps whose exact destination can be checked again."""
+    """Only handle steps whose exact destination can be checked again, and
+    no design or phase of one (designs.py): Codex is not told of the design
+    and cannot change it."""
     action, pr = step.get("action"), step.get("pr")
     if step.get("dispatch") or step.get("merge") or step.get("ci_errors"):
+        return False
+    if step.get("phase") or (branch or "").startswith(designs.BRANCHES):
         return False
     if pr is None:
         if action == "fix-ci":

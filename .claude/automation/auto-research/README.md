@@ -125,10 +125,13 @@ flowchart LR
 - **One at a time:** one design and one phase open. Performance turns go on
   in between. A design or phase that waits for the owner uses one of the two
   open research PRs.
-- **A phase closed without merging** holds its design until the owner asks
-  for it.
+- **A phase closed without merging**, or that two runs in a row left
+  without a PR, holds its design until the owner asks for it. Once a
+  correction of the design is merged, the phase is due again.
 - **The owner can ask** for a design, or for the next phase of an approved
-  one, by its file's name. This also skips the 14 days:
+  one, by its file's name (`pub/sub` finds `pub-sub.md`). This also skips
+  the 14 days. A design whose phases are all built needs a new name for
+  what to add:
 
 ```sh
 gh workflow run auto-research.yml -f design="pub/sub"

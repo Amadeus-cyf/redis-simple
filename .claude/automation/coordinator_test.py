@@ -2584,7 +2584,8 @@ class DesignTest(unittest.TestCase):
         with unittest.mock.patch.object(coordinator, "Rest"), \
                 unittest.mock.patch.object(
                     coordinator.designs, "state",
-                    side_effect=found if isinstance(found, Exception)
+                    side_effect=found if callable(found) or
+                    isinstance(found, Exception)
                     else lambda *_: found) as state, \
                 unittest.mock.patch.dict(os.environ, {
                     "AUTOMATION_LOOP": "research", "HINT": hint,
@@ -2630,6 +2631,33 @@ class DesignTest(unittest.TestCase):
         line = coordinator.log_line(plan_, "success", run={}, report={},
                                     after=None)
         self.assertEqual(line["phase"], "pub-sub/2")
+
+    def test_a_phase_that_runs_cannot_build_gives_the_turn_back(self):
+        # Each from another main commit, so STEP_ATTEMPTS counts neither.
+        log = "".join(json.dumps({
+            "time": f"2026-12-0{day}T00:00:00+00:00", "mode": "live",
+            "ref": "main", "action": "implement", "agent": "auto-research",
+            "focus": "feature", "phase": "pub-sub/2", "key": f"k{day}",
+            "outcome": "no-progress"}) + "\n" for day in (3, 5))
+        log += json.dumps({
+            "time": "2026-12-08T00:00:00+00:00", "mode": "live",
+            "ref": "main", "action": "implement", "agent": "auto-research",
+            "focus": "performance", "outcome": "success"}) + "\n"
+        design = {"title": "Pub/sub", "problems": [],
+                  "phases": [dict(PHASE, number=1, status="built",
+                                  needs="none"), PHASE]}
+        with unittest.mock.patch.object(coordinator.designs, "load",
+                                        return_value={"pub-sub": design}):
+            plan_, brief = self.turn(coordinator.designs.state, log=log)
+            self.assertEqual((plan_["agent"], plan_["focus"]),
+                             ("auto-research", "feature"))
+            self.assertNotIn("phase", plan_)
+            self.assertIn("pub-sub: 2 runs in a row opened no pull request "
+                          "for its phase 2", plan_["reason"])
+            self.assertNotIn("one phase of an approved design", brief)
+            plan_, _ = self.turn(coordinator.designs.state, log=log,
+                                 hint="design:pub/sub")
+            self.assertEqual(plan_["phase"], "pub-sub/2")
 
     def test_the_owner_asks_for_one(self):
         plan_, brief = self.turn({"design": True}, hint="design:cluster mode",
@@ -2690,6 +2718,24 @@ class DesignTest(unittest.TestCase):
                 ({"action": "design", "pr": None, "reason": "due"}, False)):
             plan_ = make_plan(step, kind="scheduled", log=log, codex_limit=5)
             self.assertEqual(plan_.get("provider") == "codex", codex, step)
+        # Nor a step on a phase's pull request, which decides by its branch.
+        head = "b" * 40
+        for branch, codex in (("auto/x", True), ("auto/phase-a-2-7", False),
+                              (self.BRANCH, False)):
+            on = {"pr": 250, "head": head, "branch": branch, "base": "main",
+                  "open_threads": 0, "approvable": True, "reason": "due",
+                  "ci": {"state": "success"}, "design": False,
+                  "benchmark": {"status": "not-needed"}}
+            for step in (dict(on, action="review", round=1),
+                         dict(on, action="fix"),
+                         dict(on, action="fix-ci", failure={
+                             "pr": 250, "head": head, "branch": branch,
+                             "target": "auto"})):
+                plan_ = make_plan(step, log=log, codex_limit=5, head=head,
+                                  pr_branch=branch)
+                self.assertEqual(plan_.get("provider") == "codex", codex,
+                                 step)
+                self.assertEqual(bool(plan_["agent"]), codex)
 
     def test_a_turn_that_finds_nothing_worth_it_is_complete(self):
         plan_ = {"loop": "research", "action": "design", "pr": None,

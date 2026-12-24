@@ -8,7 +8,8 @@ its reviews, and the design review agent (auto-design-review.md) reviews it,
 for at most ROUNDS rounds and a final check. Only a design they agree on, an
 LGTM, reaches the owner, who approves it by merging it. The design agent
 closes any other (`close`). The research agent then builds the phases of an
-approved one, one pull request each, in the document's order.
+approved one, one pull request each, in the document's order. A design that
+had an LGTM is never closed for a later review: the owner has seen it.
 
 GitHub and main hold all of the state:
 - An open pull request on a DESIGN_PREFIX branch is a design under review.
@@ -16,7 +17,8 @@ GitHub and main hold all of the state:
   built: the pull request that builds one changes its line, so a merge does.
 - An open pull request on a PHASE_PREFIX branch is a phase under way. One
   closed without merging holds its design until the owner names the design
-  in a dispatch (auto-research.yml's `design` input).
+  in a dispatch (auto-research.yml's `design` input), and so do FAILURES
+  runs in a row, in the run log, that opened none.
 - A phase's pull request that changes only docs/designs/ corrects the
   design in place of building the phase. It is reviewed as a design.
 
@@ -28,6 +30,7 @@ Usage:
 """
 
 import argparse
+import collections
 import datetime
 import json
 import re
@@ -38,12 +41,15 @@ ROOT = Path(__file__).resolve().parents[2]
 FOLDER = "docs/designs"
 DESIGN_PREFIX = "auto/design-"
 PHASE_PREFIX = "auto/phase-"
+BRANCHES = (DESIGN_PREFIX, PHASE_PREFIX)
 ROUNDS = 3            # of review, whatever the document's length
 MOST_PHASES = 12
 # Without a request, a design is proposed at most this often, and only when
 # no other is open or has a phase left.
 EVERY = datetime.timedelta(days=14)
-FAILURES = 2          # of design runs in that time, before it waits it out
+# Failed design runs in that time before it waits it out, and runs in a row
+# without a phase's pull request before the phase waits for the owner.
+FAILURES = 2
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SECTIONS = ("Goal", "Left out", "How Redis does it", "How this server does it",
             "Risks", "Phases")
@@ -57,13 +63,12 @@ STEPS = {"fix": AGENT, "ready": AGENT, "close": AGENT, "review": REVIEWER,
          "final-check": REVIEWER}
 
 
-def is_design(branch, names=()):
-    """Whether a pull request is a design's: by its branch, or a phase's
-    whose changed files (`names`) are designs alone, a correction."""
-    branch = branch or ""
-    return branch.startswith(DESIGN_PREFIX) or (
-        branch.startswith(PHASE_PREFIX) and bool(names) and
-        all(name.startswith(FOLDER + "/") for name in names))
+def is_design(branch, names):
+    """Whether a pull request is a design's: a new one's or, on a phase's
+    branch, a correction. Its changed files (`names`) are designs alone, so
+    one with anything else gets the usual review."""
+    return ((branch or "").startswith(BRANCHES) and bool(names) and
+            all(name.startswith(FOLDER + "/") for name in names))
 
 
 def phase_of(branch):
@@ -155,33 +160,68 @@ def branches(pulls, repository):
             repository]
 
 
-def state(designs, opened, closed, repository, request=""):
+def given_up(closed, repository):
+    """The phases whose newest closed pull request was not merged. A merged
+    one after it corrected the design, so the phase is still to come."""
+    newest = {}
+    for pull in sorted(closed, key=lambda pull: pull["closed_at"]):
+        for branch in branches([pull], repository):
+            newest[phase_of(branch)] = bool(pull.get("merged_at"))
+    return {phase for phase, merged in newest.items() if phase and not merged}
+
+
+def fruitless(log):
+    """{phase, as the log names it: its runs since the last one that opened
+    a pull request}. One that a usage limit stopped, or whose result GitHub
+    could not confirm, is not counted."""
+    runs, opened = collections.Counter(), set()
+    for record in reversed(log):
+        phase, outcome = record.get("phase"), record.get("outcome")
+        if outcome == "success":
+            opened.add(phase)
+        elif phase and phase not in opened and outcome in (
+                "failure", "cancelled", "no-progress", "rejected"):
+            runs[phase] += 1
+    return runs
+
+
+def state(designs, opened, closed, repository, request="", log=()):
     """What the research loop may do with designs: `phase`, the next one to
     build, or `design`, true when a new design may be proposed, or `waits`,
     why there is neither. `opened` and `closed` are pull requests, the
-    latter merged or not. `request` is the owner's: the name of a design to
-    go on with, or a feature to design."""
-    request = "-".join(request.lower().split())
+    latter merged or not. `request` is the owner's: a design to go on with,
+    by its file's name in any spelling (`pub/sub` is `pub-sub`), or a
+    feature to design. One whose phases are all built is neither: it waits
+    for a request that names what to add. `log` is the run log."""
+    named = re.sub(r"[^a-z0-9]+", "-", request.lower()).strip("-")
     live = branches(opened, repository)
-    given_up = {phase_of(branch) for branch in branches(
-        [pull for pull in closed if not pull.get("merged_at")], repository)}
     building = [branch for branch in live if branch.startswith(PHASE_PREFIX)]
     if building:
         return {"waits": f"`{building[0]}` is open: one phase at a time"}
     broken = [name for name, design in designs.items() if design["problems"]]
-    if request in broken:
-        return {"waits": f"{FOLDER}/{request}.md has not the form that "
+    if named in broken:
+        return {"waits": f"{FOLDER}/{named}.md has not the form that "
                 "designs.py check asks for"}
     left = {name: next_phase(design) for name, design in designs.items()
             if name not in broken}
     left = {name: phase for name, phase in left.items() if phase}
-    if request in left:
-        left = {request: left[request]}
+    if named in left:
+        left = {named: left[named]}
+    elif named in designs:
+        return {"waits": f"every phase of {FOLDER}/{named}.md is built, so "
+                "ask for what to add to it by a name of its own"}
     elif request:
         left = {}
-    held = [] if request else [
-        name for name, phase in left.items()
-        if (name, phase["number"]) in given_up]
+    closing, runs = given_up(closed, repository), fruitless(log)
+    held = {}  # name: why its next phase waits for the owner
+    for name, phase in ({} if request else left).items():
+        number = phase["number"]
+        tries = runs[f"{name}/{number}"]
+        if (name, number) in closing:
+            held[name] = f"its phase {number} was closed without merging"
+        elif tries >= FAILURES:
+            held[name] = (f"{tries} runs in a row opened no pull request "
+                          f"for its phase {number}")
     # What was begun is finished first.
     order = sorted((name for name in left if name not in held),
                    key=lambda name: (not any(
@@ -196,8 +236,8 @@ def state(designs, opened, closed, repository, request=""):
         return {"waits": f"`{drafts[0]}` is open: one design at a time"}
     if not request and (held or broken):
         return {"waits": "; ".join(
-            [f"{name}: its phase {left[name]['number']} was closed without "
-             "merging, so the owner says whether it goes on" for name in held]
+            [f"{name}: {why}, so the owner says whether it goes on"
+             for name, why in held.items()]
             + [f"{FOLDER}/{name}.md has not the form that designs.py check "
                "asks for" for name in broken])}
     return {"design": True}

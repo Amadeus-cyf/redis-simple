@@ -24,6 +24,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import next_step  # noqa: E402
 import research_step  # noqa: E402
+import review_loop  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
@@ -434,24 +435,27 @@ class NextStepTest(unittest.TestCase):
     def design(self, branch="auto/design-2026-12-01-5"):
         self.pull()["head"]["ref"] = branch
         self.responses[history(branch)] = self.responses[HISTORY]
+        self.files()[:] = [{"filename": "docs/designs/a.md"}]
 
     def test_a_design_gets_three_rounds_at_any_length(self):
         self.pull().update(additions=2000, deletions=0)
         for branch in ("auto/design-2026-12-01-5", "auto/phase-a-2-77"):
             self.design(branch)
-            self.files()[:] = [{"filename": "docs/designs/a.md"}]
             decision = self.decide()
             self.assertEqual((decision["max_rounds"], decision["design"]),
                              (3, True))
-        # A phase that builds has rounds by its size, and one that adds only
-        # scripts or other docs is no design.
-        self.files()[:] = [{"filename": "docs/designs/a.md"},
-                           {"filename": "README.md"}]
-        decision = self.decide()
-        self.assertEqual((decision["max_rounds"], decision["design"],
-                          decision["docs_only"]), (7, False, True))
-        self.build_code()
-        self.assertEqual(self.decide()["max_rounds"], 7)
+            # The table the owner reads counts to the same N.
+            table = review_loop.render(review_loop.gather(
+                self.rest(), REPOSITORY, 123), REPOSITORY, NOW)
+            self.assertRegex(table, r"Caps: \d of 3 rounds used")
+            # A phase that builds has rounds by its size, and a pull request
+            # with anything else, other docs too, is no design.
+            self.files().append({"filename": "README.md"})
+            decision = self.decide()
+            self.assertEqual((decision["max_rounds"], decision["design"],
+                              decision["docs_only"]), (7, False, True))
+            self.build_code()
+            self.assertEqual(self.decide()["max_rounds"], 7)
 
     def test_a_design_without_agreement_never_reaches_the_owner(self):
         self.design()
@@ -468,6 +472,31 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["action"], "none")
         self.assertIn("waits for the owner to merge", decision["reason"])
+
+    def test_an_agreed_design_is_never_closed_for_the_owners_request(self):
+        # The owner asked for a change after the LGTM, the agent made it, and
+        # the check of it raised a must-fix.
+        self.design()
+        self.tagged_rounds(1, 3)
+        self.close_threads()
+        self.review("🔍 **Review agent** · LGTM · head 46ca30a",
+                    time="2026-12-01T11:00:00Z")
+        self.comment("Please also cover PSYNC.", time="2026-12-01T22:40:00Z")
+        self.assertEqual(self.decide()["action"], "fix")
+        self.comment("🛠️ **Implementation agent** · fixed in 5505e7a",
+                     time="2026-12-01T23:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("final-check", "final"))
+        self.review("🔍 **Review agent** · final check · head 5505e7a · not "
+                    "ready after 1 rounds", time="2026-12-01T23:30:00Z")
+        self.pull()["draft"] = True
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("left it to the owner", decision["reason"])
+        # Their next comment gives the design agent another fix.
+        self.comment("Drop that part then.", time="2026-12-01T23:40:00Z")
+        self.assertEqual(self.decide()["action"], "fix")
 
     def test_a_design_that_used_up_its_reviews_is_closed(self):
         self.design()

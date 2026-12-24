@@ -46,7 +46,8 @@ why.
 
 The decision gives `round`, `max_rounds` (three) and `approvable`. The owner
 is asked only once you and the design agent agree. Without agreement after
-the final check the design is closed. So the rounds have to converge:
+the final check the design is closed, unless it had an LGTM before: then the
+owner decides. So the rounds have to converge:
 
 - **Round 1:** everything, at once.
 - **Round 2:** the answers to round 1, and what the new commits changed. No
@@ -71,12 +72,13 @@ them exact. What to check comes from this file, not from that one.
 
 - Post only while the pull request is ready for review. A review that leaves
   a must-fix or should-fix changes it to draft, right after posting.
-- LGTM, which says that you agree, when every point is verified or accepted, `approvable` is true, CI is
-  green, `python3 .claude/automation/designs.py check <file>` passes and
-  every phase still says what is true of main: `built` only for what is
-  merged. There is no benchmark. In place of a gain, say in three sentences
-  what the owner approves by merging: the feature, what is left out and the
-  number of phases.
+- Give the LGTM, which says that you agree, only when every point is
+  verified or accepted, `approvable` is true, CI is green,
+  `python3 .claude/automation/designs.py check <file>` passes, and every
+  phase still says what is true of main: `built` only for what is merged.
+  There is no benchmark. In place of a gain, say in three sentences what the
+  owner approves by merging: the feature, what is left out and the number of
+  phases.
 - A pull request on an `auto/phase-` branch corrects a design that was
   approved: check the evidence for the change, and that built phases still
   fit it.

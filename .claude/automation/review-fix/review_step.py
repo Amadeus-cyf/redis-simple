@@ -736,8 +736,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
     pull = read_mergeable(rest, f"{base}/pulls/{number}", sleep)
     head = pull["head"]["sha"]
     files = rest.get_all(f"{base}/pulls/{number}/files")
-    names = [f["filename"] for f in files] + [
-        f["previous_filename"] for f in files if f.get("previous_filename")]
+    names = changed_names(files)
     reviews = rest.get_all(f"{base}/pulls/{number}/reviews")
     issue_comments = rest.get_all(f"{base}/issues/{number}/comments")
     review_comments = rest.get_all(f"{base}/pulls/{number}/comments")
@@ -889,6 +888,13 @@ def idle_round(pr):
                 not pr["open_threads"])
 
 
+def changed_names(files):
+    """The paths a pull request changes, from pulls/<n>/files, with the ones
+    it renamed them from."""
+    return [f["filename"] for f in files] + [
+        f["previous_filename"] for f in files if f.get("previous_filename")]
+
+
 def branch_commits(commits):
     """pulls/<n>/commits as merge_only reads them: each one's sha and its
     parents' shas."""
@@ -988,6 +994,14 @@ def fix_capped(pr, max_rounds):
     if not last_asks_fix(pr):
         return False
     return sum(f for _, f in tally(pr, max_rounds)[:-1]) >= max_rounds
+
+
+def without_agreement(pr):
+    """Whether the end of the pull request's rounds closes it: a design
+    (designs.py) that never had an LGTM. With one the owner has seen it and
+    may have asked for what the rounds ended on, so it is left to them, as
+    any other pull request is."""
+    return pr["design"] and all(e["kind"] != "lgtm" for e in pr["reviews"])
 
 
 def grown_past(pr, max_rounds):
@@ -1186,9 +1200,9 @@ def decide_pr(pr, now):
     idle = idle_round(pr)
 
     def ended(why):
-        """The rounds ended without an LGTM: the owner decides, but a design
-        the agents do not agree on never reaches them (designs.py)."""
-        if pr["design"] and last["kind"] != "lgtm":
+        """The rounds ended without an LGTM on the head: the owner decides,
+        but a design the agents never agreed on does not reach them."""
+        if without_agreement(pr):
             return "close", ("the design's rounds ended without agreement: "
                              "close it, and say what was left open"), extra
         return "none", why, extra
@@ -1353,7 +1367,7 @@ def rounds_for(pr):
     largest N a round was tagged with ("round k of N"): N never shrinks as
     fixes change the pull request, but grows with it, or with a larger
     table. A design gets designs.ROUNDS, whatever its length."""
-    if pr.get("design"):
+    if pr["design"]:
         return designs.ROUNDS
     size = next((rounds for most, rounds in ROUNDS_BY_SIZE
                  if pr["changed"] <= most), MAX_ROUNDS)

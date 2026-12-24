@@ -81,9 +81,16 @@ What it gives a user, in two or three sentences.
 
 ## fix
 
-The decision says what is due. A merge of the base comes first and keeps
-both sides.
+The decision says what is due.
 
+- **A merge of the base** comes first and keeps both sides. When they want
+  different things and only the owner can choose, abort it, push nothing,
+  and post one comment that starts
+  `🛠️ **Implementation agent** · cannot merge origin/<base>: <why>`. That
+  hands the merge to the owner, so stop there.
+- **The owner commented:** answer it first. The owner's word settles a
+  point, also one you and the reviewer disagree on. Say so in that point's
+  thread.
 - Read every open thread and the last review's body. Answer each point, in
   its thread when it has one.
 - **Agree:** change the document everywhere it follows, not only on the
@@ -104,8 +111,9 @@ both sides.
 
 ## close
 
-The rounds ended without an LGTM. Comment on the pull request with each
-point left open and both sides' evidence, then close it and keep its branch.
+The rounds ended, and the design never had an LGTM. Comment on the pull
+request with each point left open and both sides' evidence, then close it
+and keep its branch.
 Give one ledger line that names the feature and what would have to change
 before it is proposed again.
 

@@ -31,15 +31,17 @@ def document(*statuses, needs=None):
     ) + "## Phases\n\n" + phases
 
 
-def pull(branch, merged=False, repository=HOME):
+def pull(branch, merged=False, repository=HOME, day=20):
+    """A pull request of `branch`; `day` is when a closed one closed."""
+    closed = f"2026-12-{day}T00:00:00Z"
     return {"head": {"ref": branch, "repo": {"full_name": repository}},
-            "merged_at": "2026-12-20T00:00:00Z" if merged else None}
+            "closed_at": closed, "merged_at": closed if merged else None}
 
 
-def state(texts, opened=(), closed=(), request=""):
+def state(texts, opened=(), closed=(), request="", log=()):
     return designs.state(
         {name: designs.parse(text) for name, text in texts.items()},
-        [pull(branch) for branch in opened], closed, HOME, request)
+        [pull(branch) for branch in opened], closed, HOME, request, log)
 
 
 class DocumentTest(unittest.TestCase):
@@ -153,6 +155,47 @@ class NextTest(unittest.TestCase):
         self.assertEqual(state(dict(texts, b=document("planned")),
                                closed=gone)["phase"]["design"], "b")
 
+    def test_a_phases_newest_closed_pull_request_decides(self):
+        texts = {"a": document("built", "planned")}
+        gone = pull("auto/phase-a-2-77", day=20)
+        corrected = pull("auto/phase-a-2-90", merged=True, day=21)
+        again = pull("auto/phase-a-2-95", day=22)
+        # GitHub lists the newest first; the order given is no matter.
+        for closed in ([corrected, gone], [gone, corrected]):
+            self.assertEqual(state(texts, closed=closed)["phase"]["number"],
+                             2)
+        self.assertIn("a: its phase 2 was closed", state(
+            texts, closed=[again, corrected, gone])["waits"])
+        # Another phase's, a design's, and a fork's say nothing of it.
+        for branch, repository in (("auto/phase-a-1-99", HOME),
+                                   ("auto/design-2026-12-24-5", HOME),
+                                   ("auto/phase-a-2-99", "else/x")):
+            self.assertIn("phase", state(texts, closed=[
+                corrected, pull(branch, repository=repository, day=23)]))
+
+    def test_a_phase_that_runs_cannot_build_waits_for_the_owner(self):
+        texts = {"a": document("built", "planned")}
+
+        def runs(*outcomes, phase="a/2"):
+            return [{"action": "implement", "phase": phase,
+                     "outcome": outcome} for outcome in outcomes]
+        for log in ([], runs("no-progress"), runs("usage-limit") * 3,
+                    runs("failure", "failure", phase="a/1"),
+                    runs("failure", "failure", "success"),
+                    runs("failure", "success", "failure"),
+                    [{"action": "implement", "outcome": "failure"}] * 3):
+            self.assertEqual(state(texts, log=log)["phase"]["number"], 2, log)
+        for log in (runs("no-progress", "failure"),
+                    runs("cancelled", "usage-limit", "rejected"),
+                    runs("success", "no-progress", "no-progress")):
+            self.assertEqual(state(texts, log=log)["waits"],
+                             "a: 2 runs in a row opened no pull request for "
+                             "its phase 2, so the owner says whether it goes "
+                             "on")
+        # The owner's request goes on with it.
+        self.assertEqual(state(texts, log=log, request="a")["phase"][
+            "number"], 2)
+
     def test_a_design_that_cannot_be_read_is_not_built(self):
         self.assertIn("docs/designs/a.md has not the form",
                       state({"a": "# x"})["waits"])
@@ -163,19 +206,39 @@ class NextTest(unittest.TestCase):
         texts = {"a": document("planned"), "b": document("planned")}
         self.assertEqual(state(texts, request="b")["phase"]["design"], "b")
         self.assertEqual(state(texts, request="pub sub"), {"design": True})
+        # A name without a letter that a file's may have is no design's.
+        self.assertEqual(state(texts, request="複製"), {"design": True})
+
+    def test_a_request_finds_its_design_in_any_spelling(self):
+        texts = {"pub-sub": document("built", "planned")}
+        gone = [pull("auto/phase-pub-sub-2-77")]
+        for request in ("pub-sub", "pub/sub", "Pub/Sub", " pub  sub ",
+                        "`pub_sub`"):
+            for closed in ([], gone):
+                self.assertEqual(state(texts, closed=closed, request=request)[
+                    "phase"]["number"], 2, request)
+        self.assertIn("has not the form",
+                      state({"pub-sub": "# x"}, request="pub/sub")["waits"])
+
+    def test_a_request_for_a_finished_design_waits(self):
+        texts = {"a": document("built", "built"), "b": document("planned")}
+        self.assertIn("every phase of docs/designs/a.md is built",
+                      state(texts, request="A")["waits"])
+        self.assertEqual(state(texts, request="a streams"), {"design": True})
 
     def test_branches(self):
         self.assertEqual(designs.phase_of("auto/phase-pub-sub-12-345"),
                          ("pub-sub", 12))
         for branch in ("auto/phase-x", "auto/design-1", "", None):
             self.assertIsNone(designs.phase_of(branch))
-        self.assertTrue(designs.is_design("auto/design-2026-12-24-5"))
         only = ["docs/designs/a.md"]
-        self.assertTrue(designs.is_design("auto/phase-a-2-77", only))
-        for branch, names in (("auto/phase-a-2-77", ()),
-                              ("auto/phase-a-2-77", only + ["README.md"]),
-                              ("docs", only), (None, only)):
-            self.assertFalse(designs.is_design(branch, names))
+        for branch in ("auto/design-2026-12-24-5", "auto/phase-a-2-77"):
+            self.assertTrue(designs.is_design(branch, only))
+            for names in ([], only + ["README.md"],
+                          only + ["server/server.cpp"]):
+                self.assertFalse(designs.is_design(branch, names))
+        for branch in ("docs", None):
+            self.assertFalse(designs.is_design(branch, only))
 
 
 def ran(outcome, days=1, agent="auto-design"):

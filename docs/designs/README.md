@@ -13,7 +13,9 @@ approved: its phases may be built, one pull request each.
    and phase by phase. The two agents have three rounds and a final check to
    agree. A design they do not agree on is closed and never reaches the
    owner.
-3. The owner approves it by merging it, or closes it.
+3. The owner approves it by merging it, closes it, or comments to have it
+   changed. The agents check that change too, but no longer close the
+   design.
 4. The research agent builds the first phase whose needs are built. That
    pull request also sets the phase's `Status` to `built`, so the document
    always says how far `main` is. The usual reviews, CI and benchmark apply,

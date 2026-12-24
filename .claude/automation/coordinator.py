@@ -821,8 +821,6 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     # Re-plan from GitHub on a later trigger. A missing report, a stale
     # reset, or the generic 30-minute backoff cannot authorize API spend.
     codex = (now < confirmed and mode == "live" and ref == "main" and
-             agent not in (designs.AGENT, designs.REVIEWER) and
-             not decision.get("phase") and
              model_quota.eligible(decision, head, pr_branch, main_sha) and
              model_quota.available(codex_limit, today, result["key"]))
     if now < until and not codex:
@@ -1997,7 +1995,7 @@ def design_turn(step, log, now, asked):
             designs.load(ROOT),
             rest.get_all(f"repos/{REPOSITORY}/pulls?state=open"),
             rest.get_all(f"repos/{REPOSITORY}/pulls?state=closed"),
-            REPOSITORY, asked)
+            REPOSITORY, asked, log)
     except (RestError, KeyError, TypeError, ValueError) as error:
         found = {"waits": f"error: reading them: {error}"}
     return [designs.take(step, found, log, now, asked)]
