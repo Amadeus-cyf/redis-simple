@@ -23,7 +23,7 @@ What this prints names no task: a log is easier to come by than a file. So
 agent's report from its transcript, since GitHub prints a step's `env:`.
 
 Usage (HIDDEN_HOME and this file as in eval_hidden.py):
-  eval_hidden_write.py brief --agent A [--count N]
+  eval_hidden_write.py brief --agent A [--count N] [--new DIR]
   eval_hidden_write.py check --agent A --new DIR
   eval_hidden_write.py vet --agent A --new DIR --source DIR
   eval_hidden_write.py doubt --agent A --new DIR
@@ -152,9 +152,11 @@ Finish one task before you start the next: a usage limit can stop you at any
 time, and only finished tasks count then.
 """
 BEGUN = """
-An earlier attempt was stopped. `{folder}/` holds {count} tasks of it, which
-count toward the number above. The newest may be unfinished: finish or remove
-it, then write the rest.
+An earlier attempt was stopped. `{folder}/` holds {count} of its tasks, which
+count toward the number above. Nothing shows which one is the newest, and it
+may be unfinished. So run the `check` above first, and finish or remove what
+it names. Prove each task again whose proof you cannot see. Then write the
+rest.
 """
 WRITTEN = {"type": "object", "additionalProperties": False,
            "required": ["tasks"], "properties": {
@@ -356,7 +358,9 @@ def tells(case, source):
 def begun(agent, new):
     """What to tell a writer whose earlier attempt a usage limit stopped."""
     folder = Path(new or "new-tasks") / agent
-    count = sum(path.is_dir() for path in folder.glob("*"))
+    # A review task is a folder, any other a file (folder_of).
+    count = sum(path.is_dir() == (agent == "review")
+                for path in folder.glob("*"))
     return BEGUN.format(count=count, folder=folder) if count else ""
 
 

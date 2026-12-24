@@ -546,12 +546,14 @@ class WriteTest(Tasks):
             check=False).returncode == 0
 
     def test_a_stopped_writer_goes_on_from_what_it_wrote(self):
-        with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(write.begun("fix", folder), "")
+        new = self.root / "new"
+        for agent, source in (("review", REVIEW), ("fix", FIX),
+                              ("research", FIX)):
+            self.assertEqual(write.begun(agent, new), "")
             for name in ("one-task", "two-tasks"):
-                os.makedirs(os.path.join(folder, "fix", name))
-            self.assertIn("holds 2 tasks", write.begun("fix", folder))
-            self.assertEqual(write.begun("review", folder), "")
+                self.take(new, agent, name, source)
+            self.assertIn(f"`{new}/{agent}/` holds 2 of its tasks",
+                          write.begun(agent, new))
         text = (write.hidden.PUBLIC /
                 ".github/workflows/hidden-write.yml").read_text()
         steps = text.split("\n      - ")
