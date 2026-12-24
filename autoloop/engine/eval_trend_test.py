@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of eval_trend.py. No network.
 
-Run: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import base64

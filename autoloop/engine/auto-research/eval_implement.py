@@ -67,8 +67,10 @@ import sys
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(DIRECTORY))
 import eval_tasks  # noqa: E402
+import loop_paths  # noqa: E402
 
-TASKS = os.path.join(DIRECTORY, "eval", "implement-tasks")
+TASKS = os.path.join(loop_paths.PROJECT, "auto-research", "eval",
+                     "implement-tasks")
 PLANTS = os.path.join(TASKS, "plants")
 # profile_server.sh's workloads.
 WORKLOADS = ("small-mix", "pipelined-get", "unpipelined", "large-values",

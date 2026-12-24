@@ -9,7 +9,7 @@ import time
 
 import loop_paths
 
-loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW, loop_paths.PROJECT)
 import codex_implement
 import codex_review
 import coordinator

@@ -96,7 +96,7 @@ def screen(card):
 @functools.lru_cache(maxsize=1)
 def judge():
     # coordinator.py also runs in a sparse checkout without the benchmark.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts/measure"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/measure"))
     import judge_benchmark
     return judge_benchmark
 

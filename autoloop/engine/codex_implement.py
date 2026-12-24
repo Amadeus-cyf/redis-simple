@@ -15,7 +15,7 @@ import time
 
 import loop_paths
 
-loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW, loop_paths.PROJECT)
 import ci_failures
 import codex_review as review
 import coordinator

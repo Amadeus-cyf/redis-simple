@@ -7,7 +7,7 @@ table's own comment, and with the body its final check had before it was
 edited into the LGTM (read once from GraphQL's userContentEdits, which the
 script cannot call). No test reaches the network.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import contextlib

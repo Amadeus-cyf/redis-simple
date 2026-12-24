@@ -55,8 +55,10 @@ from pathlib import Path
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(DIRECTORY))
 import eval_tasks  # noqa: E402
+import loop_paths  # noqa: E402
 
-TASKS = os.path.join(DIRECTORY, "eval", "review-tasks")
+TASKS = os.path.join(loop_paths.PROJECT, "review-fix", "eval",
+                     "review-tasks")
 TRUTHS = ("bug", "clean")
 SEVERITIES = ("must-fix", "should-fix", "nit")
 # What the agent's checkout leaves out, as patterns: every evaluation's

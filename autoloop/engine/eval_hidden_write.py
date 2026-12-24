@@ -285,7 +285,7 @@ def alike(agent, task, other):
 def public_tasks(agent):
     found = {}
     for folder in PUBLIC_TASKS[agent]:
-        path = hidden.AUTOMATION / folder
+        path = hidden.AUTOMATION.parent / "redis" / folder
         if agent == "review":
             found.update((task["name"], with_lines(task, path / task["name"]))
                          for task in eval_review.load_tasks(str(path)))

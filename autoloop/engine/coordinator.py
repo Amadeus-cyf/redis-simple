@@ -93,7 +93,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
-loop_paths.include(loop_paths.RESEARCH)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.PROJECT)
 import change_judge  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
@@ -1694,7 +1694,7 @@ def upstream_check(out):
     next_step.py reports a file it cannot read."""
     path = os.path.join(out, "upstream.json")
     with open(path, "w", encoding="utf-8") as file:
-        run_script("auto-research/check_upstream.py", "--json", stdout=file)
+        run_script(os.path.join(loop_paths.PROJECT, "check_upstream.py"), "--json", stdout=file)
     return path
 
 

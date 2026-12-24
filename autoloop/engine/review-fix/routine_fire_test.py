@@ -3,7 +3,7 @@
 call to the routine, on the responses ci_failures_test.py serves. No test
 reaches the network, reruns a run, or starts the routine.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import datetime

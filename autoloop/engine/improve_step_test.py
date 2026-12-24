@@ -2,7 +2,7 @@
 """Tests of improve_step.py: when the week's improvement is due, what it
 works from, and what its pull request may not change.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import ast

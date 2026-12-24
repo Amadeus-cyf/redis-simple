@@ -6,7 +6,7 @@ testdata/aarch64-collections.cg (the shape of a Linux aarch64 profile of
 the server, where callgrind loses track of returns: copies of functions in
 false cycles, "name'2", and calls that cost more than the whole run).
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 """
 
 import contextlib

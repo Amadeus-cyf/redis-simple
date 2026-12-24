@@ -45,10 +45,11 @@ import sys
 import tempfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+sys.path[:0] = [DIRECTORY,
+                os.path.join(os.path.dirname(DIRECTORY), "engine")]
 from gh_rest import Rest, RestError  # noqa: E402
 
-ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../.."))
 STYLE_GUIDE = "https://google.github.io/styleguide/cppguide.html"
 TIMEOUT_SECONDS = 120
 # The detail of every item whose release was read as a git tag.

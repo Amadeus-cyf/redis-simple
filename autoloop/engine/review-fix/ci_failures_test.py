@@ -8,7 +8,7 @@ benchmark comment routine_fire_test.py's gate cases read; and pull request
 #123's (testdata/pr123.json). Cases change them where they need to. No
 test reaches the network.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import copy

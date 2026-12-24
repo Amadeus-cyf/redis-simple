@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of eval_tasks.py and improve_units.py, on repositories made here.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import contextlib

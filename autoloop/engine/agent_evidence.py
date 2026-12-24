@@ -17,7 +17,7 @@ import zipfile
 
 import loop_paths
 
-loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW, loop_paths.PROJECT)
 import ci_failures
 import coordinator
 import eval_idea

@@ -35,11 +35,12 @@ import uuid
 import eval_tasks
 import loop_paths
 
-loop_paths.include(loop_paths.RESEARCH)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.PROJECT)
 import eval_commands  # noqa: E402
 
 BASE = "d59402184afd8bfe24480fb0e4ea709c314489a9"
 HERE = Path(__file__).resolve().parent
+TASKS = Path(loop_paths.PROJECT)
 ROLES = {"review-fix": "auto-fix", "auto-research": "auto-research"}
 KEYS = {"about", "brief", "plant", "files", "checks", "requires", "exact",
         "base"}
@@ -68,7 +69,7 @@ def names():
     """{task: the loop whose agent it scores}, by the files there are."""
     found = {}
     for loop in ROLES:
-        for path in sorted((HERE / loop / "eval/edit-tasks").glob("*.json")):
+        for path in sorted((TASKS / loop / "eval/edit-tasks").glob("*.json")):
             if path.stem in found or not re.fullmatch(r"[a-z0-9-]+", path.stem):
                 raise ValueError(f"rename the task {path.stem}")
             found[path.stem] = loop
@@ -83,7 +84,7 @@ def case_of(name, loop, data):
 def task(name):
     loop = names()[name]
     return case_of(name, loop, json.loads(
-        (HERE / loop / f"eval/edit-tasks/{name}.json").read_text()))
+        (TASKS / loop / f"eval/edit-tasks/{name}.json").read_text()))
 
 
 def problems(case):

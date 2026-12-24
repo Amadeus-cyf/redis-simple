@@ -49,7 +49,7 @@ import re
 import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
+ROOT = os.path.abspath(os.path.join(DIRECTORY, "../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "measure"))
 from judge_benchmark import INSTRUCTION_GAIN  # noqa: E402
 

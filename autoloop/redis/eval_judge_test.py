@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of eval_judge.py.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 """
 
 import json

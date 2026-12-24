@@ -5,7 +5,7 @@ holding only the lines the script reads, and tags git listed on 2026-12-03
 (GIT_COMMANDS) for when the API refuses. No test reaches the network: the
 one that runs git fetches from a repository it makes.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 """
 
 import json

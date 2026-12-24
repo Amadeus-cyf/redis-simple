@@ -2,7 +2,7 @@
 """Tests of improve_evals.py: which evaluations the review loop starts for
 the week's improvement, and what it drops for their results.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import base64

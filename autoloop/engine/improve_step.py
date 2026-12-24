@@ -147,7 +147,7 @@ EVAL_INPUTS = ("autoloop/redis/eval/",
                "autoloop/redis/auto-research/eval/")
 # The evaluations' scorers and the sandbox their agent runs in
 # (eval_sandbox.sh). Their tests may change with what they test.
-SCORER = re.compile(r"\autoloop/(?:[\w-]+/)?eval_\w+\.(?:py|sh)")
+SCORER = re.compile(r"autoloop/(?:[\w-]+/)?eval_\w+\.(?:py|sh)")
 GUARDED = "autoloop/engine/coordinator.py"
 # The coordinator's caps and guardrails, and its check of an improve pull
 # request and brief for the improve agent, compared by every statement

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of redis_gaps.py. Offline: no download.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 """
 
 import contextlib

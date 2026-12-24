@@ -1,4 +1,4 @@
-"""Locations of the two sets of standalone automation scripts."""
+"""Where the engine's scripts are, and the project's beside them."""
 
 from pathlib import Path
 import sys
@@ -6,6 +6,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 RESEARCH = str(HERE / "auto-research")
 REVIEW = str(HERE / "review-fix")
+# What only this project knows: its checks, its tasks and project.py.
+PROJECT = str(HERE.parent / "redis")
 
 
 def include(*directories):

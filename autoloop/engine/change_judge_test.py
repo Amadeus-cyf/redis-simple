@@ -2,7 +2,7 @@
 """Tests of change_judge.py: which pull request the review loop has the
 model judge grade, and when it starts none.
 
-Run with: python3 -m unittest discover -s autoloop -p '*_test.py'
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import datetime

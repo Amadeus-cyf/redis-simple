@@ -77,10 +77,12 @@ import shutil
 import subprocess
 import sys
 
+import loop_paths
+
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../.."))
-RUBRIC = os.path.join(DIRECTORY, "eval", "change-rubric.md")
-TASKS = os.path.join(DIRECTORY, "eval", "change-tasks")
+RUBRIC = os.path.join(loop_paths.PROJECT, "eval", "change-rubric.md")
+TASKS = os.path.join(loop_paths.PROJECT, "eval", "change-tasks")
 REPOSITORY = "Amadeus-cyf/redis-simple"
 # What a change must touch to be graded, and all of it that a run is
 # shown: what decides, briefs, runs, or judges the automation, with the two

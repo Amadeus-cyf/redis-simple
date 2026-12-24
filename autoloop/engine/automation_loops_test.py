@@ -334,7 +334,7 @@ class Coordinator(unittest.TestCase):
                    *root.glob(".github/workflows/*.yml"),
                    root / "autoloop/routine-prompt.md"]
         for source in sources:
-            for name in re.findall(r"\autoloop/[a-z_/-]+\.py", source.read_text()):
+            for name in re.findall(r"autoloop/[a-z_/-]+\.py", source.read_text()):
                 self.assertTrue((root / name).is_file(), f"{source.name} uses missing {name}")
 
     def test_briefs_keep_the_routine_prompts_hard_rules(self):

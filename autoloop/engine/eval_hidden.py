@@ -54,7 +54,8 @@ AUTOMATION = Path(__file__).resolve().parent
 PUBLIC = AUTOMATION.parents[1]
 TASKS = Path(os.environ.get("HIDDEN_HOME") or ".").resolve() / "tasks"
 sys.path[:0] = [str(AUTOMATION / "review-fix"),
-                str(AUTOMATION / "auto-research")]
+                str(AUTOMATION / "auto-research"),
+                str(AUTOMATION.parent / "redis")]
 import eval_edits  # noqa: E402
 import eval_review  # noqa: E402
 import improve_step  # noqa: E402
