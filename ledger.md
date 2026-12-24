@@ -330,3 +330,6 @@
 - 2026-12-24 · #245 · LGTM at ba87b4d after round 1's fixes: all points verified by running them again · 4 must-fix, 2 should-fix, 5 nits verified, 0 new
 - 2026-12-24 · #245 · after a failed submodule clone, git checkout --recurse-submodules exits 128, so hidden-check grades no edit on a partial tree · 3 of 3 submodules tried, no finding
 - 2026-12-24 · #245 · conflicts with #246 in .claude/automation/eval_sandbox.sh, merge #245 first · 1 file
+- 2026-12-24 · #246 · the runner's event.json and Worker log could still be read by the comparison's agents; the sandbox now hides both folders and the job stops if either can be read (bcf6569, cd54ba9) · should-fix, verified · 9 of 9 mistakes planted in the script and 5 of 5 in the workflow fail a test
+- 2026-12-24 · #246 · the description omits the sandbox change, which also applies to implementation-eval and hidden-write · nit, left for the owner
+- 2026-12-24 · #246 · LGTM at 60d5c0b in round 2 of 3 · CI passed, benchmark not needed, 963 automation tests pass
