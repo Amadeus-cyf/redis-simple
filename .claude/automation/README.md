@@ -110,6 +110,9 @@ day. Then it waits for tomorrow, and the others go on. No total caps the
 day: agents wait at a usage limit, and while the week's quota is used
 ahead of an even pace. Three failures pause agents for the day. Three
 failed attempts at a step hand it to the owner.
+
+A fix, design or research agent that a usage limit stops goes on from its
+own work in the next run ([unfinished.py](unfinished.py)).
 [Recovery and alerts](operations.md#recovery-and-alerts) explain the retry
 label, quotas, and how to inspect a held step.
 

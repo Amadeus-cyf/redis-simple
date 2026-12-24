@@ -1503,6 +1503,25 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(out, "plan.json"), encoding="utf-8") as file:
             return json.load(file), out
 
+    def test_a_step_that_a_limit_stopped_gets_its_work_back(self):
+        fix = dict(REVIEW, action="fix")
+        plan_, _ = self.decide(fix)
+        self.assertNotIn("unfinished", plan_)
+        self.assertIn("unfinished=\nunfinished_from=\n", self.outputs())
+        stopped = coordinator.log_line(
+            plan_, "usage-limit", run={"run": 77, "attempt": 1}, report={},
+            after=None)
+        self.write("state/runs.jsonl", json.dumps(stopped) + "\n")
+        plan_, _ = self.decide(fix, now=MONDAY_1500 +
+                               datetime.timedelta(hours=6))
+        self.assertEqual((plan_["agent"], plan_["unfinished"]),
+                         ("auto-fix", 77))
+        self.assertIn("unfinished=77\nunfinished_from=unfinished\n",
+                      self.outputs())
+        self.assertEqual(coordinator.log_line(
+            plan_, "success", run={}, report={}, after=None)["unfinished"],
+                         77)
+
     def test_a_push_hands_an_agents_step_to_a_dispatched_run(self):
         # claude-code-action refuses a push event, so the run takes no
         # agent's step and starts a run that can.

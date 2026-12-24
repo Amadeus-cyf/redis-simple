@@ -19,6 +19,8 @@ and benchmark verdicts. The run log (runs.jsonl) keeps only what GitHub does
 not: what each run tried and how it ended. So a run that crashes, is
 cancelled, or meets a usage limit leaves nothing to repair. The next run
 plans again from GitHub and the log, and takes up the step where it stands.
+After a usage limit, the fix, design and research agents also get back the
+work they had not pushed (unfinished.py).
 
 A run's rules (README.md, "Coordinator"):
 - Mode comes from the caller. AUTO_REVIEW_MODE defaults to AUTO_RESEARCH_MODE.
@@ -102,6 +104,7 @@ import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
+import unfinished as unfinished_work  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -870,6 +873,34 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     return result
 
 
+def unfinished(plan_, log):
+    """Where the work is that a usage limit cut short in the last run of
+    this step: (the run, its artifact's name), or None. It is the last run
+    of the same agent on the same pull request, or on the same kind of new
+    work. The pull request's head may have moved since, also by what that
+    run had pushed: the brief says so (unfinished.restore)."""
+    if (plan_.get("agent") not in unfinished_work.AGENTS or
+            plan_.get("provider") == "codex"):
+        return None
+
+    def work(row):
+        phase = row.get("phase") or {}
+        return [row.get(key) for key in ("action", "focus")] + [
+            phase.get(key) for key in ("design", "number")]
+
+    for row in reversed(log):
+        if (any(row.get(key) != plan_.get(key)
+                for key in ("agent", "pr", "loop")) or
+                row.get("outcome") in NO_TRANSCRIPT):
+            continue
+        if (row["outcome"] != "usage-limit" or work(row) != work(plan_) or
+                row.get("provider") == "codex"):
+            return None
+        return row["run"], ("unfinished-2" if row.get("slot") == 2 else
+                            "unfinished")
+    return None
+
+
 def relay(plan_, event):
     """Leaves an agent's step to a dispatched run when this run's event is
     one the agent's action refuses; the dispatched run plans again."""
@@ -1242,6 +1273,9 @@ def log_line(plan_, outcome, *, run, report, after):
                                        if name in attempted]
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
+    if plan_.get("unfinished"):
+        # The run that a usage limit stopped and whose work this one got.
+        line["unfinished"] = plan_["unfinished"]
     if plan_.get("judge"):
         # What Decide chose. Whether it started is GitHub's to say: the
         # judge job's result, and change-eval.yml's runs.
@@ -2245,6 +2279,12 @@ def command_decide(arguments, now=None):
                                  "this implementation run")
             if plan_["focus"] == "performance":
                 plan_["finds"] = found
+        earlier = unfinished(plan_, log) if runs_agent(plan_) else None
+        if earlier:
+            plan_["unfinished"] = earlier[0]
+        output = suffix.replace("-", "_")
+        write_output(f"unfinished{output}", str(earlier[0]) if earlier else "")
+        write_output(f"unfinished_from{output}", earlier[1] if earlier else "")
         write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
                    json.dumps(step, indent=1, ensure_ascii=False) + "\n")
         write_text(os.path.join(arguments.out, f"plan{suffix}.json"),

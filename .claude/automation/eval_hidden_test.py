@@ -858,6 +858,88 @@ class WriteTest(Tasks):
             self.assertEqual(list(hidden.tasks_of(agent)), ["one-task"])
         self.assertIsNone(hidden.exposed(Github()))
 
+    def test_a_stopped_doubter_goes_on_from_what_it_answered(self):
+        new, run = self.root / "new", self.root / "run"
+        earlier, at = self.root / "earlier", os.getcwd()
+        self.addCleanup(os.chdir, at)
+        for name in ("one-task", "changed-task", "open-task"):
+            self.take(new, "fix", name, FIX)
+        row = {"verdict": "right", "command": "go", "output": "it is so",
+               "why": "x"}
+
+        def attempt(number, *arguments):
+            """The brief of an attempt in a checkout of its own."""
+            checkout, out = self.root / f"at-{number}", self.root / "out"
+            checkout.mkdir()
+            os.chdir(checkout)
+            out.write_text("")
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}):
+                write.main(["doubt", "--agent", "fix", "--new", str(new),
+                            *arguments])
+            os.chdir(at)
+            return checkout, dict(outputs(out.read_text()))["text"]
+
+        def ended(into, said, report):
+            into.mkdir(exist_ok=True)
+            (into / eval_transcript.FILE).write_text(json.dumps([
+                {"message": {"content": [
+                    {"type": "tool_use", "id": "1", "name": "Bash",
+                     "input": {"command": said}}]}},
+                {"message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "1",
+                     "content": "it is so"}]}},
+                {"type": "result", "structured_output": report}]))
+
+        checkout, text = attempt(1, "--run", str(run), "--earlier",
+                                 str(earlier))
+        self.assertNotIn("An earlier attempt", text)
+        for name in ("one-task", "changed-task"):
+            (checkout / "verdicts" / f"{name}.json").write_text(
+                json.dumps(row))
+        ended(run, "go", None)                   # the limit: no report
+        shutil.copytree(checkout / "verdicts", run / "verdicts")
+        run.rename(earlier)
+        # One of its tasks was written again since.
+        path = write.folder_of(new, "fix", "changed-task")
+        path.write_text(json.dumps(dict(json.loads(path.read_text()),
+                                        about="Another")))
+        checkout, text = attempt(2, "--run", str(run), "--earlier",
+                                 str(earlier))
+        self.assertIn("`verdicts/` holds its answers to 1 of the tasks",
+                      " ".join(text.split()))
+        self.assertNotIn("one-task", text)
+        self.assertEqual([file.name for file in
+                          (checkout / "verdicts").iterdir()],
+                         ["one-task.json"])
+        ended(run, "look", {"answers": [
+            dict(row, name="open-task", command="look"),
+            dict(row, name="changed-task", command="never ran")]})
+        shutil.copytree(checkout / "verdicts", run / "verdicts")
+        names = ["one-task", "changed-task", "open-task"]
+        self.assertEqual(write.believed(run, names),
+                         ["one-task", "open-task"])
+        # The first attempt's transcript is what proves its answer.
+        shutil.rmtree(run / "earlier")
+        self.assertEqual(write.believed(run, names), ["open-task"])
+
+    def test_the_doubters_job_keeps_its_answers(self):
+        text = (hidden.PUBLIC / ".github/workflows/hidden-write.yml"
+                ).read_text()
+        job = text.split("\n  doubt:\n")[1].split("\n  keep:\n")[0]
+        steps = job.split("\n      - ")
+
+        def step(start):
+            return next(one for one in steps if start in one)
+        take = step("name: Take what an earlier attempt answered")
+        self.assertIn("if: github.run_attempt > 1", take)
+        self.assertIn("pattern: doubt-${{ matrix.agent }}\n", take)
+        self.assertNotIn("continue-on-error", take)
+        self.assertIn('--run "${RUNNER_TEMP}/run" --earlier '
+                      '"${RUNNER_TEMP}/earlier"', step("Write the brief"))
+        self.assertIn(f"cp -R {write.VERDICTS} ", step("Keep the transcript"))
+        self.assertIn("steps.claude.outcome != 'skipped'",
+                      step("name: doubt-"))
+
     def test_reviews_need_enough_of_both_answers(self):
         self.assertEqual({agent: set(least) for agent, least in
                           write.LEAST.items()}, {
