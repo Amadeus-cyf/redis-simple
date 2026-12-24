@@ -217,7 +217,9 @@ that a change is good: the review and the owner judge that.
 4. After the review's LGTM, every task of each changed definition runs
    against main's. A task that did worse runs three times more. With two
    passes fewer than main's, its changes are reverted and the review goes on.
-5. A new comment says the PR is ready to merge, or which check did not run,
+5. With `HIDDEN_CHECK` on, the [hidden check](operations.md#evaluating-the-automation)
+   comes next: the changed definitions run on tasks that are not public.
+6. A new comment says the PR is ready to merge, or which check did not run,
    and the owner merges.
 
 - A new task on the branch counts before the merge: [eval_tasks.py](eval_tasks.py)

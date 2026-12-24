@@ -344,6 +344,12 @@ the diff, expected rows and controls where available.
   the repository. The owner's machine blocks Claude sessions from it, so
   only the owner reads its results, in a browser. Do not paste them into a
   session.
+- **The hidden check of an improve PR** is off until
+  `gh variable set HIDDEN_CHECK --body on --repo Amadeus-cyf/redis-simple`.
+  A private repository of the owner looks every six hours for the comment
+  that asks for it. It answers with the commit status `hidden-check`,
+  posted with a token that can write statuses and nothing else. After 72
+  hours without an answer, a comment leaves the PR to the owner.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each

@@ -968,6 +968,14 @@ Before committing, run the relevant build and tests.
     one fewer is often luck.
   - A newer model runs every evaluation against main's model, and a tie
     keeps it.
+  - Hidden check, with the variable `HIDDEN_CHECK` at `on`: once no public
+    task did worse, the changed definitions also run on tasks in the
+    owner's private repository (`eval_hidden.py`). An agent writes them
+    there (`eval_hidden_write.py`), and no session may see them, or a
+    change could be fitted to them. Its answer is the commit status `hidden-check` by the
+    owner's account, one verdict for each agent and no counts. "fail"
+    counts as worse, and after 72 hours without an answer a comment tells
+    the owner. A pull request that only switches the model has none.
   - What is not shown or worse is reverted by the fix agent (`settle`),
     commit by commit. When nothing is left, it closes the pull request.
     The owner merges what remains.
