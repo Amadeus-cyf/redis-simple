@@ -560,12 +560,14 @@ class IsolationTest(unittest.TestCase):
             coordinator.next_decision(skip=["179@dddd", "182"])
             coordinator.next_decision(pr=175)
             steps, failed = coordinator.next_decisions(skip=["182"])
+            coordinator.next_decisions(count=coordinator.ALL_STEPS)
         self.assertEqual(captured, [
             ("next_step.py", ("--skip", "179@dddd", "--skip", "182",
                               "--max-auto", "2")),
             ("next_step.py", ("--max-auto", "2", "--pr", "175")),
             ("next_step.py", ("--skip", "182", "--max-auto", "2",
-                              "--alternatives", "4"))])
+                              "--alternatives", "4")),
+            ("next_step.py", ("--max-auto", "2", "--alternatives", "100"))])
         # A single decision (next_step.py's error output) reads as a list.
         self.assertEqual((steps, failed), ([{"action": "none"}], False))
 
@@ -1706,6 +1708,117 @@ class CommandsTest(unittest.TestCase):
         line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success")
         self.assertEqual(line["retry"], 175)
         self.assertIn("retry_label=175\n", self.outputs())
+
+    def test_the_released_pull_request_goes_first(self):
+        # Behind another one's step, the release was used up for nothing:
+        # that step met the week's pace, and the label came off (#230).
+        first = {"action": "fix", "pr": 227, "reason": "round 1"}
+        ahead = unittest.mock.patch.object(
+            coordinator, "weekly_reading",
+            return_value=(0.9, int((MONDAY_1500 + datetime.timedelta(
+                days=6)).timestamp())))
+        with ahead:
+            plan_, _ = self.decide([first, REVIEW])
+            self.assertEqual((plan_["agent"], plan_["pr"]), (None, 227))
+            self.assertIn("weekly quota pace", plan_["why"])
+            self.labeled.return_value = REVIEW["pr"]
+            plan_, _ = self.decide([first, REVIEW])
+            self.assertEqual((plan_["agent"], plan_["pr"]),
+                             ("auto-review", REVIEW["pr"]))
+            # With no step due on it, the queue keeps its order.
+            idle = dict(REVIEW, action="none")
+            plan_, _ = self.decide([first, idle])
+            self.assertEqual((plan_["agent"], plan_["pr"]), (None, 227))
+
+    def test_a_release_looks_past_the_first_steps(self):
+        # Behind more steps than a run otherwise asks for, the released
+        # one was never in the list.
+        queue = [{"action": "fix", "pr": pr, "reason": "round 1"}
+                 for pr in range(220, 225)] + [REVIEW]
+        with unittest.mock.patch.object(
+                coordinator, "next_decisions",
+                side_effect=lambda *_, count, **__: (queue[:count], False)):
+            self.assertEqual(self.decide(REVIEW)[0]["pr"], 220)
+            self.labeled.return_value = REVIEW["pr"]
+            self.assertEqual(self.decide(REVIEW)[0]["pr"], REVIEW["pr"])
+
+    def test_a_released_merge_waits_for_mains_ci_fix(self):
+        # Merging a red main would bring its failure into the branch.
+        repair = {"action": "fix-ci", "pr": None, "reason": "main is red",
+                  "fix_branch": "auto/fix-ci-aaaaaaa"}
+        merge = {"action": "fix", "pr": 175, "reason": "conflicts",
+                 "merge": {"branch": "main"}}
+        self.labeled.return_value = 175
+        plan_, _ = self.decide([repair, merge])
+        self.assertEqual((plan_["agent"], plan_["action"], plan_["pr"]),
+                         ("auto-fix", "fix-ci", None))
+        # The label stays on for a later run, and nothing logs a release.
+        self.assertEqual((plan_["retry"], plan_["retry_label"]),
+                         (None, None))
+        # The retry input cannot wait, so its hold is released now.
+        with unittest.mock.patch.dict(os.environ, {"RETRY": "175"}):
+            plan_, _ = self.decide([repair, merge])
+        self.assertEqual((plan_["action"], plan_["retry"]), ("fix-ci", 175))
+        # Any other step on it goes first, and so does its merge ahead of
+        # another pull request's CI fix.
+        for steps in ([repair, REVIEW], [dict(repair, pr=227), merge]):
+            plan_, _ = self.decide(steps)
+            self.assertEqual((plan_["pr"], plan_["retry_label"]), (175, 175))
+
+    def test_a_hold_stays_while_the_release_waits(self):
+        # The improvement's settle step counted as released, went ahead of
+        # main's fix-ci, and was held again with the label still on: no
+        # agent started, in that run or any later one.
+        head = "b" * 40
+        settle = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                  "head": head}
+        repair = {"action": "fix-ci", "pr": None, "reason": "main is red",
+                  "fix_branch": "auto/fix-ci-aaaaaaa"}
+        merge = {"action": "fix", "pr": 240, "reason": "conflicts",
+                 "branch": "improve/2026-12-20-41",
+                 "merge": {"branch": "main"}}
+        tried = dict(action="settle", pr=240, head=head, agent="auto-fix",
+                     key=coordinator.step_key("settle", 240, head))
+        yesterday = MONDAY_1500 - datetime.timedelta(days=1)
+        os.makedirs(os.path.join(self.root, "state"))
+        self.write("state/runs.jsonl", "".join(
+            json.dumps(line) + "\n" for line in
+            [record(yesterday, outcome="no-progress", **tried)] *
+            coordinator.STEP_ATTEMPTS +
+            [record(yesterday, outcome="none",
+                    **dict(tried, agent=None, needs_owner=True))]))
+        self.labeled.return_value = 240
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            self.evals.return_value = (self.improvement(settle), "#240: x")
+            plan_, _ = self.decide([repair, merge])
+            self.assertEqual((plan_["agent"], plan_["action"], plan_["pr"]),
+                             ("auto-fix", "fix-ci", None))
+            self.assertIsNone(plan_["retry_label"])
+            # With main repaired, the release goes to the merge.
+            self.evals.return_value = (self.improvement(settle), "#240: x")
+            plan_, _ = self.decide([merge])
+        self.assertEqual((plan_["agent"], plan_["action"],
+                          plan_["retry_label"]), ("auto-fix", "fix", 240))
+
+    def test_a_push_leaves_the_release_to_the_run_it_dispatches(self):
+        # The push run starts no agent, so taking the label off there
+        # would leave the dispatched run at the week's pace.
+        reset = int((MONDAY_1500 + datetime.timedelta(days=6)).timestamp())
+        self.weekly.return_value = (0.9, reset)
+        self.labeled.return_value = 175
+        with unittest.mock.patch.dict(os.environ, {"EVENT": "push"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertTrue(plan_["relayed"])
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="skipped")
+        self.assertNotIn("retry", line)
+        self.assertIn("retry_label=\n", self.outputs())
+        self.assertIn("chain=true\n", self.outputs())
+        with unittest.mock.patch.dict(os.environ,
+                                      {"EVENT": "workflow_dispatch"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertEqual((plan_["agent"], plan_["retry_label"]),
+                         ("auto-review", 175))
 
     def test_the_label_waits_for_main_and_for_a_run_that_is_not_smoke(
             self):

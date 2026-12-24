@@ -80,7 +80,7 @@ def live(rest, plan, step, folder):
     upstream = folder / "upstream.json"
     steps, failed = coordinator.next_decisions(
         str(upstream) if upstream.exists() else None, skip=plan.get("skip", ()),
-        loop=plan.get("loop"))
+        loop=plan.get("loop"), count=coordinator.ALL_STEPS)
     if failed or not any(review.stable(s) == review.stable(step)
                          for s in steps):
         raise review.Stale("the planned step is no longer due")
