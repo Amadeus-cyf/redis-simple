@@ -308,3 +308,9 @@
 - 2026-12-24 · #244 · a PR's text usually changes after its first review, so a comparison must read it from GraphQL `userContentEdits` (the whole text after each edit, newest first; empty when never edited) · 28 of 54 first-reviewed PRs among the last 100 changed outside `## Review`
 - 2026-12-24 · #244 · when a parent PR merges, GitHub records the child's move to main as `AutomaticBaseChangeSucceededEvent`, not `BaseRefChangedEvent` · seen on #155, #159 and #227; 3 of the last 100 PRs (#151, #155, #159) had their first review on another base
 - 2026-12-24 · #244 · the Claude GitHub App's push is refused when a commit changes .github/workflows/: push the rest and give the owner the workflow part as a patch in a PR comment, checked with `git apply` from that comment · 1 push refused
+- 2026-12-24 · #245 · the hidden tasks' check for public ones compares review tasks only at the same base · must-fix, 6 of 6 public review tasks pass at main's head
+- 2026-12-24 · #245 · one unreadable file, leftover folder or `exact` task ends the whole vet job · must-fix, 4 of 4 bad entries crashed it
+- 2026-12-24 · #245 · one answer that hangs or exits loses the hidden check's whole round, which is not counted and runs again · must-fix, 2 of 2 such answers left no graded.json
+- 2026-12-24 · #245 · a step's `env:` prints an agent's structured output in the job log, here every hidden task's name and answer · must-fix, same pattern seen in edit-eval job 158470282943
+- 2026-12-24 · #245 · vet takes CMake's "unconfigured" as the grader refusing the broken files · should-fix
+- 2026-12-24 · #245 · the hidden results' key has no number for the grading rules, unlike improve_evals.RULES · should-fix
