@@ -378,3 +378,15 @@
 - 2026-12-24 · #251 · a phase's Speed numbers are not tied to a commit, and `no hot path` is not exempt in the phase's brief and review · should-fix; scripts/measure/ has 0 pub/sub workloads
 - 2026-12-24 · flake Release / OpenBSD 8.0 (ae14ef7) · already fixed by #228 (BackgroundJobs::Start waits for its threads), so no PR; answered on the commit · RdbBackgroundSaveTest hang: 6 of 53 finished jobs failed before the merge, 0 of 42 after
 - 2026-12-24 · ci_failures.py flake scan · assigns a flake that a merged auto/fix-ci- PR already fixed, since its cutoff reads only auto/fix-flake- PRs; compare the flake's latest time with recent fix-ci merges first · latest flake 2026-12-23 08:11 UTC, #228 merged 12:05 UTC
+- 2026-12-24 · #251 · answered review round 1: 3 should-fix and 2 nits, all fixed in 4151402 · 1,010 automation tests pass
+- 2026-12-24 · #251 · times taken beside other busy agents on a 4-CPU runner are not usable, so a design's speed reviewer now times alone · 32-byte ping-pong p50 3.9 to 4.8 µs alone, 6.2 to 6.5 µs beside 4 busy processes, 3 rounds
+- 2026-12-24 · #250 · design pub/sub, round 1 of 3: worth its phases and in reach, not ready · 5 must-fix, 7 should-fix, 7 nits
+- 2026-12-24 · #250 · each message to a stalled subscriber rebuilds an iovec for its whole backlog (ReplyBuffer::FillBlocks) · must-fix · 296 µs a message at 32 MiB, 5.1 s in total, Redis 1.07 s of CPU at a flat cost
+- 2026-12-24 · #250 · close_after_reply_ has no owner once an I/O thread writes while the main thread runs the client: QUIT can lose +OK, messages follow it · must-fix
+- 2026-12-24 · #250 · a client that unsubscribed stays on its I/O thread's write and soft-limit lists: data race and use after free, not seen with 16 clients · must-fix
+- 2026-12-24 · #250 · the wait on a full I/O queue cannot end before the flush with appendfsync always, or bounds nothing · must-fix · 8 MiB or a million entries
+- 2026-12-24 · #250 · with I/O threads nothing holds back a publisher that waits for each reply, so reading subscribers pass 32 MiB (inferred) · must-fix · Redis 32 messages/s of 1 MiB to 100 clients and 0 closed, design delivers 81/s, main takes in 3,163/s
+- 2026-12-24 · #250 · a graceful stop drops messages PUBLISH already counted · should-fix · Redis delivers 10,000 of 10,000 after SIGTERM
+- 2026-12-24 · #250 · MatchesGlob also differs from stringmatchlen in closed classes whose range ends in ] or an escape, so SCAN differs today · should-fix · 205 of 83,915 differences in 10M random patterns
+- 2026-12-24 · #250 · checks that miss mistakes: soft limit on an I/O thread under sanitizers, closed subscribers never freed, three parts in no phase, phase 3 too large, queue memory never released · should-fix
+- 2026-12-24 · #250 · a Redis 8.12.2 subscription to a 16-byte name takes 216 bytes of used_memory (libc build), not about 127 · nit
