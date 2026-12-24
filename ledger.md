@@ -428,3 +428,10 @@
 - 2026-12-25 · #256 · unfinished() also matches finished or different steps (pull request already open, fix reviewed since, another flaky test); an agent that reports the earlier pull request ends as no-progress · should-fix, 3 cases reproduced
 - 2026-12-25 · #256 · after a second usage limit the brief can list unfinished/1 twice or tell the agent to undo a real commit · should-fix, 2 cases reproduced
 - 2026-12-25 · #256 · commits on a local branch that no worktree has checked out are not saved, and the brief says nothing unpushed was changed · should-fix, 2 cases reproduced
+- 2026-12-25 · #250 · Pub/sub design, review round 1 answered in f17e1ad: 19 points agreed, 0 contested, nine phases instead of seven · subscribers that read closed at 1 MiB a message: 100 of 100 before, 0 of 100 now, Redis 0
+- 2026-12-25 · #250 · Second prototype against Redis 8.12.2 on an EPYC 7763, three alternating rounds · 100 bytes to 100 clients 4.5M to 6.6M/s (1 thread) and 4.1M to 10.7M/s (4 threads); main thread for each delivery 6.7 to 0.05 µs; below Redis: lone message with 4 threads 66 to 70 µs, stalled client with 4 threads 53 to 60 µs of CPU, 10,000 clients on 1 thread 141 to 145 ms
+- 2026-12-25 · #250 · Checks of the prototype · 22 raw-byte scenarios with 0 differences at 1 and 4 threads; 4.6M stress messages under ThreadSanitizer and AddressSanitizer without a report; new glob matcher 0 of 20M patterns differ (main: 152,520); clients without pub/sub -1.4% to +0.4% instructions
+- 2026-12-25 · #253 · round 2 of 5 at 943bd55, no points: round 1's five points verified, waits only for CI · 0 must-fix, 0 should-fix, 2 nits
+- 2026-12-25 · #253 · the merge of #251 left `.claude/automation/README.md:66` saying four design reviewers when there are five · nit
+- 2026-12-25 · #253 · `auto-design-review.md:29` calls the 🛠️ tag older, but `coordinator.py:414` still has a phase's patch posted under it · nit
+- 2026-12-25 · review table · `review_loop.py` reads a body's list as including the inline points of that severity, so a nit listed only in the body is dropped unless the inline ones are listed first · 1 of 2 nits counted before the body was edited
