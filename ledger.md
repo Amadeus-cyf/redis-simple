@@ -435,3 +435,8 @@
 - 2026-12-25 · #253 · the merge of #251 left `.claude/automation/README.md:66` saying four design reviewers when there are five · nit
 - 2026-12-25 · #253 · `auto-design-review.md:29` calls the 🛠️ tag older, but `coordinator.py:414` still has a phase's patch posted under it · nit
 - 2026-12-25 · review table · `review_loop.py` reads a body's list as including the inline points of that severity, so a nit listed only in the body is dropped unless the inline ones are listed first · 1 of 2 nits counted before the body was edited
+- 2026-12-25 · #253 · LGTM at 943bd55 after 2 rounds and a final check; design agents sign as 📐 and 🧭 · 0 must-fix, 0 should-fix, 2 nits left for the owner; 1019 automation tests and 77 judge tests pass; no benchmark needed
+- 2026-12-25 · #253 · .claude/automation/README.md:66 still says "four reviewers" after the merge of #251 · nit
+- 2026-12-25 · #253 · auto-design-review.md:29 "older ones" does not cover a phase's patch posted under 🛠️ · nit
+- 2026-12-25 · #252 · merged origin/main (5fa8ddb, #251) in 35b86dc: main's edits to the design briefs and sections went to autoloop/redis/briefs.py and project.py · 4 files conflicted, 2 more merged cleanly but named old paths, 1,017 automation tests pass
+- 2026-12-25 · #252 · until it merges, a main commit that edits .claude/automation/ can merge cleanly and still leave old paths behind: search the merge's added lines for `claude/automation` and for links relative to the old folder · 7 links and 1 test path in this merge
