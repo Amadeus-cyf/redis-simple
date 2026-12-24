@@ -178,7 +178,9 @@ jobs:
     name: Grade ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
     needs: plan
     if: needs.plan.outputs.grade == 'true'
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:

@@ -9,19 +9,19 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 ## Coordinator setup
 
-1. **The environment and the token.** Restrict the `auto-research`
+1. **The environment and the token.** Restrict the `agents`
    environment to `main` before adding credentials.
    `claude setup-token` prints a long-lived token for your Claude plan.
    Paste it at the `gh secret set` prompt.
 
    ```sh
-   gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/auto-research \
+   gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/agents \
      -F 'deployment_branch_policy[protected_branches]=false' \
      -F 'deployment_branch_policy[custom_branch_policies]=true'
-   gh api -X POST repos/Amadeus-cyf/redis-simple/environments/auto-research/deployment-branch-policies \
+   gh api -X POST repos/Amadeus-cyf/redis-simple/environments/agents/deployment-branch-policies \
      -f name=main -f type=branch
    claude setup-token
-   gh secret set CLAUDE_CODE_OAUTH_TOKEN --env auto-research --repo Amadeus-cyf/redis-simple
+   gh secret set CLAUDE_CODE_OAUTH_TOKEN --env agents --repo Amadeus-cyf/redis-simple
    ```
 
 2. **The GitHub App.** Use the [Claude GitHub App][app] for agent pushes
@@ -45,7 +45,7 @@ configuration. The [queue previews](README.md#scripts) are read-only.
    **Feature tests on a branch.** Dispatch the workflow on a branch to run
    that branch's coordinator. A normal branch dispatch only plans, so
    `main`'s runs stay the only ones that act. A smoke run's agent uses the
-   `auto-research-test` environment. Configure each job to wait for
+   `agents-test` environment. Configure each job to wait for
    your approval on the run's page, so no branch (the agents' own included)
    runs a changed harness with the token unseen. Branch runs queue apart
    from `main`'s, are logged with their branch, and start no next run.
@@ -57,9 +57,9 @@ configuration. The [queue previews](README.md#scripts) are read-only.
    agents, or the scripts runs its agent in full.
 
    ```sh
-   gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/auto-research-test \
+   gh api -X PUT repos/Amadeus-cyf/redis-simple/environments/agents-test \
      -F 'reviewers[][type]=User' -F 'reviewers[][id]=43771138' -F prevent_self_review=false
-   gh secret set CLAUDE_CODE_OAUTH_TOKEN --env auto-research-test --repo Amadeus-cyf/redis-simple
+   gh secret set CLAUDE_CODE_OAUTH_TOKEN --env agents-test --repo Amadeus-cyf/redis-simple
    gh workflow run auto-review-fix.yml --repo Amadeus-cyf/redis-simple --ref "$BRANCH" -f kind=smoke
    ```
 
@@ -120,14 +120,14 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 ## Review publisher
 
-Set `REVIEW_PUBLISH_TOKEN` in the main-only `auto-research` environment.
+Set `REVIEW_PUBLISH_TOKEN` in the main-only `agents` environment.
 Use a dedicated collaborator token for this repository with read and write
 access to pull requests and issues, read-only contents and no workflow
 writes. Check the collaborator has write access to the repository.
 The preflight checks for configuration before starting a paid review.
 
 ```sh
-gh secret set REVIEW_PUBLISH_TOKEN --env auto-research --repo Amadeus-cyf/redis-simple
+gh secret set REVIEW_PUBLISH_TOKEN --env agents --repo Amadeus-cyf/redis-simple
 ```
 
 A secret the worker reads is named in three files: `automation.yml`
@@ -145,7 +145,7 @@ access to bypass a blocked publication. The cloud routine is separate.
 Claude remains the default. To let Codex take one eligible step per run
 during a confirmed Claude quota pause, use the following settings.
 
-1. In the existing main-only `auto-research` environment, set
+1. In the existing main-only `agents` environment, set
    `OPENAI_API_KEY` and `CODEX_PUBLISH_TOKEN`. The latter must identify a
    trusted collaborator. Scope it to this repository with read and write
    access to contents, issues and pull requests. Leave workflow writes off.

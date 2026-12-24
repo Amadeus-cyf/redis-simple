@@ -65,7 +65,9 @@ jobs:
     name: /code-review
     needs: pick
     if: needs.pick.outputs.pr != ''
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
@@ -194,7 +196,9 @@ jobs:
     name: Try to prove each point
     needs: [pick, pool]
     if: needs.pool.outputs.count != '0'
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 150
     permissions:

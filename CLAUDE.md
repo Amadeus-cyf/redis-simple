@@ -771,7 +771,7 @@ Before committing, run the relevant build and tests.
   the workflow it names is not on `main` yet (`RelayTest`): only the pull
   request that adds or renames that workflow meets this, and `main`'s runs
   still find it. Only the agent job holds Claude credentials,
-  in the `auto-research` environment, which only `main` deploys to. Its
+  in the `agents` environment, which only `main` may use. Its
   checkout keeps no token (`persist-credentials: false`), so git pushes
   with the Claude GitHub App's, whose pushes start CI; with the workflow's
   own token a push's runs wait for approval (`coordinator_test.py`'s

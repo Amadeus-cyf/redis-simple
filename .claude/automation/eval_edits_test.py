@@ -344,7 +344,7 @@ class EditEvaluation(unittest.TestCase):
         plan, rest = workflow.split("\n  edit:\n")
         agent, grade = rest.split("\n  grade:\n")
         self.assertNotIn("secrets.", plan + grade)
-        self.assertNotIn("environment: auto-research", grade)
+        self.assertNotIn("environment:", grade)
         self.assertIn('--tools "Read,Grep,Glob"', agent)
         self.assertIn("--permission-mode dontAsk", agent)
         self.assertNotIn("actions/checkout", agent)

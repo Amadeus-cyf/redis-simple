@@ -834,7 +834,9 @@ class WorkflowTest(unittest.TestCase):
         # gets them.
         for name, job in jobs.items():
             if "secrets." in job:
-                self.assertIn("\n    environment: ", job, name)
+                self.assertIn("\n    environment:\n      name: ", job, name)
+                # No "deployed to agents" on every pull request.
+                self.assertIn("\n      deployment: false\n", job, name)
 
 
 class ModelTest(unittest.TestCase):

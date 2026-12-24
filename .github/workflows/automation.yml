@@ -2,7 +2,7 @@ name: Automation worker
 
 # Only the two callers choose a loop. Each job narrows the caller's token.
 # Environment secrets stay on the main-only jobs that use them. A branch
-# can plan or request an owner-approved smoke test in auto-research-test.
+# can plan or request an owner-approved smoke test in agents-test.
 #
 # A called workflow reads only the secrets its caller passes. Each caller
 # passes the ones below by name; a job here that names the environment
@@ -226,7 +226,9 @@ jobs:
       needs.decide.outputs.run == 'true' &&
       (contains(fromJSON('["auto-research", "auto-improve", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
       needs.decide.outputs.agent == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
-    environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'agents' || 'agents-test' }}
+      deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     permissions:
@@ -300,7 +302,7 @@ jobs:
           # runs are started by github-actions (the Record job's next run)
           # and by CI that claude[bot]'s pushes started. No one else's run
           # reaches this job: it runs only on main, through the
-          # auto-research environment.
+          # agents environment.
           allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
           # allowed_bots turns the action's default, auto mode, off: it then
@@ -341,7 +343,9 @@ jobs:
       inputs.loop == 'review' && needs.decide.outputs.run_2 == 'true' &&
       (needs.decide.outputs.agent_2 == 'auto-fix' ||
       needs.decide.outputs.agent_2 == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
-    environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'agents' || 'agents-test' }}
+      deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     permissions:
@@ -409,7 +413,7 @@ jobs:
           # runs are started by github-actions (the Record job's next run)
           # and by CI that claude[bot]'s pushes started. No one else's run
           # reaches this job: it runs only on main, through the
-          # auto-research environment.
+          # agents environment.
           allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
           # allowed_bots turns the action's default, auto mode, off: it then
@@ -449,7 +453,9 @@ jobs:
       github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     permissions:
       actions: read
       checks: read
@@ -488,7 +494,9 @@ jobs:
     name: Read-only Claude review
     needs: [decide, review_input]
     if: github.ref == 'refs/heads/main' && github.run_attempt == 1
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
@@ -546,7 +554,9 @@ jobs:
     if: >-
       needs.reviewer.outputs.ran == 'true' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -584,7 +594,9 @@ jobs:
     needs: decide
     if: needs.decide.outputs.codex == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     timeout-minutes: 120
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       actions: read
@@ -656,7 +668,9 @@ jobs:
     needs: [decide, codex]
     if: needs.codex.result == 'success' && needs.codex.outputs.stale != 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     timeout-minutes: 10
-    environment: auto-research
+    environment:
+      name: agents
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       actions: read
