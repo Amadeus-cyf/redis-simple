@@ -90,7 +90,7 @@ REPOSITORY = "Amadeus-cyf/redis-simple"
 SUBJECT = (".claude/agents/", ".claude/automation/", ".claude/skills/",
            ".github/workflows/", "scripts/measure/",
            "scripts/only_docs_changed.sh", "scripts/server_unchanged.sh",
-           "CLAUDE.md", "AGENTS.md")
+           "CLAUDE.md", "AGENTS.md", "REVIEW.md")
 # The rubric has a `### <name>` section for each, in this order.
 DIMENSIONS = ("safeguards", "evaluation", "consistency", "followable",
               "honesty", "generality")

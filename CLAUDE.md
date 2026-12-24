@@ -998,11 +998,12 @@ Before committing, run the relevant build and tests.
   the models, which the next turn's brief carries. An improve pull
   request changes only `.claude/agents/`, `.claude/automation/`,
   `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
-  and never the step's own files, an evaluation's scorer, sandbox or
-  existing inputs, or the coordinator's caps, guardrails, check of it and brief
-  for it (`improve_step.forbidden`, which `coordinator.pull_facts`
-  applies at every step: one that does goes to the owner). The variable
-  `AUTO_IMPROVE` set to `off` leaves every turn to research. Keep
+  and never `REVIEW.md`, the step's own files, an evaluation's scorer,
+  sandbox or existing inputs, or the coordinator's caps, guardrails,
+  check of it and brief for it (`improve_step.forbidden`, which
+  `coordinator.pull_facts` applies at every step: one that does goes to
+  the owner). The variable `AUTO_IMPROVE` set to `off` leaves every turn
+  to research. Keep
   `improve_step.ALLOWED`, `FORBIDDEN` and `GUARDS`,
   `coordinator.improve_brief`, and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:
@@ -1013,6 +1014,13 @@ Before committing, run the relevant build and tests.
   shown against a running server or failing tests), whether CI catches it
   (unit, integration, and the Redis comparison scripts), and the words that
   explain it (`signs`). Never edit one so a review passes.
+- `review-compare.yml` compares Claude Code's own `/code-review`, which
+  follows `REVIEW.md`, with the review agent, while the variable
+  `REVIEW_COMPARE` is `on` (`eval_compare.py`). It reads the commit of a
+  pull request's first review, and its title and text of that time. Never
+  tell the agent that proves the points who raised one. It writes to one
+  issue and changes nothing in the loop: the owner decides which reviewer
+  stays.
 - Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
   (`.claude/automation/auto-research/eval/implement-tasks/`), in a snapshot without

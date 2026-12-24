@@ -173,6 +173,7 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
              ".github/workflows/change-eval.yml",
              ".github/workflows/review-eval.yml",
              ".github/workflows/implementation-eval.yml",
+             ".github/workflows/review-compare.yml", "REVIEW.md",
              ".github/workflows/benchmark.yml", "scripts/measure/")
 
 # How a run ended (its log line's "outcome"):
@@ -327,6 +328,7 @@ HARD_RULES = """\
   `.github/workflows/edit-eval.yml`, `.github/workflows/change-eval.yml`,
   `.github/workflows/review-eval.yml`,
   `.github/workflows/implementation-eval.yml`,
+  `.github/workflows/review-compare.yml`, `REVIEW.md`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
   `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's
@@ -1380,10 +1382,10 @@ READING_TRIES = 3
 TRANSCRIPT_BYTES = 32 * 1024 * 1024
 
 
-def transcript_reading(rest, run, slot, repository=REPOSITORY):
-    """model_quota.weekly's reading from the transcript that agent `slot`
-    of workflow run `run` uploaded (automation.yml names them
-    `transcript` and `transcript-2`, for either loop), or None."""
+def transcript(rest, run, slot, repository=REPOSITORY):
+    """The events of the transcript that agent `slot` of workflow run `run`
+    uploaded (automation.yml names them `transcript` and `transcript-2`,
+    for either loop), or None."""
     name = "transcript" if slot == 1 else f"transcript-{slot}"
     try:
         artifacts = rest.get_all(
@@ -1401,7 +1403,15 @@ def transcript_reading(rest, run, slot, repository=REPOSITORY):
             entry = file.getinfo("claude-execution-output.json")
             if entry.file_size > TRANSCRIPT_BYTES:
                 return None
-            return model_quota.weekly(json.loads(file.read(entry)))
+            return json.loads(file.read(entry))
+    except Exception:  # noqa: BLE001: a reading never fails a run.
+        return None
+
+
+def transcript_reading(rest, run, slot, repository=REPOSITORY):
+    """model_quota.weekly's reading from that transcript, or None."""
+    try:
+        return model_quota.weekly(transcript(rest, run, slot, repository))
     except Exception:  # noqa: BLE001: a reading never fails a run.
         return None
 

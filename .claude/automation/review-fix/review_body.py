@@ -62,25 +62,45 @@ def check_word(word):
     return "still open"
 
 
-def body_points(body):
-    """How many points of each severity a review's body lists."""
-    counts = dict.fromkeys(SEVERITIES, 0)
+def listed(body):
+    """The points a review's body lists, in order: [severity, text]. A text
+    holds the item's line and the lines that continue it."""
+    points = []
     section = None
+    point = None  # the one that an indented line continues
     after_blank = True
     for line in (body or "").replace("\r", "").split("\n"):
         if not line.strip():
             after_blank = True
             continue
         if heading := HEADING.match(line.strip()):
-            section = severity_name(heading[1])
+            section, point = severity_name(heading[1]), None
         elif ITEM.match(line):
+            point = None
             if tagged := TAGGED_ITEM.match(line):
-                counts[severity_name(tagged[1])] += 1
+                point = [severity_name(tagged[1]), tagged[2].strip()]
             elif section:
-                counts[section] += 1
-        elif after_blank and not line.startswith((" ", "\t")):
-            section = None
+                point = [section, ITEM.sub("", line).strip()]
+            if point:
+                points.append(point)
+        elif not line.startswith((" ", "\t")):
+            if after_blank:
+                section = None
+            if after_blank or ANY_HEADING.match(line.strip()):
+                point = None
+            elif point:
+                point[1] += " " + line.strip()
+        elif point:
+            point[1] += " " + line.strip()
         after_blank = False
+    return points
+
+
+def body_points(body):
+    """How many points of each severity a review's body lists."""
+    counts = dict.fromkeys(SEVERITIES, 0)
+    for severity, _ in listed(body):
+        counts[severity] += 1
     return counts
 
 
