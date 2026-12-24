@@ -11,7 +11,7 @@ research. Only the owner merges.
 | --- | --- | --- |
 | [auto-review](../../agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
 | [auto-fix](../../agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
-| [auto-design-review](../../agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with three independent reviewers. |
+| [auto-design-review](../../agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with four independent reviewers: against Redis, against this server, for speed, and phase by phase. |
 | [auto-design](../../agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |
 
 ## Pull requests it drives

@@ -95,6 +95,12 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(designs.parse(form)["problems"], [])
         self.assertIn(f"At most {designs.MOST_PHASES} phases", text)
 
+    def test_the_overview_says_what_each_agent_does(self):
+        text = (designs.ROOT / ".claude/automation/README.md").read_text()
+        table = text.split("### What each agent does")[1].split("\n### ")[0]
+        for path in (designs.ROOT / ".claude/agents").glob("*.md"):
+            self.assertIn(f"| [{path.stem}](", table)
+
     def test_the_designs_on_this_branch_hold(self):
         with redirect_stdout(io.StringIO()) as said:
             self.assertEqual(designs.main(["check"]), 0, said.getvalue())
