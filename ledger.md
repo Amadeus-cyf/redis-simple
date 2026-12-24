@@ -336,3 +336,12 @@
 - 2026-12-24 · #247 · LGTM at 7fe905a in round 1 of 3: 13 of 13 jobs with an environment secret use `agents` and `deployment: false`; server unchanged, not measured · 0 must-fix, 0 should-fix, 2 nits
 - 2026-12-24 · #247 · tests check `deployment: false` only in automation.yml (7 of 13 jobs), and the environment's name only in change-eval.yml; 10 of 12 planted mistakes passed every test · nit
 - 2026-12-24 · #247 · operations.md does not say that a job with `deployment: false` fails at once if its environment has a custom protection rule · nit
+- 2026-12-24 · #248 · a design with an LGTM is closed when the owner asks for a change and the final check then raises one must-fix · must-fix, 1 of 3 fixes used
+- 2026-12-24 · #248 · review_loop.py's facts() lacks `design`, so the table shows rounds by size · should-fix, 3 of 5 shown for 3 of 3
+- 2026-12-24 · #248 · a request for `pub/sub` misses the approved design `pub-sub` and starts a second one · should-fix
+- 2026-12-24 · #248 · a phase stays held after its correction merged, because an older closed PR counts for ever · should-fix
+- 2026-12-24 · #248 · an auto/design- branch with server code still counts as a design and skips the code review · should-fix
+- 2026-12-24 · #248 · read-only Claude and Codex reviews of a phase get no phase instructions, and Codex can take its review and fix · should-fix
+- 2026-12-24 · #248 · a phase that cannot be built is retried on every feature turn · should-fix, 6th try after 5 no-progress
+- 2026-12-24 · #248 · auto-design.md and auto-design-review.md are not in improve_step.FORBIDDEN, so an unproven change to them is kept · should-fix
+- 2026-12-24 · #248 · CLAUDE.md, review-fix/README.md and next_step.py's docstring still give rounds by size for every PR · should-fix
