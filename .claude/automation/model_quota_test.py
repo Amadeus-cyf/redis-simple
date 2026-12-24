@@ -1,6 +1,12 @@
 """Terminal limit detection uses the service's event and clock."""
 import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import model_quota
 
@@ -15,6 +21,35 @@ class QuotaTest(unittest.TestCase):
         self.assertIsNone(model_quota.rejection([event, dict(result, is_error=False)]))
         event["rate_limit_info"]["status"] = "allowed_warning"
         self.assertIsNone(model_quota.rejection([event, result]))
+
+    def test_the_script_runs_without_the_modules_beside_it(self):
+        """automation.yml pipes the file into `python3 -I -` after an agent
+        and runs it with `python3 -I` after the read-only reviewer. Neither
+        finds another module of this folder."""
+        script = Path(model_quota.__file__).resolve()
+        workflow = (script.parents[2] / ".github/workflows/automation.yml"
+                    ).read_text(encoding="utf-8")
+        self.assertIn('model_quota.py" | python3 -I - ', workflow)
+        self.assertIn("python3 -I .claude/automation/model_quota.py ",
+                      workflow)
+        event = {"type": "rate_limit_event",
+                 "rate_limit_info": {"status": "rejected",
+                                     "rateLimitType": "seven_day",
+                                     "resetsAt": 1797912000}}
+        result = {"type": "result", "subtype": "success", "is_error": True}
+        source = script.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            transcript = Path(folder, "transcript.json")
+            transcript.write_text(json.dumps([event, result]),
+                                  encoding="utf-8")
+            for name in ("-", str(script)):
+                run = subprocess.run(
+                    [sys.executable, "-I", name], input=source, cwd=folder,
+                    env={**os.environ, "TRANSCRIPT": str(transcript)},
+                    capture_output=True, text=True, check=False)
+                self.assertEqual(
+                    (run.returncode, run.stdout, run.stderr),
+                    (0, "limit=true\nreset=1797912000\n", ""), name)
 
     def test_only_terminal_signals_count(self):
         result = dict(type="result", is_error=True, result="Missing structured output")
