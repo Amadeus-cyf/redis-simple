@@ -2641,6 +2641,10 @@ class DesignTest(unittest.TestCase):
         self.assertIn('Build phase 2 of 3, "Patterns", of '
                       "`docs/designs/pub-sub.md`", brief)
         self.assertIn("`Design-Phase: pub-sub/2`", brief)
+        # A target it cannot meet ends the tries, and has a way out.
+        self.assertIn("measure again, at most twice. If it still misses, "
+                      "stop: open step 4's pull request",
+                      " ".join(brief.split()))
         self.assertNotIn("Take the first one that no open", brief)
         self.assertNotIn("FINDS", brief)
         line = coordinator.log_line(plan_, "success", run={}, report={},

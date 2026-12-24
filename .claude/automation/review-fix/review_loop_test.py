@@ -1079,7 +1079,8 @@ class TagsTest(unittest.TestCase):
         self.assertIsNone(review_loop.parse_tag(body))
         self.assertEqual(review_step.review_events(
             [{"body": body, "submitted_at": "t"}]), [])
-        self.assertEqual(review_loop.LGTM_COMMENT, review_step.LGTM_COMMENT)
+        self.assertEqual(review_loop.LGTM_COMMENTS,
+                         review_step.LGTM_COMMENTS)
         for line in self.LINES:
             self.assertEqual(review_loop.first_line(line + "\r\nx"),
                              review_step.first_line(line + "\nx"))
@@ -1090,6 +1091,23 @@ class TagsTest(unittest.TestCase):
             self.assertEqual(review_loop.poster(body, OWNER, "OWNER"),
                              review_step.poster(body, OWNER, "OWNER"), body)
 
+    def test_the_design_review_agents_posts_are_read_the_same(self):
+        found = 0
+        for line in self.LINES:
+            theirs = line.replace("🔍 **Review agent",
+                                  "🧭 **Design review agent")
+            found += theirs != line
+            for module in (review_loop, review_step):
+                self.assertEqual(module.poster(theirs, OWNER),
+                                 module.poster(line, OWNER), theirs)
+                self.assertEqual(module.poster(theirs, "claude[bot]"),
+                                 module.poster(line, "claude[bot]"), theirs)
+            self.assertEqual(review_loop.parse_tag(theirs),
+                             review_loop.parse_tag(line), theirs)
+            self.assertEqual(review_loop.checked_status(theirs),
+                             review_loop.checked_status(line), theirs)
+        self.assertEqual(found, 9)
+
     def test_poster_reads_as_next_step(self):
         for body in self.LINES + ["  [review agent] ok", "Looks good", "",
                                   "[implementation agent] Hi"]:
@@ -1098,6 +1116,7 @@ class TagsTest(unittest.TestCase):
         self.assertIsNone(review_loop.poster("x", "github-actions[bot]"))
         for body in ("🔍 **Review agent** · round 1 of 3 · head 1234567",
                      "🛠️ **Implementation agent** · fixed in 1234567",
+                     "📐 **Design agent** · fixed in 1234567",
                      "Looks good"):
             self.assertEqual(
                 review_loop.poster(body, "claude[bot]") or "bot",

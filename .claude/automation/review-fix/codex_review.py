@@ -181,7 +181,8 @@ def render(step, pull, result, *, provider="codex"):
         raise ValueError("invalid review report")
     text = review_threads.quiet(result["body"].strip())
     if (not text or len(text) > 18000 or "<!--" in text or
-            "🔍" in text or "**Conclusion:" in text or "\0" in text):
+            "🔍" in text or "🧭" in text or "**Conclusion:" in text or
+            "\0" in text):
         raise ValueError("invalid review body")
     number, total, head = step["round"], step["max_rounds"], step["head"]
     final = number == "final"

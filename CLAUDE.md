@@ -830,9 +830,12 @@ Before committing, run the relevant build and tests.
   A Redis feature too large for one pull request starts as a design in
   `docs/designs/`: `auto-design.md` owns `design` and answers its reviews,
   `auto-design-review.md` reviews it, and the owner sees it only once they
-  agree. It gets three rounds at any length (`designs.ROUNDS`), and is
-  closed when they end without an LGTM. Merging it approves it, and
-  `auto-research.md` then builds one phase a pull request (`designs.py`).
+  agree. Its `Performance` section and each phase's `Speed` hold measured
+  costs and targets against Redis. It gets three rounds at any length
+  (`designs.ROUNDS`), and is closed when they end without an LGTM. Merging
+  it approves it, and `auto-research.md` then builds one phase a pull
+  request (`designs.py`). A phase that misses its `Speed` after two more
+  tries opens a correction of the design in place of its code.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as
@@ -845,7 +848,8 @@ Before committing, run the relevant build and tests.
   `model`. Each commit's `Kind:` line gives it, and Record keeps the title
   and the labels in step with the commits left (`improve_names`).
   The Claude agents run on Opus at `xhigh` effort and refer to this file
-  and the skills. Research implementation turns alternate between a command the
+  and the skills. The design agents never run on less (`designs_test.py`
+  checks it). Research implementation turns alternate between a command the
   latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
   in the command families the server covers, newest first) and a
   performance idea. `.claude/automation/next_step.py` decides each run's step

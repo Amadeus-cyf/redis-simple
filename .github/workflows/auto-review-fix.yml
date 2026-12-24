@@ -48,7 +48,9 @@ jobs:
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
       github.event.comment.author_association) &&
       !startsWith(github.event.comment.body, '🛠') &&
+      !startsWith(github.event.comment.body, '📐') &&
       !startsWith(github.event.comment.body, '🔍') &&
+      !startsWith(github.event.comment.body, '🧭') &&
       !startsWith(github.event.comment.body, '🤖') &&
       !contains(github.event.comment.body, '<!-- auto-research:routine -->')))
     permissions:

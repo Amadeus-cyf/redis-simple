@@ -101,7 +101,7 @@ def checked(context, result):
         node = roots.pop(root)
         reason = quiet(" ".join(item["evidence"].split()))
         if (not node or not reason or len(reason) > 1200 or
-                any(tag in reason for tag in ("<!--", "🔍", "**Conclusion:", "\0"))):
+                any(tag in reason for tag in ("<!--", "🔍", "🧭", "**Conclusion:", "\0"))):
             raise ValueError("invalid verification evidence")
         if item["status"] == "open" and result.get("verdict") == "changes":
             continue

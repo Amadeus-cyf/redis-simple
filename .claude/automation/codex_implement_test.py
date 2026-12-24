@@ -139,7 +139,8 @@ class PublicationTest(unittest.TestCase):
 
     def test_stale_and_forged_proposals_write_nothing(self):
         for change in (dict(title="line\nline"), dict(body="<!-- tag -->"),
-                       dict(branch="main"), dict(checks=""), dict(result="unknown")):
+                       dict(branch="main"), dict(checks=""), dict(result="unknown"),
+                       *(dict(body=f"{icon} x") for icon in "🔍🧭🛠📐")):
             with self.assertRaises(ValueError):
                 self.submit(dict(FIX_RESULT, **change))
         for change in (dict(state="closed"), dict(body="new"),
