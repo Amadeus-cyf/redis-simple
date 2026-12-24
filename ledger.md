@@ -285,3 +285,7 @@
 - 2026-12-24 · #243 · answered review round 1 in c6f8cef: the sandbox script reads Claude Code's version from the pinned action, the improve agent's brief names the script, and requests that must be answered are retried · 2 should-fix and 1 nit fixed, 0 declined
 - 2026-12-24 · #243 · cause found: SandboxTest compared the script's Claude Code version with a workflow comment, not with the action, so a new pin could leave it behind with every test passing · claude-code-action 578801c installs 2.1.356 (src/entrypoints/run.ts)
 - 2026-12-24 · #243 · curl's --retry alone does not try again after a refused or reset connection, --retry-all-errors does · a local server up after 7 s was answered on the third try, 10 s in all
+- 2026-12-24 · #241 · LGTM at b0d0a46: edit-eval's grader keeps the expected replies away from the server it grades · 10 of 10 planted mistakes caught by eval_edits_test, 11 of 11 small container cases and both mget-null full builds as expected
+- 2026-12-24 · #241 · round 1 settled: late-start test, builder tests, README and oversized server fixed; description wording left for the owner · 4 verified, 1 accepted
+- 2026-12-24 · review_loop.py · a point listed only in a review's body is left out of the table when the round has at least as many inline points of that severity · nit, seen on #241 round 1
+- 2026-12-24 · edit-eval image · Docker Hub refused ubuntu:26.04 on an Actions runner; public.ecr.aws/ubuntu/ubuntu:26.04 worked · 403 on 2 of 2 tries, image built in 35 s from the other registry
