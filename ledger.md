@@ -345,3 +345,8 @@
 - 2026-12-24 · #248 · a phase that cannot be built is retried on every feature turn · should-fix, 6th try after 5 no-progress
 - 2026-12-24 · #248 · auto-design.md and auto-design-review.md are not in improve_step.FORBIDDEN, so an unproven change to them is kept · should-fix
 - 2026-12-24 · #248 · CLAUDE.md, review-fix/README.md and next_step.py's docstring still give rounds by size for every PR · should-fix
+- 2026-12-24 · #249 · begun() counts folders only, so fix and research writers get no resume note on a rerun (tasks are .json files) · must-fix, 2 of 3 agents affected
+- 2026-12-24 · #249 · continue-on-error on the artifact download hides a real failure, and the always()+overwrite upload can then delete the earlier tasks · should-fix, from the actions' sources
+- 2026-12-24 · #249 · files taken back from an artifact carry no original times, so a brief cannot refer to the newest task · nit
+- 2026-12-24 · #249 · usage limit notice prints an epoch number or 0, and hidden-check's judge job has none · nit
+- 2026-12-24 · #249 · round 1 posted, PR changed to draft · 1 must-fix, 1 should-fix, 3 nits
