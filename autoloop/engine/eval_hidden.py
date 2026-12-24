@@ -52,10 +52,10 @@ from pathlib import Path
 
 AUTOMATION = Path(__file__).resolve().parent
 PUBLIC = AUTOMATION.parents[1]
+SCRIPTS = ("autoloop/engine", ".claude/automation")   # new, old
 TASKS = Path(os.environ.get("HIDDEN_HOME") or ".").resolve() / "tasks"
-sys.path[:0] = [str(AUTOMATION / "review-fix"),
-                str(AUTOMATION / "auto-research"),
-                str(AUTOMATION.parent / "redis")]
+import loop_paths  # noqa: E402
+loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH, loop_paths.PROJECT)
 import eval_edits  # noqa: E402
 import eval_review  # noqa: E402
 import improve_step  # noqa: E402
@@ -359,7 +359,9 @@ def unit_passes(case, files, source):
         try:
             for name, text in files.items():
                 (tree / name).write_text(text)
-            place = tree / "autoloop/hidden_test.py"
+            # Beside the scripts, wherever the task's base has them.
+            scripts = next(name for name in SCRIPTS if (tree / name).is_dir())
+            place = tree / scripts / "hidden_test.py"
             place.write_text(unit["test"])
             done = subprocess.run(
                 ["docker", "run", "--rm", "--name", container,
@@ -368,7 +370,7 @@ def unit_passes(case, files, source):
                  "--security-opt=no-new-privileges", "--pids-limit=128",
                  "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
                  "--mount", f"type=bind,src={tree},dst=/tree,readonly",
-                 "--workdir", "/tree/autoloop",
+                 "--workdir", f"/tree/{scripts}",
                  "--env", "PYTHONDONTWRITEBYTECODE=1",
                  "--entrypoint", "/bin/sh", eval_edits.IMAGE, "-c",
                  'timeout -s KILL "$1" /usr/bin/python3 -m unittest "$2" '

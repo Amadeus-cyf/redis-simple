@@ -36,6 +36,8 @@ PROSE = "text only"
 PROOF = re.compile(r"^Proof: *unit +(\w+_test\.\w+\.\w+)[ \t]*$",
                    re.MULTILINE)
 SECONDS = 600
+# The folders that hold scripts (improve_evals.SCRIPT).
+ROOTS = (".claude", "autoloop")
 
 
 def git(*arguments, cwd="."):
@@ -118,7 +120,8 @@ def needs_test(commit, cwd="."):
 def passes(tree, test):
     """Whether the one test runs and passes in the checkout `tree`."""
     module = test.split(".")[0]
-    for folder, _, files in os.walk(os.path.join(tree, ".claude")):
+    for folder, files in ((folder, files) for root in ROOTS for folder, _,
+                          files in os.walk(os.path.join(tree, root))):
         if f"{module}.py" in files:
             try:
                 result = subprocess.run(
@@ -147,7 +150,7 @@ def check(base, head, cwd="."):
         try:
             # The pull request's tests, on main's scripts.
             changed = git("diff", "--name-only", "--no-renames",
-                          "--diff-filter=AM", start, head, "--", ".claude",
+                          "--diff-filter=AM", start, head, "--", *ROOTS,
                           cwd=cwd).splitlines()
             tests = [path for path in changed
                      if path.endswith("_test.py") or "/testdata/" in path]

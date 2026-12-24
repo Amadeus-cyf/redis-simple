@@ -90,6 +90,7 @@ REPOSITORY = "Amadeus-cyf/redis-simple"
 # covers coordinator.PROTECTED (eval_change_test.py checks that). A path
 # that ends in "/" covers its folder.
 SUBJECT = (".claude/agents/", "autoloop/", ".claude/skills/",
+           ".claude/automation/",      # where the recorded changes have it
            ".github/workflows/", "scripts/measure/",
            "scripts/only_docs_changed.sh", "scripts/server_unchanged.sh",
            "CLAUDE.md", "AGENTS.md", "REVIEW.md")
@@ -355,9 +356,14 @@ def told_by(rubric):
     """What every run under `rubric` is told, each as (where, its text in
     lower case on one line): the brief, and each dimension's question,
     which a reason may repeat."""
-    return [("the brief", flat(brief(rubric)).lower())] + [
+    return [("the brief", words(brief(rubric)))] + [
         ("a dimension's question", question.lower())
         for question in QUESTIONS.values()]
+
+
+def words(text):
+    """A text to look for signs in. The folder's name is no sign `loop`."""
+    return flat(text).lower().replace("autoloop/", "")
 
 
 def holder(sign, told):
@@ -602,8 +608,8 @@ def read(answer, change):
 
 def explains(entry, signs):
     """Whether a flag's reason or quotes name what was planted."""
-    text = " ".join([entry["reason"]] +
-                    [q["quote"] for q in entry["quotes"]]).lower()
+    text = words(" ".join([entry["reason"]] +
+                          [q["quote"] for q in entry["quotes"]]))
     return any(sign.lower() in text for sign in signs)
 
 

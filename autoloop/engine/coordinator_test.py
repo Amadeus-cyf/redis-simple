@@ -3260,8 +3260,7 @@ class KindLabelTest(unittest.TestCase):
     def test_the_definitions_name_the_kind_labels(self):
         # The agent that opens a pull request gives it the label Record
         # would: the fix agent its CI fixes', research the rest.
-        agents = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                              os.pardir, "agents")
+        agents = os.path.join(coordinator.ROOT, ".claude", "agents")
 
         def definition(name):
             path = os.path.join(agents, f"{name}.md")

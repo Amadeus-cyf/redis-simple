@@ -80,15 +80,19 @@ BRANCH = "evaluation"
 SNAPSHOT = "Snapshot of redis-simple"
 # What the agent's snapshot leaves out: the tasks, plants and their records,
 # and the scripts and workflow that hold their names.
-# Task bases can predate the directory split. Hide both layouts.
-HIDDEN = (os.path.join(".claude", "automation", "auto-research", "eval"),
-          os.path.join(".claude", "automation", "review-fix", "eval"),
-          os.path.join(".claude", "automation", "auto-research", "eval_implement.py"),
-          os.path.join(".claude", "automation", "auto-research", "eval_implement_test.py"),
-          os.path.join(".claude", "automation", "eval"),
-          os.path.join(".claude", "automation", "eval_implement.py"),
-          os.path.join(".claude", "automation", "eval_implement_test.py"),
-          os.path.join(".github", "workflows", "implementation-eval.yml"))
+# Task bases can predate autoloop/ and the split before it: every layout.
+HIDDEN = ("autoloop/redis/eval", "autoloop/redis/auto-research/eval",
+          "autoloop/redis/review-fix/eval",
+          "autoloop/engine/auto-research/eval_implement.py",
+          "autoloop/engine/auto-research/eval_implement_test.py",
+          *(f".claude/automation/{folder}{name}"
+            for folder in ("", "auto-research/", "review-fix/")
+            for name in ("eval", "eval_implement.py",
+                         "eval_implement_test.py")),
+          ".github/workflows/implementation-eval.yml")
+# Where the agent's tools are, or were.
+TOOLS = ("autoloop/redis/", ".claude/automation/auto-research/",
+         ".claude/automation/")
 # The benchmark judge's instruction target: a find must reach it.
 FIND_GATE = 2.0
 FIXED = 0.7
@@ -217,13 +221,13 @@ def brief(definition, into=None):
     # The task base determines where the tools are, independently of the
     # candidate definition and the version of the scorer.
     if into is not None:
-        root = "autoloop/"
         for script in ("eval_idea.py", "hot_functions.py", "redis_gaps.py"):
-            old, new = root + script, root + "auto-research/" + script
-            if os.path.isfile(os.path.join(into, new)):
-                text = text.replace(old, new)
-            elif os.path.isfile(os.path.join(into, old)):
-                text = text.replace(new, old)
+            for folder in TOOLS:
+                if os.path.isfile(os.path.join(into, folder, script)):
+                    text = re.sub("|".join(re.escape(name + script)
+                                           for name in TOOLS),
+                                  folder + script, text)
+                    break
     return text
 
 

@@ -947,7 +947,8 @@ class ParseTest(unittest.TestCase):
 
 def auto_review_md():
     """auto-review.md, its lines joined."""
-    path = os.path.join(DIRECTORY, "..", "..", "agents", "auto-review.md")
+    path = os.path.join(DIRECTORY, "..", "..", "..", ".claude", "agents",
+                        "auto-review.md")
     with open(path) as file:
         return " ".join(file.read().split())
 

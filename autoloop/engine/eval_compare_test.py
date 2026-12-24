@@ -736,7 +736,7 @@ class WorkflowTest(unittest.TestCase):
             for path in runs:
                 self.assertIn('"${RUNNER_TEMP}/automation/', path)
             self.assertIn("          sparse-checkout: |\n"
-                          "            .claude/automation\n"
+                          "            autoloop\n"
                           "            scripts\n", self.jobs[name])
 
     def test_which_jobs_run_after_one_that_did_not(self):
@@ -750,10 +750,10 @@ class WorkflowTest(unittest.TestCase):
         names = [".github/workflows/review-compare.yml", "REVIEW.md",
                  "autoloop/engine/eval_compare.py"]
         self.assertEqual(coordinator.protected_paths(names), [
-            "autoloop/", names[0], "REVIEW.md"])
+            names[0], "REVIEW.md", "autoloop/"])
         self.assertEqual(improve_step.forbidden(
             [{"filename": name, "status": "modified"} for name in names]),
-            [names[2], ".github/", "REVIEW.md"])
+            [".github/", "REVIEW.md", names[2]])
 
     def test_no_agent_can_write_or_learns_the_sources(self):
         for name in ("second", "proof"):

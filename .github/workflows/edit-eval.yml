@@ -83,7 +83,7 @@ jobs:
           # The branch's new tasks, as data beside main's: its scorers stay.
           python3 autoloop/engine/eval_tasks.py take --evaluation edit-eval \
             --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
-          cp -R added/tasks/. autoloop/
+          cp -R added/tasks/. autoloop/redis/
           # A new task whose replies do not tell broken from good is refused.
           python3 autoloop/engine/eval_edits.py vet --into added | tee -a "$GITHUB_STEP_SUMMARY"
           python3 autoloop/engine/eval_edits.py plan --candidate "$candidate" --into inputs \
@@ -212,7 +212,7 @@ jobs:
           TASK: ${{ matrix.task }}
           KEY: ${{ matrix.key }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/redis/
           mkdir scores
           python3 autoloop/engine/eval_edits.py grade --task "$TASK" \
             --file proposal/answer.json --source base --into "scores/$KEY.txt"

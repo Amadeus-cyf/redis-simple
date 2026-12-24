@@ -205,7 +205,7 @@ class HiddenAnswersTest(unittest.TestCase):
 
     def test_every_folder_with_answers_is_hidden(self):
         hidden = eval_review.hidden(ROOT)
-        for folder in Path(ROOT, ".claude").rglob("eval"):
+        for folder in Path(ROOT, "autoloop").rglob("eval"):
             self.assertIn(folder, hidden)
 
     def test_no_file_left_names_a_task(self):
@@ -213,15 +213,15 @@ class HiddenAnswersTest(unittest.TestCase):
         tables and another evaluation's tests gave some away. The server's
         own docs and tests may say `list-range` and mean the command."""
         # One word alone, such as strlen, may be anything's name.
-        names = {path.stem for path in Path(ROOT, ".claude").glob(
-            "automation/**/eval/*-tasks/**/*") if "-" in path.stem}
+        names = {path.stem for path in Path(ROOT, "autoloop").glob(
+            "**/eval/*-tasks/**/*") if "-" in path.stem}
         self.assertLessEqual(
             {t["name"] for t in eval_review.load_tasks()}, names,
             "a task's name needs a hyphen, to be found")
         named = subprocess.run(
             ["git", "-C", ROOT, "grep", "-lwiF"] +
             [part for name in sorted(names) for part in ("-e", name)] +
-            ["--", ".claude", ".github", "CLAUDE.md"],
+            ["--", "autoloop", ".claude", ".github", "CLAUDE.md"],
             capture_output=True, text=True, check=True).stdout.splitlines()
         hidden = eval_review.hidden(ROOT)
         left = [name for name in named

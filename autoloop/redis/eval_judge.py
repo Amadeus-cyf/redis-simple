@@ -63,7 +63,7 @@ import tempfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
-CORPUS = os.path.join(".claude", "automation", "eval")
+CORPUS = os.path.join("autoloop", "redis", "eval")
 MEASURE = os.path.join("scripts", "measure")
 TRUTHS = ("no-change", "regression", "gain")
 # What judge_benchmark.py can say about a run it judges. "none" and

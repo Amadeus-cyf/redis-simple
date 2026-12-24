@@ -119,13 +119,13 @@ class ForbiddenTest(unittest.TestCase):
             ".claude/agents/auto-design-review.md",
             ".claude/agents/auto-design.md",
             ".claude/agents/auto-improve.md",
-            "autoloop/engine/auto-research/eval_implement.py",
+            ".github/", "autoloop/engine/auto-research/eval_implement.py",
             "autoloop/engine/change_judge.py",
             "autoloop/engine/eval_change.py",
             "autoloop/engine/improve_evals.py",
             "autoloop/engine/improve_step.py",
             "autoloop/engine/review-fix/eval_review.py",
-            ".github/", "scripts/measure/"])
+            "scripts/measure/"])
 
     def test_a_definition_is_its_only_with_an_evaluation(self):
         # No evaluation, no proof: such a change would stay unmeasured.

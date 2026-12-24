@@ -101,7 +101,7 @@ EVALUATIONS = {
 DEFINITIONS = frozenset((REVIEW, FIX, RESEARCH))
 PROOF = re.compile(r"^Proof: *(" + "|".join(EVALUATIONS) +
                    r") +([a-z0-9][a-z0-9-]*)[ \t]*$", re.MULTILINE)
-SCRIPT = re.compile(r"\.claude/(?:automation|skills)/.+\.py")
+SCRIPT = re.compile(r"(?:autoloop|\.claude/skills)/.+\.py")
 # CI's check of the scripts' proofs, and the title of what it marks.
 UNITS = "Improve proofs"
 UNPROVEN = re.compile(r"unproven ([0-9a-f]{40})")

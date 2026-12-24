@@ -1900,7 +1900,8 @@ class NextStepTest(unittest.TestCase):
     def test_no_points_tag_in_auto_review_md(self):
         # The tag auto-review.md gives a round that raised no points, with
         # the decision's max_rounds as its N, as every round tag has.
-        path = os.path.join(DIRECTORY, "..", "agents", "auto-review.md")
+        path = os.path.join(
+            DIRECTORY, "..", "..", ".claude", "agents", "auto-review.md")
         with open(path) as file:
             text = " ".join(file.read().split())
         lines = [line.replace("<k>", "2").replace("<max_rounds>", "5")

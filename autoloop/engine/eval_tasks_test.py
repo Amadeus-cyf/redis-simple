@@ -73,8 +73,9 @@ class TakeTest(Repository):
             "server/b.cpp": "good\n", "autoloop/x.py": "good\n"})
         self.git("checkout", "-qb", "branch")
         # Main's files, as eval_edits.py reads them.
-        here = patch.object(eval_edits, "HERE", eval_edits.Path(
-            self.root) / "autoloop")
+        here = patch.multiple(
+            eval_edits, HERE=eval_edits.Path(self.root),
+            TASKS=eval_edits.Path(self.root) / "autoloop/redis")
         here.start()
         self.addCleanup(here.stop)
 
@@ -193,7 +194,8 @@ class TakeTest(Repository):
             DIFF.replace("server/a.cpp", script),
             locations=[{"path": script, "lines": [1, 1]}]), "review-eval")
         self.assertEqual((len(found), refused), (2, {}))
-        for path in (script, "autoloop/a/b/README.md"):
+        for path in (script, "autoloop/a/b/README.md",
+                     ".claude/automation/old.py"):
             self.assertTrue(eval_tasks.plain(path, "review-eval"), path)
             self.assertFalse(eval_tasks.plain(path, "edit-eval"), path)
         for path in ("autoloop/redis/eval/change-rubric.md",
@@ -205,7 +207,7 @@ class TakeTest(Repository):
                      "autoloop/../settings.py",
                      "autoloop/x.json", ".claude/settings.json",
                      ".claude/agents/auto-fix.md",
-                     ".claude/skills/x/SKILL.md", "a/autoloop/x.py"):
+                     ".claude/skills/x/SKILL.md", "a/.claude/automation/x.py"):
             self.assertFalse(eval_tasks.plain(path, "review-eval"), path)
 
     def test_a_slowdown_worth_finding_and_none_of_its_own(self):
@@ -316,8 +318,9 @@ class TakeTest(Repository):
         found = {}
         for evaluation, folder in (("review-eval", REVIEW),
                                    ("implementation-eval", IMPLEMENT)):
-            place = os.path.join(DIRECTORY, os.path.relpath(
-                folder, eval_tasks.PREFIX))
+            place = os.path.join(
+                eval_tasks.loop_paths.PROJECT,
+                os.path.relpath(folder, eval_tasks.PREFIX))
             for name in sorted(os.listdir(place)):
                 files = {}
                 for file in os.listdir(os.path.join(place, name)):
@@ -361,7 +364,7 @@ class VetTest(unittest.TestCase):
                     (place / f"{name}.json").write_text("{}")
             (into / "refused.json").write_text('{"older": "x"}')
             with patch.multiple(
-                    eval_edits, HERE=here, image=unittest.mock.DEFAULT,
+                    eval_edits, HERE=here, TASKS=here, image=unittest.mock.DEFAULT,
                     tells=lambda case, _: case["name"] == "good"), \
                     patch.object(eval_edits.subprocess, "run") as git, \
                     contextlib.redirect_stdout(io.StringIO()):

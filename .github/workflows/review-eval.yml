@@ -108,7 +108,7 @@ jobs:
           # The branch's new tasks, as data beside main's: its scorers stay.
           python3 autoloop/engine/eval_tasks.py take --evaluation review-eval \
             --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
-          cp -R added/tasks/. autoloop/
+          cp -R added/tasks/. autoloop/redis/
           mkdir -p definitions
           git show "${candidate}:.claude/agents/auto-review.md" > definitions/candidate.md
           cp .claude/agents/auto-review.md definitions/main.md
@@ -183,7 +183,7 @@ jobs:
           TASK: ${{ matrix.task }}
           LABEL: ${{ matrix.label }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/autoloop/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/autoloop/redis/
           python3 evaluator/autoloop/engine/review-fix/eval_review.py prepare \
             --task "${TASK}" --definition "${RUNNER_TEMP}/definitions/${LABEL}.md" \
             --into . --brief "${RUNNER_TEMP}/brief.md"
@@ -297,7 +297,7 @@ jobs:
           ATTEMPTS: ${{ needs.plan.outputs.attempts }}
           TASKS: ${{ inputs.tasks }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/redis/
           mkdir -p findings
           arguments=(--attempts "${ATTEMPTS}" --results results.json
                      --refused "${RUNNER_TEMP}/added/refused.json")

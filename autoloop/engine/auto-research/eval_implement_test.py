@@ -6,6 +6,7 @@ Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 
 import contextlib
 import io
+import itertools
 import json
 import os
 import re
@@ -117,9 +118,8 @@ class TasksTest(unittest.TestCase):
             self.assertIn(text, problems)
 
     def test_brief_uses_tools_at_the_task_base(self):
-        old = "autoloop/eval_idea.py"
-        new = "autoloop/redis/eval_idea.py"
-        for tool, other in ((old, new), (new, old)):
+        places = [folder + "eval_idea.py" for folder in eval_implement.TOOLS]
+        for tool, other in itertools.permutations(places, 2):
             with tempfile.TemporaryDirectory() as checkout:
                 path = os.path.join(checkout, tool)
                 os.makedirs(os.path.dirname(path))
@@ -128,7 +128,7 @@ class TasksTest(unittest.TestCase):
                 text = eval_implement.brief("Run " + other, checkout)
                 self.assertIn("Run " + tool, text)
                 self.assertIn(tool + " check", text)
-                self.assertNotIn(other, text)
+                self.assertNotRegex(text, r"(?<![\w/-])" + re.escape(other))
 
     def test_the_brief_names_no_task_plant_or_workload(self):
         with open(os.path.join(ROOT, ".claude", "agents",
@@ -194,8 +194,8 @@ class SnapshotTest(unittest.TestCase):
             for hidden in ("autoloop/redis/auto-research/eval/answer",
                            "autoloop/redis/review-fix/eval/answer",
                            "autoloop/engine/auto-research/eval_implement.py",
-                           "autoloop/redis/eval/answer",
-                           "autoloop/eval_implement.py"):
+                           ".claude/automation/eval/answer",
+                           ".claude/automation/eval_implement.py"):
                 self.assertNotIn(hidden, tracked)
                 self.assertFalse(os.path.exists(os.path.join(repo, hidden)))
             self.assertFalse(os.path.exists(
@@ -374,7 +374,7 @@ class SandboxTest(unittest.TestCase):
 
     def test_the_sandbox_holds_before_the_agent_starts(self):
         places = [self.workflow.index(text) for text in (
-            'automation/eval_sandbox.sh"\n',
+            'engine/eval_sandbox.sh"\n',
             "uses: anthropics/claude-code-action@",
             "path_to_claude_code_executable: "
             "${{ runner.temp }}/sandbox/claude\n")]

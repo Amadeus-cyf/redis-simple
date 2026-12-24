@@ -22,7 +22,7 @@ env:
 
 jobs:
   # A pull request whose paths nothing builds (Markdown, LICENSE, and
-  # .claude/, all "docs" to scripts/only_docs_changed.sh) runs the Quality job
+  # .claude/ or autoloop/, all "docs" to scripts/only_docs_changed.sh) runs the Quality job
   # alone, which runs for every change and tests the automation's scripts. A
   # push to main runs everything. This job also picks the runners of the
   # Build & Test, Release, and Sanitizers matrices.
@@ -214,7 +214,9 @@ jobs:
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
       - name: Test the automation's scripts
-        run: python3 -m unittest discover -s autoloop -p '*_test.py'
+        run: |
+          python3 -m unittest discover -s autoloop/engine -p '*_test.py'
+          python3 -m unittest discover -s autoloop/redis -p '*_test.py'
       # A change to the benchmark judge, or to its records, is scored on the
       # recorded runs with known answers (autoloop/redis/eval_judge.py).
       # main's copy of the script and main's records judge it, so a change

@@ -15,6 +15,7 @@ import eval_hidden as hidden
 import eval_hidden_write as write
 import eval_transcript
 
+PROJECT = Path(hidden.loop_paths.PROJECT)
 FIX = "review-fix/eval/edit-tasks/expire-overflow.json"
 REVIEW = "review-fix/eval/review-tasks/append-empty"
 CLEAN_REVIEW = "review-fix/eval/review-tasks/clean-operand"
@@ -356,7 +357,7 @@ class GradeTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 grade(self.RIGHT)
 
-    def unit(self, status):
+    def unit(self, status, place="autoloop/engine"):
         """unit_passes() when `docker run` ends so, and what it ran."""
         ran = []
 
@@ -367,13 +368,18 @@ class GradeTest(unittest.TestCase):
                     raise status
                 return subprocess.CompletedProcess(command, status)
             if "add" in command:
-                (Path(command[-2]) / "autoloop").mkdir(parents=True)
+                (Path(command[-2]) / place).mkdir(parents=True)
             return subprocess.CompletedProcess(command, 0)
         with patch.object(subprocess, "run", side_effect=run):
             try:
                 return hidden.unit_passes(self.UNIT, {"a": "good"}, "x"), ran
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 return type(error).__name__, ran
+
+    def test_the_test_goes_beside_the_scripts_of_its_base(self):
+        for place in ("autoloop/engine", ".claude/automation"):
+            _, ran = self.unit(0, place)
+            self.assertIn(f"/tree/{place}", ran[1])
 
     def test_only_docker_can_fail_without_an_answer(self):
         for status, result in (
@@ -461,7 +467,7 @@ class Tasks(unittest.TestCase):
         """A public task under another name."""
         path = write.folder_of(root, agent, name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        source = hidden.AUTOMATION / source
+        source = PROJECT / source
         if agent != "review":
             path.write_text(json.dumps(dict(
                 json.loads(source.read_text()), **fields)))
@@ -641,7 +647,7 @@ class WriteTest(Tasks):
                 self.assertIn(f"new-tasks/{agent}/", text)
             self.assertIn(f"Write {write.COUNTS[agent]} tasks", texts[0])
             for folder in write.PUBLIC_TASKS[agent]:
-                self.assertTrue((hidden.AUTOMATION / folder).is_dir(), folder)
+                self.assertTrue((PROJECT / folder).is_dir(), folder)
         self.assertLess(max(map(len, write.QUESTIONS.values())), 1500)
 
     def test_a_script_finds_a_bad_task(self):
@@ -650,7 +656,7 @@ class WriteTest(Tasks):
         for name, fields in (
                 ("good-task", {}), ("no-brief", {"brief": ""}),
                 ("same-lines", {"plant": json.loads(
-                    (hidden.AUTOMATION / FIX).read_text())["plant"]}),
+                    (PROJECT / FIX).read_text())["plant"]}),
                 ("no-base", {"base": "f" * 40}), ("two-graders",
                                                   {"unit": unit}),
                 ("no-grader", {"checks": []}),
@@ -699,7 +705,7 @@ class WriteTest(Tasks):
         for agent, folders in write.PUBLIC_TASKS.items():
             new, copies = self.root / f"new-{agent}", {}
             for folder in folders:
-                for path in (hidden.AUTOMATION / folder).iterdir():
+                for path in (PROJECT / folder).iterdir():
                     copies[f"copy-{path.stem}"[:30].rstrip("-")] = path.stem
                     self.take(new, agent, f"copy-{path.stem}"[:30].rstrip(
                         "-"), path, base=write.head())
@@ -986,7 +992,7 @@ class WorkflowTest(unittest.TestCase):
                  ".github/workflows/hidden-write.yml"]
         self.assertEqual(coordinator.protected_paths(names), names)
         self.assertEqual(hidden.improve_step.forbidden(
-            [{"filename": f"autoloop/{name}.py",
+            [{"filename": f"autoloop/engine/{name}.py",
               "status": "modified"}
              for name in ("eval_hidden", "eval_hidden_write")]),
             ["autoloop/engine/eval_hidden.py",

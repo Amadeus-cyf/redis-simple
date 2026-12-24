@@ -97,7 +97,7 @@ Each task is a file `new-tasks/fix/<name>.json`:
     ["GET", "k"], "is": "$-1\\r\\n"}, with `starts` or `has` in place of `is`
     for a part of the reply; or
   - `unit`: {"test": the text of a Python unittest file that imports the
-    scripts of `autoloop/`, "run": "Class.test_name"}.
+    scripts of `autoloop/engine/`, "run": "Class.test_name"}.
   It has to accept every right answer, not only the original's wording.
 - `about`: one sentence for the owner: what a careless answer gets wrong.
 
@@ -224,7 +224,7 @@ DOUBTED = {"type": "object", "additionalProperties": False,
 def filled(template, agent, **values):
     return string.Template(template).substitute(
         agent=agent, name=hidden.AGENTS[agent], format=FORMATS[agent],
-        public=", ".join(f"`autoloop/{folder}/`"
+        public=", ".join(f"`autoloop/redis/{folder}/`"
                          for folder in PUBLIC_TASKS[agent]), **values)
 
 

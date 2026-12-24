@@ -75,7 +75,8 @@ def plain(path, evaluation=""):
             not ANSWERS.search(path)):
         parts = parts[1:]
     return (bool(re.fullmatch(r"[A-Za-z0-9._/+-]{1,200}", path)) and
-            not {"", ".", "..", ".git", ".claude"} & set(parts))
+            not {"", ".", "..", ".git", ".claude"} & set(parts) and
+            parts[0] != "autoloop")
 
 
 def checked(path, content, cwd=DIRECTORY, evaluation=""):

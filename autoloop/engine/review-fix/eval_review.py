@@ -66,12 +66,10 @@ SEVERITIES = ("must-fix", "should-fix", "nit")
 # tests that name a task (HiddenAnswersTest finds a file missing here). A
 # task's base may be later than older tasks, whose answers it then carries,
 # in either layout of the folders.
-HIDDEN = ("autoloop/**/eval",
-          "autoloop/**/eval_*.py",
-          "autoloop/**/README.md",
-          "autoloop/**/finds_test.py",
-          "autoloop/engine/coordinator_test.py",
-          "autoloop/engine/improve_evals_test.py",
+HIDDEN = (*(f"{root}/**/{name}" for root in ("autoloop",
+                                             ".claude/automation")
+            for name in ("eval", "eval_*.py", "README.md", "finds_test.py",
+                         "coordinator_test.py", "improve_evals_test.py")),
           ".claude/skills/evaluate-autoresearch",
           ".github/workflows/review-eval.yml")
 # How far from a planted defect's lines a point may land and still be on

@@ -235,7 +235,7 @@ def replies(case, files, source):
         folder = Path(tmp)
         tree, binary = folder / "source", folder / "server"
         shutil.copytree(source, tree, symlinks=True, ignore=shutil.ignore_patterns(
-            ".git", "build", ".github", ".claude"))
+            ".git", "build", ".github", ".claude", "autoloop"))
         checker = folder / "check.py"
         shutil.copyfile(eval_commands.__file__, checker)
         steps = folder / "checks.json"
@@ -334,7 +334,7 @@ def vet(into):
             refused[path.stem] = ("its replies do not fail on the broken "
                                   "files and pass on main's good ones, or "
                                   "CMake does not configure them")
-            (HERE / path.relative_to(root)).unlink()
+            (TASKS / path.relative_to(root)).unlink()
             path.unlink()
             print(f"Refused `{path.stem}`: {refused[path.stem]}.")
     (into / "refused.json").write_text(json.dumps(refused, indent=1))

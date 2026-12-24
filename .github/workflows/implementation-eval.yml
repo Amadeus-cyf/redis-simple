@@ -112,7 +112,7 @@ jobs:
           # The branch's new tasks, as data beside main's: its scorers stay.
           python3 autoloop/engine/eval_tasks.py take --evaluation implementation-eval \
             --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
-          cp -R added/tasks/. autoloop/
+          cp -R added/tasks/. autoloop/redis/
           mkdir -p definitions
           definition=.claude/agents/auto-research.md
           # Historical candidates used a single agent for research and repairs.
@@ -223,11 +223,11 @@ jobs:
           LABEL: ${{ matrix.label }}
         run: |
           evaluator="${RUNNER_TEMP}/evaluator/autoloop"
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." "${evaluator}/"
-          python3 "${evaluator}/auto-research/eval_implement.py" prepare --task "${TASK}" --into . \
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." "${evaluator}/redis/"
+          python3 "${evaluator}/engine/auto-research/eval_implement.py" prepare --task "${TASK}" --into . \
             --definition "${RUNNER_TEMP}/definitions/${LABEL}.md" --brief "${RUNNER_TEMP}/brief.md"
-          python3 "${evaluator}/coordinator.py" output --name text --file "${RUNNER_TEMP}/brief.md"
-          python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import coordinator; print("schema=" + json.dumps(coordinator.report_schema({"agent": coordinator.AGENTS["implement"], "action": "implement"}), separators=(",", ":")))' "${evaluator}" >> "$GITHUB_OUTPUT"
+          python3 "${evaluator}/engine/coordinator.py" output --name text --file "${RUNNER_TEMP}/brief.md"
+          python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import coordinator; print("schema=" + json.dumps(coordinator.report_schema({"agent": coordinator.AGENTS["implement"], "action": "implement"}), separators=(",", ":")))' "${evaluator}/engine" >> "$GITHUB_OUTPUT"
           # The tasks' answers leave the disk before the agent starts.
           rm -rf "${RUNNER_TEMP}/evaluator" "${RUNNER_TEMP}/added"
       - name: Implement
@@ -331,7 +331,7 @@ jobs:
         env:
           TASK: ${{ matrix.task }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/autoloop/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/autoloop/redis/
           mkdir -p run out
           [[ -f run/change.diff ]] || : > run/change.diff
           report=()
@@ -381,7 +381,7 @@ jobs:
           ATTEMPTS: ${{ inputs.attempts }}
           TASKS: ${{ inputs.tasks }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/redis/
           # Each run's folder gets its change, report, transcript, and
           # measurement, under the name eval_implement.py reads.
           mkdir -p runs

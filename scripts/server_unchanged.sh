@@ -11,7 +11,7 @@
 # build_latest_redis.sh, benchmark.yml, and this script). Everything else
 # cannot: docs, tests and their helpers, the test client library (cli/, which
 # only tests link), the integration and fuzz targets, microbenchmarks, other
-# workflows, other scripts, and .claude/. No paths at all count as a change:
+# workflows, other scripts, .claude/, and autoloop/. No paths at all count as a change:
 # the caller could not list them.
 set -euo pipefail
 found=0
@@ -25,7 +25,7 @@ while IFS= read -r path || [[ -n "${path}" ]]; do
     CMakeLists.txt | */CMakeLists.txt | CMakePresets.json | cmake/* | \
       third_party/* | .gitmodules)
       exit 1 ;;
-    cli/* | integration/* | fuzz/* | benchmarks/* | .claude/*) ;;
+    cli/* | integration/* | fuzz/* | benchmarks/* | .claude/* | autoloop/*) ;;
     *_test.cpp | *_test_util.h) ;;
     *.c | *.cc | *.cpp | *.h | *.hpp) exit 1 ;;
     *) ;;

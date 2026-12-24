@@ -127,7 +127,7 @@ SECTION = 2000        # characters of each section of a merged one's body
 POSTED_ON = 15        # driven pull requests whose posts are read
 
 # What an improve pull request changes: the automation, and docs anywhere.
-ALLOWED = re.compile(r"\.claude/(?:agents|automation|skills)/.+|.+\.md")
+ALLOWED = re.compile(r"(?:\.claude/(?:agents|skills)|autoloop)/.+|.+\.md")
 # What it may not change. A path that ends in "/" covers its folder.
 FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              ".claude/agents/auto-improve.md",
@@ -147,7 +147,7 @@ EVAL_INPUTS = ("autoloop/redis/eval/",
                "autoloop/redis/auto-research/eval/")
 # The evaluations' scorers and the sandbox their agent runs in
 # (eval_sandbox.sh). Their tests may change with what they test.
-SCORER = re.compile(r"autoloop/(?:[\w-]+/)?eval_\w+\.(?:py|sh)")
+SCORER = re.compile(r"autoloop/(?:[\w-]+/){1,2}eval_\w+\.(?:py|sh)")
 GUARDED = "autoloop/engine/coordinator.py"
 # The coordinator's caps and guardrails, and its check of an improve pull
 # request and brief for the improve agent, compared by every statement

@@ -206,7 +206,7 @@ class PublicationTest(unittest.TestCase):
     def test_the_definitions_name_the_tags(self):
         # Claude's agents give their new pull requests the tags Codex's
         # get, and the review agent checks the same ones.
-        agents = Path(__file__).resolve().parents[1] / "agents"
+        agents = Path(__file__).resolve().parents[2] / ".claude/agents"
         text = {name: (agents / f"{name}.md").read_text(encoding="utf-8")
                 for name in ("auto-fix", "auto-research", "auto-review")}
         self.assertIn(f"`{impl.FIX_TAG}Area: what changes`", text["auto-fix"])

@@ -98,7 +98,10 @@ MARKER = "<!-- auto-research:review-loop -->"
 # so a review edited in place keeps the row its earlier tag had.
 VERSIONS = "<!-- auto-research:review-loop-versions "
 TITLE = "🔍 **Review loop**"
-STAMP = ("<sub>Edited in place by `autoloop/engine/review-fix/review_loop.py` from "
+# The second is where the script was, in the comments of older pull requests.
+EDITED = tuple(f"<sub>Edited in place by `{folder}/" for folder in (
+    "autoloop", ".claude/automation"))
+STAMP = (EDITED[0] + "engine/review-fix/review_loop.py` from "
          "this pull request's tagged reviews and replies, {time} UTC.</sub>")
 REVIEW_PREFIXES = ("🔍", "[review agent]", "Automated review")
 IMPLEMENTATION_PREFIXES = ("🛠", "[implementation agent]")
@@ -285,7 +288,7 @@ def generated_table(comment, publisher=None):
     lines = (comment.get("body") or "").rstrip().splitlines()
     return (len(lines) >= 7 and lines[0] == TITLE and lines[-1] == MARKER
             and lines[-2].startswith(VERSIONS) and lines[-2].endswith(" -->")
-            and lines[-3].startswith("<sub>Edited in place by `autoloop/")
+            and lines[-3].startswith(EDITED)
             and "| Round | Head | Verdict | Points | Review |" in lines)
 
 
