@@ -357,3 +357,6 @@
 - 2026-12-24 · #249 · the Claude GitHub App's push of edits to hidden-write.yml and hidden-check.yml was refused (no `workflows` permission), rest pushed without them · 1 push refused, 1 accepted, patch for points 1.2 and 1.4 left in issuecomment-8028558683
 - 2026-12-24 · #249 · actions/download-artifact@v8 extracts while it downloads and checks the digest afterwards, so a failed download can leave part of an artifact on disk; an `always()` upload with `overwrite: true` after it must also check that the producing step was reached (`steps.<id>.outcome != 'skipped'`) · read from the action's source, not seen in a run
 - 2026-12-24 · #249 · review_loop.py's table lists a point as fixed when its reply says the edit is only in a patch for the owner · 2 of 5 points shown as fixed but not pushed
+- 2026-12-24 · #248 · model_quota.py imports designs at the top, but automation.yml runs it with `python3 -I` (stdin and by path), so the quota step fails after every agent run and usage limits are logged as failures · must-fix, 3 workflow calls affected, not caught by CI
+- 2026-12-24 · #248 · round 1's points checked on 9eb9491 · 11 of 11 verified and resolved
+- 2026-12-24 · #248 · the description's limits miss the two-run hold on a phase and the LGTM exception to closing a design · nit
