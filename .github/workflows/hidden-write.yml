@@ -49,13 +49,15 @@ jobs:
           submodules: true
           persist-credentials: false
       # A rerun of the failed jobs goes on from the tasks written before a
-      # usage limit. There are none when it stopped before the first.
+      # usage limit. There are none when it stopped before the first: a
+      # pattern may match nothing, and a download that fails still ends the
+      # job here, before a new writer could replace them.
       - name: Take what an earlier attempt wrote
         if: github.run_attempt > 1
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          name: written-${{ matrix.agent }}
+          pattern: written-${{ matrix.agent }}
+          merge-multiple: true
           path: new-tasks
       # To compare replies with Redis', which the sandbox cannot download.
       - name: Find the latest Redis
@@ -107,10 +109,11 @@ jobs:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           [[ -f "${TRANSCRIPT}" ]] || exit 0
-          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
-            | .rate_limit_info | select(.status == "rejected")
-            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
-          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
       # The transcript holds the report too. The action's output with it may
       # not go through `env:`, which GitHub prints in the log.
       - name: Keep the transcript
@@ -120,8 +123,10 @@ jobs:
         run: |
           mkdir -p "${RUNNER_TEMP}/run"
           [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+      # Not when the job ended before the agent: a download cut short leaves
+      # some of an earlier attempt's tasks, which would replace them all.
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.claude.outcome != 'skipped'
         with:
           name: written-${{ matrix.agent }}
           path: new-tasks/
@@ -250,10 +255,11 @@ jobs:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           [[ -f "${TRANSCRIPT}" ]] || exit 0
-          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
-            | .rate_limit_info | select(.status == "rejected")
-            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
-          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
       # The transcript holds the report too. The action's output with it may
       # not go through `env:`, which GitHub prints in the log.
       - name: Keep the transcript

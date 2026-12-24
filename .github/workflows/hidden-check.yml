@@ -176,10 +176,11 @@ jobs:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           [[ -f "${TRANSCRIPT}" ]] || exit 0
-          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
-            | .rate_limit_info | select(.status == "rejected")
-            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
-          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
       - name: Keep the answer
         if: always()
         env:
@@ -255,10 +256,11 @@ jobs:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           [[ -f "${TRANSCRIPT}" ]] || exit 0
-          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
-            | .rate_limit_info | select(.status == "rejected")
-            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
-          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
       - name: Keep the answer
         if: always()
         env:
@@ -369,6 +371,18 @@ jobs:
             --permission-mode dontAsk
             --strict-mcp-config
             --json-schema '${{ needs.plan.outputs.answers_schema }}'
+      # Only the time: a log here must not name a task.
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
 
   record:
     needs: [plan, grade, judge]
