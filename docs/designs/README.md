@@ -1,0 +1,40 @@
+# Designs of large Redis features
+
+A Redis feature too large for one pull request (replication, cluster,
+pub/sub) starts here, as `docs/designs/<name>.md`. A design on `main` is
+approved: its phases may be built, one pull request each.
+
+1. The design agent ([auto-design](../../.claude/agents/auto-design.md))
+   chooses the feature, or takes the one the owner asked for, and opens the
+   design as a pull request of its own.
+2. The design review agent
+   ([auto-design-review](../../.claude/agents/auto-design-review.md)) checks
+   it with three independent reviewers: against Redis, against this server,
+   and phase by phase. The two agents have three rounds and a final check to
+   agree. A design they do not agree on is closed and never reaches the
+   owner.
+3. The owner approves it by merging it, closes it, or comments to have it
+   changed. The agents check that change too, but no longer close the
+   design.
+4. The research agent builds the first phase whose needs are built. That
+   pull request also sets the phase's `Status` to `built`, so the document
+   always says how far `main` is. The usual reviews, CI and benchmark apply,
+   and the owner merges each phase.
+
+A phase that shows the design to be wrong corrects the document first. That
+correction goes through steps 2 and 3 again.
+
+## Form
+
+[designs.py](../../.claude/automation/designs.py) reads the phases. The form
+is in [auto-design.md](../../.claude/agents/auto-design.md#the-form), and
+this checks it:
+
+```sh
+python3 .claude/automation/designs.py check
+```
+
+To change an approved design by hand, open a pull request as usual. To stop
+one, delete its file or close the open phase without merging: no other phase
+of it starts until the owner asks for it
+([how](../../.claude/automation/auto-research/README.md#large-features)).

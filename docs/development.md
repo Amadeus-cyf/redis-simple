@@ -39,8 +39,10 @@ Project management files are checked in:
   checks a change needs before a pull request. `.agents/skills` links to the
   same folder for agents that look there.
 - `.claude/agents/` for `auto-research` (new PRs), `auto-review` (independent
-  reviews) and `auto-fix` (repairs and follow-up). See `.claude/automation/` for the
-  shared coordinator and [automation guide](../.claude/automation/README.md).
+  reviews), `auto-fix` (repairs and follow-up), and `auto-design` with
+  `auto-design-review` (the [designs](designs/README.md) of large Redis
+  features). See `.claude/automation/` for the shared coordinator and
+  [automation guide](../.claude/automation/README.md).
   The [research guide](../.claude/automation/auto-research/README.md) and
   [review and fix guide](../.claude/automation/review-fix/README.md) cover
   each loop's decisions, tests and evaluation tasks.

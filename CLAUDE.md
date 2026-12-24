@@ -822,11 +822,17 @@ Before committing, run the relevant build and tests.
   judge pass.
 - Research opens `auto/` PRs titled `[autoresearch] Area: what changes`,
   with at most two open. The review loop can review one PR while it
-  fixes a different one. The four definitions in `.claude/agents/`
+  fixes a different one. The definitions in `.claude/agents/`
   separate responsibilities. `auto-research.md` owns `implement` and
   `upgrade` through initial handoff. `auto-review.md` owns `review` and
   `final-check`. `auto-fix.md` owns repairs, CI fixes, `ready` and `close`.
   `auto-improve.md` owns `improve`, the week's improvement (below).
+  A Redis feature too large for one pull request starts as a design in
+  `docs/designs/`: `auto-design.md` owns `design` and answers its reviews,
+  `auto-design-review.md` reviews it, and the owner sees it only once they
+  agree. It gets three rounds at any length (`designs.ROUNDS`), and is
+  closed when they end without an LGTM. Merging it approves it, and
+  `auto-research.md` then builds one phase a pull request (`designs.py`).
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as
@@ -861,9 +867,10 @@ Before committing, run the relevant build and tests.
   and changes one back to draft after a review with points, and an LGTM
   leaves it ready; a draft the owner made after an LGTM or a round that
   raised no points is not reviewed until they mark it ready. Every pull
-  request it drives gets N rounds by size (`ROUNDS_BY_SIZE`: 3, 5, 7),
-  never fewer than the largest N a round was tagged with, with at most N+1
-  counted reviews and N counted fixes; keep `auto-review.md`,
+  request it drives, but for a design (above), gets N rounds by size
+  (`ROUNDS_BY_SIZE`: 3, 5, 7), never fewer than the largest N a round was
+  tagged with, with at most N+1 counted reviews and N counted fixes; keep
+  `auto-review.md`,
   `auto-fix.md` and the counting rules in
   `.claude/automation/review-fix/README.md` in step with `review_step.py`.
   `.claude/automation/routine-prompt.md` is the routine's prompt: the
@@ -1001,8 +1008,9 @@ Before committing, run the relevant build and tests.
   the models, which the next turn's brief carries. An improve pull
   request changes only `.claude/agents/`, `.claude/automation/`,
   `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
-  and never `REVIEW.md`, the step's own files, an evaluation's scorer,
-  sandbox or existing inputs, or the coordinator's caps, guardrails,
+  and never `REVIEW.md`, the step's own files, a definition no evaluation
+  covers (the design agents'), an evaluation's scorer, sandbox or existing
+  inputs, or the coordinator's caps, guardrails,
   check of it and brief for it (`improve_step.forbidden`, which
   `coordinator.pull_facts` applies at every step: one that does goes to
   the owner). The variable `AUTO_IMPROVE` set to `off` leaves every turn

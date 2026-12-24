@@ -42,9 +42,11 @@ def pull_data():
                     "2026-12-22T11:00:00Z", in_reply_to_id=to,
                     pull_request_review_id=3)
     return {
-        "pull": {"number": 8, "head": {"sha": NEXT}, "additions": 5,
-                 "deletions": 5, "created_at": "2026-12-20T01:00:00Z",
+        "pull": {"number": 8, "head": {"sha": NEXT, "ref": "auto/x"},
+                 "additions": 5, "deletions": 5,
+                 "created_at": "2026-12-20T01:00:00Z",
                  "merged_at": "2026-12-23T01:00:00Z"},
+        "files": [],
         "reviews": [
             post(1, "🔍 **Review agent** · round 1 of 3 · head "
                  f"{HEAD[:7]}\n\nText.", "2026-12-22T10:00:00Z",

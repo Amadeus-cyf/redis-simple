@@ -210,6 +210,23 @@ class ReadOnlyTest(unittest.TestCase):
             claude.main()
         return out.read_text() if out.exists() else ""
 
+    def test_a_phases_reviewer_is_told_of_its_design(self):
+        os.chdir(self.folder)
+        self.addCleanup(os.chdir, HERE)
+        Path("review-input").mkdir()
+        for branch, told in (("auto/phase-pub-sub-2-7", True),
+                             ("auto/new", False)):
+            Path("review-input/context.json").write_text(json.dumps(
+                {"step": dict(fixtures.STEP, branch=branch)}))
+            out = self.folder / "prompt"
+            out.unlink(missing_ok=True)
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(out)), \
+                    patch("sys.argv", ["claude_review.py", "prompt"]):
+                claude.main()
+            text = out.read_text()
+            self.assertIn(claude.PROMPT, text)
+            self.assertEqual(coordinator.PHASE_REVIEW in text, told)
+
     def test_read_only_reviews_wait_for_the_owners_switch(self):
         # Until the owner sets READ_ONLY_REVIEWS (with REVIEW_PUBLISH_TOKEN),
         # the review agent runs as an agent job, so merging this breaks no
@@ -280,9 +297,11 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", post)
         self.assertIn("needs.review_input.outputs.snapshot", post)
         self.assertIn("REVIEW_PUBLISH_TOKEN:", post)
-        self.assertIn('["auto-research", "auto-improve", "auto-fix", '
+        self.assertIn('["auto-research", "auto-design", '
+                      '"auto-design-review", "auto-improve", "auto-fix", '
                       '"smoke"]', workflow)
-        self.assertIn("agent_2 == 'auto-fix'", workflow)
+        self.assertIn('["auto-fix", "auto-design", "auto-design-review"]\'), '
+                      "needs.decide.outputs.agent_2)", workflow)
         record = workflow.split("\n  record:\n")[1]
         self.assertIn("agent_2, review_input, reviewer, review_post", record)
         self.assertEqual(record.count("needs.review_input.result != 'success'"), 2)

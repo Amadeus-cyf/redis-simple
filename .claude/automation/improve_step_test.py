@@ -108,12 +108,16 @@ class ForbiddenTest(unittest.TestCase):
             ".github/workflows/ci.yml", ".github/dependabot.yml",
             "scripts/measure/judge_benchmark.py",
             ".claude/agents/auto-improve.md",
+            ".claude/agents/auto-design.md",
+            ".claude/agents/auto-design-review.md",
             ".claude/automation/improve_step.py",
             ".claude/automation/change_judge.py",
             ".claude/automation/improve_evals.py",
             ".claude/automation/eval_change.py",
             ".claude/automation/review-fix/eval_review.py",
             ".claude/automation/auto-research/eval_implement.py"), [
+            ".claude/agents/auto-design-review.md",
+            ".claude/agents/auto-design.md",
             ".claude/agents/auto-improve.md",
             ".claude/automation/auto-research/eval_implement.py",
             ".claude/automation/change_judge.py",
@@ -122,6 +126,14 @@ class ForbiddenTest(unittest.TestCase):
             ".claude/automation/improve_step.py",
             ".claude/automation/review-fix/eval_review.py",
             ".github/", "scripts/measure/"])
+
+    def test_a_definition_is_its_only_with_an_evaluation(self):
+        # No evaluation, no proof: such a change would stay unmeasured.
+        folder = os.path.join(coordinator.ROOT, ".claude", "agents")
+        for name in sorted(os.listdir(folder)):
+            path = f".claude/agents/{name}"
+            proven = path in coordinator.improve_evals.DEFINITIONS
+            self.assertEqual(self.names(path) == [], proven, path)
 
     def test_the_rest_of_the_automation_is_its_to_change(self):
         self.assertEqual(self.names(

@@ -45,7 +45,8 @@ fix agent's turn and a pull request ready for review the review
 agent's (next_step.py): where a review is due on a draft, `Now:` reads
 `waiting for the fix agent to mark it ready for review round
 <k>` (or `for the final check`); after an LGTM, a draft is the owner's, so
-there it waits for the owner to mark it ready.
+there it waits for the owner to mark it ready. A design whose rounds ended
+without an LGTM waits for the design agent to close it.
 
 The review agent may edit a review in place, as when a not-ready final check
 becomes the LGTM. GitHub's REST API keeps neither the earlier body nor the
@@ -82,6 +83,7 @@ import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import designs  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 from review_body import (CHECKS, HEADING, SEVERITIES,  # noqa: E402
@@ -771,6 +773,9 @@ class Loop:
                 used = max(e["round"] for e in self.pr["reviews"]
                            if e["kind"] == "round")
                 return due(f"review round {used + 1}")
+            if last["not_ready"] and review_step.without_agreement(self.pr):
+                return ("waiting for the design agent to close it: its "
+                        "rounds ended without agreement" + draft)
             if answered and last["not_ready"] and draft:
                 return "left to the owner, who marks it ready" + draft
             if answered:
@@ -813,8 +818,8 @@ def _cell(text):
 def facts(data):
     """The pull request as next_step.py reads it: its tagged reviews (with
     their inline points, so a round's no_points is read as next_step.py
-    reads it), its open threads, its posts, its commits and its changed
-    lines."""
+    reads it), its open threads, its posts, its commits, its changed lines
+    and whether it is a design."""
     pull = data["pull"]
     return {"reviews": review_step.review_events(data["reviews"],
                                                data["review_comments"]),
@@ -823,7 +828,9 @@ def facts(data):
                                      data["review_comments"]),
             "commits": review_step.branch_commits(data["commits"]),
             "changed": (pull.get("additions") or 0) + (
-                pull.get("deletions") or 0)}
+                pull.get("deletions") or 0),
+            "design": designs.is_design(
+                pull["head"]["ref"], review_step.changed_names(data["files"]))}
 
 
 def counts(data):
@@ -909,10 +916,15 @@ class Writer:
 
 def gather(rest, repository, number, reviews=None):
     """What Loop reads of a pull request. `reviews` are its reviews, when
-    the caller has read them."""
+    the caller has read them. Only a design's branch needs its files, which
+    say whether it is a design (designs.is_design)."""
     base = f"repos/{repository}"
+    pull = rest.get(f"{base}/pulls/{number}")
     return {
-        "pull": rest.get(f"{base}/pulls/{number}"),
+        "pull": pull,
+        "files": (rest.get_all(f"{base}/pulls/{number}/files")
+                  if pull["head"]["ref"].startswith(designs.BRANCHES)
+                  else []),
         "reviews": (rest.get_all(f"{base}/pulls/{number}/reviews")
                     if reviews is None else reviews),
         "review_comments": rest.get_all(f"{base}/pulls/{number}/comments"),

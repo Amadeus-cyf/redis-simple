@@ -32,7 +32,9 @@ Without --loop, show the combined queue for older callers and diagnostics.
                 head is "no-gain" on the targets its body names, and no
                 earlier head passed on them (or one did, and a commit was
                 dropped or reverted for it since): the fix agent
-                closes it, an auto/ one or a labeled one
+                closes it, an auto/ one or a labeled one. Or the rounds
+                of a design that never had an LGTM ended: the design agent
+                closes it (designs.py)
   ready         a review is due, but the pull request is a draft whose turn
                 is the fix agent's (mark_ready: before its first
                 review, an opted-in one's too, or after a review that asks
@@ -120,7 +122,9 @@ the final check) and N fixes of what reviews asked for (counted); past
 them, it is left to the owner. A review that only re-checks merges of the
 base after an LGTM (merge_only) does not count, nor does a fix that only
 merges the base, fixes CI or the benchmark, or answers the owner's
-comment. An LGTM on the head ends the loop.
+comment. An LGTM on the head ends the loop. A design (designs.py) gets three
+rounds at any length, and one that never had an LGTM is closed when they
+end, not left to the owner.
 
 A merge comes before every other step, on any pull request: the first one
 in that order that needs a merge (merge_fix) is handled before the others'

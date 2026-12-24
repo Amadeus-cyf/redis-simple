@@ -43,7 +43,7 @@ def recorded(number):
 
 
 def data_of(responses, number):
-    return {"pull": responses[f"{BASE}/pulls/{number}"],
+    return {"pull": responses[f"{BASE}/pulls/{number}"], "files": [],
             "reviews": responses[f"{BASE}/pulls/{number}/reviews"],
             "review_comments": responses[f"{BASE}/pulls/{number}/comments"],
             "issue_comments": responses[f"{BASE}/issues/{number}/comments"],
@@ -99,8 +99,8 @@ class Synthetic:
             "pull": {"number": 7, "state": "open", "draft": draft,
                      "merged": False, "merged_at": None,
                      "head": {"sha": commits[-1], "ref": branch}},
-            "reviews": [], "review_comments": [], "issue_comments": [],
-            "commits": [{"sha": sha} for sha in commits]}
+            "files": [], "reviews": [], "review_comments": [],
+            "issue_comments": [], "commits": [{"sha": sha} for sha in commits]}
 
     def _time(self):
         self.minute += 1
@@ -451,6 +451,48 @@ class SyntheticTest(unittest.TestCase):
                          "agent to mark it ready for review round 4")
         pull.data["pull"]["draft"] = False
         self.assertEqual(pull.table()[1], "waiting for review round 4")
+
+    def test_a_design_has_three_rounds_then_is_closed(self):
+        pull = Synthetic(A, B, draft=True, branch="auto/design-2026-12-01-5")
+        pull.data["files"] = [{"filename": "docs/designs/a.md"}]
+        pull.data["pull"].update(additions=450, deletions=0)
+        for k in (1, 2, 3):
+            pull.review(f"🔍 **Review agent** · round {k} of 3 · head aaaaaaa",
+                        ["must-fix"])
+            pull.comment(f"🛠️ **Implementation agent** · fixed in bbbbbb{k}")
+        body = pull.render()
+        self.assertIn("Caps: 3 of 3 rounds used; 3 of 4 reviews, 3 of 3 "
+                      "fixes", body)
+        self.assertEqual(table(body)[1], "waiting for the fix agent to mark "
+                         "it ready for the final check")
+        pull.review("🔍 **Review agent** · final check · head bbbbbbb · not "
+                    "ready after 3 rounds")
+        self.assertEqual(pull.table()[1], "waiting for the design agent to "
+                         "close it: its rounds ended without agreement "
+                         "(draft)")
+        # A branch with other files is no design: N is by its size.
+        pull.data["files"].append({"filename": "server/server.cpp"})
+        self.assertIn("Caps: 3 of 5 rounds used", pull.render())
+
+    def test_an_agreed_design_is_left_to_the_owner(self):
+        pull = Synthetic(A, B, draft=True, branch="auto/phase-a-2-77")
+        pull.data["files"] = [{"filename": "docs/designs/a.md"}]
+        pull.review("🔍 **Review agent** · round 1 of 3 · head aaaaaaa")
+        pull.review("🔍 **Review agent** · LGTM · head aaaaaaa")
+        pull.review("🔍 **Review agent** · final check · head bbbbbbb · not "
+                    "ready after 1 rounds")
+        self.assertEqual(pull.table()[1], "left to the owner (draft)")
+
+    def test_only_a_designs_branch_reads_its_files(self):
+        responses = recorded(142)
+        self.assertEqual(review_loop.gather(
+            FakeRest(responses), REPOSITORY, 142)["files"], [])
+        files = [{"filename": "docs/designs/a.md"}]
+        responses[f"{BASE}/pulls/142"]["head"]["ref"] = "auto/phase-a-2-77"
+        responses[f"{BASE}/pulls/142/files"] = files
+        data = review_loop.gather(FakeRest(responses), REPOSITORY, 142)
+        self.assertEqual(data["files"], files)
+        self.assertTrue(review_loop.facts(data)["design"])
 
     def test_judge_change_left_to_the_owner(self):
         pull = Synthetic(A)

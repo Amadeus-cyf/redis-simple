@@ -9,6 +9,10 @@ every turn (weekly). The coordinator holds the agents while that count
 runs ahead of an even pace (pace), so the quota lasts until its reset: a
 week's quota used up in three days stopped every agent for the other four
 (2026-12-18 to 2026-12-22).
+
+automation.yml also runs this file on its own (`python3 -I`), where no
+module beside it is found: import those only in the functions that use
+them.
 """
 
 import datetime
@@ -147,9 +151,14 @@ def main():
 
 
 def eligible(step, head, branch, main):
-    """Only handle steps whose exact destination can be checked again."""
+    """Only handle steps whose exact destination can be checked again, and
+    no design or phase of one (designs.py): Codex is not told of the design
+    and cannot change it."""
+    import designs  # Not found when the workflow runs this file on its own.
     action, pr = step.get("action"), step.get("pr")
     if step.get("dispatch") or step.get("merge") or step.get("ci_errors"):
+        return False
+    if step.get("phase") or (branch or "").startswith(designs.BRANCHES):
         return False
     if pr is None:
         if action == "fix-ci":

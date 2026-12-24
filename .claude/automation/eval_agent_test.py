@@ -143,7 +143,7 @@ class EvidenceTest(unittest.TestCase):
         rest.get.return_value = [fork, pull]
         rest.get_all.return_value = []
         self.assertEqual(evidence.recent(rest, 5), [10])
-        data = {"pull": pull, "reviews": [], "commits": [],
+        data = {"pull": pull, "files": [], "reviews": [], "commits": [],
                 "issue_comments": [], "review_comments": []}
         with mock.patch.object(evidence.review_loop, "gather", return_value=data):
             result = evidence.observe(rest, 10, fixtures.NOW, [])
@@ -178,7 +178,7 @@ class EvidenceTest(unittest.TestCase):
                        "user": {"login": "github-actions[bot]"},
                        "body": "<!-- benchmark-workflow -->\n"
                        f"head `{head}` from [run {run}] **Verdict: incomplete**"}
-            data = {"pull": pull, "reviews": [], "commits": [],
+            data = {"pull": pull, "files": [], "reviews": [], "commits": [],
                     "issue_comments": [comment], "review_comments": []}
             with mock.patch.object(evidence.review_loop, "gather", return_value=data):
                 row = evidence.observe(rest, 179, fixtures.NOW, dispatches)
@@ -219,7 +219,7 @@ class EvidenceTest(unittest.TestCase):
         data = {"pull": {"number": 1, "head": {"sha": HEAD, "ref": "feature",
                          "repo": {"full_name": evidence.REPOSITORY}},
                          "state": "open", "body": "Benchmark-Targets: " + TARGET},
-                "reviews": [], "issue_comments": [], "review_comments": [],
+                "files": [], "reviews": [], "issue_comments": [], "review_comments": [],
                 "commits": []}
         with mock.patch.object(evidence.review_loop, "gather", return_value=data):
             row = evidence.observe(fixtures.FakeRest({}), 1, fixtures.NOW, [])
@@ -244,7 +244,7 @@ class EvidenceTest(unittest.TestCase):
         rest = mock.Mock()
         rest.get.return_value = [labeled, plain, fork]
         self.assertEqual(evidence.recent(rest, 5), [192])
-        data = {"pull": labeled, "reviews": [], "issue_comments": [],
+        data = {"pull": labeled, "files": [], "reviews": [], "issue_comments": [],
                 "review_comments": [], "commits": []}
         with mock.patch.object(evidence.review_loop, "gather", return_value=data):
             row = evidence.observe(fixtures.FakeRest({}), 192, fixtures.NOW, [])
@@ -290,7 +290,7 @@ class EvidenceTest(unittest.TestCase):
                 rest, [195], 2, 0)["pulls"]], [195])
 
     def test_only_current_complete_target_evidence_earns_a_gain(self):
-        data = {"pull": {"number": 1, "head": {"sha": HEAD}},
+        data = {"pull": {"number": 1, "head": {"sha": HEAD, "ref": "x"}},
                 "issue_comments": []}
         verdict = {"source": "artifact", "status": "pass", "run": 5,
                    "targets": [{"target": TARGET, "met": True}]}
@@ -313,7 +313,7 @@ class EvidenceTest(unittest.TestCase):
 
     def test_old_head_or_changed_target_does_not_inherit_a_pass(self):
         old = HEAD[:7] + "b" * 33
-        data = {"pull": {"number": 1, "head": {"sha": HEAD}},
+        data = {"pull": {"number": 1, "head": {"sha": HEAD, "ref": "x"}},
                 "issue_comments": [{"user": {"login": "github-actions[bot]"},
                                     "body": "<!-- benchmark-workflow -->\n"
                                     f"head `{old}` from [run 1] **Verdict: pass**"}]}

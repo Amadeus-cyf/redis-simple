@@ -18,6 +18,7 @@ import zipfile
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import ci_failures  # noqa: E402
+import designs  # noqa: E402
 import review_body  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
@@ -735,8 +736,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
     pull = read_mergeable(rest, f"{base}/pulls/{number}", sleep)
     head = pull["head"]["sha"]
     files = rest.get_all(f"{base}/pulls/{number}/files")
-    names = [f["filename"] for f in files] + [
-        f["previous_filename"] for f in files if f.get("previous_filename")]
+    names = changed_names(files)
     reviews = rest.get_all(f"{base}/pulls/{number}/reviews")
     issue_comments = rest.get_all(f"{base}/issues/{number}/comments")
     review_comments = rest.get_all(f"{base}/pulls/{number}/comments")
@@ -788,6 +788,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
+        "design": designs.is_design(branch, names),
         "targets": line,
         "reviews": review_events(reviews, review_comments),
         # Its commits that its base lacks, for merge_only.
@@ -885,6 +886,13 @@ def idle_round(pr):
     return bool(last and last["kind"] == "round" and last.get("no_points") and
                 same_commit(last["head"], pr["head"]) and
                 not pr["open_threads"])
+
+
+def changed_names(files):
+    """The paths a pull request changes, from pulls/<n>/files, with the ones
+    it renamed them from."""
+    return [f["filename"] for f in files] + [
+        f["previous_filename"] for f in files if f.get("previous_filename")]
 
 
 def branch_commits(commits):
@@ -986,6 +994,14 @@ def fix_capped(pr, max_rounds):
     if not last_asks_fix(pr):
         return False
     return sum(f for _, f in tally(pr, max_rounds)[:-1]) >= max_rounds
+
+
+def without_agreement(pr):
+    """Whether the end of the pull request's rounds closes it: a design
+    (designs.py) that never had an LGTM. With one the owner has seen it and
+    may have asked for what the rounds ended on, so it is left to them, as
+    any other pull request is."""
+    return pr["design"] and all(e["kind"] != "lgtm" for e in pr["reviews"])
 
 
 def grown_past(pr, max_rounds):
@@ -1183,6 +1199,14 @@ def decide_pr(pr, now):
     # waits only for the gate, and then for the review agent's next check.
     idle = idle_round(pr)
 
+    def ended(why):
+        """The rounds ended without an LGTM on the head: the owner decides,
+        but a design the agents never agreed on does not reach them."""
+        if without_agreement(pr):
+            return "close", ("the design's rounds ended without agreement: "
+                             "close it, and say what was left open"), extra
+        return "none", why, extra
+
     def wait(what, otherwise):
         if not idle:
             return "none", otherwise, extra
@@ -1301,13 +1325,13 @@ def decide_pr(pr, now):
                    "comment)" if current else "new commits since the LGTM",
                    "final")
         elif fix_capped(pr, max_rounds):
-            return ("none", f"left to the owner: the last review asks for "
-                    f"more fixes than the {max_rounds} it gets", extra)
+            return ended("left to the owner: the last review asks for "
+                         f"more fixes than the {max_rounds} it gets")
         elif grown_past(pr, max_rounds):
             due = ("final-check", f"the final check ended its {rounds} "
                    f"rounds, and it now gets {max_rounds}", rounds + 1)
         elif last["kind"] == "final" and not answered and last["not_ready"]:
-            return "none", "the final check left it to the owner", extra
+            return ended("the final check left it to the owner")
         elif answer := review_answer(pr, posts_by):
             return "fix", answer, extra
         elif last["kind"] == "round" and rounds < max_rounds:
@@ -1317,8 +1341,8 @@ def decide_pr(pr, now):
                    "only the final check is left", "final")
     action, reason, round_ = due
     if review_capped(pr, max_rounds):
-        return ("none", f"left to the owner: it had the {max_rounds + 1} "
-                "reviews it gets", extra)
+        return ended(f"left to the owner: it had the {max_rounds + 1} "
+                     "reviews it gets")
     if pr["draft"]:
         if extra["mark_ready"]:
             return ("ready", f"{reason}, but it is a draft: mark it ready for "
@@ -1342,7 +1366,9 @@ def rounds_for(pr):
     every pull request; once a round is posted, never fewer than the
     largest N a round was tagged with ("round k of N"): N never shrinks as
     fixes change the pull request, but grows with it, or with a larger
-    table."""
+    table. A design gets designs.ROUNDS, whatever its length."""
+    if pr["design"]:
+        return designs.ROUNDS
     size = next((rounds for most, rounds in ROUNDS_BY_SIZE
                  if pr["changed"] <= most), MAX_ROUNDS)
     tagged = max((e["of"] for e in pr["reviews"]
@@ -1361,7 +1387,8 @@ def step_for_pr(state, pr, now):
                 "mergeable_state": pr["mergeable_state"],
                 "base": pr["base"],
                 "judge_changed": not extra["approvable"],
-                "docs_only": pr["docs_only"], "targets": pr["targets"],
+                "docs_only": pr["docs_only"], "design": pr["design"],
+                "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
                 "open_threads": pr["open_threads"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),

@@ -55,6 +55,7 @@ lines:
 | `auto-review.md` | `Proof: review-eval <task>` | of 3 runs each, your definition passes the task 3 times, main's at most once |
 | `auto-fix.md` | `Proof: edit-eval <task>` | the same |
 | `auto-research.md` | `Proof: edit-eval <task>` or `Proof: implementation-eval <task>` | the same |
+| `auto-design.md`, `auto-design-review.md` | none yet | leave a change to them in `left_for_owner` |
 | the model (`models.json`) | none | no evaluation's task does worse than on main's model |
 | a script, its regexes and f-strings included | `Proof: unit <file>.<Class>.<test>` | the test fails on main and passes on your branch |
 | a brief's text, a skill, a doc | none: "not measured" | nothing runs it: the review and the owner judge it |
