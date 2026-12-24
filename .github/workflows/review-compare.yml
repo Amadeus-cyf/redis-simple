@@ -113,13 +113,9 @@ jobs:
         run: >-
           "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
-      # Main may hold the fixes by now, and the event the message of its
-      # last commit. The sandbox keeps the agent from neither.
+      # Main may hold the fixes by now, and the sandbox does not hide them.
       - name: Remove main's files
-        run: |
-          rm -rf "${RUNNER_TEMP}/automation"
-          event="$(jq 'del(.workflow_run.head_commit)' "${GITHUB_EVENT_PATH}")"
-          printf '%s\n' "${event}" > "${GITHUB_EVENT_PATH}"
+        run: rm -rf "${RUNNER_TEMP}/automation"
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -246,13 +242,9 @@ jobs:
         run: >-
           "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
-      # Main may hold the fixes by now, and the event the message of its
-      # last commit. The sandbox keeps the agent from neither.
+      # Main may hold the fixes by now, and the sandbox does not hide them.
       - name: Remove main's files
-        run: |
-          rm -rf "${RUNNER_TEMP}/automation"
-          event="$(jq 'del(.workflow_run.head_commit)' "${GITHUB_EVENT_PATH}")"
-          printf '%s\n' "${event}" > "${GITHUB_EVENT_PATH}"
+        run: rm -rf "${RUNNER_TEMP}/automation"
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
