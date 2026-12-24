@@ -82,7 +82,7 @@ class DocumentTest(unittest.TestCase):
         text = (designs.ROOT / ".claude/agents/auto-design.md").read_text()
         self.assertNotIn("Implementation agent", text)
         for start in ("fixed in <sha7>", "cannot merge origin/<base>"):
-            self.assertIn(f"🛠️ **Design agent** · {start}", text)
+            self.assertIn(f"📐 **Design agent** · {start}", text)
 
     def test_headings_in_code_are_no_sections(self):
         text = document("planned").replace(

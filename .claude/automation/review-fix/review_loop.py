@@ -17,7 +17,8 @@ round. It reads only the posts the agents in .claude/agents/ tag:
   pulls/<n>/comments   an inline comment whose first line is
                        `🔍 **Review agent** · **<severity>**` is a point of
                        its review; replies in its thread say how it was
-                       answered (`🛠️ **Implementation agent**`) and checked
+                       answered (`🛠️ **Implementation agent**`, or on a
+                       design `📐 **Design agent**`) and checked
                        (`🔍 **Review agent** · verified in` / `accepted:` /
                        `left for the owner`)
   issues/<n>/comments  the fix agent's answer to a round, the LGTM
@@ -101,7 +102,7 @@ TITLE = "🔍 **Review loop**"
 STAMP = ("<sub>Edited in place by `.claude/automation/review-fix/review_loop.py` from "
          "this pull request's tagged reviews and replies, {time} UTC.</sub>")
 REVIEW_PREFIXES = ("🔍", "[review agent]", "Automated review")
-IMPLEMENTATION_PREFIXES = ("🛠", "[implementation agent]")
+IMPLEMENTATION_PREFIXES = ("🛠", "📐", "[implementation agent]")
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
 # The review agent posts as the pull request's author, so GitHub lets it
 # comment but never approve: the table marks its LGTM unmistakably.

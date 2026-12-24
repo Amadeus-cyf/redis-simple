@@ -77,7 +77,7 @@ RETARGETED = "automatic_base_change_succeeded"
 # it cannot make a merge keeping both sides' intent: the merge is then the
 # owner's.
 MERGE_LEFT = ("🛠️ **Implementation agent** · cannot merge",
-              "🛠️ **Design agent** · cannot merge")
+              "📐 **Design agent** · cannot merge")
 # How the fix agent's comment starts when it drops (or, on a
 # labeled pull request, reverts) the commit that lost an earlier head's
 # gain: it spends that head's pass (passed_before).
@@ -151,7 +151,8 @@ def started_at(run):
 # bot's post, and an untagged one of its, is a bot's.
 AGENT_BOT = "claude[bot]"
 REVIEW_TAGS = ("🔍", "[review agent]", "Automated review")
-IMPLEMENTATION_TAGS = ("🛠", "[implementation agent]")
+# The fix agent's posts, and on a design the design agent's (📐).
+IMPLEMENTATION_TAGS = ("🛠", "📐", "[implementation agent]")
 
 
 # Who may speak for the owner on this public repository: GitHub's

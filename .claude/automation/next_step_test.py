@@ -1608,13 +1608,13 @@ class NextStepTest(unittest.TestCase):
         owed = "review round 1 is not answered"
         self.assertIn(owed, self.decide()["reason"])
         self.pull().update(mergeable_state="dirty", mergeable=False)
-        self.comment("🛠️ **Design agent** · cannot merge origin/main: both "
+        self.comment("📐 **Design agent** · cannot merge origin/main: both "
                      "changed phase 2", time="2026-12-01T22:00:00Z")
         decision = self.decide()
         self.assertEqual(decision["action"], "none")
         self.assertIn("left to the owner", decision["reason"])
         self.pull().update(mergeable_state="clean", mergeable=True)
-        self.comment("🛠️ **Design agent** · answered, no change",
+        self.comment("📐 **Design agent** · answered, no change",
                      time="2026-12-01T22:30:00Z")
         self.assertNotIn(owed, self.decide()["reason"])
 
