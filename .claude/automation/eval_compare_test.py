@@ -735,7 +735,6 @@ class WorkflowTest(unittest.TestCase):
             places = [text.index(part) for part in (
                 "isolate --base", "build_latest_redis.sh", "eval_sandbox.sh",
                 'rm -rf "${RUNNER_TEMP}/automation"\n',
-                "del(.workflow_run.head_commit)",
                 "uses: anthropics/claude-code-action",
                 "path_to_claude_code_executable: "
                 "${{ runner.temp }}/sandbox/claude")]

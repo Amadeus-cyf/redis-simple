@@ -1020,8 +1020,11 @@ Before committing, run the relevant build and tests.
   pull request's first review, and its title and text of that time. Never
   tell the agent that proves the points who raised one. Keep `main`'s files
   off the disk while an agent runs, and run no script of the reviewed
-  commit outside the sandbox. It writes to one issue and changes nothing in
-  the loop: the owner decides which reviewer stays.
+  commit outside the sandbox. The sandbox (`eval_sandbox.sh`) hides the
+  event that started the run, which holds `main`'s last commit message:
+  the runner writes its file again before each step, so a step cannot edit
+  it. The workflow writes to one issue and changes nothing in the loop: the
+  owner decides which reviewer stays.
 - Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
   (`.claude/automation/auto-research/eval/implement-tasks/`), in a snapshot without

@@ -8,12 +8,15 @@
 # Claude Code itself runs in Anthropic's sandbox runtime (bubblewrap, a
 # network namespace of its own, a seccomp filter), and with it all that the
 # agent starts. It can write to the checkout, /tmp and Claude's own files.
+# It can read the rest of the disk, but for what the runner keeps of the
+# event that started the run.
 #
 # Usage: eval_sandbox.sh DIRECTORY CHECKOUT
 #
 # Writes DIRECTORY/claude, for claude-code-action's
 # path_to_claude_code_executable, and fails unless GitHub answers outside
-# the sandbox and nothing but Claude's API does inside.
+# the sandbox and nothing but Claude's API does inside, and unless the event
+# can be read outside and not inside.
 set -euo pipefail
 
 readonly RUNTIME="@anthropic-ai/sandbox-runtime@0.0.84"
@@ -21,6 +24,11 @@ readonly ALLOWED='["api.anthropic.com", "claude.ai", "platform.claude.com"]'
 
 directory="$(realpath -m "$1")"
 checkout="$(realpath "$2")"
+# The event can hold the message of main's last commit, which may tell the
+# agent what it is scored on. The runner writes the event's file again before
+# each step, so editing the file hides nothing, and its log has a copy.
+event="$(dirname "${GITHUB_EVENT_PATH:?}")"
+runner="${HOME}/actions-runner"
 
 # The version the pinned claude-code-action installs itself, so that an
 # evaluation runs the live agents' Claude Code. The runner unpacks a job's
@@ -49,7 +57,7 @@ mkdir -p "${HOME}/.claude" /tmp/claude
 [[ -f "${HOME}/.claude.json" ]] || echo '{}' > "${HOME}/.claude.json"
 cat > "${directory}/settings.json" << JSON
 {"network": {"allowedDomains": ${ALLOWED}, "deniedDomains": []},
- "filesystem": {"denyRead": [], "allowRead": [], "denyWrite": [],
+ "filesystem": {"denyRead": ["${event}", "${runner}"], "allowRead": [], "denyWrite": [],
    "allowWrite": ["${checkout}", "${HOME}/.claude", "${HOME}/.claude.json", "/tmp"]}}
 JSON
 cat > "${directory}/run" << SH
@@ -92,5 +100,16 @@ if "${directory}/run" sudo -n true 2> /dev/null ||
   echo "::error::sudo or Docker works in the sandbox, which leads out of it"
   exit 1
 fi
+# The runtime hides nothing, and says nothing, for a path that is not there,
+# so the runner has to keep both where this script looks.
+for name in event.json 'Worker_*.log'; do
+  find=(find "${event}" "${runner}" -name "${name}" -size +0 -readable)
+  outside="$("${find[@]}" || true)"
+  inside="$("${directory}/run" "${find[@]}" || echo "the check failed")"
+  if [[ -z "${outside}" || -n "${inside}" ]]; then
+    echo "::error::the sandbox does not hide the runner's ${name}, or the check saw nothing"
+    exit 1
+  fi
+done
 version="$("${directory}/claude" --version)"
 echo "Claude Code ${version} runs in the sandbox"
