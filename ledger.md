@@ -289,3 +289,5 @@
 - 2026-12-24 · #241 · round 1 settled: late-start test, builder tests, README and oversized server fixed; description wording left for the owner · 4 verified, 1 accepted
 - 2026-12-24 · review_loop.py · a point listed only in a review's body is left out of the table when the round has at least as many inline points of that severity · nit, seen on #241 round 1
 - 2026-12-24 · edit-eval image · Docker Hub refused ubuntu:26.04 on an Actions runner; public.ecr.aws/ubuntu/ubuntu:26.04 worked · 403 on 2 of 2 tries, image built in 35 s from the other registry
+- 2026-12-24 · #242 · review round 1 answered in 85b4d2a: the hidden check could hide a public "worse" if its caller's condition slipped, and the switch had no test · 3 should-fix and 2 nits fixed, 871 automation tests pass, 14 of 14 planted mistakes caught
+- 2026-12-24 · #242 · cause found: a "ready" comment posted before the hidden check was asked for silenced the one after it, also after a released check for harm · fixed in to_post, 2 cases tested
