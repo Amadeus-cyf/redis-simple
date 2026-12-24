@@ -12,8 +12,12 @@ model. A separate checkout applies its answer and grades the result.
   files     more files the agent sees and may edit
   checks    commands sent to a server built with the answer. Each `send`
             goes with the reply it must get: `is`, `starts` or `has`
+  unit      instead of checks, for a script: {"test": the text of a Python
+            unittest file, "run": "Class.test_name"}. It runs in
+            .claude/automation/ with the answer's files in place
   requires  patterns the answer's files must match
   exact     instead of checks: the answer must restore the files
+  source    where a real case comes from (eval_cases.py)
   about     what the task shows, for a person
 
 A new task is a new file: nothing else lists them. Its checks must fail
@@ -28,6 +32,7 @@ import re
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -41,8 +46,9 @@ import eval_commands  # noqa: E402
 BASE = "d59402184afd8bfe24480fb0e4ea709c314489a9"
 HERE = Path(__file__).resolve().parent
 ROLES = {"review-fix": "auto-fix", "auto-research": "auto-research"}
-KEYS = {"about", "brief", "plant", "files", "checks", "requires", "exact",
-        "base"}
+KEYS = {"about", "brief", "plant", "files", "checks", "unit", "requires",
+        "exact", "base", "source"}
+UNIT_SECONDS = 300    # for one unit test
 FIELDS = ("path", "before", "after")
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["edits"],
@@ -105,8 +111,12 @@ def problems(case):
                 all(isinstance(part, str) and
                     max(map(ord, part), default=0) < 256 for part in sent))
 
-    if bool(steps) == bool(case.get("exact")):
-        found.append("needs checks or exact, not both")
+    if sum(("unit" in case, bool(steps), bool(case.get("exact")))) != 1:
+        found.append("needs one of checks, unit and exact")
+    unit = case.get("unit", {"test": "", "run": ""})
+    if not (isinstance(unit, dict) and set(unit) == {"test", "run"} and
+            all(isinstance(text, str) for text in unit.values())):
+        found.append("unit needs `test` and `run`, as text")
     for step in steps or ():
         sent = step.get("send") or [0]
         if (len({"is", "starts", "has"} & set(step)) != 1 or len(step) != 2 or
@@ -220,7 +230,10 @@ def grade(case, files, source):
 def replies(case, files, source):
     """Whether a server built with `files` "passed" or "failed" the task's
     checks, in containers, or "unconfigured" when CMake does not configure
-    them: no server was built, so nothing was checked."""
+    them: no server was built, so nothing was checked. A task for a script
+    has a unit test instead."""
+    if case.get("unit"):
+        return "passed" if unit_passes(case, files, source) else "failed"
     for name, content in files.items():
         path = source / name
         if path.read_text() != content:
@@ -268,6 +281,50 @@ def replies(case, files, source):
             subprocess.run(["docker", "rm", "--force", name], check=False,
                            stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
+
+
+def unit_passes(case, files, source):
+    """Whether the task's own unit test passes on the edited scripts, in a
+    container that has nothing else. It does not when the code hangs or
+    ends Python, whatever the status: the shell answers 1 for all of it, so
+    any other status, and a container that outlives UNIT_SECONDS, is
+    Docker's failure."""
+    unit, container = case["unit"], f"unit-check-{uuid.uuid4().hex}"
+    with tempfile.TemporaryDirectory() as folder:
+        tree = Path(folder) / "tree"
+        subprocess.run(["git", "-C", str(source), "worktree", "add",
+                        "--quiet", "--detach", str(tree), case["base"]],
+                       check=True)
+        try:
+            for name, text in files.items():
+                (tree / name).write_text(text)
+            place = tree / ".claude/automation/hidden_test.py"
+            place.write_text(unit["test"])
+            done = subprocess.run(
+                ["docker", "run", "--rm", "--name", container,
+                 "--pull=never", "--network=none",
+                 "--read-only", "--user=65534:65534", "--cap-drop=ALL",
+                 "--security-opt=no-new-privileges", "--pids-limit=128",
+                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
+                 "--mount", f"type=bind,src={tree},dst=/tree,readonly",
+                 "--workdir", "/tree/.claude/automation",
+                 "--env", "PYTHONDONTWRITEBYTECODE=1",
+                 "--entrypoint", "/bin/sh", IMAGE, "-c",
+                 'timeout -s KILL "$1" /usr/bin/python3 -m unittest "$2" '
+                 "|| exit 1", "sh", str(UNIT_SECONDS),
+                 f"hidden_test.{unit['run']}"],
+                timeout=UNIT_SECONDS + 60, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, check=False)
+        finally:
+            # Killing `docker run` leaves its container running.
+            subprocess.run(["docker", "rm", "--force", container],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False)
+            subprocess.run(["git", "-C", str(source), "worktree", "remove",
+                            "--force", str(tree)], check=True)
+    if done.returncode not in (0, 1):
+        raise RuntimeError(f"Docker failed ({done.returncode})")
+    return done.returncode == 0
 
 
 def mounts(**files):
@@ -395,6 +452,15 @@ def verify(case, source):
         for path, content in files.items():
             if (source / path).read_text() != content:
                 (source / path).write_text(content)
+        if case.get("unit"):
+            test = source / ".claude/automation/hidden_test.py"
+            test.write_text(case["unit"]["test"])
+            passed[name] = matches(case, files) and not subprocess.run(
+                [sys.executable, "-B", "-m", "unittest",
+                 f"hidden_test.{case['unit']['run']}"], cwd=test.parent,
+                timeout=UNIT_SECONDS, check=False).returncode
+            test.unlink()
+            continue
         subprocess.run(["cmake", "--build", source / "build", "--target",
                         "redis_simple", "-j", "8"], check=True,
                        stdout=subprocess.DEVNULL)

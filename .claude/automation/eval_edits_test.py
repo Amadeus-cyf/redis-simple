@@ -49,8 +49,8 @@ class EditEvaluation(unittest.TestCase):
     def test_a_broken_task_file_is_named(self):
         good = edits.task("rename-ttl")
         for change, text in (
-                (dict(checks=[]), "checks or exact"),
-                (dict(exact=True), "checks or exact"),
+                (dict(checks=[]), "one of checks, unit and exact"),
+                (dict(exact=True), "one of checks, unit and exact"),
                 (dict(checks=[{"send": ["PING"]}]), "wants one reply"),
                 (dict(checks=[{"send": ["PING"], "is": "", "has": ""}]), "wants one reply"),
                 (dict(checks=[{"send": ["\u4e00"], "is": ""}]), "wants one reply"),

@@ -200,7 +200,7 @@ python3 .claude/automation/review-fix/eval_review.py matrix --baseline --attempt
 
 **Manual scoring uses model allowance.** Set `CANDIDATE` to the branch or
 commit. Three attempts with a baseline plan six reviews for each task
-before retries.
+before retries, so 36 grow to 108 with 12 real ones.
 
 ```sh
 gh workflow run review-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=3
@@ -225,8 +225,10 @@ to record correctness or missed defects. Routing and publication tests
 check the automation.
 
 Nine [tasks with known answers](eval/edit-tasks/) give the agent review
-points on broken server code. A separate job builds its edits and compares
-the server's replies. Run the [comparison](../README.md#evaluating-edits)
+points on broken server code, and up to six real ones (`real-*`) the points
+that a review of this repository made. A separate job builds its edits and
+compares the server's replies, or runs a unit test on an edited script. Run
+the [comparison](../README.md#evaluating-edits)
 with `-f tasks=<name>`.
 
 | Task | Expected answer |

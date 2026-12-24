@@ -363,13 +363,10 @@ def tells(case, source):
     and accepts the good ones. A plant that keeps CMake from configuring
     does not count as refused: no check ran."""
     hidden.checkout(source, case["base"])
-    broken, good = eval_edits.planted(case), eval_edits.original(case)
-    if case.get("unit"):
-        return not (case["plant"] and hidden.unit_passes(
-            case, broken, source)) and hidden.unit_passes(case, good, source)
     if case["plant"]:
         return eval_edits.tells(case, source)
-    return eval_edits.replies(case, good, source) == "passed"
+    return eval_edits.replies(case, eval_edits.original(case),
+                              source) == "passed"
 
 
 def begun(agent, new):

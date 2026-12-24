@@ -341,7 +341,7 @@ class GradeTest(unittest.TestCase):
     def test_an_answer_that_does_not_apply_is_wrong(self):
         with patch.object(hidden.eval_edits, "original",
                           return_value={"a": "good"}), \
-                patch.object(hidden, "unit_passes",
+                patch.object(hidden.eval_edits, "unit_passes",
                              return_value=True) as ran:
             def grade(answer):
                 return hidden.grade_edit(self.UNIT, answer, "x")
@@ -371,7 +371,8 @@ class GradeTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
         with patch.object(subprocess, "run", side_effect=run):
             try:
-                return hidden.unit_passes(self.UNIT, {"a": "good"}, "x"), ran
+                return hidden.eval_edits.unit_passes(
+                    self.UNIT, {"a": "good"}, "x"), ran
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 return type(error).__name__, ran
 
@@ -739,7 +740,7 @@ class WriteTest(Tasks):
                 patch.object(hidden, "checkout"), \
                 patch.object(write.eval_edits, "replies",
                              side_effect=ran.get("replies")), \
-                patch.object(hidden, "unit_passes",
+                patch.object(hidden.eval_edits, "unit_passes",
                              side_effect=ran.get("unit_passes")), \
                 patch.object(hidden, "summary") as said:
             write.main(["vet", "--agent", agent, "--new", str(new),

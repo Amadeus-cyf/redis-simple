@@ -47,7 +47,6 @@ import secrets
 import subprocess
 import sys
 import tempfile
-import uuid
 from pathlib import Path
 
 AUTOMATION = Path(__file__).resolve().parent
@@ -72,7 +71,6 @@ LOOPS = {"fix": "review-fix", "research": "auto-research"}
 GRADING = 1
 ROUNDS, BASE_ROUNDS = 3, 6
 MOST_ROUNDS = 10      # of one definition: a dead token must not go on
-UNIT_SECONDS = 300    # for one unit test
 LEVEL = 0.05
 CONTEXT = "hidden-check"
 BOT = "github-actions[bot]"
@@ -130,12 +128,6 @@ def problems(agent, root=None):
         if "exact" in case or bool(case.get("checks")) == ("unit" in case):
             found.append(f"{name}: needs either `checks` or `unit`")
             continue
-        if "unit" in case:
-            unit = case.pop("unit")
-            case["checks"] = [{"send": ["PING"], "is": ""}]
-            if not (isinstance(unit, dict) and set(unit) == {"test", "run"}
-                    and all(isinstance(text, str) for text in unit.values())):
-                found.append(f"{name}: unit needs `test` and `run`, as text")
         found += [f"{name}: {text}" for text in eval_edits.problems(case)]
     return found
 
@@ -331,60 +323,9 @@ def grade_edit(case, answer, source):
     """Whether an answer is right. It raises when nothing could tell, since
     Docker or the machine failed."""
     try:
-        if not case.get("unit"):
-            return eval_edits.evaluate(case, answer, source) == "passed"
-        planted = eval_edits.planted(case)
-        files = eval_edits.apply(planted, answer)
-        if files == planted and case["plant"]:
-            return False
-        return (eval_edits.matches(case, files) and
-                unit_passes(case, files, source))
+        return eval_edits.evaluate(case, answer, source) == "passed"
     except ValueError:      # it does not apply, or its text fits in no file
         return False
-
-
-def unit_passes(case, files, source):
-    """Whether the task's own unit test passes on the edited scripts, in a
-    container that has nothing else. It does not when the code hangs or
-    ends Python, whatever the status: the shell answers 1 for all of it, so
-    any other status, and a container that outlives UNIT_SECONDS, is
-    Docker's failure."""
-    unit, container = case["unit"], f"unit-check-{uuid.uuid4().hex}"
-    with tempfile.TemporaryDirectory() as folder:
-        tree = Path(folder) / "tree"
-        subprocess.run(["git", "-C", str(source), "worktree", "add",
-                        "--quiet", "--detach", str(tree), case["base"]],
-                       check=True)
-        try:
-            for name, text in files.items():
-                (tree / name).write_text(text)
-            place = tree / ".claude/automation/hidden_test.py"
-            place.write_text(unit["test"])
-            done = subprocess.run(
-                ["docker", "run", "--rm", "--name", container,
-                 "--pull=never", "--network=none",
-                 "--read-only", "--user=65534:65534", "--cap-drop=ALL",
-                 "--security-opt=no-new-privileges", "--pids-limit=128",
-                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
-                 "--mount", f"type=bind,src={tree},dst=/tree,readonly",
-                 "--workdir", "/tree/.claude/automation",
-                 "--env", "PYTHONDONTWRITEBYTECODE=1",
-                 "--entrypoint", "/bin/sh", eval_edits.IMAGE, "-c",
-                 'timeout -s KILL "$1" /usr/bin/python3 -m unittest "$2" '
-                 "|| exit 1", "sh", str(UNIT_SECONDS),
-                 f"hidden_test.{unit['run']}"],
-                timeout=UNIT_SECONDS + 60, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, check=False)
-        finally:
-            # Killing `docker run` leaves its container running.
-            subprocess.run(["docker", "rm", "--force", container],
-                           stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, check=False)
-            subprocess.run(["git", "-C", str(source), "worktree", "remove",
-                            "--force", str(tree)], check=True)
-    if done.returncode not in (0, 1):
-        raise RuntimeError(f"Docker failed ({done.returncode})")
-    return done.returncode == 0
 
 
 # The verdict.

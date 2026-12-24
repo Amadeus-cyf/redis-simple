@@ -244,3 +244,5 @@ Use the [edit comparison](../README.md#evaluating-edits) with
   upgrade from recorded release data. Both architecture checksums, the
   version and both documents must match the known release. The grader
   never executes an edited installer or downloads the release.
+- Up to four real ones (`real-*`) take a command out again that a pull
+  request added ([how they are made](../review-fix/README.md#evaluating-the-review-agent)).

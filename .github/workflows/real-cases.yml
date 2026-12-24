@@ -1,10 +1,11 @@
 name: real-cases
 
-# Makes evaluation tasks for the review agent from this repository's own pull
-# requests, once a week (.claude/automation/eval_cases.py): scripts find
-# them, an agent writes each answer, another tries to prove it wrong, and
-# what is left becomes one pull request on a cases/ branch. The review loop
-# checks it. Only the owner merges it: nothing here does.
+# Makes evaluation tasks for the review, fix and research agents from this
+# repository's own pull requests, once a week
+# (.claude/automation/eval_cases.py): scripts find them, an agent writes each
+# answer, another tries to prove it wrong, and what is left becomes one pull
+# request on a cases/ branch. The review loop checks it. Only the owner
+# merges it: nothing here does.
 #
 # A fire every four hours, since Claude may wait for a usage limit or the
 # week's pace. `due` lets one run a week begin, and starts the failed jobs of
@@ -35,7 +36,7 @@ jobs:
       issues: read
       pull-requests: read
     outputs:
-      found: ${{ steps.find.outputs.found }}
+      agents: ${{ steps.find.outputs.agents }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,14 +65,19 @@ jobs:
           retention-days: 90
 
   write:
-    name: Write
+    name: Write (${{ matrix.agent }})
     needs: find
-    if: needs.find.outputs.found == 'true'
+    # Empty when no run is due, and an empty matrix is an error.
+    if: contains(needs.find.outputs.agents, '"')
     environment:
       name: agents
       deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: ${{ fromJSON(needs.find.outputs.agents) }}
     permissions:
       contents: read
     steps:
@@ -88,7 +94,7 @@ jobs:
         if: github.run_attempt > 1
         uses: actions/download-artifact@v8
         with:
-          pattern: written
+          pattern: written-${{ matrix.agent }}
           merge-multiple: true
           path: new-tasks
       - uses: actions/download-artifact@v8
@@ -115,9 +121,11 @@ jobs:
         run: .claude/automation/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
       - name: Write the brief
         id: brief
+        env:
+          AGENT: ${{ matrix.agent }}
         run: >-
           python3 .claude/automation/eval_cases.py brief
-          --from candidates --new new-tasks
+          --agent "${AGENT}" --from candidates --new new-tasks
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -162,7 +170,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && steps.claude.outcome != 'skipped'
         with:
-          name: written
+          name: written-${{ matrix.agent }}
           path: new-tasks/
           include-hidden-files: true
           overwrite: true       # an earlier attempt's
@@ -170,21 +178,21 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: writer
+          name: writer-${{ matrix.agent }}
           path: ${{ runner.temp }}/run/
           retention-days: 90
           overwrite: true
 
-  # No secret here. The model's token is not needed to check a form.
+  # No secret here: it builds and runs what the writers wrote, in containers.
   vet:
     name: Vet
     needs: write
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 240
     permissions:
       contents: read
     outputs:
-      left: ${{ steps.vet.outputs.left }}
+      agents: ${{ steps.vet.outputs.agents }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -196,12 +204,15 @@ jobs:
           path: candidates
       - uses: actions/download-artifact@v8
         with:
-          pattern: written      # none when no candidate held
+          pattern: written-*    # none when no candidate held
           merge-multiple: true
           path: new-tasks
       - name: Drop what does not hold
         id: vet
-        run: python3 .claude/automation/eval_cases.py vet --from candidates --new new-tasks
+        run: |
+          git clone --quiet --recurse-submodules . "${RUNNER_TEMP}/base"
+          python3 .claude/automation/eval_cases.py vet --from candidates \
+            --new new-tasks --source "${RUNNER_TEMP}/base"
       - uses: actions/upload-artifact@v7
         with:
           name: vetted
@@ -213,14 +224,18 @@ jobs:
   # Another agent, which does not take the writer's word. The review agent
   # is not this one: it checks the pull request, by its rules for cases.
   doubt:
-    name: Doubt
+    name: Doubt (${{ matrix.agent }})
     needs: vet
-    if: needs.vet.outputs.left == 'true'
+    if: contains(needs.vet.outputs.agents, '"')
     environment:
       name: agents
       deployment: false
     runs-on: ubuntu-26.04
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: ${{ fromJSON(needs.vet.outputs.agents) }}
     permissions:
       contents: read
     steps:
@@ -240,7 +255,7 @@ jobs:
         if: github.run_attempt > 1
         uses: actions/download-artifact@v8
         with:
-          pattern: doubt
+          pattern: doubt-${{ matrix.agent }}
           merge-multiple: true
           path: ${{ runner.temp }}/earlier
       # To compare replies with Redis', which the sandbox cannot download.
@@ -263,10 +278,12 @@ jobs:
         run: .claude/automation/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
       - name: Write the brief
         id: brief
+        env:
+          AGENT: ${{ matrix.agent }}
         run: >-
           python3 .claude/automation/eval_hidden_write.py doubt
-          --agent review --new new-tasks
-          --run "${RUNNER_TEMP}/run" --earlier "${RUNNER_TEMP}/earlier"
+          --agent "${AGENT}" --new new-tasks --run "${RUNNER_TEMP}/run/${AGENT}"
+          --earlier "${RUNNER_TEMP}/earlier/${AGENT}"
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -302,16 +319,17 @@ jobs:
       - name: Keep the transcript and the answers so far
         if: always()
         env:
+          AGENT: ${{ matrix.agent }}
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
-          mkdir -p "${RUNNER_TEMP}/run"
-          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
-          [[ ! -d verdicts ]] || cp -R verdicts "${RUNNER_TEMP}/run/"
+          mkdir -p "${RUNNER_TEMP}/run/${AGENT}"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/${AGENT}/"
+          [[ ! -d verdicts ]] || cp -R verdicts "${RUNNER_TEMP}/run/${AGENT}/"
       # Not when the job ended before the agent, as in `write`.
       - uses: actions/upload-artifact@v7
         if: always() && steps.claude.outcome != 'skipped'
         with:
-          name: doubt
+          name: doubt-${{ matrix.agent }}
           path: ${{ runner.temp }}/run/
           retention-days: 90
           overwrite: true
@@ -339,7 +357,8 @@ jobs:
           path: ${{ runner.temp }}/vetted
       - uses: actions/download-artifact@v8
         with:
-          name: doubt
+          pattern: doubt-*
+          merge-multiple: true
           path: ${{ runner.temp }}/doubt
       - name: Take the tasks that are proven
         id: keep
@@ -361,11 +380,11 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch --quiet --create "${branch}"
-          git add --all .claude/automation/review-fix/eval/review-tasks
-          git commit --quiet -m "Review evaluation: ${COUNT} tasks from real pull requests"
+          git add --all .claude/automation/review-fix/eval .claude/automation/auto-research/eval
+          git commit --quiet -m "Evaluations: ${COUNT} tasks from real pull requests"
           git push --quiet --force origin "HEAD:refs/heads/${branch}"
           number="$(gh api "repos/${GITHUB_REPOSITORY}/pulls" \
-            -f title="[self-improve: cases] Review evaluation: ${COUNT} tasks from real pull requests" \
+            -f title="[self-improve: cases] Evaluations: ${COUNT} tasks from real pull requests" \
             -f head="${branch}" -f base=main -F "body=@${RUNNER_TEMP}/body.md" --jq .number)"
           export GH_TOKEN="${LABEL_TOKEN}"
           gh label create "${LABEL}" --force --color fbca04 --repo "${GITHUB_REPOSITORY}" \
