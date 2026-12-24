@@ -1123,7 +1123,7 @@ class WorkflowTest(unittest.TestCase):
         for name, job in self.jobs.items():
             self.assertEqual("secrets." in job, name == "judge", name)
             self.assertEqual("environment:" in job, name == "judge", name)
-        self.assertIn("\n    environment: auto-research\n",
+        self.assertIn("\n    environment:\n      name: agents\n",
                       self.jobs["judge"])
 
     def test_the_judge_only_reads_and_only_its_checkout(self):
