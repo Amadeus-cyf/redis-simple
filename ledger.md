@@ -270,3 +270,7 @@
 - 2026-12-24 · #241 · the description names eval_commands.py as newly protected, but the diff adds loop_paths.py · nit · improve_step.py:137
 - 2026-12-24 · #241 · a server over MAX_SERVER is graded unavailable, not failed · nit · 257 MiB written, docker client exits 1
 - 2026-12-24 · #241 · the review loop table leaves a body-only should-fix out of its count · automation note · 2 shown, 3 raised
+- 2026-12-24 · #241 · review round 1 answered in b0d0a46, marked ready · 4 of 5 points fixed, 1 (the description's wording) left for the owner
+- 2026-12-24 · #241 · edit-eval's grader tests missed a checker without retry and a build that writes no binary, the wrong file or cmake output · 4 of 4 mutations tried passed the old tests, 7 of 7 fail the new ones
+- 2026-12-24 · #241 · a server over MAX_SERVER (256 MiB) was graded unavailable, now failed · 257 MiB in real containers: RuntimeError (1) on eec64c5, failed on b0d0a46
+- 2026-12-24 · #241 · review_loop.py's table omits a body-only point when the review has as many or more inline points of that severity · 1 body-only and 2 inline should-fix shown as 2 should-fix
