@@ -80,7 +80,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: automation
-          sparse-checkout: .claude/automation
+          sparse-checkout: |
+            .claude/automation
+            scripts
           persist-credentials: false
       - name: Move the scripts out of the checkout
         run: mv automation "${RUNNER_TEMP}/automation"
@@ -91,9 +93,10 @@ jobs:
           python3 "${RUNNER_TEMP}/automation/.claude/automation/eval_compare.py"
           isolate --base "${BASE}" --tree .
       # To compare replies with Redis', which the sandbox cannot download.
+      # By main's script: the reviewed one would run outside the sandbox.
       - name: Find the latest Redis
         id: versions
-        run: echo "redis=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+        run: echo "redis=$("${RUNNER_TEMP}/automation/scripts/build_latest_redis.sh" --print-version)" >> "$GITHUB_OUTPUT"
       - name: Restore Redis ${{ steps.versions.outputs.redis }}
         uses: actions/cache@v6
         with:
@@ -103,13 +106,20 @@ jobs:
         # bash -eo pipefail: a failed build is not hidden by tail.
         shell: bash
         run: |
-          scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          "${RUNNER_TEMP}/automation/scripts/build_latest_redis.sh" "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
         run: >-
           "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
+      # Main may hold the fixes by now, and the event the message of its
+      # last commit. The sandbox keeps the agent from neither.
+      - name: Remove main's files
+        run: |
+          rm -rf "${RUNNER_TEMP}/automation"
+          event="$(jq 'del(.workflow_run.head_commit)' "${GITHUB_EVENT_PATH}")"
+          printf '%s\n' "${event}" > "${GITHUB_EVENT_PATH}"
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -203,7 +213,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: automation
-          sparse-checkout: .claude/automation
+          sparse-checkout: |
+            .claude/automation
+            scripts
           persist-credentials: false
       - name: Move the scripts out of the checkout
         run: mv automation "${RUNNER_TEMP}/automation"
@@ -214,9 +226,10 @@ jobs:
           python3 "${RUNNER_TEMP}/automation/.claude/automation/eval_compare.py"
           isolate --base "${BASE}" --tree .
       # To compare replies with Redis', which the sandbox cannot download.
+      # By main's script: the reviewed one would run outside the sandbox.
       - name: Find the latest Redis
         id: versions
-        run: echo "redis=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+        run: echo "redis=$("${RUNNER_TEMP}/automation/scripts/build_latest_redis.sh" --print-version)" >> "$GITHUB_OUTPUT"
       - name: Restore Redis ${{ steps.versions.outputs.redis }}
         uses: actions/cache@v6
         with:
@@ -226,13 +239,20 @@ jobs:
         # bash -eo pipefail: a failed build is not hidden by tail.
         shell: bash
         run: |
-          scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          "${RUNNER_TEMP}/automation/scripts/build_latest_redis.sh" "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
         run: >-
           "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
+      # Main may hold the fixes by now, and the event the message of its
+      # last commit. The sandbox keeps the agent from neither.
+      - name: Remove main's files
+        run: |
+          rm -rf "${RUNNER_TEMP}/automation"
+          event="$(jq 'del(.workflow_run.head_commit)' "${GITHUB_EVENT_PATH}")"
+          printf '%s\n' "${event}" > "${GITHUB_EVENT_PATH}"
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
