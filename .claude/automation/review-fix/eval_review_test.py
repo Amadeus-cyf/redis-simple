@@ -47,9 +47,11 @@ def git(folder, *arguments):
 class TasksTest(unittest.TestCase):
     def test_every_task_holds_together(self):
         tasks = eval_review.load_tasks()
-        self.assertEqual(len(tasks), 6)
         self.assertEqual(eval_review.check_tasks(tasks), [])
-        self.assertEqual(sum(t["truth"] == "clean" for t in tasks), 2)
+        # The planted ones. The real ones come and go (eval_cases_test.py).
+        planted = [t for t in tasks if not t.get("source")]
+        self.assertEqual(len(planted), 6)
+        self.assertEqual(sum(t["truth"] == "clean" for t in planted), 2)
 
     def test_every_change_applies_to_its_base(self):
         for task in eval_review.load_tasks():

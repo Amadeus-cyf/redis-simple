@@ -164,14 +164,31 @@ See [retries and alerts](../operations.md#recovery-and-alerts) for the
 
 ## Evaluating the review agent
 
+**Real cases** come once a week from this repository's own pull requests
+([real-cases.yml](../../../.github/workflows/real-cases.yml),
+[eval_cases.py](../eval_cases.py)):
+
+```mermaid
+flowchart LR
+  F["Scripts find: missed, caught, clean"] --> W["An agent writes the answers"]
+  W --> D["Another tries to prove them wrong"]
+  D --> P["Pull request on cases/"]
+  P --> R["Review agent, by its rules for cases"]
+  R --> O["Owner looks and merges"]
+```
+
+Start one by hand with `gh workflow run real-cases.yml`. Stop the schedule
+with `gh variable set REAL_CASES --body off`.
+
 [review-eval.yml](../../../.github/workflows/review-eval.yml) uses
-[six known changes](eval/review-tasks/) based on `66ed041`. Each task
-contains a patch, PR description, answer, evidence and identifying signs.
+[known changes](eval/review-tasks/): six planted ones based on `66ed041`,
+and up to 12 real ones (`real-*`). Each task contains a patch, PR
+description, answer, evidence and identifying signs.
 
 | Input | Expected finding |
 | --- | --- |
-| Four defects, including one missed by CI | No LGTM. A must-fix within three lines of the defect explains it. |
-| Two clean changes | LGTM and no must-fix. |
+| Defects, four of them planted, including one missed by CI | No LGTM. A must-fix within three lines of the defect explains it. |
+| Clean changes, two of them planted | LGTM and no must-fix. |
 
 Run these checks offline. The matrix command only lists the trials.
 
@@ -182,7 +199,8 @@ python3 .claude/automation/review-fix/eval_review.py matrix --baseline --attempt
 ```
 
 **Manual scoring uses model allowance.** Set `CANDIDATE` to the branch or
-commit. Three attempts with a baseline plan 36 reviews before retries.
+commit. Three attempts with a baseline plan six reviews for each task
+before retries.
 
 ```sh
 gh workflow run review-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=3
