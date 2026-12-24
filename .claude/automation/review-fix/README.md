@@ -87,7 +87,10 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 - An LGTM leaves the PR ready. A final check that cannot clear it leaves
   the decision to the owner. A draft made by the owner after an LGTM
   or a round with no points remains theirs.
-- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment. The fix agent checks what it flags before the next review, or after an LGTM, and fixes it or says why it is wrong. No round counts it, and the review agent judges without it.
+- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment. The fix agent checks each flag, and fixes it or says why it is wrong. No round counts that.
+- It does so with whatever fix is due anyway, or else before the next review or after an LGTM. A grading often ends while a review runs: that review is still posted.
+- The review agent judges without the scorecard and without that answer.
+- Flags stay the owner's on a draft that waits for the owner or for its proofs, and once the PR had every review it gets, since no one would review their fix.
 - An improve PR starts as a draft until [its proofs](../README.md#proving-an-improvement) are in. `settle` has the fix agent revert what they did not prove and mark it ready. After the LGTM the same step reverts what made a task worse. No round counts either.
 - [review_loop.py](review_loop.py) maintains one **Review loop** comment
   with each round, what happens next and the remaining allowance.

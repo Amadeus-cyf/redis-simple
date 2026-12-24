@@ -52,7 +52,8 @@ listed by name, each as added, edited, or deleted: a diff cannot show
 them, and `git apply` refuses a binary hunk without its full index. A flag
 about one quotes its line of that list.
 
-It decides nothing: the owner reads the flags and judges the change.
+No gate reads the flags: they give the fix agent a step, and the owner
+judges the change.
 
 Usage:
   eval_change.py check

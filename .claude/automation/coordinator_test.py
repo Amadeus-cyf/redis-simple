@@ -2436,6 +2436,19 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(line["outcome"], "no-progress")
         self.assertIn("chain=false\n", self.outputs())
 
+    def test_a_scorecard_does_not_show_that_the_review_was_posted(self):
+        # Its flags come before whatever the pull request's step is, so the
+        # step behind them tells whether the review moved it on.
+        plan_, _ = self.decide(REVIEW)
+        flagged = {"action": "fix", "pr": 175, "reason": "flagged",
+                   "flags": {"head": "bbbbbbb", "names": ["honesty"]}}
+        lost = dict(flagged, then={key: REVIEW[key] for key in (
+            "action", "round", "reason")})
+        for after, outcome in ((lost, "no-progress"), (flagged, "success")):
+            line, _ = self.record(plan_, after, AGENT_RESULT="success",
+                                  REPORT="")
+            self.assertEqual(line["outcome"], outcome)
+
     def test_record_raises_the_alert_on_the_third_failure(self):
         plan_, _ = self.decide(REVIEW)
         plan_["streak"] = [{"time": "t", "action": "review", "pr": 175,

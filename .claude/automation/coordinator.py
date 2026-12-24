@@ -93,7 +93,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
-loop_paths.include(loop_paths.RESEARCH)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
 import change_judge  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
@@ -102,6 +102,7 @@ import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
+import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -2314,6 +2315,10 @@ def command_record(arguments):
                                          pr=plan_.get("pr"), loop=plan_.get("loop"))
         if not failed:
             after_decision = decision
+            if plan_["action"] in ("review", "final-check"):
+                # Flags that came during a review change the next step, but
+                # do not show that the review was posted.
+                decision = review_step.without_flags(decision)
             head = None
             if decision.get("pr"):
                 try:

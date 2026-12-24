@@ -1628,6 +1628,14 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["flags"], {
             "head": "5505e7a", "names": ["consistency", "generality"]})
         self.assertNotIn("round", decision)
+        # The review it comes before is kept, for one that already runs.
+        self.assertEqual(decision["then"], {
+            "action": "review", "round": 1,
+            "reason": "ready for its first review"})
+        due = review_step.without_flags(decision)
+        self.assertEqual((due["action"], due["round"], due["pr"]),
+                         ("review", 1, 123))
+        self.assertFalse({"flags", "then"} & set(due))
         # An answer that names another head, or none, leaves them open.
         for said in ("answered, no change", "flags on 1234567"):
             self.comment(f"🛠️ **Implementation agent** · {said}",
@@ -1639,17 +1647,94 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "review")
         self.assertNotIn("flags", decision)
 
-    def test_flags_after_the_lgtm_are_answered_too(self):
+    def lgtm(self):
         self.review("🔍 **Review agent** · LGTM · head 5505e7a",
                     time="2026-12-01T23:00:00Z")
         self.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{HEAD}",
                      time="2026-12-01T23:01:00Z")
+
+    def test_flags_after_the_lgtm_are_answered_too(self):
+        self.lgtm()
         self.assertEqual(self.decide()["action"], "none")
         self.scorecard()
-        self.assertEqual(self.decide()["action"], "fix")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertNotIn("then", decision)
+        self.assertEqual(review_step.without_flags(decision), decision)
         # One the owner made a draft after its LGTM stays theirs.
         self.pull()["draft"] = True
         self.assertEqual(self.decide()["action"], "none")
+
+    def test_flags_never_cost_the_last_reviews_lgtm(self):
+        # No review could follow the commit that fixes them, so the pull
+        # request would lose the LGTM its head has.
+        self.scorecard()
+        for rounds, action in ((2, "fix"), (3, "none")):
+            self.tagged_rounds(rounds, 3)
+            self.lgtm()
+            decision = self.decide()
+            self.assertEqual((decision["reviews_used"], decision["action"]),
+                             (rounds + 1, action))
+        self.assertNotIn("flags", decision)
+        # Nor does a merge that is due then bring them.
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["merge"]),
+                         ("fix", {"branch": "main"}))
+        self.assertNotIn("flags", decision)
+
+    def test_flags_keep_the_step_they_come_before(self):
+        # A round's fix made the head, so the next check of it is due.
+        self.tagged_rounds(1, 3)
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.scorecard()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["then"]["action"],
+                          decision["then"]["round"]),
+                         ("fix", "final-check", 2))
+        # A CI fix's comment came in place of the round's answer: the
+        # points the "ready" step has to answer first are not lost.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
+                    time="2026-12-01T20:00:00Z")
+        self.comment("🛠️ **Implementation agent** · CI fix: run 1",
+                     time="2026-12-01T21:00:00Z")
+        self.pull()["draft"] = True
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", True))
+        why = ("round 1 was answered, but it is a draft: mark it ready for "
+               "review")
+        self.assertEqual(decision["then"],
+                         {"action": "ready", "round": 2, "reason": why})
+        self.assertTrue(decision["reason"].startswith(
+            "the model judge flagged consistency, generality, not answered "
+            f"yet; then: {why}"), decision["reason"])
+
+    def test_a_benchmark_run_alone_carries_no_flags(self):
+        # No agent takes that step, so nothing would answer them.
+        self.scorecard()
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["dispatch"]),
+                         ("fix", "benchmark"))
+        self.assertNotIn("flags", decision)
+
+    def test_a_merge_on_a_draft_left_to_the_owner_brings_no_flags(self):
+        self.scorecard()
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        self.assertIn("flags", self.decide())
+        self.lgtm()
+        self.pull()["draft"] = True
+        self.assertEqual(self.decide()["action"], "fix")
+        self.assertNotIn("flags", self.decide())
+        # Nor on an improvement that waits for its proofs.
+        self.improve_draft(mergeable_state="dirty", mergeable=False)
+        decision = self.decide_review(number=123)
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", False))
+        self.assertNotIn("flags", decision)
 
     def test_a_fix_that_is_due_anyway_answers_the_flags_too(self):
         self.reviews().clear()

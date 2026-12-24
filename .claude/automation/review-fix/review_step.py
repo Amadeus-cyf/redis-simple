@@ -84,7 +84,7 @@ LOST_GAIN = ("🛠️ **Implementation agent** · dropped ",
 # The comment change-eval.yml keeps with the model judge's scorecard
 # (eval_change.pull_scorecard): the head it graded, and a row for each
 # dimension, "⚠️" where a run flagged it. The fix agent answers the flags on
-# a head once, in a comment that starts so.
+# a head once, in a comment that starts so (answers_flags).
 JUDGE_BOT = "github-actions[bot]"
 JUDGE_COMMENT = "<!-- change-eval -->"
 _GRADED = re.compile(r"^### Change rubric on #\d+ at `([0-9a-f]{7,40})`$",
@@ -404,6 +404,14 @@ def ci_state(runs, check_runs):
             "failed": failed}
 
 
+def answers_flags(body):
+    """The short id of the graded head whose flags the comment `body`
+    answers, or None. A review's context leaves such a comment out with the
+    scorecard (codex_review.trusted): it repeats the flags."""
+    said = _FLAGS_ANSWERED.match(body or "")
+    return said and said[1]
+
+
 def open_flags(issue_comments):
     """What the model judge flagged and the fix agent has not answered:
     {"head": the graded head's short id, "names": the dimensions}, or None.
@@ -418,8 +426,8 @@ def open_flags(issue_comments):
         if not graded or not names:
             return None
         for answer in issue_comments:
-            said = _FLAGS_ANSWERED.match(answer.get("body") or "")
-            if said and same_commit(said[1], graded[1]) and poster(
+            said = answers_flags(answer.get("body"))
+            if said and same_commit(said, graded[1]) and poster(
                     answer["body"], answer["user"]["login"],
                     answer.get("author_association")) == "implementation":
                 return None
@@ -1219,22 +1227,43 @@ def no_gain(pr, benchmark, extra):
 def decide_pr(pr, now):
     """The action for the open pull request, and why. What the model judge
     flagged (open_flags) comes before a review, and after an LGTM: the fix
-    agent checks each flag, and fixes it or says why it is wrong. A fix that
-    is due anyway answers them too. They wait for CI and the benchmark as a
-    review does, and never bring back a pull request left to the owner."""
+    agent checks each flag, and fixes it or says why it is wrong. The step
+    it comes before is kept in "then" (without_flags). A fix that is due
+    anyway answers the flags too. They wait for CI and the benchmark as a
+    review does.
+
+    They stay the owner's on a draft that is not the fix agent's to mark
+    ready (the owner's, or an improvement's that waits for its proofs), and
+    once the pull request had every review it gets: no one would review the
+    commit that fixes them, and an LGTM would no longer be on the head."""
     action, reason, extra = due_step(pr, now)
     flags = pr["flags"]
-    if not flags or extra.get("dispatch"):
+    if (not flags or extra.get("dispatch") or
+            extra["reviews_used"] >= extra["max_reviews"] or
+            (pr["draft"] and not extra["mark_ready"])):
         return action, reason, extra
     said = f"the model judge flagged {', '.join(flags['names'])}"
     if action == "fix":
         return action, f"{reason}; also: {said}", {**extra, "flags": flags}
-    if action in ("review", "final-check", "ready") or (
-            reason == WAITS_FOR_MERGE and not pr["draft"]):
-        extra = {key: value for key, value in extra.items()
-                 if key != "round"}
-        return "fix", f"{said}, not answered yet", {**extra, "flags": flags}
-    return action, reason, extra
+    said += ", not answered yet"
+    if reason == WAITS_FOR_MERGE:
+        return "fix", said, {**extra, "flags": flags}
+    if action not in ("review", "final-check", "ready"):
+        return action, reason, extra
+    extra = dict(extra)
+    then = {"action": action, "round": extra.pop("round"), "reason": reason}
+    return ("fix", f"{said}; then: {reason}",
+            {**extra, "flags": flags, "then": then})
+
+
+def without_flags(decision):
+    """The decision as it was before the model judge's flags came first
+    (decide_pr's "then"). A grading often ends while a review runs, and that
+    review is still due."""
+    if not decision.get("then"):
+        return decision
+    return {**{key: value for key, value in decision.items()
+               if key not in ("flags", "then")}, **decision["then"]}
 
 
 def due_step(pr, now):

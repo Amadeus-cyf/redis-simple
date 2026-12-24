@@ -903,18 +903,22 @@ Before committing, run the relevant build and tests.
   automation (`eval_change.SUBJECT`) with `change-eval.yml`, by pull
   request number: it reads the change against
   `.claude/automation/eval/change-rubric.md` and flags dimensions. A flag
-  counts only with a quote the scorer finds in the change. The review loop starts it (`change_judge.py`, from a live
-  Decide on `main`, and the worker's `judge` job, which may only start
-  workflows) for each new version of those files on an open pull request
-  the loop drives: at most two a day and three per pull request, never
-  while Claude waits, and never when the variable `CHANGE_JUDGE` is
-  `off`. Its `publish` job, which holds no model token and checks out
-  nothing, keeps one comment with the scorecard on the pull request. Its
-  flags give the fix agent a step (`review_step.open_flags`): it checks
-  each one, and fixes it or says why it is wrong in a comment that names
-  the graded head. No gate reads them. The review agent judges without
-  them: a read-only review's context leaves the comment out
-  (`codex_review.trusted`), and `auto-review.md` says not to act on it.
+  counts only with a quote the scorer finds in the change. The review loop
+  starts it (`change_judge.py`, from a live Decide on `main`, and the
+  worker's `judge` job, which may only start workflows) for each new
+  version of those files on an open pull request the loop drives: at most
+  two a day and three per pull request, never while Claude waits, and never
+  when the variable `CHANGE_JUDGE` is `off`. Its `publish` job, which holds
+  no model token and checks out nothing, keeps one comment with the
+  scorecard on the pull request. Its flags give the fix agent a step
+  (`review_step.open_flags`): it checks each one, and fixes it or says why
+  it is wrong in a comment that names the graded head. No gate reads them.
+  They give no step once the pull request had every review it gets, or on a
+  draft that is not the fix agent's to mark ready. The review agent judges
+  without them: a read-only review's context leaves out the scorecard and
+  the fix agent's answer (`codex_review.trusted`), and `auto-review.md` says
+  not to act on either. A review that runs when they come is still posted
+  (`review_step.without_flags`).
   Both definitions say the same of the evaluations' comments: keep that
   line in both, with every comment marker a `publish` job writes.
   The job that holds the model's token only reads, and only its

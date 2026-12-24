@@ -26,7 +26,8 @@ wait for new CI or benchmark results.
   rebase, merge a PR or force-push outside the narrow exception below.
   Only the owner merges PRs. Keep all follow-up work on the same PR.
   Leave a labeled PR's title and body as its author wrote them, but for
-  what "settle" moves to `## Dropped`.
+  what "settle" moves to `## Dropped` and a statement that one of the
+  model judge's `flags` shows is wrong ("fix").
 - Only a main CI failure or a flaky test can require a new repair PR.
   Use the assigned `fix_branch`. Check for existing repairs first.
   Push, open a draft against main with title `[auto-fix] Area: what changes`
@@ -283,14 +284,21 @@ Do what `reason` says, on the same pull request, then mark it ready when
 - `flags` (alone, or beside another reason): the model judge flagged the
   change to the agents. Read what each flag says in its scorecard, the
   comment starting `<!-- change-eval -->`, and check it against the files at
-  your head. A flag is a model's reading, not a verdict. When it is right,
-  fix the cause, in the pull request's text when that is what is wrong.
-  When it is wrong, change nothing for it. Never reword something only so
-  that it is not flagged again, and never touch the rubric or its tasks for
-  it. Then post one comment that starts `🛠️ **Implementation agent** · flags
-  on <flags.head>`, with a line for each flag: fixed in which commit, or
-  what shows that it is wrong. `next_step.py` reads that first line, and
-  gives the step again without it.
+  your head. A flag is a model's reading, not a verdict.
+  - When `then.action` is `ready`, first answer the last review's points
+    that are still open, as "ready" says.
+  - When a flag is right, fix the cause. When what is wrong is the pull
+    request's title or body, a labeled one's too, correct that statement
+    and nothing else there, never its `Benchmark-Targets` line.
+  - When it is wrong, change nothing for it. Never reword something only so
+    that it is not flagged again, and never touch the rubric or its tasks
+    for it.
+  - Last, post one comment that starts `🛠️ **Implementation agent** · flags
+    on <flags.head>`, with a line for each flag: fixed in which commit, the
+    statement you corrected (its old and new words), or what shows that the
+    flag is wrong. `next_step.py` reads that first line, and gives the step
+    again without it. Put nothing else there: the review agent judges
+    without that comment.
 - After answering a round (pushed, and replied in each thread), run
   `python3 .claude/automation/review-fix/review_loop.py <n>`: it edits the pull
   request's review loop table in place. A failure (exit 1) blocks nothing:
@@ -348,9 +356,9 @@ owner's, or a session's):
   go-ahead, so a draft then is an initial implementation left unmarked), or
   a draft the review agent made for a fix; never one the owner made a draft
   after an LGTM or a round that raised no points. Leave its title and body
-  as the owner wrote them: what `fix` keeps in `## Review` and
-  `## Benchmark CI verdict` goes in your replies instead. The owner merges
-  it.
+  as the owner wrote them, but for a statement that `flags` shows is wrong
+  ("fix"): what `fix` keeps in `## Review` and `## Benchmark CI verdict`
+  goes in your replies instead. The owner merges it.
 - `benchmark.yml` measures it by itself on every push, as it measures an
   `auto/` one: dispatch a run only when `fix` says so.
 

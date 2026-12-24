@@ -1187,6 +1187,14 @@ class WorkflowTest(unittest.TestCase):
                           "`<!-- change-eval -->` is the model judge's "
                           "scorecard, for the fix agent:", text, name)
 
+    def test_its_end_wakes_the_review_loop(self):
+        # A workflow_run trigger names the workflow, not its file.
+        loop = read(ROOT, ".github", "workflows", "auto-review-fix.yml")
+        names = loop.split("  workflow_run:\n    workflows: [", 1)[1].split(
+            "]", 1)[0].split(", ")
+        self.assertIn(self.text.split("\n", 1)[0].removeprefix("name: "),
+                      names)
+
     def test_it_runs_from_main_with_mains_rubric_tasks_and_scorer(self):
         self.assertIn("\n    if: github.ref == 'refs/heads/main'\n",
                       self.jobs["plan"])
