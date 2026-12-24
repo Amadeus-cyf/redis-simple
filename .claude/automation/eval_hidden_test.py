@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -373,7 +374,48 @@ class ExposedTest(Tasks):
                 self.assertEqual(hidden.main(arguments), 0)
 
 
+def git(folder, *command):
+    return subprocess.run(
+        ["git", "-C", str(folder), "-c", "user.name=x", "-c", "user.email=x",
+         "-c", "commit.gpgsign=false", *command],
+        check=True, capture_output=True, text=True).stdout.strip()
+
+
+class BaseTest(unittest.TestCase):
+    def test_only_a_commit_of_main_is_a_base(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def commit(name):
+                git(folder, "commit", "--quiet", "--allow-empty", "-m", name)
+                return git(folder, "rev-parse", "HEAD")
+            git(folder, "init", "--quiet", "--initial-branch=main")
+            first, second = commit("first"), commit("second")
+            git(folder, "checkout", "--quiet", "-b", "other", first)
+            branch = commit("branch")
+            git(folder, "checkout", "--quiet", "main")
+            with patch.object(hidden, "PUBLIC", Path(folder)):
+                for base, found in ((first, True), (second, True),
+                                    (branch, False), ("f" * 40, False)):
+                    self.assertIs(hidden.of_main(base), found, base)
+
+
 class WriteTest(Tasks):
+    def setUp(self):
+        super().setUp()
+        # CI's clone is shallow: it has the tasks' bases, but not the history
+        # that makes them main's. BaseTest checks that part there too.
+        if git(hidden.PUBLIC, "rev-parse",
+               "--is-shallow-repository") != "false":
+            changed = patch.object(hidden, "of_main", self.is_a_commit)
+            changed.start()
+            self.addCleanup(changed.stop)
+
+    @staticmethod
+    def is_a_commit(base):
+        return subprocess.run(
+            ["git", "cat-file", "-e", f"{base}^{{commit}}"],
+            cwd=hidden.PUBLIC, capture_output=True,
+            check=False).returncode == 0
+
     def test_the_brief_has_the_format_and_every_agent_a_question(self):
         for agent in hidden.AGENTS:
             out = self.root / f"output-{agent}"
