@@ -156,6 +156,25 @@ on the same three tasks. The manual workflow consumes model allowance.
 [Compare reviews](review-fix/README.md#evaluating-the-review-agent) on
 four buggy changes and two clean ones. Inspect the actual findings.
 
+**Against `/code-review`.** With the variable `REVIEW_COMPARE` at `on`,
+[review-compare.yml](../../.github/workflows/review-compare.yml) has Claude
+Code's own `/code-review` read the commit of each new pull request's first
+review too ([eval_compare.py](eval_compare.py)).
+
+- It runs in [the sandbox](eval_sandbox.sh), without the posted review, on
+  a checkout that holds no later commit. It gets the pull request's title
+  and text as they were at that review, less the `## Review` section. The
+  live loop does not wait for it.
+- A pull request that was not for `main` at its first review, or that the
+  Codex fallback reviewed first, is left out.
+- Another agent, not told who raised which point, tries to prove each
+  must-fix and should-fix, or to show it wrong, with a command or two quoted
+  lines. The script looks both up, in that agent's transcript and in the
+  files.
+- One issue lists what each reviewer proved, what only it found, what was
+  shown wrong or could not be proven, and its cost. After 20 pull requests
+  the owner decides which one stays.
+
 ### Evaluating edits
 
 [The edit workflow](../../.github/workflows/edit-eval.yml) compares the

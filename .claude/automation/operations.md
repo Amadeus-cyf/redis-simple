@@ -344,6 +344,13 @@ the diff, expected rows and controls where available.
   the repository. The owner's machine blocks Claude sessions from it, so
   only the owner reads its results, in a browser. Do not paste them into a
   session.
+- **`/code-review` against the review agent** is off until
+  `gh variable set REVIEW_COMPARE --body on --repo Amadeus-cyf/redis-simple`.
+  Each pull request costs one more review and one run that tries to prove
+  the points. It waits while Claude waits, except when started by hand:
+  `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
+  run fails twice is left out. A usage limit counts as no try, and the next
+  run waits for its reset.
 - **The hidden check of an improve PR** is off until
   `gh variable set HIDDEN_CHECK --body on --repo Amadeus-cyf/redis-simple`.
   A private repository of the owner looks every six hours for the comment

@@ -857,6 +857,7 @@ class ModelTest(unittest.TestCase):
                 ("change-eval.yml", "${{ needs.plan.outputs.model }}", 2),
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
                 ("implementation-eval.yml", pick, 1),
+                ("review-compare.yml", "${{ needs.pick.outputs.model }}", 2),
                 ("hidden-check.yml", "${{ needs.plan.outputs.model }}", 3),
                 ("hidden-write.yml", "${{ steps.brief.outputs.model }}", 2)):
             text = self.read(name)
@@ -879,8 +880,8 @@ class ModelTest(unittest.TestCase):
                                      self.read(name)))
                 for name in ("automation.yml", "change-eval.yml",
                              "review-eval.yml", "edit-eval.yml",
-                             "implementation-eval.yml", "hidden-check.yml",
-                             "hidden-write.yml")}
+                             "implementation-eval.yml", "review-compare.yml",
+                             "hidden-check.yml", "hidden-write.yml")}
         self.assertEqual(len(set.union(*pins.values())), 1, pins)
 
     def test_the_commit_credit_names_it(self):
