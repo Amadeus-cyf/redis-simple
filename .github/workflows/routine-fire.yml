@@ -26,10 +26,11 @@ name: routine-fire
 # a bot's post or another author's, an empty review (each inline reply
 # comes with one), the implementation agent's posts (tagged 🛠) and the
 # design agent's (tagged 📐), the review agents' comments (tagged 🔍, or
-# 🧭 on a design) and LGTM reviews, and a routine run's posts (its marker). These checks ignore case and the script's do
-# not, so each drops only posts the script drops in any casing: the tags
-# are emoji, a 🔍 review that is not a round or final check fires nothing,
-# and only a routine run writes the marker.
+# 🧭 on a design) and LGTM reviews, and a routine run's posts (its
+# marker). These checks ignore case and the script's do not, so each drops
+# only posts the script drops in any casing: the tags are emoji, a 🔍 or
+# 🧭 review that is not a round or final check fires nothing, and only a
+# routine run writes the marker.
 # An issue_comment job runs main's copy of this workflow, with secrets, for
 # any commenter, so only the owner's side's comments get here; the
 # pull_request events run the pull request's merge commit, which has
