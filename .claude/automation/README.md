@@ -55,6 +55,19 @@ flowchart LR
    receives the ledger and rejected ideas, and the improve agent its own
    ledger lines. Both loops share limits.
 
+### What each agent does
+
+Each definition in [.claude/agents](../agents/) is the full rule. In short:
+
+| Agent | Its work, in order | Then |
+| --- | --- | --- |
+| [auto-research](../agents/auto-research.md) | Picks one optimization, Redis feature, upgrade or design phase. Screens it, builds and tests it. Measures it against main, or compares it with Redis, and for a phase also meets its `Speed`. Opens one PR. | `auto-review` |
+| [auto-design](../agents/auto-design.md) | Picks a large feature. Reads Redis and this server, measures the choices that decide its speed, writes the phases with a target each. Opens the design as a PR and answers its reviews. | `auto-design-review` |
+| [auto-design-review](../agents/auto-design-review.md) | Starts four reviewers that know nothing of each other: Redis, this server, speed, phases. Checks each point again, posts one review. | `auto-design`, or the owner once both agree |
+| [auto-review](../agents/auto-review.md) | Reviews the whole change in round 1, then only the fixes. Checks tests, Redis parity and the benchmark's verdict. Never edits. | `auto-fix`, or the owner at the LGTM |
+| [auto-fix](../agents/auto-fix.md) | Answers each review point with a fix or evidence. Merges main, repairs CI, follows up on the benchmark, closes a PR that gains nothing. | `auto-review` |
+| [auto-improve](../agents/auto-improve.md) | Once a week finds what went wrong in the agents' runs. Changes their definitions or scripts, and names each change's proof: an evaluation task, a unit test, or none for text. | `auto-review` |
+
 ### When it runs
 
 - **Research** checks at minute 7 of each hour from 01:00 Tokyo time on

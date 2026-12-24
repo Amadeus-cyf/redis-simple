@@ -108,12 +108,12 @@ from GitHub and [docs/designs](../../../docs/designs/README.md) alone.
 ```mermaid
 flowchart LR
   F["Feature turn"] -->|no design under way| D["auto-design writes it"]
-  D --> R["auto-design-review: three reviewers"]
+  D --> R["auto-design-review: four reviewers"]
   R -->|points| A["auto-design answers"]
   A --> R
   R -->|agreed| O["Owner merges: approved"]
   R -->|not agreed after 3 rounds| C["Closed"]
-  O --> P["auto-research builds the next phase"]
+  O --> P["auto-research builds the next phase and measures its Speed"]
   F -->|approved design has phases left| P
   P --> V["Usual review, CI, benchmark"]
   V --> M["Owner merges the phase"]
@@ -122,6 +122,16 @@ flowchart LR
 
 - **The coordinator only assigns.** Designing, reviewing and building are
   three agents in separate runs, and none sees another's reasoning.
+- **The feature has to be fast.** The design's `Performance` section gives
+  each hot path's measured cost and a target of at least the latest Redis'
+  speed, or the reason for less. Each phase's `Speed` line says what its PR
+  measures. The builder meets it before opening the PR, and its review
+  treats a miss as a must-fix. The PR's numbers name their commit, and a
+  fix that changes built code measures again.
+- **A phase that misses its target** gets two more tries. If it still
+  misses, its PR holds no code but a correction of the design: a way that
+  meets the target, or a lower one and why, with the numbers. The design's
+  reviewers check it and the owner decides.
 - **One at a time:** one design and one phase open. Performance turns go on
   in between. A design or phase that waits for the owner uses one of the two
   open research PRs.
