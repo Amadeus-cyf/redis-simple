@@ -297,3 +297,9 @@
 - 2026-12-24 · #242 · LGTM in round 2, all five points of round 1 verified in 85b4d2a, merged as 362f764 · 871 automation tests pass, 19 of 20 planted mistakes caught, the last changes no output
 - 2026-12-24 · #242 · round 1's should-fix points were two untested gates (when the hidden check is asked for, the HIDDEN_CHECK switch) and one untrue comment to the owner · 3 should-fix, 2 nits, 1 fix commit
 - 2026-12-24 · #244, #245 · conflict with main after #242 in operations.md, and with each other · 1 file each against main, 4 files between them
+- 2026-12-24 · #244 · The comparison gives both agents the PR text as edited later, not as reviewed · must-fix · 19 of 43 first-reviewed PRs changed outside `## Review`
+- 2026-12-24 · #244 · main's current .claude/automation stays readable in RUNNER_TEMP while the sandboxed agent runs; implementation-eval.yml deletes its copy first · should-fix · #243 merged 35 min after its first review
+- 2026-12-24 · #244 · The PR's own build_latest_redis.sh runs outside the sandbox before the job uses the Claude token, and its output is saved in main's cache · should-fix · 2 jobs
+- 2026-12-24 · #244 · choose, pool_points, agent_transcript and the workflow's if: lines have no test · should-fix · 7 mutations at once, 908 of 908 tests pass
+- 2026-12-24 · #244 · Refuted, unproven and unanswered points all count as Not proven, and refuted evidence is not looked up · should-fix · 3 states in 1 column
+- 2026-12-24 · #244 · A PR first reviewed while stacked gives /code-review the parent's changes too · should-fix · #155 (+6,094 against +1,374) and #159, 2 of the last 90 PRs
