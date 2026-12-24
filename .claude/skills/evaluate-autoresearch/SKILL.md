@@ -19,9 +19,11 @@ and their forecasts. Leave missing loop values unclassified.
 A successful step measures progress. Check the PR head, CI and benchmark
 to count an optimization gain.
 
-Use `autoloop/engine/auto-research/` for profiling, idea scoring and
-planted slowdowns. Use `autoloop/engine/review-fix/` for review tasks
-and CI repairs. For routing changes, test both loops and Codex publication.
+Profiling and idea scoring (`hot_functions.py`, `eval_idea.py`) and every
+evaluation's tasks are in `autoloop/redis/`. The scorers are in
+`autoloop/engine/`: planted slowdowns in `auto-research/`, reviews and CI
+repairs in `review-fix/`. For routing changes, test both loops and Codex
+publication.
 
 ```sh
 python3 -m unittest discover -s autoloop/engine -p 'automation_loops_test.py'
