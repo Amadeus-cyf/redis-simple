@@ -334,6 +334,16 @@ the diff, expected rows and controls where available.
   `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/redis-simple`
   stops them, and an improve draft then stays one; implementation-eval
   costs about an hour of Opus per run.
+- **The hidden check's tasks** are in a private repository of the owner,
+  which holds no code: it calls
+  [hidden-check.yml](../../.github/workflows/hidden-check.yml) every six
+  hours, and [hidden-write.yml](../../.github/workflows/hidden-write.yml)
+  when the owner wants new tasks. No session may see them, a local one that
+  works on the agents included, so an agent writes them there. Nothing is
+  posted on a task that it did not write, or while another account can read
+  the repository. The owner's machine blocks Claude sessions from it, so
+  only the owner reads its results, in a browser. Do not paste them into a
+  session.
 - **Runner noise:** [latency-calibration.yml](../../.github/workflows/latency-calibration.yml)
   compares CPU placement on the two Linux runners, on changes to itself or
   [calibrate_latency.py](calibrate_latency.py) and on manual dispatch. Each

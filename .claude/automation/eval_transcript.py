@@ -1,0 +1,38 @@
+"""Looks up what an agent says it ran in its transcript: claude-code-action
+keeps every tool call and what it printed."""
+
+FILE = "claude-execution-output.json"
+
+
+def squeezed(text):
+    return " ".join(str(text).split())
+
+
+def commands(events):
+    """[(command, what it printed)] of a transcript's shell calls."""
+    calls, found = {}, []
+    for event in events if isinstance(events, list) else []:
+        content = (event.get("message") or {}).get("content") \
+            if isinstance(event, dict) else None
+        for part in content if isinstance(content, list) else []:
+            if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                calls[part["id"]] = str(part["input"].get("command", ""))
+            elif part.get("tool_use_id") in calls:
+                said = part.get("content")
+                if isinstance(said, list):
+                    said = "\n".join(str(entry.get("text", ""))
+                                     for entry in said)
+                found.append((calls[part["tool_use_id"]], str(said or "")))
+    return found
+
+
+def ran(answer, calls):
+    """Whether the agent ran the answer's command and it printed one of the
+    output's lines."""
+    command = squeezed(answer["command"])
+    lines = [line for line in map(squeezed, answer["output"].split("\n"))
+             if len(line) > 2]
+    return bool(command) and any(
+        command in squeezed(call) and
+        any(line in squeezed(printed) for line in lines)
+        for call, printed in calls)

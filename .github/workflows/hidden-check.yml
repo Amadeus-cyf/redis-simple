@@ -1,0 +1,397 @@
+name: hidden-check
+
+# One round of the hidden check (.claude/automation/eval_hidden.py): what is
+# due, one attempt of each of its tasks, the grading, and the results on the
+# branch `results`. It holds no task: the owner's private repository calls
+# it, every 6 hours, and everything it writes stays there but one commit
+# status. In a called workflow, `github` and a checkout without
+# `repository` are the caller's.
+on:
+  workflow_call:
+    inputs:
+      agent:
+        description: "A round of this agent's definition on main, whatever is due"
+        type: string
+        default: ''
+      only:
+        description: 'Only these tasks, separated by spaces'
+        type: string
+        default: ''
+      post:
+        description: '`on` posts the status'
+        type: string
+        default: ''
+      ref:
+        description: 'The branch of redis-simple with these scripts'
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+      REDIS_SIMPLE_STATUS_TOKEN:
+        description: 'Writes commit statuses on redis-simple, and nothing else'
+        required: true
+
+permissions: {}
+
+env:
+  HIDDEN_HOME: ${{ github.workspace }}/home
+  HIDDEN: public/.claude/automation/eval_hidden.py
+
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      any: ${{ steps.plan.outputs.any }}
+      model: ${{ steps.plan.outputs.model }}
+      reviews: ${{ steps.plan.outputs.reviews }}
+      edits: ${{ steps.plan.outputs.edits }}
+      findings_schema: ${{ steps.schemas.outputs.findings }}
+      edits_schema: ${{ steps.schemas.outputs.edits }}
+      answers_schema: ${{ steps.schemas.outputs.answers }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: home
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the results so far
+        run: |
+          mkdir -p results
+          if git -C home rev-parse --verify --quiet origin/results > /dev/null; then
+            git -C home archive origin/results | tar -x -C results
+          fi
+      - name: Plan the round
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REDIS_SIMPLE_STATUS_TOKEN: ${{ secrets.REDIS_SIMPLE_STATUS_TOKEN }}
+          POST: ${{ inputs.post }}
+          AGENT: ${{ inputs.agent }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          python3 "${HIDDEN}" check
+          arguments=(--results results --into plan)
+          [[ -n "${AGENT}" ]] && arguments+=(--agent "${AGENT}")
+          # Word splitting is wanted: task names hold no spaces.
+          # shellcheck disable=SC2206
+          [[ -n "${ONLY}" ]] && arguments+=(--only ${ONLY})
+          python3 "${HIDDEN}" plan "${arguments[@]}"
+      - name: The answers' schemas
+        id: schemas
+        run: python3 "${HIDDEN}" schemas
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plan
+          path: plan/
+          include-hidden-files: true       # tasks on .claude/ files
+          retention-days: 90
+
+  # As review-eval.yml: the agent reads a checkout of the
+  # base with the change, and nothing else.
+  review:
+    name: Review ${{ matrix.task }}
+    needs: plan
+    if: needs.plan.outputs.reviews != '[]' && needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.reviews) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ matrix.base }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: hidden/home
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          path: hidden/public
+          sparse-checkout: .claude/automation
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - name: Commit the change and write the brief
+        id: brief
+        env:
+          TASK: ${{ matrix.task }}
+          DEFINITION: ${{ matrix.definition }}
+        run: |
+          mv hidden "${RUNNER_TEMP}/hidden"
+          export HIDDEN_HOME="${RUNNER_TEMP}/hidden/home"
+          python3 "${RUNNER_TEMP}/hidden/${HIDDEN}" prepare --task "${TASK}" \
+            --definition "${RUNNER_TEMP}/plan/${DEFINITION}.md" --into . \
+            --brief "${RUNNER_TEMP}/brief.md"
+          {
+            echo "text<<EOF_${GITHUB_RUN_ID}_BRIEF"
+            cat "${RUNNER_TEMP}/brief.md"
+            echo
+            echo "EOF_${GITHUB_RUN_ID}_BRIEF"
+          } >> "$GITHUB_OUTPUT"
+          # The answers leave the disk before the agent starts.
+          rm -rf "${RUNNER_TEMP}/hidden" "${RUNNER_TEMP}/plan"
+      - name: Review the change
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.brief.outputs.text }}
+          claude_args: |
+            --model ${{ needs.plan.outputs.model }}
+            --effort xhigh
+            --max-turns 150
+            --tools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --restricted
+            --strict-mcp-config
+            --json-schema '${{ needs.plan.outputs.findings_schema }}'
+      - name: Keep the answer
+        if: always()
+        env:
+          ANSWER: ${{ steps.claude.outputs.structured_output }}
+          FILE: ${{ matrix.key }}.json
+        run: mkdir -p answers && printf '%s' "${ANSWER}" > "answers/${FILE}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: answer-${{ matrix.key }}
+          path: answers/
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: transcript-${{ matrix.key }}
+          path: ${{ steps.claude.outputs.execution_file }}
+          retention-days: 90
+
+  # As edit-eval.yml: a few source files, no checkout.
+  edit:
+    name: Edit ${{ matrix.task }}
+    needs: plan
+    if: needs.plan.outputs.edits != '[]' && needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.edits) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - name: Take this task's files and brief
+        id: brief
+        env:
+          KEY: ${{ matrix.key }}
+        run: |
+          cp -R "${RUNNER_TEMP}/plan/inputs/${KEY}/source" source
+          {
+            echo "text<<EOF_${GITHUB_RUN_ID}_BRIEF"
+            cat "${RUNNER_TEMP}/plan/inputs/${KEY}/brief.md"
+            echo
+            echo "EOF_${GITHUB_RUN_ID}_BRIEF"
+          } >> "$GITHUB_OUTPUT"
+          rm -rf "${RUNNER_TEMP}/plan"
+          git init --quiet .
+      - name: Propose the edits
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.brief.outputs.text }}
+          claude_args: |
+            --model ${{ needs.plan.outputs.model }}
+            --effort xhigh
+            --max-turns 60
+            --tools "Read,Grep,Glob"
+            --permission-mode dontAsk
+            --restricted
+            --strict-mcp-config
+            --json-schema '${{ needs.plan.outputs.edits_schema }}'
+      - name: Keep the answer
+        if: always()
+        env:
+          ANSWER: ${{ steps.claude.outputs.structured_output }}
+          FILE: ${{ matrix.key }}.json
+        run: mkdir -p answers && printf '%s' "${ANSWER}" > "answers/${FILE}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: answer-${{ matrix.key }}
+          path: answers/
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: transcript-${{ matrix.key }}
+          path: ${{ steps.claude.outputs.execution_file }}
+          retention-days: 90
+
+  # Builds and runs what the agents wrote, in containers without a network:
+  # no secret here.
+  grade:
+    needs: [plan, review, edit]
+    if: always() && needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      ask: ${{ steps.grade.outputs.ask }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: home
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: answer-*
+          path: answers
+          merge-multiple: true
+      - name: Grade by script
+        id: grade
+        env:
+          EDITS: ${{ needs.plan.outputs.edits }}
+        run: |
+          mkdir -p answers
+          if [[ "${EDITS}" != '[]' ]]; then
+            python3 public/.claude/automation/eval_edits.py image
+            git clone --quiet --recurse-submodules public base
+          fi
+          python3 "${HIDDEN}" grade --plan plan/plan.json --runs answers --source base --into graded
+      - uses: actions/upload-artifact@v7
+        with:
+          name: graded
+          path: graded/
+          retention-days: 90
+
+  # One question a script cannot answer, to a model without any tool.
+  judge:
+    needs: [plan, grade]
+    if: always() && needs.grade.outputs.ask == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      answer: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: graded
+          path: ${{ runner.temp }}/graded
+      - name: Take the question, and nothing that holds the answers
+        id: question
+        run: |
+          {
+            echo "text<<EOF_${GITHUB_RUN_ID}_QUESTION"
+            cat "${RUNNER_TEMP}/graded/question.md"
+            echo "EOF_${GITHUB_RUN_ID}_QUESTION"
+          } >> "$GITHUB_OUTPUT"
+          rm -rf "${RUNNER_TEMP}/graded"
+          git init --quiet .
+      - name: Ask
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.question.outputs.text }}
+          claude_args: |
+            --model ${{ needs.plan.outputs.model }}
+            --max-turns 10
+            --tools ""
+            --permission-mode dontAsk
+            --strict-mcp-config
+            --json-schema '${{ needs.plan.outputs.answers_schema }}'
+
+  record:
+    needs: [plan, grade, judge]
+    if: always() && needs.grade.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write       # the branch `results`
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: home
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - uses: actions/download-artifact@v8
+        with:
+          name: graded
+          path: graded
+      - name: Add the round to the results
+        env:
+          JUDGED: ${{ needs.judge.outputs.answer }}
+        run: |
+          git -C home config user.name 'github-actions[bot]'
+          git -C home config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          kept="${PWD}/results-branch"
+          if git -C home rev-parse --verify --quiet origin/results > /dev/null; then
+            git -C home worktree add --quiet -B results "${kept}" origin/results
+          else
+            git -C home worktree add --quiet --orphan -b results "${kept}"
+          fi
+          printf '%s' "${JUDGED}" > judged.json
+          python3 "${HIDDEN}" record --plan plan/plan.json --graded graded \
+            --judged judged.json --results results-branch
+          git -C results-branch add -A
+          git -C results-branch commit --quiet -m "Round ${GITHUB_RUN_ID}"
+          git -C results-branch push --quiet origin results
+      - name: Say what the results show
+        env:
+          REDIS_SIMPLE_STATUS_TOKEN: ${{ secrets.REDIS_SIMPLE_STATUS_TOKEN }}
+          POST: ${{ inputs.post }}
+        run: python3 "${HIDDEN}" verdict --plan plan/plan.json --results results-branch

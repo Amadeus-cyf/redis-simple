@@ -172,6 +172,8 @@ PROTECTED = (".claude/agents/", ".claude/automation/",
              ".github/workflows/change-eval.yml",
              ".github/workflows/review-eval.yml",
              ".github/workflows/implementation-eval.yml",
+             ".github/workflows/hidden-check.yml",
+             ".github/workflows/hidden-write.yml",
              ".github/workflows/benchmark.yml", "scripts/measure/")
 
 # How a run ended (its log line's "outcome"):
@@ -326,6 +328,7 @@ HARD_RULES = """\
   `.github/workflows/edit-eval.yml`, `.github/workflows/change-eval.yml`,
   `.github/workflows/review-eval.yml`,
   `.github/workflows/implementation-eval.yml`,
+  `.github/workflows/hidden-check.yml`, `.github/workflows/hidden-write.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
   `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's
