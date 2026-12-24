@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coordinator  # noqa: E402
 import eval_compare as compare  # noqa: E402
 import improve_step  # noqa: E402
+import model_quota  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 28, 12, tzinfo=datetime.timezone.utc)
 HEAD = "a" * 40
@@ -91,6 +92,7 @@ class FakeRest:
         self.reviews = reviews or {}
         self.files = files or ["README.md", "REVIEW.md"]
         self.issue, self.notes = None, []
+        self.edits, self.events = [], []  # as GraphQL gives them
 
     def get(self, path):
         path = path[len(compare.BASE) + 1:]
@@ -113,7 +115,17 @@ class FakeRest:
         return (self.reviews.get(number, []) if path.endswith("/reviews")
                 else self.comments)
 
+    def history(self, number):
+        one = next(one for one in self.pulls if one["number"] == number)
+        return {"data": {"repository": {"pullRequest": {
+            "title": one["title"], "body": one["body"],
+            "baseRefName": one["base"]["ref"],
+            "userContentEdits": {"nodes": self.edits},
+            "timelineItems": {"nodes": self.events}}}}}
+
     def send(self, method, path, fields):
+        if path == "graphql":
+            return self.history(fields["variables"]["pr"])
         if path.endswith("/comments"):
             self.notes.append({"user": {"login": compare.BOT}, **fields})
         elif method == "PATCH":
@@ -130,7 +142,7 @@ class FakeRest:
 
 class PickTest(unittest.TestCase):
     def pick(self, rest, only=None, waits=None):
-        chosen, found, why = compare.pick(rest, NOW, only, waits)
+        chosen, found, why = compare.pick(rest, rest, NOW, only, waits)
         return chosen and chosen["number"], found, why
 
     def test_the_oldest_first_review_is_next_at_its_own_commit(self):
@@ -146,8 +158,21 @@ class PickTest(unittest.TestCase):
         rest.mark(kind="result", pr=7, counts={}, costs={})
         rest.mark(kind="failed", pr=8)
         self.assertEqual(self.pick(rest)[0], 8)
+        rest.mark(kind="limit", pr=8, until=0)
+        self.assertEqual(self.pick(rest)[0], 8)
         rest.mark(kind="failed", pr=8)
         self.assertEqual(self.pick(rest)[0], 9)
+
+    def test_it_waits_for_the_reset_of_a_limit_that_stopped_it(self):
+        rest = FakeRest([pull(8)], {8: [review()]})
+        end = int(NOW.timestamp())
+        rest.mark(kind="limit", pr=8, until=end + 1)
+        rest.mark(kind="limit", pr=8, until=end - 60)
+        self.assertEqual(self.pick(rest)[0], None)
+        self.assertEqual(self.pick(rest, 8)[0], 8)
+        rest.notes.pop(0)
+        rest.mark(kind="limit", pr=8, until=end)
+        self.assertEqual(self.pick(rest)[0], 8)
 
     def test_only_a_recent_first_review_by_the_review_agent_counts(self):
         for entry in (review(login="someone"), review("🔍 Untagged"),
@@ -162,6 +187,54 @@ class PickTest(unittest.TestCase):
         later = {**review(LGTM, when="2026-12-28T11:00:00Z"), "id": 9}
         rest = FakeRest([pull(8)], {8: [later, review()]})
         self.assertEqual(self.pick(rest)[1]["id"], 7)
+
+    def test_one_that_codex_read_first_is_left_out(self):
+        tag = BODY.split("\n")[0]
+        codex = review(f"{tag}\n<!-- x -->\n\nCodex review\n\nIt breaks.")
+        later = {**review(when="2026-12-28T11:00:00Z"), "id": 9}
+        rest = FakeRest([pull(8)], {8: [codex, later]})
+        self.assertIsNone(self.pick(rest)[0])
+        codex["body"] = codex["body"].replace("Codex review", "Claude review")
+        self.assertEqual(self.pick(rest)[1]["id"], 7)
+        codex["body"] = f"{tag}\n\nA Codex review came before."
+        self.assertEqual(self.pick(rest)[1]["id"], 7)
+
+    def test_the_text_and_title_are_those_the_reviewer_read(self):
+        rest = FakeRest([pull(8, body="Fixed", title="New")],
+                        {8: [review()]})
+        rest.edits = [
+            {"editedAt": "2026-12-28T10:00:01Z", "diff": "Fixed"},
+            {"editedAt": "2026-12-28T10:00:00Z", "diff": "Read"},
+            {"editedAt": "2026-12-28T09:00:00Z", "diff": "First"}]
+        rest.events = [
+            {"createdAt": "2026-12-28T10:00:00Z", "title": "Oldest"},
+            {"createdAt": "2026-12-28T10:00:01Z", "title": "Read too"},
+            {"createdAt": "2026-12-28T11:00:00Z", "title": "Between"}]
+        self.assertEqual(self.pick(rest)[1]["about"], "# Read too\n\nRead\n")
+        # The text of that time is deleted, or not among those listed.
+        rest.edits[1]["diff"] = None
+        self.assertIsNone(self.pick(rest)[0])
+        rest.edits = rest.edits[:1]
+        self.assertIsNone(self.pick(rest)[0])
+        rest.edits, rest.events = [], []
+        self.assertEqual(self.pick(rest)[1]["about"], "# New\n\nFixed\n")
+
+    def test_one_reviewed_on_another_base_is_left_out(self):
+        rest = FakeRest([pull(8)], {8: [review()]})
+        moved = {"createdAt": "2026-12-28T10:00:01Z", "base": "parent"}
+        rest.events = [moved]
+        self.assertIsNone(self.pick(rest)[0])
+        self.assertIsNone(self.pick(rest, 8)[0])
+        moved["createdAt"] = "2026-12-28T10:00:00Z"
+        self.assertEqual(self.pick(rest)[0], 8)
+        rest = FakeRest([pull(8, base={"ref": "parent"})], {8: [review()]})
+        self.assertIsNone(self.pick(rest)[0])
+
+    def test_a_history_github_does_not_give_ends_the_run(self):
+        rest = FakeRest([pull(8)], {8: [review()]})
+        rest.history = lambda number: {"errors": ["x"], "data": None}
+        with self.assertRaisesRegex(ValueError, "history of #8"):
+            self.pick(rest)
 
     def test_the_text_leaves_out_what_the_review_said(self):
         body = ("What\r\n\r\n## Review\r\n\r\n- 1.1: the leak\r\n\r\n"
@@ -196,6 +269,91 @@ class PickTest(unittest.TestCase):
         rest.mark(kind="result", pr=8, counts={}, costs={})
         rest.notes[0]["user"]["login"] = "someone"
         self.assertEqual(self.pick(rest)[0], 8)
+
+
+class OutputsTest(unittest.TestCase):
+    """What the jobs hand to the agents."""
+
+    def outputs(self, call):
+        """What `call` writes for the job's later steps."""
+        values = {}
+        with unittest.mock.patch.object(
+                coordinator, "write_output", values.__setitem__), \
+                unittest.mock.patch.object(coordinator, "write_summary"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            call()
+        return values
+
+    def choose(self, rest, only=None, waits=None):
+        with unittest.mock.patch.object(compare, "quota",
+                                        return_value=waits):
+            return self.outputs(
+                lambda: compare.choose(rest, rest, only, NOW))
+
+    def test_the_reviewer_gets_the_reviewed_commit_and_its_text(self):
+        rest = FakeRest([pull(8, body="Fixed")], {8: [review()]})
+        rest.edits = [{"editedAt": "2026-12-28T10:00:01Z", "diff": "Fixed"},
+                      {"editedAt": "2026-12-28T09:00:00Z", "diff": "Read"}]
+        values = self.choose(rest)
+        self.assertEqual(
+            {name: values[name] for name in ("pr", "head", "base", "about")},
+            {"pr": "8", "head": HEAD, "base": MAIN,
+             "about": "# A title\n\nRead\n"})
+        self.assertIn(values["about"], values["brief"])
+        self.assertNotIn("$about", values["brief"])
+        self.assertNotIn("Fixed", values["brief"])
+        self.assertEqual(json.loads(values["schema"]), compare.REVIEW_SCHEMA)
+        self.assertEqual(values["model"], coordinator.models.live())
+
+    def test_nothing_is_chosen_while_claude_waits(self):
+        rest = FakeRest([pull(8)], {8: [review()]})
+        values = self.choose(rest, waits="a limit")
+        self.assertEqual([values[name] for name in (
+            "pr", "head", "base", "brief", "about")], [""] * 5)
+        self.assertEqual(self.choose(rest, 8, "a limit")["pr"], "8")
+
+    def test_the_wait_is_the_loops_own(self):
+        log = [{"time": NOW.isoformat(), "outcome": "usage-limit",
+                "mode": "live", "ref": "main",
+                "usage_reset": int(NOW.timestamp()) + 60}]
+        with unittest.mock.patch.object(compare, "run_log",
+                                        return_value=log):
+            self.assertIn("a usage limit", compare.quota(FakeRest(), NOW))
+            self.assertIsNone(compare.quota(
+                FakeRest(), NOW + datetime.timedelta(minutes=2)))
+
+    def test_the_proving_agent_is_not_told_who_raised_a_point(self):
+        rest = FakeRest([pull(8)], {8: [review()]}, [
+            inline("**must-fix**\n\nIt breaks.")])
+        with tempfile.TemporaryDirectory() as folder:
+            second = os.path.join(folder, "report.json")
+
+            def pooled(points, finished=True):
+                with open(second, "w") as file:
+                    json.dump({"finished": finished, "points": points}, file)
+                return self.outputs(lambda: compare.pool_points(
+                    rest, 8, HEAD, second, folder, "# The text"))
+            values = pooled([point("Mine"), point("Meh", "nit")])
+            points = compare.read(folder, "points", "points.json")
+            sources = compare.read(folder, "sources", "sources.json")
+            self.assertEqual(
+                {point["text"]: sources[point["id"]] for point in points},
+                {"It breaks.": AGENT, "The first line and its second.":
+                 AGENT, "Mine": SECOND})
+            self.assertEqual(values["count"], "3")
+            self.assertEqual(values["brief"], compare.fill(
+                compare.PROOF_BRIEF, points=json.dumps(points, indent=1),
+                about="# The text"))
+            for source in (AGENT, SECOND, "sources"):
+                self.assertNotIn(source, values["brief"])
+            self.assertEqual(json.loads(values["schema"]),
+                             compare.PROOF_SCHEMA)
+            self.assertEqual(
+                compare.read(folder, "about", "about.json"), "# The text")
+            with self.assertRaisesRegex(ValueError, "did not finish"):
+                pooled([], finished=False)
+            rest.comments, rest.reviews = [], {8: [review(LGTM)]}
+            self.assertEqual(pooled([])["count"], "0")
 
 
 class IsolateTest(unittest.TestCase):
@@ -322,26 +480,24 @@ class ProofTest(TreeTest):
         return {"path": path, "line": line,
                 "text": f"line {line} says" if text is None else text}
 
-    def shown(self, **fields):
-        return compare.shown(answer("P1", **fields), self.tree,
-                             "# Title\n\nIt never fails.\n", CALLS)
+    def evident(self, **fields):
+        return compare.evident(answer("P1", **fields), self.tree,
+                               "# Title\n\nIt never fails.\n", CALLS)
 
     def test_a_command_counts_when_it_ran_and_printed_that(self):
-        self.assertTrue(self.shown())
-        self.assertTrue(self.shown(output="…\none line"))
-        self.assertFalse(self.shown(verdict="unproven"))
-        self.assertFalse(self.shown(verdict="refuted"))
+        self.assertTrue(self.evident())
+        self.assertTrue(self.evident(output="…\none line"))
         for fields in ({"output": " "}, {"output": "fine"}, {"output": "it"},
                        {"output": "it was wrong"}, {"command": "run"
                                                     " something"},
                        {"command": " "}):
-            self.assertFalse(self.shown(**fields), fields)
+            self.assertFalse(self.evident(**fields), fields)
         # The other command printed it.
-        self.assertFalse(self.shown(command="run that"))
+        self.assertFalse(self.evident(command="run that"))
 
     def test_two_different_lines_count_when_the_files_hold_them(self):
         def two(*quotes):
-            return self.shown(command="", output="", quotes=quotes)
+            return self.evident(command="", output="", quotes=quotes)
         self.assertTrue(two(self.quote(2), self.quote(20)))
         self.assertTrue(two(self.quote(2), self.quote(20, "line  23 says")))
         self.assertTrue(two(self.quote(2), self.quote(
@@ -362,12 +518,29 @@ class ProofTest(TreeTest):
         judged = self.judge(sources, [
             answer("P1", "unproven"), answer("P2", same_as="P1"),
             answer("P3"), answer("P4", "refuted"),
-            answer("P5", "unproven", same_as="P3"),
+            answer("P5", "refuted", same_as="P3"),
             answer("P9")])
-        self.assertEqual(judged["P1"], ("P1", True))
+        self.assertEqual(judged["P1"], ("P1", "proven"))
         self.assertEqual(compare.tally(sources, judged), {
-            AGENT: {"raised": 2, "proven": 1, "alone": 0},
-            SECOND: {"raised": 2, "proven": 2, "alone": 1}})
+            AGENT: {"raised": 2, "proven": 1, "alone": 0, "wrong": 1},
+            SECOND: {"raised": 2, "proven": 2, "alone": 1, "wrong": 0}})
+
+    def test_a_wrong_point_is_not_one_that_nobody_could_check(self):
+        sources = {f"P{n}": AGENT for n in range(1, 5)} | {"P5": SECOND}
+        judged = self.judge(sources, [
+            answer("P1", "refuted"),
+            answer("P2", "refuted", output="it is not there"),
+            answer("P3", "unproven"),
+            answer("P4", output="it is not there"),
+            answer("P5", "unproven", same_as="P1")])
+        self.assertEqual([judged[name][1] for name in sources], [
+            "refuted", "unproven", "unproven", "unproven", "refuted"])
+        counts = compare.tally(sources, judged)
+        self.assertEqual(counts, {
+            AGENT: {"raised": 4, "proven": 0, "alone": 0, "wrong": 1},
+            SECOND: {"raised": 1, "proven": 0, "alone": 0, "wrong": 1}})
+        self.assertIn(f"| {AGENT} | 0 | 0 | 1 | 3 | — |", compare.totals(
+            [{"counts": counts, "costs": {}}]))
 
     def test_points_that_name_each_other_are_one_problem(self):
         sources = {"P2": AGENT, "P10": SECOND, "P3": AGENT, "P4": SECOND}
@@ -375,10 +548,11 @@ class ProofTest(TreeTest):
             answer("P2", "unproven", same_as="P10"),
             answer("P10", same_as="P2"),
             answer("P3", same_as="P3"), answer("P4", same_as="P7")])
-        self.assertEqual(judged, {"P2": ("P2", True), "P10": ("P2", True),
-                                  "P3": ("P3", True), "P4": ("P4", True)})
+        self.assertEqual(judged, {
+            "P2": ("P2", "proven"), "P10": ("P2", "proven"),
+            "P3": ("P3", "proven"), "P4": ("P4", "proven")})
         self.assertEqual(compare.tally(sources, judged), {
-            side: {"raised": 2, "proven": 2, "alone": 1}
+            side: {"raised": 2, "proven": 2, "alone": 1, "wrong": 0}
             for side in (AGENT, SECOND)})
 
     def test_a_transcripts_commands(self):
@@ -400,11 +574,16 @@ class ProofTest(TreeTest):
         self.assertEqual(compare.commands(None), [])
 
 
+BOTH = [answer("P1"), answer("P2")]
+
+
 class RecordTest(TreeTest):
-    def record(self, rest, answers, points=("x",), second=None, proof=None):
+    def record(self, rest, answers, points=("x",), second=None, proof=None,
+               others=("y",), path="a.py"):
         folder = os.path.join(os.path.dirname(self.tree), "results")
         pooled, sources = compare.pool(
-            [point(text) for text in points], [point("y")], HEAD)
+            [point(text, path=path) for text in points],
+            [point(text) for text in others], HEAD)
         for name, value in (
                 ("pool/points/points", pooled), ("pool/sources/sources",
                                                  sources),
@@ -432,20 +611,20 @@ class RecordTest(TreeTest):
             compare.record(rest, rest, unittest.mock.Mock(
                 pr=8, head=HEAD, pool=os.path.join(folder, "pool"),
                 answers=os.path.join(folder, "proof", "report.json"),
-                tree=self.tree, transcripts=folder), "https://run")
+                tree=self.tree, transcripts=folder), "https://run", NOW)
         return compare.marks(rest.notes)
 
     def test_a_result_goes_to_the_issue_and_its_table(self):
         rest = FakeRest()
-        mark, = self.record(rest, [answer("P1"), answer("P2")])
+        mark, = self.record(rest, BOTH)
         self.assertEqual(mark["counts"], {
-            side: {"raised": 1, "proven": 1, "alone": 1}
+            side: {"raised": 1, "proven": 1, "alone": 1, "wrong": 0}
             for side in (AGENT, SECOND)})
         self.assertEqual(mark["costs"], {AGENT: None, SECOND: 2.5})
         self.assertEqual(rest.issue["title"], compare.TITLE)
         self.assertIn(f"1 of {compare.TARGET} pull requests",
                       rest.issue["body"])
-        self.assertIn("| /code-review | 1 | 1 | 0 | $2.50 |",
+        self.assertIn("| /code-review | 1 | 1 | 0 | 0 | $2.50 |",
                       rest.issue["body"])
         # Not `#8`, which would put a link into the pull request.
         self.assertNotIn("#8", rest.notes[0]["body"])
@@ -453,42 +632,85 @@ class RecordTest(TreeTest):
     def test_an_unfinished_run_is_a_try_but_a_usage_limit_is_none(self):
         rest = FakeRest()
         self.assertEqual(self.record(rest, None)[0]["kind"], "failed")
-        limit = [{"type": "rate_limit_event",
-                  "rate_limit_info": {"status": "rejected"}},
-                 {"type": "result", "is_error": True}]
-        rest = FakeRest()
-        self.assertEqual(self.record(rest, None, second=limit), [])
-        self.assertEqual(self.record(rest, None, proof=limit), [])
-        self.assertIsNone(rest.issue)
+        reset = int(NOW.timestamp()) + 3600
+        soon = int((NOW + model_quota.FALLBACK).timestamp())
+        for info, until in (({"resetsAt": reset}, reset), ({}, soon),
+                            ({"resetsAt": 5}, soon)):
+            limit = [{"type": "rate_limit_event",
+                      "rate_limit_info": {"status": "rejected", **info}},
+                     {"type": "result", "is_error": True}]
+            for stopped in ("second", "proof"):
+                rest = FakeRest()
+                self.assertEqual(self.record(rest, None, **{stopped: limit}),
+                                 [{"kind": "limit", "pr": 8, "head": HEAD,
+                                   "until": until}])
+                self.assertNotIn("#8", rest.notes[0]["body"])
+        self.assertIn("2026-12-28 21:30 (Asia/Tokyo)", rest.notes[0]["body"])
+
+    def test_a_report_that_skips_a_point_is_unfinished(self):
+        for answers in ([answer("P1")], []):
+            mark, = self.record(FakeRest(), answers)
+            self.assertEqual(mark["kind"], "failed")
+
+    def test_two_reviews_without_points_are_a_result(self):
+        # No agent ran to prove any, so there is no report.
+        mark, = self.record(FakeRest(), None, points=(), others=())
+        self.assertEqual(mark["kind"], "result")
+        self.assertEqual(mark["counts"][AGENT]["raised"], 0)
+
+    def test_the_review_agents_cost_is_its_first_reviews(self):
+        rows = [{"action": "review", "agent": "auto-review", "pr": 8,
+                 "head": HEAD, "outcome": "success", "run": 5, "slot": 2},
+                {"action": "review", "agent": "auto-review", "pr": 8,
+                 "head": "d" * 40, "outcome": "success", "run": 6}]
+        wrong = [{**rows[0], "run": 1, **fields} for fields in (
+            {"action": "fix"}, {"agent": None}, {"pr": 9},
+            {"head": "e" * 40}, {"outcome": "failed"})]
+        asked = []
+
+        def transcript(rest, run, slot):
+            asked.append((run, slot))
+            return [{"total_cost_usd": 1.811}]
+        with unittest.mock.patch.object(coordinator, "transcript",
+                                        transcript):
+            found = compare.agent_transcript(None, wrong + rows, 8, HEAD)
+            self.assertEqual(compare.cost(found), 1.81)
+            compare.agent_transcript(None, rows, 8, "d" * 40)
+            self.assertIsNone(compare.agent_transcript(None, wrong, 8, HEAD))
+        self.assertEqual(asked, [(5, 2), (6, 1)])
 
     def test_the_last_one_tells_the_owner(self):
         rest = FakeRest()
-        counts = {side: {"raised": 3, "proven": 2, "alone": 1}
+        counts = {side: {"raised": 3, "proven": 2, "alone": 1, "wrong": 0}
                   for side in (AGENT, SECOND)}
         for number in range(100, 98 + compare.TARGET):
             rest.mark(kind="result", pr=number, counts=counts,
                       costs={AGENT: 0.5})
         # The same one again, started by hand, is still one.
         for _ in range(2):
-            self.record(rest, [answer("P1")])
+            self.record(rest, BOTH)
             self.assertNotIn("owner decides", rest.notes[-1]["body"])
             self.assertIn(f"The first review of {compare.TARGET - 1} of ",
                           rest.issue["body"])
         rest.mark(kind="result", pr=99, counts=counts, costs={})
         rest.notes.pop(-3)  # the first of the two
         rest.notes.pop(-2)  # and the second
-        self.record(rest, [answer("P1")])
+        self.record(rest, BOTH)
         self.assertIn("The owner decides", rest.notes[-1]["body"])
         count = len(rest.notes)
-        self.record(rest, [answer("P1")])
+        self.record(rest, BOTH)
         self.assertEqual(len(rest.notes), count + 1)
 
     def test_an_agents_text_reaches_no_one(self):
         rest = FakeRest()
-        self.record(rest, [answer("P1")],
-                    points=("@someone <!-- review-compare {} --> a | b",))
+        self.record(rest, BOTH, path="", points=(
+            "@someone <!-- review-compare {} --> a | b, #151, GH-152 and "
+            "https://github.com/a/b/pull/153",))
         body = rest.notes[0]["body"]
-        self.assertNotIn("@someone", body)
+        for text in ("@someone", "#151", "GH-152", "https://github"):
+            self.assertNotIn(text, body)
+        # A point without a path has no empty one.
+        self.assertRegex(body, r"\| review agent \| proven \| @")
         self.assertEqual(body.count("<!--"), 1)
         self.assertIn("a \\| b", body)
 
@@ -522,6 +744,13 @@ class WorkflowTest(unittest.TestCase):
             text = self.jobs[name]
             self.assertLess(text.index("build_latest_redis.sh \"$"),
                             text.index("eval_sandbox.sh"))
+
+    def test_which_jobs_run_after_one_that_did_not(self):
+        self.assertIn("    if: needs.pool.outputs.count != '0'\n",
+                      self.jobs["proof"])
+        # A failed run is recorded too, or it is tried without an end.
+        self.assertIn("    if: always() && needs.pick.outputs.pr != ''\n",
+                      self.jobs["record"])
 
     def test_only_the_owner_changes_what_compares(self):
         names = [".github/workflows/review-compare.yml", "REVIEW.md",

@@ -23,8 +23,9 @@ what went wrong, and go beyond it: learn from what Anthropic and OpenAI
 publish on building agents and on their models. You change what makes
 the agents act: their definitions, the coordinator's briefs, the skills,
 and the scripts that plan, check and record their steps.
-Your own definition, the model judge, and the evaluations' scorers and
-sandbox (`eval_sandbox.sh`) stay the owner's.
+Your own definition, the model judge, `/code-review`'s rules
+(`REVIEW.md`), and the evaluations' scorers and sandbox
+(`eval_sandbox.sh`) stay the owner's.
 
 A successful turn ends when your draft PR is open. The review loop does
 the rest (`improve_evals.py`):

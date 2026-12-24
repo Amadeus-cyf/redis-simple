@@ -161,14 +161,19 @@ four buggy changes and two clean ones. Inspect the actual findings.
 Code's own `/code-review` read the commit of each new pull request's first
 review too ([eval_compare.py](eval_compare.py)).
 
-- It runs in [the sandbox](eval_sandbox.sh), without the posted review,
-  any later commit, or the pull request's `## Review` section. The live
-  loop does not wait for it.
+- It runs in [the sandbox](eval_sandbox.sh), without the posted review, on
+  a checkout that holds no later commit. It gets the pull request's title
+  and text as they were at that review, less the `## Review` section. The
+  live loop does not wait for it.
+- A pull request that was not for `main` at its first review, or that the
+  Codex fallback reviewed first, is left out.
 - Another agent, not told who raised which point, tries to prove each
-  must-fix and should-fix with a command or two quoted lines. The script
-  looks both up, in that agent's transcript and in the files.
-- One issue lists what each reviewer proved, what only it found, and its
-  cost. After 20 pull requests the owner decides which one stays.
+  must-fix and should-fix, or to show it wrong, with a command or two quoted
+  lines. The script looks both up, in that agent's transcript and in the
+  files.
+- One issue lists what each reviewer proved, what only it found, what was
+  shown wrong or could not be proven, and its cost. After 20 pull requests
+  the owner decides which one stays.
 
 ### Evaluating edits
 

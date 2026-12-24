@@ -3,7 +3,8 @@
 first review of each new pull request (review-compare.yml).
 
   pick    the oldest pull request whose first review is not compared yet.
-          Its head is the commit the review agent read.
+          Its head, title and text are the ones the review agent read. One
+          that was not for main then, or that Codex read first, is left out.
   isolate drops every later commit from the checkout, since the fixes tell
           what the review said.
   pool    after /code-review read the same commit, puts the must-fix and
@@ -15,10 +16,9 @@ first review of each new pull request (review-compare.yml).
 
 /code-review and the proving agent run in eval_sandbox.sh's sandbox, which
 reaches Claude's API and nothing else, so neither can read the posted
-review. No model scores a review: a point counts when a command showed it,
-or for a text when two quoted lines contradict each other. `record` looks
-for the command and its output in the agent's transcript, and for the lines
-in the files.
+review. No model scores a review: a point counts as proven, or as wrong,
+when a command or two quoted lines showed it. `record` looks for the command
+and its output in the agent's transcript, and for the lines in the files.
 
 Usage: eval_compare.py pick [--pr N]
        eval_compare.py isolate --base SHA --tree DIR
@@ -57,6 +57,7 @@ RECENT = datetime.timedelta(days=7)
 TRANSCRIPT = "claude-execution-output.json"
 ABOUT = "pull-request.md"         # the name its title and text are quoted by
 SECTION = re.compile(r"^## Review\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+CODEX = re.compile(r"^Codex review\s*$", re.MULTILINE)  # codex_review.py's
 PLACE = re.compile(r"^`?([\w./-]+):([1-9]\d*)`?[\s:,–—-]+(?=\S)")
 NEAR = 3                          # lines a quote's number may be off by
 SERIOUS = ("must-fix", "should-fix")
@@ -108,13 +109,15 @@ shows the change. Find out for each point whether it is true. You have no
 network. You may build, run and write tests, and undo what you change. The
 latest Redis is on your PATH, to compare replies with.
 
-Report one answer for each id, as the schema says:
+Report one answer for each id, as the schema says. A report that skips an id
+does not count.
 - `proven`: you saw it go wrong. `command` is the one command that showed it,
   exactly as you ran it, and `output` holds lines copied from what it
   printed. For a claim that a text is false or contradicts something, leave
   both empty and give in `quotes` the two lines that contradict each other,
   copied exactly, with path and line. Both kinds of evidence are looked up.
-- `refuted`: you showed that it is wrong, with the same evidence.
+- `refuted`: you showed that it is wrong, with the same evidence: a command
+  and what it printed, or the two lines that show it.
 - `unproven`: neither. A point that only sounds right is unproven.
 - `same_as`: the lowest id that names the same problem, or null.
 - `why`: one sentence.
@@ -129,14 +132,35 @@ $about
 """
 
 
+# What a pull request is and was: its text after each edit, newest first,
+# and each change of its title and its base, oldest first.
+HISTORY = """query($owner: String!, $repo: String!, $pr: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $pr) {
+      title body baseRefName
+      userContentEdits(first: 100) { nodes { editedAt diff } }
+      timelineItems(first: 100, itemTypes: [RENAMED_TITLE_EVENT,
+          BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
+        nodes {
+          ... on RenamedTitleEvent { createdAt title: previousTitle }
+          ... on BaseRefChangedEvent { createdAt base: previousRefName }
+          ... on AutomaticBaseChangeSucceededEvent { createdAt base: oldBase }
+        }
+      }
+    }
+  }
+}"""
+
+
 def plain(text, limit=300):
-    """An agent's text for one table cell: it notifies no one, hides
-    nothing, and breaks no table."""
+    """An agent's text for one table cell: it notifies no one, links to no
+    issue, hides nothing, and breaks no table."""
     text = " ".join(str(text or "").split())
     if len(text) > limit:
         text = text[:limit - 1] + "…"
-    return (text.replace("<!--", "&lt;!--").replace("@", "@\u200b")
-            .replace("|", "\\|"))
+    text = re.sub(r"[@#]|\bGH-|:(?=//)", lambda match: match[0] + "\u200b",
+                  text)
+    return text.replace("<!--", "&lt;!--").replace("|", "\\|")
 
 
 def marks(comments):
@@ -160,7 +184,8 @@ def scoreboard(rest):
 
 def first_review(rest, number):
     """The review agent's first review of a pull request, an LGTM too:
-    {"id", "head", "time", "body"}, or None."""
+    {"id", "head", "time", "body"}. None without one, or when the Codex
+    fallback, which posts under the same first line, read it first."""
     found = [review for review in rest.get_all(
         f"{BASE}/pulls/{number}/reviews") if review.get("submitted_at") and
         review_step.by_review_agent(review) and any(
@@ -169,6 +194,8 @@ def first_review(rest, number):
     if not found:
         return None
     first = min(found, key=lambda review: review["submitted_at"])
+    if CODEX.search(first["body"]):
+        return None
     return {"id": first["id"], "head": first["commit_id"],
             "time": first["submitted_at"], "body": first["body"]}
 
@@ -178,6 +205,31 @@ def described(pull):
     where the fix agent keeps the review's points and their answers."""
     text = SECTION.sub("", (pull["body"] or "").replace("\r", ""))
     return f"# {pull['title']}\n\n{text.strip()}\n"
+
+
+def as_reviewed(writer, number, time):
+    """A pull request's {"title", "body", "base"} when it was reviewed.
+    Its text is changed after a review too, to say what the fixes do. None
+    when GitHub no longer has the text of that time."""
+    owner, repo = REPOSITORY.split("/")
+    answer = writer.send("POST", "graphql", {"query": HISTORY, "variables": {
+        "owner": owner, "repo": repo, "pr": number}})
+    if answer.get("errors"):
+        raise ValueError(f"cannot read the history of #{number}")
+    pull = answer["data"]["repository"]["pullRequest"]
+    was = {"title": pull["title"], "body": pull["body"],
+           "base": pull["baseRefName"]}
+    # The first change after the review says what there was before it.
+    for event in reversed(pull["timelineItems"]["nodes"]):
+        if event["createdAt"] > time:
+            was.update({key: event[key] for key in ("title", "base")
+                        if key in event})
+    if edits := pull["userContentEdits"]["nodes"]:
+        was["body"] = next((edit["diff"] for edit in edits
+                            if edit["editedAt"] <= time), None)
+        if was["body"] is None:
+            return None
+    return was
 
 
 def results(found):
@@ -196,18 +248,23 @@ def base_of(rest, head):
     return base if "REVIEW.md" in names else None
 
 
-def pick(rest, now, only=None, waits=None):
+def pick(rest, writer, now, only=None, waits=None):
     """(pull request, its first review, why). Both are None when nothing
-    is due. The review says where its commit left main, as "base"."""
+    is due. The review says where its commit left main, as "base", and the
+    title and text the pull request had then, as "about"."""
     issue = scoreboard(rest)
     found = marks(rest.get_all(
         f"{BASE}/issues/{issue['number']}/comments")) if issue else []
     done = results(found)
     if len(done) >= TARGET and not only:
         return None, None, f"{len(done)} pull requests are compared"
-    over = {mark["pr"] for mark in done}
-    over |= {mark["pr"] for mark in found if sum(
-        other.get("pr") == mark["pr"] for other in found) >= TRIES}
+    limit = max((mark["until"] for mark in found
+                 if mark["kind"] == "limit"), default=0)
+    if now.timestamp() < limit and not only:
+        return None, None, "a usage limit stopped the last run"
+    failed = [mark["pr"] for mark in found if mark["kind"] == "failed"]
+    over = {mark["pr"] for mark in done} | {
+        number for number in failed if failed.count(number) >= TRIES}
     pulls = [rest.get(f"{BASE}/pulls/{only}")] if only else sorted(rest.get(
         f"{BASE}/pulls?state=all&sort=updated&direction=desc&per_page=30"),
         key=lambda pull: pull["number"])
@@ -219,6 +276,11 @@ def pick(rest, now, only=None, waits=None):
         if not review or not only and now - review_step.parse_time(
                 review["time"]) > RECENT:
             continue
+        was = as_reviewed(writer, pull["number"], review["time"])
+        # On another base, main...head holds the parent's changes too.
+        if not was or was["base"] != "main":
+            continue
+        review["about"] = described(was)
         review["base"] = base_of(rest, review["head"])
         if not review["base"]:
             continue
@@ -357,18 +419,18 @@ def ran(answer, calls):
         for call, printed in calls)
 
 
-def shown(answer, tree, about, calls):
-    """Whether a proven answer has its evidence: a command with what it
-    printed, or two different lines that are in the files."""
-    if answer["verdict"] != "proven":
-        return False
+def evident(answer, tree, about, calls):
+    """Whether an answer has its evidence: a command with what it printed,
+    or two different lines that are in the files."""
     places = {quoted(tree, about, quote) for quote in answer["quotes"]}
     return ran(answer, calls) or len(places - {None}) >= 2
 
 
 def judge(sources, answers, tree, about="", calls=()):
-    """{id: (problem, proven)}: `problem` is the lowest id of the points
-    that name the same one, which is proven when one of them is."""
+    """{id: (problem, verdict)}: `problem` is the lowest id of the points
+    that name the same one. It is "proven" when one of them is, else
+    "refuted" when one of them is, both with their evidence, and otherwise
+    "unproven"."""
     by_id = {answer["id"]: answer for answer in answers
              if answer["id"] in sources}
     problem = {name: name for name in sources}
@@ -378,23 +440,28 @@ def judge(sources, answers, tree, about="", calls=()):
                                 key=lambda point: int(point[1:]))
             problem = {point: one if lowest == other else lowest
                        for point, lowest in problem.items()}
-    proven = {problem[name] for name, answer in by_id.items()
-              if shown(answer, tree, about, calls)}
-    return {name: (problem[name], problem[name] in proven)
+    verdicts = dict.fromkeys(sources, "unproven")
+    for verdict in ("refuted", "proven"):
+        verdicts.update({problem[name]: verdict
+                         for name, answer in by_id.items()
+                         if answer["verdict"] == verdict and
+                         evident(answer, tree, about, calls)})
+    return {name: (problem[name], verdicts[problem[name]])
             for name in sources}
 
 
 def tally(sources, judged):
-    """For each reviewer: the problems it raised, how many are proven, and
-    how many of these only it found."""
-    proven = {side: {judged[name][0] for name, source in sources.items()
-                     if source == side and judged[name][1]}
-              for side in (AGENT, SECOND)}
-    raised = {side: {judged[name][0] for name, source in sources.items()
-                     if source == side} for side in (AGENT, SECOND)}
-    return {side: {"raised": len(raised[side]), "proven": len(proven[side]),
-                   "alone": len(proven[side] - proven[other])}
-            for side, other in ((AGENT, SECOND), (SECOND, AGENT))}
+    """For each reviewer: the problems it raised, how many are proven, how
+    many of these only it found, and how many are shown to be wrong."""
+    def problems(side, *verdicts):
+        return {judged[name][0] for name, source in sources.items()
+                if source == side and judged[name][1] in verdicts}
+    return {side: {
+        "raised": len(problems(side, "proven", "refuted", "unproven")),
+        "proven": len(problems(side, "proven")),
+        "alone": len(problems(side, "proven") - problems(other, "proven")),
+        "wrong": len(problems(side, "refuted"))}
+        for side, other in ((AGENT, SECOND), (SECOND, AGENT))}
 
 
 def cost(events):
@@ -420,16 +487,18 @@ def totals(compared):
     rows = []
     for side in (AGENT, SECOND):
         count = {key: sum(mark["counts"][side][key] for mark in compared)
-                 for key in ("raised", "proven", "alone")}
+                 for key in ("raised", "proven", "alone", "wrong")}
         spent = [mark["costs"].get(side) for mark in compared]
         known = [value for value in spent if value is not None]
         rows.append(
             f"| {side} | {count['proven']} | {count['alone']} | "
-            f"{count['raised'] - count['proven']} | " +
+            f"{count['wrong']} | "
+            f"{count['raised'] - count['proven'] - count['wrong']} | " +
             (f"${sum(known) / len(known):.2f}" if known else "—") + " |")
     return "\n".join([
-        "| Reviewer | Proven problems | Only it found | Not proven | "
-        "Cost of a review |", "| --- | --- | --- | --- | --- |", *rows])
+        "| Reviewer | Proven problems | Only it found | Shown wrong | "
+        "Not proven | Cost of a review |",
+        "| --- | --- | --- | --- | --- | --- |", *rows])
 
 
 def result_comment(number, head, points, sources, answers, judged, costs,
@@ -438,16 +507,21 @@ def result_comment(number, head, points, sources, answers, judged, costs,
     mark = {"kind": "result", "pr": number, "head": head, "counts": counts,
             "costs": costs}
     by_id = {answer["id"]: answer for answer in answers}
-    rows = [f"| {name} | {sources[name]} | "
-            f"{'yes' if judged[name][1] else 'no'}"
-            f"{'' if judged[name][0] == name else ', as ' + judged[name][0]}"
-            f" | `{plain(point['path'], 120)}` {plain(point['text'])} | "
-            f"{plain((by_id.get(name) or {}).get('why'), 200)} |"
-            for point in points for name in [point["id"]]]
+    said = {"proven": "proven", "refuted": "shown wrong",
+            "unproven": "not proven"}
+    rows = []
+    for point in points:
+        name = point["id"]
+        problem, verdict = judged[name]
+        same = "" if problem == name else f", as {problem}"
+        place = f"`{plain(point['path'], 120)}` " if point["path"] else ""
+        rows.append(f"| {name} | {sources[name]} | {said[verdict]}{same} | "
+                    f"{place}{plain(point['text'])} | "
+                    f"{plain((by_id.get(name) or {}).get('why'), 200)} |")
     lines = [f"{MARK}{json.dumps(mark, separators=(',', ':'))} -->",
              f"**Pull request {number} at {head[:7]}**", "", totals([mark])]
     if rows:
-        lines += ["", "| | Raised by | Proven | Point | Why |",
+        lines += ["", "| | Raised by | Result | Point | Why |",
                   "| --- | --- | --- | --- | --- |", *rows]
     return "\n".join([*lines, "", f"<sub>[This run]({run_url}).</sub>"])
 
@@ -468,8 +542,9 @@ def write(rest, writer, comment):
     writer.send("PATCH", path, {"body": (
         f"The first review of {len(compared)} of {TARGET} pull requests, by "
         f"both reviewers at the same commit.\n\n{table}\n\nAn agent that did "
-        "not know who raised a point tried to prove it. Not proven does not "
-        "mean wrong. `.claude/automation/eval_compare.py` writes this.")})
+        "not know who raised a point tried to prove it. Shown wrong has "
+        "evidence too. Not proven has none either way. "
+        "`.claude/automation/eval_compare.py` writes this.")})
     if len(compared) == TARGET > len(results(before)):
         writer.send("POST", f"{path}/comments", {"body": (
             f"**{TARGET} pull requests are compared.** The owner decides "
@@ -509,16 +584,17 @@ def quota(rest, now):
             rest, coordinator.own_log(log, "live", "main"), now), now))
 
 
-def choose(rest, only, now):
-    pull, review, why = pick(rest, now, only, lambda: quota(rest, now))
+def choose(rest, writer, only, now):
+    pull, review, why = pick(rest, writer, now, only,
+                             lambda: quota(rest, now))
     print(why)
     coordinator.write_summary(why + "\n")
     values = dict.fromkeys(("pr", "head", "base", "brief", "about"), "")
     if pull:
         values = {"pr": str(pull["number"]), "head": review["head"],
                   "base": review["base"], "brief": fill(
-                      REVIEW_BRIEF, about=described(pull)),
-                  "about": described(pull)}
+                      REVIEW_BRIEF, about=review["about"]),
+                  "about": review["about"]}
     for name, value in values.items():
         coordinator.write_output(name, value)
     coordinator.write_output("schema", json.dumps(REVIEW_SCHEMA))
@@ -543,16 +619,28 @@ def pool_points(rest, number, head, second, out, about):
     coordinator.write_output("schema", json.dumps(PROOF_SCHEMA))
 
 
-def record(rest, writer, arguments, url):
+def record(rest, writer, arguments, url, now):
     number, head = arguments.pr, arguments.head
     points = read(arguments.pool, "points", "points.json")
     sources = read(arguments.pool, "sources", "sources.json")
     answers = [] if points == [] else whole(arguments.answers, "answers")
+    if answers is not None and set(sources or ()) - {
+            answer["id"] for answer in answers}:
+        answers = None  # it skipped a point
     transcripts = [read(arguments.transcripts, name, TRANSCRIPT)
                    for name in ("second", "proof")]
-    if any(model_quota.rejection(events) is not None
-           for events in transcripts):
-        print("a usage limit stopped it, which is no try")
+    limits = [reset for reset in map(model_quota.rejection, transcripts)
+              if reset is not None]
+    if limits:
+        # The loops' run log does not have it, so pick() waits by this mark.
+        until = model_quota.reset_time(max(limits), now) or (
+            now + model_quota.FALLBACK)
+        mark = {"kind": "limit", "pr": number, "head": head,
+                "until": int(until.timestamp())}
+        write(rest, writer, f"{MARK}{json.dumps(mark)} -->\nPull request "
+              f"{number}: a usage limit stopped [a run]({url}), which is no "
+              f"try. The next one waits until "
+              f"{coordinator.tokyo(until):%Y-%m-%d %H:%M} (Asia/Tokyo).")
         return
     if points is None or sources is None or answers is None:
         mark = {"kind": "failed", "pr": number, "head": head}
@@ -583,10 +671,11 @@ def main(argv=None):
             command.add_argument(f"--{option}", required=True,
                                  type=int if option == "pr" else str)
     arguments = parser.parse_args(argv)
+    now = datetime.datetime.now(datetime.timezone.utc)
     try:
         if arguments.command == "pick":
-            choose(Rest(), int(arguments.pr) if arguments.pr else None,
-                   datetime.datetime.now(datetime.timezone.utc))
+            choose(Rest(), Writer(),
+                   int(arguments.pr) if arguments.pr else None, now)
         elif arguments.command == "isolate":
             isolate(arguments.tree, arguments.base)
         elif arguments.command == "pool":
@@ -594,7 +683,7 @@ def main(argv=None):
                         arguments.second, arguments.out,
                         os.environ["ABOUT"])
         else:
-            record(Rest(), Writer(), arguments, os.environ["RUN_URL"])
+            record(Rest(), Writer(), arguments, os.environ["RUN_URL"], now)
     except (RestError, ValueError, subprocess.CalledProcessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -51,15 +51,15 @@ agent checks against the runs whether each fix held.
 
 An improve pull request may change only the automation's definitions,
 scripts and skills, and docs (ALLOWED). It may not change the workflows,
-the benchmark judge, what the model judge and the evaluations take up and
-prove, how the model is read (a new one goes in models.json), this file,
-the improve agent's own definition, an evaluation's scorer, sandbox or
-existing inputs (new inputs are welcome), the coordinator's caps and
-guardrails, or the coordinator's check of such a pull request and its
-brief for the agent (forbidden()). The coordinator hands one that does to
-the owner before any agent takes another step on it
-(coordinator.pull_facts). The check covers the direct routes, not every
-one: the owner's merge decides.
+the benchmark judge, /code-review's rules (REVIEW.md), what the model
+judge and the evaluations take up and prove, how the model is read (a new
+one goes in models.json), this file, the improve agent's own definition,
+an evaluation's scorer, sandbox or existing inputs (new inputs are
+welcome), the coordinator's caps and guardrails, or the coordinator's
+check of such a pull request and its brief for the agent (forbidden()).
+The coordinator hands one that does to the owner before any agent takes
+another step on it (coordinator.pull_facts). The check covers the direct
+routes, not every one: the owner's merge decides.
 
 Usage:
   improve_step.py pending --log FILE [--asked]   (reads GitHub)

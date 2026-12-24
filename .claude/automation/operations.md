@@ -339,7 +339,8 @@ the diff, expected rows and controls where available.
   Each pull request costs one more review and one run that tries to prove
   the points. It waits while Claude waits, except when started by hand:
   `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
-  run fails twice is left out; a usage limit counts as no try.
+  run fails twice is left out. A usage limit counts as no try, and the next
+  run waits for its reset.
 - **The hidden check of an improve PR** is off until
   `gh variable set HIDDEN_CHECK --body on --repo Amadeus-cyf/redis-simple`.
   A private repository of the owner looks every six hours for the comment
