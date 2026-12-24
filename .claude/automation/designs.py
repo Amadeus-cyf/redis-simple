@@ -52,8 +52,8 @@ EVERY = datetime.timedelta(days=14)
 FAILURES = 2
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SECTIONS = ("Goal", "Left out", "How Redis does it", "How this server does it",
-            "Risks", "Phases")
-FIELDS = ("Status", "Needs", "Adds", "Checks")
+            "Performance", "Risks", "Phases")
+FIELDS = ("Status", "Needs", "Adds", "Checks", "Speed")
 STATUSES = ("planned", "built")
 
 AGENT, REVIEWER = "auto-design", "auto-design-review"

@@ -30,7 +30,7 @@ def document(*statuses, needs=None):
     phases = "".join(
         f"### Phase {n}: Part {n}\n\n- **Status:** {status}\n"
         f"- **Needs:** {need}\n- **Adds:** a thing that takes\n  two lines\n"
-        f"- **Checks:** a test\n\n"
+        f"- **Checks:** a test\n- **Speed:** a target\n\n"
         for n, (status, need) in enumerate(zip(statuses, needs), 1))
     return "# Design: Replication\n\nWhat it gives.\n\n" + "".join(
         f"## {name}\n\nText.\n\n" for name in designs.SECTIONS[:-1]
@@ -58,7 +58,7 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(found["phases"][1], {
             "number": 2, "title": "Part 2", "status": "planned",
             "needs": "1", "adds": "a thing that takes two lines",
-            "checks": "a test"})
+            "checks": "a test", "speed": "a target"})
         self.assertEqual(designs.parse(
             document("planned").replace("\n", "\r\n"))["problems"], [])
 
@@ -68,6 +68,8 @@ class DocumentTest(unittest.TestCase):
                 ("# Design: ", "# ", "first line"),
                 ("## Left out\n\nText.", "## Left out\n", "`## Left out`"),
                 ("## Risks", "## Dangers", "`## Risks`"),
+                ("## Performance\n\nText.", "", "`## Performance`"),
+                ("- **Speed:** a target\n", "", "phase 1 has no `- **Speed"),
                 ("### Phase 2", "### Phase 3", "not numbered"),
                 ("### Phase", "### Step", "0 phases"),
                 ("- **Checks:** a test\n", "", "phase 1 has no `- **Checks"),
@@ -130,6 +132,12 @@ class DocumentTest(unittest.TestCase):
             form = form.replace(f"\n## {name}\n", f"\n## {name}\n\nText.\n")
         self.assertEqual(designs.parse(form)["problems"], [])
         self.assertIn(f"At most {designs.MOST_PHASES} phases", text)
+
+    def test_the_overview_says_what_each_agent_does(self):
+        text = (designs.ROOT / ".claude/automation/README.md").read_text()
+        table = text.split("### What each agent does")[1].split("\n### ")[0]
+        for path in (designs.ROOT / ".claude/agents").glob("*.md"):
+            self.assertIn(f"| [{path.stem}](", table)
 
     def test_the_designs_on_this_branch_hold(self):
         with redirect_stdout(io.StringIO()) as said:
