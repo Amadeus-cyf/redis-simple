@@ -277,3 +277,8 @@
 - 2026-12-24 · #243 · eval_sandbox.sh's Claude Code version is tested against a workflow comment, not the pinned action, so it can go stale unnoticed (shown by changing the pin: SandboxTest and ModelTest still pass) · should-fix
 - 2026-12-24 · #243 · improve_step.SCORER now covers eval_*.sh, but coordinator.improve_brief, auto-improve.md and the docstring name only scorers · should-fix
 - 2026-12-24 · #243 · the sandbox check's outside requests get one 20 s try each, so one site's short outage ends the attempt · nit
+- 2026-12-24 · #242 · no test covers the conditions for asking for the hidden check: with the public-verdict condition removed, a public harm failure becomes "ready to merge" · should-fix, tests caught 7 of 14 planted mistakes
+- 2026-12-24 · #242 · the HIDDEN_CHECK switch in coordinator.py is untested: always on and always off both pass · should-fix
+- 2026-12-24 · #242 · after 72 hours without a hidden answer the owner is told the check for harm did not run, though every public check passed · should-fix
+- 2026-12-24 · #242 · HIDDEN_CHECK turned on after "ready to merge" was posted: a later hidden pass posts no comment · nit
+- 2026-12-24 · #242 · the README's steps for proving an improvement leave out the hidden check · nit
