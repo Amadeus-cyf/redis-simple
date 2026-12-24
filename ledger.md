@@ -398,3 +398,10 @@
 - 2026-12-25 · #252 · the change rubric's line 5 still names .claude/automation/ after the move · should-fix
 - 2026-12-25 · #252 · the cloud routine's stored bootstrap names the old routine-prompt.md path, which the merge removes · should-fix
 - 2026-12-25 · #252 · a single unittest discover run shares its import path between modules and hides a missing include; run each test module alone after moving scripts · method; 34 of 36 modules pass alone
+- 2026-12-25 · #253 · routine-prompt.md:62 knows a merge left to the owner only by the 🛠️ tag, so the cloud routine misses the design agent's 📐 one · should-fix
+- 2026-12-25 · #253 · claude_review.py:57 has its own copy of the review tag pattern and does not match 🧭 **Design review agent** · nit
+- 2026-12-25 · #253 · 4 of 14 seeded mistakes pass every automation test: routine-fire.yml's 🧭 LGTM clause and the icon refusals in codex_review.py, review_threads.py and codex_implement.py · nit
+- 2026-12-25 · #253 · the design review asks for a "safer" way, but its rule for a better way does not say what a safer one has to show · nit
+- 2026-12-25 · #252 · cause: ci_failures.py and eval_idea_test.py lacked an import path that one shared discover run hid, so a unit proof run alone would fail; boundary_test.py now loads every module and test alone · 4 files failed at 18e21f0, 0 at 16f1bd4
+- 2026-12-25 · #252 · cause: after a folder move, code that reads old commits needs both layouts; eval_change.prepare() and coordinator.PROTECTED knew only the new one · 14 answer files left for a task based on 961dd38, 0 after the fix
+- 2026-12-25 · #252 · a rubric that moves cannot be scored before the merge: main's change-eval.yml reads it at the old path on rubric_ref · line 5 left for a follow-up PR
