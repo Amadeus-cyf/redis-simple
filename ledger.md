@@ -365,3 +365,5 @@
 - 2026-12-24 · #249 · begun() counted folders only, so the fix and research writers were never told of their earlier tasks; verified fixed in d3ede10 · must-fix
 - 2026-12-24 · #249 · continue-on-error on the artifact download could let a rerun replace the earlier hidden tasks; verified fixed in b56284e by pattern and an upload only once the agent step was reached · should-fix
 - 2026-12-24 · #249 · LGTM at b56284e in round 2 of 3 · 965 tests pass on the head and on its merge with main, 6 of 6 seeded mistakes caught
+- 2026-12-24 · #248 · model_quota.py is run alone with `python3 -I` by automation.yml, so a top-level import of a sibling module fails every agent job; fixed in 7814f6b with a test that runs it both ways · must-fix, verified
+- 2026-12-24 · #248 · LGTM at 7814f6b in round 3 of 7; server unchanged, no benchmark needed · 2 must-fix, 8 should-fix, 3 nits, all settled
