@@ -25,8 +25,9 @@ The feature itself has to be fast, not only harmless to who does not use it.
 `Performance` gives each hot path's measured cost and a target against the
 latest Redis, and each phase's `Speed` says what its pull request measures.
 
-A phase that shows the design to be wrong corrects the document first. That
-correction goes through steps 2 and 3 again.
+A phase that shows the design to be wrong, or that still misses its `Speed`
+after two more tries, corrects the document first. That correction goes
+through steps 2 and 3 again.
 
 ## Form
 

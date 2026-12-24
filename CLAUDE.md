@@ -834,7 +834,8 @@ Before committing, run the relevant build and tests.
   costs and targets against Redis. It gets three rounds at any length
   (`designs.ROUNDS`), and is closed when they end without an LGTM. Merging
   it approves it, and `auto-research.md` then builds one phase a pull
-  request (`designs.py`).
+  request (`designs.py`). A phase that misses its `Speed` after two more
+  tries opens a correction of the design in place of its code.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as

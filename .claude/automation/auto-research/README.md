@@ -128,6 +128,10 @@ flowchart LR
   measures. The builder meets it before opening the PR, and its review
   treats a miss as a must-fix. The PR's numbers name their commit, and a
   fix that changes built code measures again.
+- **A phase that misses its target** gets two more tries. If it still
+  misses, its PR holds no code but a correction of the design: a way that
+  meets the target, or a lower one and why, with the numbers. The design's
+  reviewers check it and the owner decides.
 - **One at a time:** one design and one phase open. Performance turns go on
   in between. A design or phase that waits for the owner uses one of the two
   open research PRs.

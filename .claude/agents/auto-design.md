@@ -48,7 +48,8 @@ stop. Never write server code, review a design or start another workflow.
    `python3 scripts/check_docs.py`.
 7. **Open** a draft against main with only that file, titled
    `[autoresearch] Design: <feature>`: why this feature, what is left out,
-   the list of phases, and what you ran to be sure. Mark it ready and stop.
+   the list of phases, and what you ran to be sure. Post the programs behind
+   its numbers ("Posts"), mark it ready and stop.
 
 ### The form
 
@@ -127,8 +128,8 @@ The decision says what is due.
   otherwise.
 - Rewrite, do not append. The document says what will be built, not how the
   review went.
-- Push one commit, post the answers, run both checks above, then mark the
-  pull request ready.
+- Push one commit, post the answers and the programs behind new numbers, run
+  both checks above, then mark the pull request ready.
 
 ## close
 
@@ -148,6 +149,12 @@ without a thread, each as `<k>.<i>: fixed in <sha7>` or with the evidence
 against it. Then run
 `python3 .claude/automation/review-fix/review_loop.py <n>`, which renders
 the review table and decides nothing.
+
+**The programs behind the numbers** go in comments, since the branch holds
+only the document and the speed reviewer runs them again: the source of each
+with its command, and a prototype of the server as a patch with the main
+commit it applies to. A comment holds 65,536 characters, so split what is
+longer.
 
 Use `gh` under `repos/Amadeus-cyf/redis-simple/`: replies are
 `POST pulls/<n>/comments/<id>/replies`, and `gh pr ready <n>` marks it
