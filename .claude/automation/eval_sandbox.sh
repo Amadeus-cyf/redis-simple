@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Puts implementation-eval's agent in a sandbox that reaches Claude's API
-# and nothing else, on a Linux runner with sudo.
+# Puts an evaluation's agent that has a shell in a sandbox that reaches
+# Claude's API and nothing else, on a Linux runner with sudo. These are the
+# agents of
+#   implementation-eval.yml  what it is scored on is public: the plants and
+#                            the scorer are on GitHub
+#   review-compare.yml       so is the review it is compared with
+#   hidden-write.yml         what it writes has to stay secret
 #
-# The agent has a shell, and what it is scored on is public: the plants and
-# the scorer are on GitHub. The brief forbids the network and the scorer
-# leaves out a run whose transcript names it, but neither stops anyone. So
-# Claude Code itself runs in Anthropic's sandbox runtime (bubblewrap, a
-# network namespace of its own, a seccomp filter), and with it all that the
-# agent starts. It can write to the checkout, /tmp and Claude's own files.
-# It can read the rest of the disk, but for what the runner keeps of the
-# event that started the run.
+# A brief that forbids the network, or a scorer that leaves out a run whose
+# transcript names it, stops no one. So Claude Code itself runs in
+# Anthropic's sandbox runtime (bubblewrap, a network namespace of its own, a
+# seccomp filter), and with it all that the agent starts. It can write to
+# the checkout, /tmp and Claude's own files. It can read the rest of the
+# disk, but for what the runner keeps of the event that started the run.
 #
 # Usage: eval_sandbox.sh DIRECTORY CHECKOUT
 #

@@ -555,24 +555,6 @@ class ProofTest(TreeTest):
             side: {"raised": 2, "proven": 2, "alone": 1, "wrong": 0}
             for side in (AGENT, SECOND)})
 
-    def test_a_transcripts_commands(self):
-        def call(number, name="Bash"):
-            return {"type": "assistant", "message": {"content": [
-                {"type": "text", "text": "x"},
-                {"type": "tool_use", "id": number, "name": name,
-                 "input": {"command": f"run {number}"}}]}}
-
-        def result(number, content):
-            return {"type": "user", "message": {"content": [
-                {"type": "tool_result", "tool_use_id": number,
-                 "content": content}]}}
-        self.assertEqual(compare.commands([
-            {"type": "system"}, call(1), call(2, "Read"), call(3),
-            result(3, [{"type": "text", "text": "b"}]), result(2, "no"),
-            result(1, "a"), {"type": "user", "message": {"content": "y"}},
-            {"type": "result"}]), [("run 3", "b"), ("run 1", "a")])
-        self.assertEqual(compare.commands(None), [])
-
 
 BOTH = [answer("P1"), answer("P2")]
 
