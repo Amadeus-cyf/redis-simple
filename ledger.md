@@ -303,3 +303,4 @@
 - 2026-12-24 · #244 · choose, pool_points, agent_transcript and the workflow's if: lines have no test · should-fix · 7 mutations at once, 908 of 908 tests pass
 - 2026-12-24 · #244 · Refuted, unproven and unanswered points all count as Not proven, and refuted evidence is not looked up · should-fix · 3 states in 1 column
 - 2026-12-24 · #244 · A PR first reviewed while stacked gives /code-review the parent's changes too · should-fix · #155 (+6,094 against +1,374) and #159, 2 of the last 90 PRs
+- 2026-12-24 · #245 · CI fix: eval_hidden_test's WriteTest needed full history (git merge-base --is-ancestor), but Quality's clone is shallow with the tasks' bases fetched at depth 1; the tests now check only that the base exists there, and BaseTest checks of_main in its own repository · 3 of 910 tests failed in run 51503084037; 911 of 911 pass in a shallow and a full clone at 5785da5
