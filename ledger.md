@@ -390,3 +390,11 @@
 - 2026-12-24 · #250 · MatchesGlob also differs from stringmatchlen in closed classes whose range ends in ] or an escape, so SCAN differs today · should-fix · 205 of 83,915 differences in 10M random patterns
 - 2026-12-24 · #250 · checks that miss mistakes: soft limit on an I/O thread under sanitizers, closed subscribers never freed, three parts in no phase, phase 3 too large, queue memory never released · should-fix
 - 2026-12-24 · #250 · a Redis 8.12.2 subscription to a 16-byte name takes 216 bytes of used_memory (libc build), not about 127 · nit
+- 2026-12-25 · #251 · the change rubric's followable flag was right: the phase brief had no limit on tries and no way out for a missed Speed target; now two more tries, then a PR that corrects the design in place of the code · flagged in 2 of 2 runs, fixed in cff0243, 1,010 tests pass
+- 2026-12-25 · #251 · the speed reviewer could not measure a design's numbers again, since the design agent never published its programs (#250's prototype is in no branch); they now go in PR comments, and only the agents' or the owner's are run · flagged in 1 of 2 runs, fixed in cff0243
+- 2026-12-25 · #252 · ci_failures.py imports project without its path, so ci_failures_test fails alone and improve_units cannot accept a proof from it; eval_idea_test fails alone too · must-fix; 2 of 36 test modules, 173 tests with 1 error against 218 OK on main
+- 2026-12-25 · #252 · eval_change.prepare removes only the new layout's change-tasks, so a task based on a pre-move commit keeps the answers · should-fix; 14 answer files left at base 961dd38, 0 with main's version
+- 2026-12-25 · #252 · PROTECTED without .claude/automation/ lets eval_implement.find accept a patch to the old-layout automation · should-fix; all 3 implementation tasks are based on d594021, old layout
+- 2026-12-25 · #252 · the change rubric's line 5 still names .claude/automation/ after the move · should-fix
+- 2026-12-25 · #252 · the cloud routine's stored bootstrap names the old routine-prompt.md path, which the merge removes · should-fix
+- 2026-12-25 · #252 · a single unittest discover run shares its import path between modules and hides a missing include; run each test module alone after moving scripts · method; 34 of 36 modules pass alone
