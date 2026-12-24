@@ -322,3 +322,5 @@
 - 2026-12-24 · #245 · GitHub prints a step's `env:`, so an agent's structured_output passed that way is in the log; claude-code-action's transcript holds the same report in its last `result` event · read it there with eval_transcript.report
 - 2026-12-24 · #245 · telling a container's code from Docker: `sh -c 'timeout -s KILL N python ... || exit 1'` makes any status but 0 or 1 Docker's · 9 answers graded in 10 s with a 6 s limit, 0 containers left
 - 2026-12-24 · #245 · eval_edits.evaluate passes an unchanged answer without a build, so the checks of a task without a plant never ran in vet · now run on the good files, 47 s for one build
+- 2026-12-24 · #246 · editing GITHUB_EVENT_PATH in a step has no effect on later steps, since the runner rewrites event.json at the start of every action step (hide it with the sandbox's denyRead instead) · should-fix, 11 rewrites in one job's runner log
+- 2026-12-24 · #246 · the workflow test asserts only the jq text, so deleting the line that writes the event back passes · part of the same should-fix, 7 of 8 planted mistakes caught
