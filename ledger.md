@@ -274,3 +274,6 @@
 - 2026-12-24 · #241 · edit-eval's grader tests missed a checker without retry and a build that writes no binary, the wrong file or cmake output · 4 of 4 mutations tried passed the old tests, 7 of 7 fail the new ones
 - 2026-12-24 · #241 · a server over MAX_SERVER (256 MiB) was graded unavailable, now failed · 257 MiB in real containers: RuntimeError (1) on eec64c5, failed on b0d0a46
 - 2026-12-24 · #241 · review_loop.py's table omits a body-only point when the review has as many or more inline points of that severity · 1 body-only and 2 inline should-fix shown as 2 should-fix
+- 2026-12-24 · #243 · eval_sandbox.sh's Claude Code version is tested against a workflow comment, not the pinned action, so it can go stale unnoticed (shown by changing the pin: SandboxTest and ModelTest still pass) · should-fix
+- 2026-12-24 · #243 · improve_step.SCORER now covers eval_*.sh, but coordinator.improve_brief, auto-improve.md and the docstring name only scorers · should-fix
+- 2026-12-24 · #243 · the sandbox check's outside requests get one 20 s try each, so one site's short outage ends the attempt · nit
