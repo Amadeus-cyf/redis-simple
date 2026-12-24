@@ -350,3 +350,6 @@
 - 2026-12-24 · #249 · files taken back from an artifact carry no original times, so a brief cannot refer to the newest task · nit
 - 2026-12-24 · #249 · usage limit notice prints an epoch number or 0, and hidden-check's judge job has none · nit
 - 2026-12-24 · #249 · round 1 posted, PR changed to draft · 1 must-fix, 1 should-fix, 3 nits
+- 2026-12-24 · #248 · review round 1 answered in 9eb9491 · 1 must-fix, 8 should-fix, 2 nits fixed, 0 declined; 1,006 automation tests and 77 judge tests pass
+- 2026-12-24 · #248 · cause: a design's close looked only at the last review, so a must-fix after an LGTM closed a design the owner had asked to change · now closed only if it never had an LGTM
+- 2026-12-24 · #248 · cause: a rule for one kind of pull request was added to next_step.py but not to review_loop.py, the Codex route or the read-only review prompt, which read pull requests on their own · 2 of the 8 should-fix points
