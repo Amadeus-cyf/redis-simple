@@ -148,6 +148,13 @@ Run `python3 .claude/automation/eval_hidden_write.py check --agent $agent
 --new new-tasks` until it finds nothing. Later, scripts build and run each
 task, and another agent tries to prove it. What fails there is dropped, so
 prove each one yourself first. A build in `/tmp` takes about two minutes.
+Finish one task before you start the next: a usage limit can stop you at any
+time, and only finished tasks count then.
+"""
+BEGUN = """
+An earlier attempt was stopped. `{folder}/` holds {count} tasks of it, which
+count toward the number above. The newest may be unfinished: finish or remove
+it, then write the rest.
 """
 WRITTEN = {"type": "object", "additionalProperties": False,
            "required": ["tasks"], "properties": {
@@ -346,11 +353,18 @@ def tells(case, source):
     return eval_edits.replies(case, good, source) == "passed"
 
 
+def begun(agent, new):
+    """What to tell a writer whose earlier attempt a usage limit stopped."""
+    folder = Path(new or "new-tasks") / agent
+    count = sum(path.is_dir() for path in folder.glob("*"))
+    return BEGUN.format(count=count, folder=folder) if count else ""
+
+
 def brief(arguments):
     agent = arguments.agent
     hidden.output("text", filled(
         BRIEF, agent, count=str(arguments.count or COUNTS[agent]),
-        base=head()))
+        base=head()) + begun(agent, arguments.new))
     hidden.output("schema", json.dumps(WRITTEN, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
 
@@ -460,6 +474,7 @@ def main(argv=None):
             command.add_argument(f"--{option}", required=True)
         if name == "brief":
             command.add_argument("--count", type=int, default=0)
+            command.add_argument("--new", default="")
         if name == "keep":
             command.add_argument("--least", type=int, default=0)
     arguments = parser.parse_args(argv)

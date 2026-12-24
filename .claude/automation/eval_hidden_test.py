@@ -545,6 +545,26 @@ class WriteTest(Tasks):
             cwd=hidden.PUBLIC, capture_output=True,
             check=False).returncode == 0
 
+    def test_a_stopped_writer_goes_on_from_what_it_wrote(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(write.begun("fix", folder), "")
+            for name in ("one-task", "two-tasks"):
+                os.makedirs(os.path.join(folder, "fix", name))
+            self.assertIn("holds 2 tasks", write.begun("fix", folder))
+            self.assertEqual(write.begun("review", folder), "")
+        text = (write.hidden.PUBLIC /
+                ".github/workflows/hidden-write.yml").read_text()
+        steps = text.split("\n      - ")
+        take = next(step for step in steps
+                    if step.startswith("name: Take what an earlier"))
+        put = next(step for step in steps if "upload-artifact" in step and
+                   "name: written-" in step)
+        self.assertIn("if: github.run_attempt > 1", take)
+        self.assertIn("if: always()", put)
+        self.assertIn("overwrite: true", put)
+        # Nothing goes on without every writer, and every doubter.
+        self.assertNotIn("!cancelled()", text)
+
     def test_the_brief_has_the_format_and_every_agent_a_question(self):
         for agent in hidden.AGENTS:
             out = self.root / f"output-{agent}"

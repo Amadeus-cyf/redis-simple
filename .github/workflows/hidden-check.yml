@@ -169,6 +169,17 @@ jobs:
             --restricted
             --strict-mcp-config
             --json-schema '${{ needs.plan.outputs.findings_schema }}'
+      # Only the time: a log here must not name a task.
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected")
+            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
       - name: Keep the answer
         if: always()
         env:
@@ -237,6 +248,17 @@ jobs:
             --restricted
             --strict-mcp-config
             --json-schema '${{ needs.plan.outputs.edits_schema }}'
+      # Only the time: a log here must not name a task.
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected")
+            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
       - name: Keep the answer
         if: always()
         env:

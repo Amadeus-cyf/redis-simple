@@ -338,7 +338,8 @@ the diff, expected rows and controls where available.
   which holds no code: it calls
   [hidden-check.yml](../../.github/workflows/hidden-check.yml) every six
   hours, and [hidden-write.yml](../../.github/workflows/hidden-write.yml)
-  when the owner wants new tasks. No session may see them, a local one that
+  when the owner wants new tasks. After a usage limit stops it, "Re-run
+  failed jobs" goes on from the tasks it finished. No session may see them, a local one that
   works on the agents included, so an agent writes them there. Nothing is
   posted on a task that it did not write, or while another account can read
   the repository.

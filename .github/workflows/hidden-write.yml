@@ -48,6 +48,15 @@ jobs:
           fetch-depth: 0
           submodules: true
           persist-credentials: false
+      # A rerun of the failed jobs goes on from the tasks written before a
+      # usage limit. There are none when it stopped before the first.
+      - name: Take what an earlier attempt wrote
+        if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: written-${{ matrix.agent }}
+          path: new-tasks
       # To compare replies with Redis', which the sandbox cannot download.
       - name: Find the latest Redis
         id: versions
@@ -73,7 +82,7 @@ jobs:
           COUNT: ${{ inputs.count }}
         run: >-
           python3 .claude/automation/eval_hidden_write.py brief
-          --agent "${AGENT}" --count "${COUNT}"
+          --agent "${AGENT}" --count "${COUNT}" --new new-tasks
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -91,6 +100,17 @@ jobs:
             --disallowedTools "WebFetch,WebSearch"
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
+      # Only the time: a log here must not name a task.
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected")
+            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
       # The transcript holds the report too. The action's output with it may
       # not go through `env:`, which GitHub prints in the log.
       - name: Keep the transcript
@@ -101,11 +121,13 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/run"
           [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: written-${{ matrix.agent }}
           path: new-tasks/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true       # an earlier attempt's
           retention-days: 90
       - uses: actions/upload-artifact@v7
         if: always()
@@ -113,13 +135,13 @@ jobs:
           name: writer-${{ matrix.agent }}
           path: ${{ runner.temp }}/run/
           retention-days: 90
+          overwrite: true
 
   # Builds and runs what the writer wrote, in containers without a network:
   # no secret here.
   vet:
     name: Vet (${{ matrix.agent }})
-    needs: write
-    if: '!cancelled()'
+    needs: write       # every agent's: a rerun of one repeats what follows
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
@@ -153,12 +175,12 @@ jobs:
           path: new-tasks/
           include-hidden-files: true
           retention-days: 90
+          overwrite: true
 
   # Another agent, which does not take the writer's word.
   doubt:
     name: Doubt (${{ matrix.agent }})
     needs: vet
-    if: '!cancelled()'
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     permissions:
@@ -221,6 +243,17 @@ jobs:
             --disallowedTools "WebFetch,WebSearch"
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
+      # Only the time: a log here must not name a task.
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          reset="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected")
+            | .resetsAt // 0' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ ! "${reset}" =~ ^[0-9]+$ ]] || echo "::notice title=usage limit::${reset}"
       # The transcript holds the report too. The action's output with it may
       # not go through `env:`, which GitHub prints in the log.
       - name: Keep the transcript
@@ -236,11 +269,11 @@ jobs:
           name: doubt-${{ matrix.agent }}
           path: ${{ runner.temp }}/run/
           retention-days: 90
+          overwrite: true
 
   keep:
     name: Keep what is proven
     needs: [vet, doubt]
-    if: '!cancelled()'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
