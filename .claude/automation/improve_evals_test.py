@@ -353,6 +353,7 @@ class FakeRest:
         self.reviews, self.comments, self.paths = [], [], []
         self.runs = {name: [] for name in evals.EVALUATIONS}
         self.checks, self.annotations, self.last = [], [], 100
+        self.statuses = []
 
     def get_all(self, path):
         return self.get(path)
@@ -368,6 +369,8 @@ class FakeRest:
             return {"check_runs": self.checks}
         if path.endswith("/annotations"):
             return self.annotations
+        if path == f"commits/{self.item['head']['sha']}/statuses":
+            return self.statuses
         if path.startswith("commits/"):
             return next(entry for entry in self.commits
                         if path == f"commits/{entry['sha']}")
@@ -605,6 +608,186 @@ class LifeTest(unittest.TestCase):
         rest.finish(harm, lambda *_: True)
         told = evals.pending(rest)[0]["comments"][-1]
         self.assertIn("**Evaluations: ready to merge.**", told["body"])
+
+    def harmless(self, *commits):
+        """An improvement with its LGTM whose public evaluations passed."""
+        rest = self.fake(*commits, files=[
+            changed(name["filename"]) for entry in commits
+            for name in entry["files"]])
+        rest.approve()
+        while start := evals.pending(rest)[0]["start"]:
+            for one in start:
+                rest.finish(one, lambda _, label, attempt: (
+                    label == "candidate" or one["key"][:4] != "proo"))
+        return rest
+
+    def hidden(self, rest, text=None, state="success", login=None):
+        """What the loop does once the hidden check said `text`."""
+        rest.statuses = [{"context": "ci", "state": "failure",
+                          "description": "fix: fail",
+                          "creator": {"login": "Amadeus-cyf"}}] + [
+            {"context": evals.HIDDEN, "state": state, "description": text,
+             "creator": {"login": login or "Amadeus-cyf"}}] * bool(text)
+        return evals.pending(rest, hidden=True)[0]
+
+    def asked(self, rest, hours, login=evals.BOT, head=None):
+        """The loop's comment that asks for it, `hours` ago."""
+        when = datetime.datetime.now(UTC) - datetime.timedelta(hours=hours)
+        rest.comments.append({
+            "id": 9, "user": {"login": login},
+            "created_at": f"{when:%Y-%m-%dT%H:%M:%SZ}",
+            "body": evals.ASKED.format(
+                (head or rest.item["head"]["sha"])[:12])})
+
+    TWO = (commit("a", "Fix\n\nProof: edit-eval mget-null", evals.FIX),
+           commit("b", "Review\n\nProof: review-eval mget-null",
+                  evals.REVIEW),
+           commit("c", "A brief", ".claude/agents/auto-improve.md"))
+
+    def test_the_hidden_check_comes_before_the_owner(self):
+        rest = self.harmless(*self.TWO)
+        self.assertIn("ready to merge.**",
+                      evals.pending(rest)[0]["comments"][-1]["body"])
+        choice = self.hidden(rest)
+        self.assertEqual(self.states(choice), [
+            ("running", "a"), ("running", "b"), ("not measured", "c")])
+        table, ask = choice["comments"]
+        self.assertIn("Not ready to merge", table["body"])
+        self.assertTrue(ask["body"].startswith(evals.ASKED.format(
+            rest.item["head"]["sha"][:12])))
+        self.assertIn("Do not merge yet", ask["body"])
+        self.assertIsNone(choice["step"])
+        # Asked once, and a round that is running is no answer.
+        self.asked(rest, 1)
+        self.assertEqual(len(self.hidden(rest)["comments"]), 1)
+        for state in ("pending", "error"):
+            choice = self.hidden(rest, "fix: running; review: fail", state)
+            self.assertEqual(self.states(choice)[0], ("running", "a"))
+        choice = self.hidden(rest, "fix: better; review: no clear harm found")
+        self.assertEqual(self.states(choice)[:2],
+                         [("proven", "a"), ("proven", "b")])
+        self.assertIn("hidden check: better", self.table(choice)["body"])
+        self.assertIn("ready to merge.**", choice["comments"][-1]["body"])
+
+    def test_a_hidden_fail_reverts_that_agents_changes_alone(self):
+        rest = self.harmless(*self.TWO)
+        self.asked(rest, 1)
+        said = "fix: no clear harm found; review: fail"
+        choice = self.hidden(rest, said, "failure")
+        self.assertEqual([drop["sha"] for drop in choice["step"]["drop"]],
+                         [sha("b")])
+        self.assertEqual(choice["step"]["drop"][0]["why"].split("; ")[-1],
+                         "hidden check: worse")
+        # A status anyone else posted says nothing.
+        for login in ("claude[bot]", "github-actions[bot]", "someone"):
+            choice = self.hidden(rest, said, "failure", login)
+            self.assertIsNone(choice["step"])
+            self.assertEqual(self.states(choice)[1], ("running", "b"))
+
+    def test_the_newest_hidden_status_counts(self):
+        rest = self.harmless(*self.TWO)
+        self.asked(rest, 1)
+        # GitHub lists the newest first.
+        for older, newest, state in (("better", "fail", "worse"),
+                                     ("fail", "better", "proven")):
+            with self.subTest(newest):
+                self.hidden(rest, f"fix: better; review: {older}")
+                before = rest.statuses
+                self.hidden(rest, f"fix: better; review: {newest}")
+                rest.statuses += before
+                choice = evals.pending(rest, hidden=True)[0]
+                self.assertEqual(self.states(choice)[1], (state, "b"))
+
+    def test_a_public_worse_stays_worse_whatever_the_hidden_check_says(self):
+        rest = self.harmless(*self.TWO)
+        # The fix agent's check for harm: every task fails on the branch.
+        kept = [entry for entry in rest.runs["edit-eval"]
+                if " proof-" in entry["display_title"]]
+        self.assertEqual(len(kept), 1)
+        rest.runs["edit-eval"] = kept
+        while start := evals.pending(rest)[0]["start"]:
+            rest.finish(start[0], lambda _, label, __: label == "main")
+        rest.paths.clear()
+        choice = self.hidden(rest, "fix: no clear harm found; review: better")
+        self.assertEqual(self.states(choice)[:2],
+                         [("worse", "a"), ("proven", "b")])
+        self.assertEqual([drop["sha"] for drop in choice["step"]["drop"]],
+                         [sha("a")])
+        self.assertEqual(len(choice["comments"]), 1)
+        # It is not asked for, and would not hide the public result.
+        self.assertFalse(any("/statuses" in path for path in rest.paths))
+        part = {"definitions": [evals.FIX], "state": "worse", "why": "0 of 3"}
+        for said in ("proven", "running", "missing"):
+            self.assertEqual(evals.add_hidden(
+                [part], lambda path, said=said: (said, "x")), [part])
+
+    def test_the_hidden_check_waits_for_the_review(self):
+        rest = self.fake(self.TWO[0], files=[changed(evals.FIX)])
+        rest.finish(evals.pending(rest, hidden=True)[0]["start"][0],
+                    lambda _, label, __: label == "candidate")
+        choice = self.hidden(rest)
+        self.assertEqual(self.states(choice), [("proven", "a")])
+        self.assertEqual(choice["step"]["drop"], [])
+        self.assertTrue(choice["step"]["mark_ready"])
+        self.assertEqual(len(choice["comments"]), 1)
+        self.assertFalse(any("/statuses" in path for path in rest.paths))
+
+    def test_an_end_told_before_the_hidden_check_is_told_again(self):
+        # The variable was turned on after "ready to merge", or a released
+        # check for harm ran after "ready for the owner".
+        for marker, hours, text, told in (
+                (evals.DONE, 1, "fix: better; review: better",
+                 "ready to merge.**"),
+                (evals.UNCHECKED, 73, None, "ready for the owner.**")):
+            with self.subTest(marker):
+                rest = self.harmless(*self.TWO)
+                earlier = {"id": 8, "user": {"login": evals.BOT},
+                           "body": marker.format(
+                               rest.item["head"]["sha"][:12])}
+                rest.comments.append(earlier)
+                self.asked(rest, hours)
+                last = self.hidden(rest, text)["comments"][-1]
+                self.assertIn(told, last["body"])
+                # And only once.
+                rest.comments.append(dict(earlier, body=last["body"]))
+                self.assertEqual(len(self.hidden(rest, text)["comments"]), 1)
+
+    def test_no_hidden_result_is_told_to_the_owner(self):
+        rest = self.harmless(*self.TWO)
+        # Only the loop's own comment for this head starts the clock.
+        self.asked(rest, 73, login="claude[bot]")
+        self.asked(rest, 73, head="f" * 40)
+        self.asked(rest, 71)
+        self.assertEqual(self.states(self.hidden(rest))[0], ("running", "a"))
+        rest.comments.pop()
+        self.asked(rest, 73)
+        choice = self.hidden(rest)
+        self.assertIsNone(choice["step"])
+        told = choice["comments"][-1]["body"]
+        self.assertIn("no public task did clearly worse than on main, but the "
+                      "hidden check gave no result in 72 hours. A later "
+                      "result gets a comment.", told)
+        self.assertNotIn("auto-research-retry", told)
+        # What the public tasks said still stands, and is still told.
+        table = self.table(choice)["body"]
+        self.assertIn("no public task did clearly worse, but the hidden "
+                      "check gave no result.", table)
+        self.assertIn("edit-eval: no task worse than main's; the hidden check "
+                      "gave no result in 72 hours", table)
+        for text in (told, table):
+            self.assertNotIn("the check for harm", text)
+        # One agent it says nothing of is no pass for that one.
+        choice = self.hidden(rest, "fix: better")
+        self.assertEqual(self.states(choice)[:2],
+                         [("proven", "a"), ("missing", "b")])
+        self.assertIn("the hidden check gave no result for auto-review.md. ",
+                      choice["comments"][-1]["body"])
+
+    def test_no_hidden_check_without_a_changed_definition(self):
+        rest = self.harmless(self.TWO[2])
+        choice = self.hidden(rest)
+        self.assertIn("ready to merge.**", choice["comments"][-1]["body"])
+        self.assertFalse(any("statuses" in path for path in rest.paths))
 
     def test_a_task_the_scorer_refused_proves_nothing_and_harms_nothing(self):
         rest = self.fake(

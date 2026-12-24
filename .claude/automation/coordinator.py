@@ -65,8 +65,9 @@ number), REF (the run's branch: main, or one a feature
 test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, RUN_URL, and
 CHANGE_JUDGE (the repository variable: "off" starts no model judge),
 IMPROVE_EVALS (the repository variable: "off" evaluates and settles no
-improve pull request), and AUTO_IMPROVE (the repository variable: "off"
-proposes no improvement).
+improve pull request), HIDDEN_CHECK (the repository variable: "on" waits
+for the hidden check of one too), and AUTO_IMPROVE (the repository
+variable: "off" proposes no improvement).
 record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
 when claude-code-action started Claude, which it skips for a workflow file
 that differs from main's), USAGE_LIMIT ("true" when the transcript shows
@@ -1983,7 +1984,8 @@ def command_decide(arguments, now=None):
             released[retry] = now
         evals, evals_why = improve_evals.pending(
             Rest(), released=released,
-            waits=lambda: limit_waits(log, now) or pace_waits(weekly, now))
+            waits=lambda: limit_waits(log, now) or pace_waits(weekly, now),
+            hidden=os.environ.get("HIDDEN_CHECK", "") == "on")
         settle = (evals or {}).pop("step", None)
         holds = (evals or {}).pop("holds", False)
         paused = bool((evals or {}).pop("waits", None))
