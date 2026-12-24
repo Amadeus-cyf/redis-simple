@@ -25,14 +25,18 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 
-import coordinator
-import eval_commands
 import eval_tasks
+import loop_paths
+
+loop_paths.include(loop_paths.RESEARCH)
+import eval_commands  # noqa: E402
 
 BASE = "d59402184afd8bfe24480fb0e4ea709c314489a9"
 HERE = Path(__file__).resolve().parent
@@ -47,6 +51,12 @@ SCHEMA = {
         "properties": {key: {"type": "string"} for key in FIELDS}}}},
 }
 OUTCOMES = ("passed", "failed", "invalid", "unavailable")
+IMAGE = "redis-simple-edit-check"
+CONTAINER = ("docker", "run", "--pull=never", "--read-only",
+             "--user=65534:65534", "--cap-drop=ALL",
+             "--security-opt=no-new-privileges", "--pids-limit=128",
+             "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=3g",
+             "--workdir", "/tmp")
 DOCKERFILE = """\
 FROM ubuntu:26.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
@@ -209,41 +219,82 @@ def grade(case, files, source):
 
 def replies(case, files, source):
     """Whether a server built with `files` "passed" or "failed" the task's
-    checks, in a container, or "unconfigured" when CMake does not configure
+    checks, in containers, or "unconfigured" when CMake does not configure
     them: no server was built, so nothing was checked."""
     for name, content in files.items():
         path = source / name
         if path.read_text() != content:
             path.write_text(content)
     # Keep the runner, credentials, other trials and score directory out
-    # of reach of build tools and generated server code. The container
-    # has no host-writable mounts. Its only output is its exit status.
+    # of reach of build tools and generated server code. No container has a
+    # network or a host-writable mount, and the server's never holds the
+    # replies it should give. Compiler output stays out of the Actions
+    # command stream.
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        tree = folder / "source"
+        tree, binary = folder / "source", folder / "server"
         shutil.copytree(source, tree, symlinks=True, ignore=shutil.ignore_patterns(
             ".git", "build", ".github", ".claude"))
         checker = folder / "check.py"
         shutil.copyfile(eval_commands.__file__, checker)
         steps = folder / "checks.json"
         steps.write_text(json.dumps(case["checks"]))
-        command = ["docker", "run", "--rm", "--pull=never", "--network=none",
-                   "--read-only", "--user=65534:65534", "--cap-drop=ALL",
-                   "--security-opt=no-new-privileges", "--pids-limit=128",
-                   "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=3g", "--workdir", "/tmp",
-                   "--mount", f"type=bind,src={tree},dst=/source,readonly",
-                   "--mount", f"type=bind,src={checker},dst=/check.py,readonly",
-                   "--mount", f"type=bind,src={steps},dst=/checks.json,readonly",
-                   "--entrypoint", "/usr/bin/python3", "redis-simple-edit-check",
-                   "-I", "-B", "/check.py", "/checks.json"]
-        # Keep untrusted compiler output out of the Actions command stream.
-        result = subprocess.run(command, timeout=1100, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+        python = ("--entrypoint", "/usr/bin/python3", IMAGE, "-I", "-B",
+                  "/check.py")
+        with open(binary, "wb") as file:
+            built = contained([*mounts(source=tree, **{"check.py": checker}),
+                               *python, "build"], stdout=file,
+                              preexec_fn=limit_output)
+        if built != "passed":
+            return built
+        binary.chmod(0o755)
+        name = f"edit-check-{uuid.uuid4().hex}"
+        try:
+            subprocess.run(
+                [*CONTAINER, "--network=none", "--detach", "--name", name,
+                 "--log-driver=none", *mounts(server=binary), "--entrypoint",
+                 "/server", IMAGE, "--bind", "127.0.0.1", "--port",
+                 str(eval_commands.PORT)],
+                check=True, timeout=120, stdout=subprocess.DEVNULL)
+            return contained(
+                [*mounts(**{"check.py": checker, "checks.json": steps}),
+                 *python, "check", "/checks.json"], network=f"container:{name}",
+                # A server that ended has no loopback to join.
+                ended=lambda: subprocess.run(
+                    ["docker", "inspect", "--format", "{{.State.Running}}",
+                     name], check=True, capture_output=True, text=True
+                ).stdout.strip() == "false")
+        finally:
+            subprocess.run(["docker", "rm", "--force", name], check=False,
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+
+
+def mounts(**files):
+    """Read-only mounts, {name at the container's root: the host's path}."""
+    return [part for name, path in files.items() for part in
+            ("--mount", f"type=bind,src={path},dst=/{name},readonly")]
+
+
+def contained(command, network="none", ended=lambda: False, **options):
+    """What a container's own program says of the code (main() in
+    eval_commands.py). Docker or the machine failed otherwise, which says
+    nothing about it, unless `ended` says that the code did it."""
+    result = subprocess.run(
+        [*CONTAINER, "--rm", f"--network={network}", *command], timeout=1100,
+        stderr=subprocess.DEVNULL,
+        **dict({"stdout": subprocess.DEVNULL}, **options))
     said = {0: "passed", eval_commands.FAILED: "failed",
             eval_commands.UNCONFIGURED: "unconfigured"}
-    if result.returncode not in said:
+    if result.returncode not in said and not ended():
         raise RuntimeError(f"isolated grader unavailable ({result.returncode})")
-    return said[result.returncode]
+    return said.get(result.returncode, "failed")
+
+
+def limit_output():
+    """The most a build may write to the host as its server. build() in
+    eval_commands.py already refuses a larger one: this is the backstop."""
+    resource.setrlimit(resource.RLIMIT_FSIZE, (eval_commands.MAX_SERVER,) * 2)
 
 
 def tells(case, source):
@@ -254,9 +305,9 @@ def tells(case, source):
 
 
 def image():
-    """Builds the container that replies() runs in."""
-    subprocess.run(["docker", "build", "--tag", "redis-simple-edit-check",
-                    "-"], input=DOCKERFILE, text=True, check=True)
+    """Builds the image that replies() runs."""
+    subprocess.run(["docker", "build", "--tag", IMAGE, "-"],
+                   input=DOCKERFILE, text=True, check=True)
 
 
 def vet(into):
@@ -404,7 +455,10 @@ def main():
             definition = subprocess.check_output(
                 ["git", "show", f"{ref}:.claude/agents/{row['agent']}.md"], cwd=HERE).decode()
             prepare(task(row["task"]), definition, args.into / row["key"])
-        coordinator.write_output("matrix", json.dumps(rows, separators=(",", ":")))
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as file:
+                file.write("matrix=" + json.dumps(
+                    rows, separators=(",", ":")) + "\n")
     elif args.action == "image":
         image()
     elif args.action == "vet":

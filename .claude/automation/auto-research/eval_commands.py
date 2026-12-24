@@ -1,12 +1,19 @@
-"""Replay wire-level Redis command cases against a disposable server."""
+"""Replay wire-level Redis command cases against a disposable server.
+
+In edit-eval's grader the server is code a model wrote, so it must not see
+the replies it should give. Three containers without a network
+(eval_edits.replies): one builds it (`build`), one runs it, and one that it
+shares only its loopback with sends the commands (`check`).
+"""
 
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import sys
+import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -14,6 +21,8 @@ import time
 # failure, and says nothing of the files.
 FAILED = 42
 UNCONFIGURED = 43
+PORT = 6379
+MAX_SERVER = 1 << 28  # bytes
 
 
 @contextmanager
@@ -65,45 +74,78 @@ def request(connection, *commands):
     return bytes(result[:-7])
 
 
-def check(binary, steps):
+def compare(connection, steps):
     """Sends each step on one connection and compares its reply. `send` is
     one command, or several whose replies come together. A task's text
     stands for bytes: "\\u0000" is one byte, 0."""
+    for step in steps:
+        sent = step["send"]
+        commands = [sent] if isinstance(sent[0], str) else sent
+        reply = request(connection, *(
+            [part.encode("latin-1") for part in command]
+            for command in commands))
+        wanted = {key: step[key].encode("latin-1")
+                  for key in ("is", "starts", "has") if key in step}
+        if not (reply == wanted.get("is", reply) and
+                reply.startswith(wanted.get("starts", b"")) and
+                wanted.get("has", b"") in reply):
+            raise ValueError(f"{sent} got {reply!r}")
+
+
+def check(binary, steps):
+    """The same on a server it starts itself: only for code you trust."""
     with server(binary) as connection:
-        for step in steps:
-            sent = step["send"]
-            commands = [sent] if isinstance(sent[0], str) else sent
-            reply = request(connection, *(
-                [part.encode("latin-1") for part in command]
-                for command in commands))
-            wanted = {key: step[key].encode("latin-1")
-                      for key in ("is", "starts", "has") if key in step}
-            if not (reply == wanted.get("is", reply) and
-                    reply.startswith(wanted.get("starts", b"")) and
-                    wanted.get("has", b"") in reply):
-                raise ValueError(f"{sent} got {reply!r}")
+        compare(connection, steps)
 
 
-def main(steps):
-    """Container entry point. Only the exit status reaches the scoring job."""
-    build = Path("/tmp/build")
+def reach(address, tries=200):
+    """A connection to a server that another container starts."""
+    for _ in range(tries):
+        try:
+            return socket.create_connection(address, timeout=3)
+        except OSError:
+            time.sleep(0.05)
+    raise ValueError("server did not start")
+
+
+def build(folder=Path("/tmp/build")):
+    """Builds /source in `folder` and writes the server to stdout. One over
+    MAX_SERVER is the code's failure."""
     try:
-        subprocess.run(["cmake", "-S", "/source", "-B", build, "-DCMAKE_BUILD_TYPE=Debug",
-                        "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0", "-DREDIS_SIMPLE_USE_MIMALLOC=OFF"],
-                       check=True, timeout=120)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        print(error, file=sys.stderr)
+        subprocess.run(["cmake", "-S", "/source", "-B", folder,
+                        "-DCMAKE_BUILD_TYPE=Debug",
+                        "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0",
+                        "-DREDIS_SIMPLE_USE_MIMALLOC=OFF"],
+                       check=True, timeout=120, stdout=subprocess.DEVNULL)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return UNCONFIGURED
     try:
-        subprocess.run(["cmake", "--build", build, "--target", "redis_simple",
-                        "-j", "3"], check=True, timeout=900)
-        check(build / "redis_simple", steps)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError,
-            OSError) as error:
-        print(error, file=sys.stderr)
+        subprocess.run(["cmake", "--build", folder, "--target",
+                        "redis_simple", "-j", "3"], check=True, timeout=900,
+                       stdout=subprocess.DEVNULL)
+        with open(folder / "redis_simple", "rb") as file:
+            if os.fstat(file.fileno()).st_size > MAX_SERVER:
+                return FAILED
+            shutil.copyfileobj(file, sys.stdout.buffer)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired,
+            OSError):
+        return FAILED
+    return 0
+
+
+def main(action, *arguments):
+    """A container's entry point: 0 when it built, or when every reply is
+    right, else FAILED or UNCONFIGURED."""
+    if action == "build":
+        return build()
+    steps = json.loads(Path(arguments[0]).read_text())
+    try:
+        with reach(("127.0.0.1", PORT)) as connection:
+            compare(connection, steps)
+    except (ValueError, OSError):
         return FAILED
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(json.loads(Path(sys.argv[1]).read_text())))
+    raise SystemExit(main(*sys.argv[1:]))

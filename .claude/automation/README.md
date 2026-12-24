@@ -175,12 +175,20 @@ gh workflow run edit-eval.yml --ref main -f definition_ref="$CANDIDATE" -f basel
 - `-f model=<id>` runs it on another model: [Switching the model](operations.md#switching-the-model).
 
 Each model sees one definition and a few source files. It returns literal
-edits. A fresh runner applies them. Server builds and protocol tests run
-in an unprivileged container with read-only inputs, isolated networking
-and no access to the score files. Only the runner records the exit status.
-One baseline and one candidate cost 22 calls across all tasks. Inspect
-failures and invalid responses. Missing jobs or artifacts are unavailable.
-These small tests cover code changes. They cannot verify end-to-end autonomy.
+edits. A fresh runner applies them and grades the result in three
+unprivileged containers, with read-only inputs, no network and no access to
+the score files. The server never holds the replies it should give:
+
+| Container | Holds | Does |
+| --- | --- | --- |
+| Build | The edited source | Builds the server and writes only the binary out |
+| Server | That binary | Runs it |
+| Checker | The commands and the expected replies | Sends the commands over the server's loopback, the one thing they share |
+
+Only the runner records the exit status. One baseline and one candidate cost
+22 calls across all tasks. Inspect failures and invalid responses. Missing
+jobs or artifacts are unavailable. These small tests cover code changes. They
+cannot verify end-to-end autonomy.
 
 ### Proving an improvement
 
