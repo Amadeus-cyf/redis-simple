@@ -294,3 +294,6 @@
 - 2026-12-24 · #243 · LGTM at c6f8cef: implementation-eval's agent runs in a sandbox that reaches only Claude's API · 2 should-fix and 1 nit from round 1 verified, 0 new points, 4 of 4 planted mistakes caught
 - 2026-12-24 · #243 · eval_sandbox.sh now reads Claude Code's version from the pinned action's src/entrypoints/run.ts and stops the job without exactly one · should-fix, verified (2.1.356)
 - 2026-12-24 · #243 · the sandbox has not been run by the review or fix agent, and its first full run is an implementation-eval after the merge · left for the owner
+- 2026-12-24 · #242 · LGTM in round 2, all five points of round 1 verified in 85b4d2a, merged as 362f764 · 871 automation tests pass, 19 of 20 planted mistakes caught, the last changes no output
+- 2026-12-24 · #242 · round 1's should-fix points were two untested gates (when the hidden check is asked for, the HIDDEN_CHECK switch) and one untrue comment to the owner · 3 should-fix, 2 nits, 1 fix commit
+- 2026-12-24 · #244, #245 · conflict with main after #242 in operations.md, and with each other · 1 file each against main, 4 files between them
