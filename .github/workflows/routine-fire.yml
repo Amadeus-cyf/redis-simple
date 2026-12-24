@@ -1,12 +1,12 @@
 name: routine-fire
 
-# Starts the cloud routine (.claude/automation/README.md) when a review, a
+# Starts the cloud routine (autoloop/README.md) when a review, a
 # comment, or the auto-loop label lands on an open pull request the
 # automation drives (auto/, or labeled auto-loop), or such a pull request
 # changes from draft to ready for review, or when main moves and such a
 # pull request now needs a merge, so its next step starts without waiting
 # for the scheduled run.
-# .claude/automation/review-fix/routine_fire.py post decides: it fires for the
+# autoloop/engine/review-fix/routine_fire.py post decides: it fires for the
 # owner's side's untagged posts, for a review agent's round or final check
 # that leaves fixes, for the label, and for the change to ready (a draft
 # is the implementation agent's turn, a pull request ready for review the
@@ -104,7 +104,7 @@ jobs:
       # merges), posts there start nothing.
       - name: Choose to start the routine
         id: decide
-        if: hashFiles('.claude/automation/review-fix/routine_fire.py') != ''
+        if: hashFiles('autoloop/engine/review-fix/routine_fire.py') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           # Only whether both are set: without them the choice skips its
@@ -112,14 +112,14 @@ jobs:
           ROUTINE_FIRE_SET: >-
             ${{ secrets.ROUTINE_FIRE_URL != '' &&
             secrets.ROUTINE_FIRE_TOKEN != '' }}
-        run: python3 .claude/automation/review-fix/routine_fire.py post
+        run: python3 autoloop/engine/review-fix/routine_fire.py post
       - name: Start the routine
         if: steps.decide.outputs.fire == 'true'
         env:
           ROUTINE_FIRE_URL: ${{ secrets.ROUTINE_FIRE_URL }}
           ROUTINE_FIRE_TOKEN: ${{ secrets.ROUTINE_FIRE_TOKEN }}
           TEXT: ${{ steps.decide.outputs.text }}
-        run: python3 .claude/automation/review-fix/routine_fire.py fire
+        run: python3 autoloop/engine/review-fix/routine_fire.py fire
 
   main-moved:
     name: Start the routine for a pull request main now conflicts with
@@ -136,18 +136,18 @@ jobs:
           persist-credentials: false
       - name: Choose to start the routine
         id: decide
-        if: hashFiles('.claude/automation/review-fix/routine_fire.py') != ''
+        if: hashFiles('autoloop/engine/review-fix/routine_fire.py') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           MAIN_SHA: ${{ github.sha }}
           ROUTINE_FIRE_SET: >-
             ${{ secrets.ROUTINE_FIRE_URL != '' &&
             secrets.ROUTINE_FIRE_TOKEN != '' }}
-        run: python3 .claude/automation/review-fix/routine_fire.py main-moved "$MAIN_SHA"
+        run: python3 autoloop/engine/review-fix/routine_fire.py main-moved "$MAIN_SHA"
       - name: Start the routine
         if: steps.decide.outputs.fire == 'true'
         env:
           ROUTINE_FIRE_URL: ${{ secrets.ROUTINE_FIRE_URL }}
           ROUTINE_FIRE_TOKEN: ${{ secrets.ROUTINE_FIRE_TOKEN }}
           TEXT: ${{ steps.decide.outputs.text }}
-        run: python3 .claude/automation/review-fix/routine_fire.py fire
+        run: python3 autoloop/engine/review-fix/routine_fire.py fire

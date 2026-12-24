@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reads changed paths, one per line, and exits 0 when none of them can change
 # the server the benchmark measures, or how it measures: benchmark.yml then
-# measures nothing for the pull request, and .claude/automation/next_step.py
+# measures nothing for the pull request, and autoloop/engine/next_step.py
 # needs no verdict for it. Measuring two identical servers on shared runners
 # only shows noise, such as a p99 latency 35% apart.
 #

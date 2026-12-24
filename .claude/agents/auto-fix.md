@@ -118,7 +118,7 @@ review.
 ## settle
 
 The week's improvement to the agents (an `improve/` branch), once its
-evaluations are in (`.claude/automation/improve_evals.py`). `drop` lists
+evaluations are in (`autoloop/engine/improve_evals.py`). `drop` lists
 the commits they do not support, newest first, each with why. The
 evaluations decide: argue with none of them, and repair nothing.
 1. Check that the branch's head is the decision's `head`.
@@ -193,7 +193,7 @@ Do what `reason` says, on the same pull request, then mark it ready when
      the next one.
   4. Run the checks for what the merge touched (`pre-pr-check`): build and
      `ctest` for C++, and both unittest suites
-     (`python3 -m unittest discover -s .claude/automation -p '*_test.py'`,
+     (`python3 -m unittest discover -s autoloop -p '*_test.py'`,
      the same for `scripts/measure`) for files under them.
   5. One merge commit, `Merge origin/<base> (<base sha7>): <the conflicted
      files>` (`none` when the merge was clean, as after GitHub moved it),
@@ -281,7 +281,7 @@ Do what `reason` says, on the same pull request, then mark it ready when
   handled, and anything left for the owner. After two contested answers on
   one point, leave it to the owner.
 - After answering a round (pushed, and replied in each thread), run
-  `python3 .claude/automation/review-fix/review_loop.py <n>`: it edits the pull
+  `python3 autoloop/engine/review-fix/review_loop.py <n>`: it edits the pull
   request's review loop table in place. A failure (exit 1) blocks nothing:
   say so in the report. The table is the comment starting
   `🔍 **Review loop**`: the script's, not the owner's, so never answer it.

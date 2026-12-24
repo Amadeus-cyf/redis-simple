@@ -692,7 +692,7 @@ Before committing, run the relevant build and tests.
   counterpart, and its encodings), `integration/README.md`,
   `fuzz/README.md`, `benchmarks/README.md`, `scripts/README.md` (test
   runners and checks), `scripts/measure/README.md` (measurement scripts,
-  which CTest and `ci.yml` do not use), `.claude/automation/README.md`
+  which CTest and `ci.yml` do not use), `autoloop/README.md`
   (shared automation and links to each loop's guide), and
   `docs/development.md` (tooling, style, CI). `AGENTS.md` only
   points here, so keep the guidance in this file.
@@ -715,11 +715,11 @@ Before committing, run the relevant build and tests.
   that misses the target can complete as `rejected` with its selected idea,
   measured values and ledger entry once GitHub confirms no PR was opened.
   A rejection counts as completed work and never as a published gain.
-  `.claude/automation/eval_agent.py` is read-only. Keep independent
+  `autoloop/engine/eval_agent.py` is read-only. Keep independent
   assessments tied to the measured head and report missing coverage.
   Evaluation scores have no effect on the coordinator or the merge gate.
 - Keep `latency-calibration.yml` independent of the benchmark verdict. Use
-  `.claude/automation/calibrate_latency.py` for Linux same-build controls.
+  `autoloop/redis/calibrate_latency.py` for Linux same-build controls.
   Repeat on independent runners before changing placement or tolerances.
 - GitHub starts the auto-research routine (next point) between its
   scheduled runs: `.github/workflows/rerun.yml` for a `ci` or `benchmark`
@@ -733,7 +733,7 @@ Before committing, run the relevant build and tests.
   once the owner sets the `ROUTINE_FIRE_ENABLED` variable.
   Keep each job's `if:` dropping only what `routine_fire.py` drops too: it
   needs no runner. Both run main's
-  `.claude/automation/review-fix/routine_fire.py`, never the run's or the pull
+  `autoloop/engine/review-fix/routine_fire.py`, never the run's or the pull
   request's code, with `persist-credentials: false`, read permissions
   (`rerun.yml` may also rerun jobs), a guard against forks' runs and other
   people's comments, and the routine's token only in the step that starts
@@ -792,7 +792,7 @@ Before committing, run the relevant build and tests.
   `review-fix/claude_review.py` and the shared publication checks in
   `review-fix/codex_review.py` covered together. No reviewer runs PR code.
 - A rejected Claude quota pauses Claude until the reported reset
-  (`.claude/automation/model_quota.py`, 30 minutes if unknown). Keep
+  (`autoloop/engine/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
   progress before it clears the coordinator alert.
 - The week's quota is paced (`model_quota.pace`). While its last reading
@@ -808,8 +808,8 @@ Before committing, run the relevant build and tests.
   path and mode checks in `codex_implement.py` and the review gates in
   `codex_review.py` covered by offline tests.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
-  runs with known answers (`.claude/automation/eval_judge.py`, records in
-  `.claude/automation/eval/`), with `main`'s records and script against
+  runs with known answers (`autoloop/redis/eval_judge.py`, records in
+  `autoloop/redis/eval/`), with `main`'s records and script against
   `main`'s judge, in CI's Quality job. Add a record only by a pull request
   the owner merges: a run of a commit against itself, or a slowdown planted
   on a throwaway branch, dispatched from that branch, with the tools it
@@ -846,9 +846,9 @@ Before committing, run the relevant build and tests.
   and the labels in step with the commits left (`improve_names`).
   The Claude agents run on Opus at `xhigh` effort and refer to this file
   and the skills. Research implementation turns alternate between a command the
-  latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
+  latest Redis has and this server lacks (`autoloop/redis/redis_gaps.py`,
   in the command families the server covers, newest first) and a
-  performance idea. `.claude/automation/next_step.py` decides each run's step
+  performance idea. `autoloop/engine/next_step.py` decides each run's step
   from GitHub; keep the review tags it counts rounds from (in
   `auto-review.md`), its judge-changed paths (benchmark.yml's), the
   name it knows a dispatched benchmark run by (benchmark.yml's `run-name`),
@@ -872,23 +872,23 @@ Before committing, run the relevant build and tests.
   tagged with, with at most N+1 counted reviews and N counted fixes; keep
   `auto-review.md`,
   `auto-fix.md` and the counting rules in
-  `.claude/automation/review-fix/README.md` in step with `review_step.py`.
-  `.claude/automation/routine-prompt.md` is the routine's prompt: the
+  `autoloop/engine/review-fix/README.md` in step with `review_step.py`.
+  `autoloop/routine-prompt.md` is the routine's prompt: the
   routine's own text is only a bootstrap ("Owner setup" in
-  `.claude/automation/operations.md`) that makes each run follow the file
+  `autoloop/operations.md`) that makes each run follow the file
   from `main`. Change the file by pull request and update the routine's text
   only when the bootstrap changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
-  model, effort and schedule. Keep `.claude/automation/README.md` a short
+  model, effort and schedule. Keep `autoloop/README.md` a short
   overview with links to `auto-research/README.md` for new experiments,
   `review-fix/README.md` for PR follow-up and `operations.md` for setup,
   shared limits, recovery and the optional cloud routine. Keep detailed
   rules with the scripts, agents and prompt.
-  `.claude/automation/review-fix/review_loop.py`, which the review agent runs after
+  `autoloop/engine/review-fix/review_loop.py`, which the review agent runs after
   each round and the fix agent after each answer, keeps a pull
   request's review loop table from the same tags; its tests check that it
   reads them as `next_step.py` does. How a review body lists and checks
-  points is `.claude/automation/review-fix/review_body.py`'s, which `review_step.py`
+  points is `autoloop/engine/review-fix/review_body.py`'s, which `review_step.py`
   imports rather than copies. The tags are first lines: the review
   agent's LGTM review and comment, and a not-ready final check, also end with
   a `**Conclusion: …**` line, since its posts from the owner's account can
@@ -896,13 +896,13 @@ Before committing, run the relevant build and tests.
 - Compare changes to `auto-fix.md` or `auto-research.md` against main
   with `edit-eval.yml`. It uses the assigned role, a fixed task and
   literal edits. Keep the fixture inputs and grader on main. Run
-  `python3 .claude/automation/eval_edits.py check` offline. Report missing
+  `python3 autoloop/engine/eval_edits.py check` offline. Report missing
   attempts separately. These tasks cover editing a bounded snapshot.
   Review real PRs for workflow behavior and full test coverage.
 - A model grades a change to what decides, briefs, runs, or judges the
   automation (`eval_change.SUBJECT`) with `change-eval.yml`, by pull
   request number: it reads the change against
-  `.claude/automation/eval/change-rubric.md` and flags dimensions for
+  `autoloop/redis/eval/change-rubric.md` and flags dimensions for
   the owner. A flag counts only with a quote the scorer finds in the
   change. The review loop starts it (`change_judge.py`, from a live
   Decide on `main`, and the worker's `judge` job, which may only start
@@ -922,7 +922,7 @@ Before committing, run the relevant build and tests.
   path on the runner). That checkout is the change's base, and the
   rubric, tasks, and scorer are `main`'s. Score a change to the rubric
   on the changes with known answers
-  (`.claude/automation/eval/change-tasks/`) before merging it. Add one
+  (`autoloop/redis/eval/change-tasks/`) before merging it. Add one
   only through a pull request the owner merges, with the evidence for
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
@@ -930,7 +930,7 @@ Before committing, run the relevant build and tests.
 - Once a week the research loop improves the automation's agents.
   Sunday's scheduled research turn, or a research dispatch with
   `improve`, goes to the improve agent when
-  `.claude/automation/improve_step.py` finds an improvement due: no
+  `autoloop/engine/improve_step.py` finds an improvement due: no
   `improve/` pull request open or opened in the last six days, and green
   CI on main. An open one that nothing moved for 72 hours (a push, a post
   of the agents or the owner, an agent's run, the owner's release), without
@@ -943,7 +943,7 @@ Before committing, run the relevant build and tests.
   changed the automation. It opens one draft pull request on an
   `improve/` branch, in either loop's agents or what drives them
   (definitions, briefs, skills, the scripts that plan and check their
-  steps, and the model in `.claude/automation/models.json`), with at
+  steps, and the model in `autoloop/engine/models.json`), with at
   most three changes, a commit each: fixes for causes it finds,
   practices that Anthropic's and OpenAI's latest agent guidance, read
   on their own pages (`improve_step.GUIDANCE`), shows the agents lack,
@@ -1006,7 +1006,7 @@ Before committing, run the relevant build and tests.
   completes as `rejected` with a
   ledger line per cause, per verdict, one for the guidance and one for
   the models, which the next turn's brief carries. An improve pull
-  request changes only `.claude/agents/`, `.claude/automation/`,
+  request changes only `.claude/agents/`, `autoloop/`,
   `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
   and never `REVIEW.md`, the step's own files, a definition no evaluation
   covers (the design agents'), an evaluation's scorer, sandbox or existing
@@ -1019,7 +1019,7 @@ Before committing, run the relevant build and tests.
   `coordinator.improve_brief`, and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:
   `review-eval.yml` runs it on changes with known answers
-  (`.claude/automation/review-fix/eval/review-tasks/`), always with `main`'s tasks and
+  (`autoloop/redis/review-fix/eval/review-tasks/`), always with `main`'s tasks and
   scorer, and the agent there only reads. Add a task only through a pull
   request the owner merges, with the evidence for its answer (a planted bug
   shown against a running server or failing tests), whether CI catches it
@@ -1038,7 +1038,7 @@ Before committing, run the relevant build and tests.
   owner decides which reviewer stays.
 - Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
-  (`.claude/automation/auto-research/eval/implement-tasks/`), in a snapshot without
+  (`autoloop/redis/auto-research/eval/implement-tasks/`), in a snapshot without
   history or the evaluation's files, and counts with callgrind how much of
   each plant its change recovers. Add a plant only through a pull request
   the owner merges, with its benchmark run as the evidence of its cost.
@@ -1046,7 +1046,7 @@ Before committing, run the relevant build and tests.
   to the live loop's next implementation run as a find (`finds.py`), which
   re-measures it on main and opens the pull request through every gate.
 - Measure a newer model on the evaluations before the agents switch to it:
-  `.claude/automation/models.json` names the one model every agent and
+  `autoloop/engine/models.json` names the one model every agent and
   evaluation runs, and each evaluation takes a newer one in its `model`
   input. A switch changes that file, and the agents are smoke-tested after
   it merges (`operations.md`, "Switching the model"). Every job pins one
@@ -1252,7 +1252,7 @@ Before committing, run the relevant build and tests.
   `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
   `next_step.py`'s `docs_only`. Quality runs for every change and runs the
   automation's unit tests, so those tests are all that checks a change to
-  `.claude/automation/`. Keep anything a build, test, or other CI job reads
+  `autoloop/`. Keep anything a build, test, or other CI job reads
   out of `.claude/`, and keep every path outside `.claude/` that
   `next_step.py`'s `BUILT_CODE` matches counted as code by the script.
 - Avoid unrelated refactors while making focused changes.

@@ -1,7 +1,7 @@
 name: review-compare
 
 # Claude Code's own /code-review against the review agent, on the first
-# review of each new pull request (.claude/automation/eval_compare.py).
+# review of each new pull request (autoloop/engine/eval_compare.py).
 # It changes nothing in the loop: the results go to one issue, and after 20
 # pull requests the owner decides which reviewer stays. Off until the
 # repository variable REVIEW_COMPARE is `on`.
@@ -59,7 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
-        run: python3 .claude/automation/eval_compare.py pick --pr "${PR}"
+        run: python3 autoloop/engine/eval_compare.py pick --pr "${PR}"
 
   second:
     name: /code-review
@@ -83,7 +83,7 @@ jobs:
         with:
           path: automation
           sparse-checkout: |
-            .claude/automation
+            autoloop
             scripts
           persist-credentials: false
       - name: Move the scripts out of the checkout
@@ -92,7 +92,7 @@ jobs:
         env:
           BASE: ${{ needs.pick.outputs.base }}
         run: >-
-          python3 "${RUNNER_TEMP}/automation/.claude/automation/eval_compare.py"
+          python3 "${RUNNER_TEMP}/automation/autoloop/engine/eval_compare.py"
           isolate --base "${BASE}" --tree .
       # To compare replies with Redis', which the sandbox cannot download.
       # By main's script: the reviewed one would run outside the sandbox.
@@ -113,7 +113,7 @@ jobs:
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
         run: >-
-          "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
+          "${RUNNER_TEMP}/automation/autoloop/engine/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
       # Main may hold the fixes by now, and the sandbox does not hide them.
       - name: Remove main's files
@@ -182,7 +182,7 @@ jobs:
           HEAD: ${{ needs.pick.outputs.head }}
           ABOUT: ${{ needs.pick.outputs.about }}
         run: >-
-          python3 .claude/automation/eval_compare.py pool --pr "${PR}"
+          python3 autoloop/engine/eval_compare.py pool --pr "${PR}"
           --head "${HEAD}" --second "${RUNNER_TEMP}/second/report.json"
           --out pool
       - uses: actions/upload-artifact@v7
@@ -214,7 +214,7 @@ jobs:
         with:
           path: automation
           sparse-checkout: |
-            .claude/automation
+            autoloop
             scripts
           persist-credentials: false
       - name: Move the scripts out of the checkout
@@ -223,7 +223,7 @@ jobs:
         env:
           BASE: ${{ needs.pick.outputs.base }}
         run: >-
-          python3 "${RUNNER_TEMP}/automation/.claude/automation/eval_compare.py"
+          python3 "${RUNNER_TEMP}/automation/autoloop/engine/eval_compare.py"
           isolate --base "${BASE}" --tree .
       # To compare replies with Redis', which the sandbox cannot download.
       # By main's script: the reviewed one would run outside the sandbox.
@@ -244,7 +244,7 @@ jobs:
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
         run: >-
-          "${RUNNER_TEMP}/automation/.claude/automation/eval_sandbox.sh"
+          "${RUNNER_TEMP}/automation/autoloop/engine/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
       # Main may hold the fixes by now, and the sandbox does not hide them.
       - name: Remove main's files
@@ -323,7 +323,7 @@ jobs:
           HEAD: ${{ needs.pick.outputs.head }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: >-
-          python3 .claude/automation/eval_compare.py record --pr "${PR}"
+          python3 autoloop/engine/eval_compare.py record --pr "${PR}"
           --head "${HEAD}" --pool results/pool
           --answers results/proof/report.json --tree reviewed
           --transcripts results

@@ -74,7 +74,7 @@ them exact. What to check comes from this file, not from that one.
   a must-fix or should-fix changes it to draft, right after posting.
 - Give the LGTM, which says that you agree, only when every point is
   verified or accepted, `approvable` is true, CI is green,
-  `python3 .claude/automation/designs.py check <file>` passes, and every
+  `python3 autoloop/engine/designs.py check <file>` passes, and every
   phase still says what is true of main: `built` only for what is merged.
   There is no benchmark. In place of a gain, say in three sentences what the
   owner approves by merging: the feature, what is left out and the number of

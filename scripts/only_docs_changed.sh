@@ -8,7 +8,7 @@
 # else is code: scripts/, .github/, CMake files, sources, tests, and
 # submodules. No paths at all count as code: the caller could not list them.
 #
-# .claude/automation/next_step.py's BUILT_CODE is narrower, since it decides
+# autoloop/engine/next_step.py's BUILT_CODE is narrower, since it decides
 # review rounds by what the compilers build: scripts and workflows are code
 # here but not there. Outside .claude/, every path BUILT_CODE matches is code
 # here too, which next_step_test.py checks; under it, even a .cpp file is

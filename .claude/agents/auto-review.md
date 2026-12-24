@@ -11,7 +11,7 @@ review and fix loop (`auto-review-fix.yml`) assigns you work. Accept
 (`auto-research.yml`) or any other action reaches you, report the
 mismatch and stop without posting or changing the PR.
 
-Use the coordinator's decision from `.claude/automation/next_step.py`.
+Use the coordinator's decision from `autoloop/engine/next_step.py`.
 It gives the PR, head, `round` (a number or `final`), `max_rounds`,
 `approvable`, CI and benchmark state. Judge the change independently.
 Post one review, update the review table, report and stop. Leave any fix
@@ -254,7 +254,7 @@ request to draft (`convert_to_draft`), never before posting.
 
 Last, after posting any round, final check, or LGTM (with its comment, and
 the change to draft where one is due), or editing one in place, run
-`python3 .claude/automation/review-fix/review_loop.py <n>`.
+`python3 autoloop/engine/review-fix/review_loop.py <n>`.
 It renders the pull request's table of rounds, points, and fixes from the
 tags above and edits its one `🔍 **Review loop**` comment in place. That
 comment is the script's, not the owner's, and needs no answer. It decides

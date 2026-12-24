@@ -19,13 +19,13 @@ and their forecasts. Leave missing loop values unclassified.
 A successful step measures progress. Check the PR head, CI and benchmark
 to count an optimization gain.
 
-Use `.claude/automation/auto-research/` for profiling, idea scoring and
-planted slowdowns. Use `.claude/automation/review-fix/` for review tasks
+Use `autoloop/engine/auto-research/` for profiling, idea scoring and
+planted slowdowns. Use `autoloop/engine/review-fix/` for review tasks
 and CI repairs. For routing changes, test both loops and Codex publication.
 
 ```sh
-python3 -m unittest discover -s .claude/automation -p 'automation_loops_test.py'
-python3 -m unittest discover -s .claude/automation -p 'codex_*_test.py'
+python3 -m unittest discover -s autoloop -p 'automation_loops_test.py'
+python3 -m unittest discover -s autoloop -p 'codex_*_test.py'
 ```
 
 ## Screen optimization ideas before coding
@@ -53,7 +53,7 @@ cat > /tmp/idea.json <<'EOF'
   "test": "Compare tied ZRANGE replies with Redis and remeasure collections"
 }
 EOF
-python3 .claude/automation/auto-research/eval_idea.py check /tmp/idea.json --profiles .claude/automation/auto-research/testdata
+python3 autoloop/redis/eval_idea.py check /tmp/idea.json --profiles autoloop/redis/testdata
 ```
 
 - For instructions, use the actual profile directory from
@@ -72,7 +72,7 @@ python3 .claude/automation/auto-research/eval_idea.py check /tmp/idea.json --pro
   objects in `ideas`. Add `selected` to each, true only for the one tried.
   Use all false if none was tried, or an empty list for unrelated work.
   Keep the forecast unchanged after seeing results.
-- For an [attempted change that missed its target](../../automation/auto-research/README.md#handoff-and-unsuccessful-experiments),
+- For an [attempted change that missed its target](../../../autoloop/redis/README.md#handoff-and-unsuccessful-experiments),
   set `rejection` to the selected target and measured `baseline` and
   `candidate` in matching units. Record the command and numbers in the
   summary and ledger. Use null for an untested proposal or an opened PR.
@@ -80,8 +80,8 @@ python3 .claude/automation/auto-research/eval_idea.py check /tmp/idea.json --pro
 
 ## Compare a proposed fix, feature or upgrade
 
-Check [the editing tasks](../../automation/README.md#evaluating-edits)
-with `python3 .claude/automation/eval_edits.py check`. Select `mget-null`
+Check [the editing tasks](../../../autoloop/README.md#evaluating-edits)
+with `python3 autoloop/engine/eval_edits.py check`. Select `mget-null`
 for `auto-fix`, or `strlen llvm-pins` for `auto-research`. Only run a
 model comparison when model usage is authorized. Use the same task set
 and attempt count on the candidate and main. Record both revisions.
@@ -94,8 +94,8 @@ test additions and publication separately on real PRs.
 
 ## Grade a change to the agents
 
-Check [the known changes](../../automation/README.md#evaluating-a-change-to-the-agents)
-with `python3 .claude/automation/eval_change.py check`. Only start
+Check [the known changes](../../../autoloop/README.md#evaluating-a-change-to-the-agents)
+with `python3 autoloop/engine/eval_change.py check`. Only start
 `change-eval.yml` when model usage is authorized. `-f pr=<number>` grades
 a pull request. `-f rubric_ref=<commit> -f baseline=true` scores a
 changed rubric beside main's.
@@ -123,7 +123,7 @@ replay them with the judge in this checkout.
 out=$(mktemp -d)
 gh run download "$run" --pattern 'controls-*' --dir "$out"
 for sample in "$out"/controls-*; do
-  python3 .claude/automation/calibrate_latency.py --replay "$sample"
+  python3 autoloop/redis/calibrate_latency.py --replay "$sample"
 done
 ```
 
@@ -133,13 +133,13 @@ absolute changes as well as typical A/A drift. Count unclear rows and
 false regressions before confirmation. Repeat on independent runners.
 These two pipelined workloads cannot establish a speedup or a tolerance.
 Before changing the gate, check the known slowdowns and gains with
-`python3 .claude/automation/eval_judge.py --baseline-ref origin/main`.
+`python3 autoloop/redis/eval_judge.py --baseline-ref origin/main`.
 
 ## Collect observations
 
 ```sh
-python3 .claude/automation/eval_agent.py --limit 10 --save snapshot.json
-python3 .claude/automation/eval_agent.py --snapshot snapshot.json
+python3 autoloop/engine/eval_agent.py --limit 10 --save snapshot.json
+python3 autoloop/engine/eval_agent.py --snapshot snapshot.json
 ```
 
 Keep snapshots and audits outside tracked files. Record the collection date
@@ -153,7 +153,7 @@ includes attempts without PRs and is independent of the PR sample.
 Give the reviewer only the following sheet, which omits choices and results.
 
 ```sh
-python3 .claude/automation/auto-research/eval_idea.py blind snapshot.json > /tmp/proposals.json
+python3 autoloop/redis/eval_idea.py blind snapshot.json > /tmp/proposals.json
 ```
 
 Against the recorded base, check that the problem exists, the mechanism
@@ -169,7 +169,7 @@ Use the proposal IDs from the sheet in a file such as `ideas.json`.
 ```
 
 ```sh
-python3 .claude/automation/eval_agent.py --snapshot snapshot.json --idea-audit ideas.json
+python3 autoloop/engine/eval_agent.py --snapshot snapshot.json --idea-audit ideas.json
 ```
 
 Compare the fraction worth trying among selected and unselected proposals.
@@ -221,7 +221,7 @@ saved as `audit.json`. Substitute the real PR, SHA and independent labels.
 ```
 
 ```sh
-python3 .claude/automation/eval_agent.py --snapshot snapshot.json --audit audit.json
+python3 autoloop/engine/eval_agent.py --snapshot snapshot.json --audit audit.json
 ```
 
 Valid plus invalid must equal the snapshot's finding count. Precision divides

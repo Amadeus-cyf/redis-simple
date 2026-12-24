@@ -22,7 +22,7 @@ Project management files are checked in:
   a flake (a job that ran out of time included, whose run ends
   "cancelled"), unless a failed step is one a rerun cannot change, and starts
   the auto-research routine for a failure that stays or for a pull request
-  the automation drives that passed its gate (`.claude/automation/README.md`;
+  the automation drives that passed its gate (`autoloop/README.md`;
   only once the owner sets the `ROUTINE_FIRE_ENABLED` variable).
 - `.github/workflows/routine-fire.yml`, which starts the same routine for a
   review, a comment, the `auto-loop` label, or a change from draft to ready
@@ -41,10 +41,10 @@ Project management files are checked in:
 - `.claude/agents/` for `auto-research` (new PRs), `auto-review` (independent
   reviews), `auto-fix` (repairs and follow-up), and `auto-design` with
   `auto-design-review` (the [designs](designs/README.md) of large Redis
-  features). See `.claude/automation/` for the shared coordinator and
-  [automation guide](../.claude/automation/README.md).
-  The [research guide](../.claude/automation/auto-research/README.md) and
-  [review and fix guide](../.claude/automation/review-fix/README.md) cover
+  features). See `autoloop/` for the shared coordinator and
+  [automation guide](../autoloop/README.md).
+  The [research guide](../autoloop/redis/README.md) and
+  [review and fix guide](../autoloop/engine/review-fix/README.md) cover
   each loop's decisions, tests and evaluation tasks.
 
 The root `CMakeLists.txt` is target-based. Production, test, and benchmark

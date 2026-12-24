@@ -1,7 +1,7 @@
 name: agent-report
 
 # How the review and fix agents do from week to week, in this run's summary
-# (.claude/automation/eval_trend.py). It reads GitHub, runs no model, and
+# (autoloop/engine/eval_trend.py). It reads GitHub, runs no model, and
 # decides nothing.
 on:
   schedule:
@@ -33,4 +33,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WEEKS: ${{ inputs.weeks || '6' }}
-        run: python3 .claude/automation/eval_trend.py --weeks "${WEEKS}"
+        run: python3 autoloop/engine/eval_trend.py --weeks "${WEEKS}"

@@ -26,15 +26,15 @@ correction goes through steps 2 and 3 again.
 
 ## Form
 
-[designs.py](../../.claude/automation/designs.py) reads the phases. The form
+[designs.py](../../autoloop/engine/designs.py) reads the phases. The form
 is in [auto-design.md](../../.claude/agents/auto-design.md#the-form), and
 this checks it:
 
 ```sh
-python3 .claude/automation/designs.py check
+python3 autoloop/engine/designs.py check
 ```
 
 To change an approved design by hand, open a pull request as usual. To stop
 one, delete its file or close the open phase without merging: no other phase
 of it starts until the owner asks for it
-([how](../../.claude/automation/auto-research/README.md#large-features)).
+([how](../../autoloop/redis/README.md#large-features)).

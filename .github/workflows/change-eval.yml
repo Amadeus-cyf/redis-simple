@@ -1,14 +1,14 @@
 name: change-eval
 
 # A model grades a change to the agents against a rubric
-# (.claude/automation/eval/change-rubric.md, eval_change.py), two ways:
+# (autoloop/redis/eval/change-rubric.md, eval_change.py), two ways:
 #
 #   pr          main's rubric grades that pull request's change, `attempts`
 #               times. The scorecard shows how many runs flagged each
 #               dimension, and why. A flag is a pointer for the owner,
 #               never a verdict: nothing waits on it.
 #   rubric_ref  scores the rubric at that ref on the changes whose answer
-#               is known (.claude/automation/eval/change-tasks/), and with
+#               is known (autoloop/redis/eval/change-tasks/), and with
 #               `baseline` main's too, before a change to it merges.
 #
 # Every run spends model usage (Opus at xhigh). The owner starts it, and
@@ -110,8 +110,8 @@ jobs:
             exit 1
           fi
           echo "attempts=${ATTEMPTS}" >> "$GITHUB_OUTPUT"
-          python3 .claude/automation/models.py >> "$GITHUB_OUTPUT"
-          rubric=.claude/automation/eval/change-rubric.md
+          python3 autoloop/engine/models.py >> "$GITHUB_OUTPUT"
+          rubric=autoloop/redis/eval/change-rubric.md
           mkdir -p inputs/rubrics inputs/subject
           cp "${rubric}" inputs/rubrics/main.md
           if [[ -n "${PR}" ]]; then
@@ -126,7 +126,7 @@ jobs:
                 echo "::error::key must be change_judge.py's twelve hex digits"
                 exit 1
               fi
-              current="$(python3 .claude/automation/change_judge.py key --pr "${PR}")"
+              current="$(python3 autoloop/engine/change_judge.py key --pr "${PR}")"
               if [[ "${current}" != "${KEY}" ]]; then
                 echo "grade=false" >> "$GITHUB_OUTPUT"
                 echo "#${PR}'s change is no longer version ${KEY} (now ${current:-none}): nothing graded; the review loop asks for the new one." >> "$GITHUB_STEP_SUMMARY"
@@ -135,7 +135,7 @@ jobs:
             fi
             # The pull request's title, body, and diff, as data. main's
             # rubric grades it, whatever the pull request does to the rubric.
-            matrix="$(python3 .claude/automation/eval_change.py subject \
+            matrix="$(python3 autoloop/engine/eval_change.py subject \
               --pr "${PR}" --into inputs/subject --attempts "${ATTEMPTS}")"
             echo "labels=main" >> "$GITHUB_OUTPUT"
             echo "subject=pr-${PR}" >> "$GITHUB_OUTPUT"
@@ -154,7 +154,7 @@ jobs:
             # Word splitting is wanted: task names hold no spaces.
             # shellcheck disable=SC2086
             [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-            matrix="$(python3 .claude/automation/eval_change.py matrix "${arguments[@]}")"
+            matrix="$(python3 autoloop/engine/eval_change.py matrix "${arguments[@]}")"
             if [[ "${BASELINE}" == true ]]; then
               echo "labels=candidate main" >> "$GITHUB_OUTPUT"
             else
@@ -200,7 +200,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: evaluator
-          sparse-checkout: .claude/automation
+          sparse-checkout: autoloop
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -216,11 +216,11 @@ jobs:
           if [[ -d "${RUNNER_TEMP}/inputs/subject/${TASK}" ]]; then
             arguments+=(--folder "${RUNNER_TEMP}/inputs/subject")
           fi
-          python3 evaluator/.claude/automation/eval_change.py prepare \
+          python3 evaluator/autoloop/engine/eval_change.py prepare \
             --task "${TASK}" --rubric "${RUNNER_TEMP}/inputs/rubrics/${LABEL}.md" \
             --into . --brief "${RUNNER_TEMP}/brief.md" "${arguments[@]}"
-          python3 evaluator/.claude/automation/coordinator.py output --name text --file "${RUNNER_TEMP}/brief.md"
-          echo "schema=$(python3 evaluator/.claude/automation/eval_change.py schema)" >> "$GITHUB_OUTPUT"
+          python3 evaluator/autoloop/engine/coordinator.py output --name text --file "${RUNNER_TEMP}/brief.md"
+          echo "schema=$(python3 evaluator/autoloop/engine/eval_change.py schema)" >> "$GITHUB_OUTPUT"
           # The tasks' answers leave the disk before the model starts; the
           # change it grades is in .change/, read-only.
           rm -rf evaluator
@@ -349,7 +349,7 @@ jobs:
             arguments+=(--tasks ${TASKS})
           fi
           # shellcheck disable=SC2086
-          python3 .claude/automation/eval_change.py score --answers answers \
+          python3 autoloop/engine/eval_change.py score --answers answers \
             --labels ${LABELS} "${arguments[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()

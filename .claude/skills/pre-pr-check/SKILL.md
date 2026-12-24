@@ -108,7 +108,7 @@ caught.
 | Tests that compare times, sleep, or wait for another thread | the suite under the `sanitizer` preset, repeated: `ctest --preset sanitizer -R <Suite> --repeat until-fail:20`. Compare a time with one read of the clock: pin it (`RedisDb::PinCommandTime`) or allow a tolerance |
 | Behavior shared with Redis, when a reference server is available | the `redis-differential-check` skill: `scripts/run_redis_compatibility_check.sh` and ad hoc comparisons |
 | Server performance or memory, or a hot path | the `benchmark-against-baseline` skill: profile against a baseline build and report instruction counts, not throughput |
-| The benchmark judge (`scripts/measure/`), the automation's scripts (`.claude/automation/`), or the paths CI skips its jobs for (`scripts/only_docs_changed.sh`, tested in `next_step_test.py`) | their unit tests, as CI's Quality job runs them: `python3 -m unittest discover -s scripts/measure -p '*_test.py'` and the same with `-s .claude/automation`. For a change to `.claude/` and Markdown alone, CI runs only Quality, so these tests are all that checks it |
+| The benchmark judge (`scripts/measure/`), the automation's scripts (`autoloop/`), or the paths CI skips its jobs for (`scripts/only_docs_changed.sh`, tested in `next_step_test.py`) | their unit tests, as CI's Quality job runs them: `python3 -m unittest discover -s scripts/measure -p '*_test.py'` and the same with `-s autoloop`. For a change to `.claude/` and Markdown alone, CI runs only Quality, so these tests are all that checks it |
 | Freeing, expiry, forking, connections, the event loop, or snapshot writing | the matching tool from the `benchmark-against-baseline` skill (`measure_pauses.py`, `count_syscalls.py`, `measure_snapshot_io.py`), against the baseline and `redis-server` |
 
 For the `sanitizer` preset on arm64 Linux with GCC 13 (Ubuntu 24.04 in
@@ -172,7 +172,7 @@ of its `timeout-minutes` counts, though GitHub shows its run as cancelled;
 its annotation says "has exceeded the maximum execution time". So a failure at
 attempt 2 or later has been rerun already, and one a rerun cleared was a
 flake. Once the owner has set it up, a failure that stays starts the
-[review and fix loop](../../automation/review-fix/README.md#conflicts-and-ci),
+[review and fix loop](../../../autoloop/engine/review-fix/README.md#conflicts-and-ci),
 which handles failures on
 `main` and on the pull requests it drives at once, and on another pull
 request from this repository's branches once it is open, not a draft, and

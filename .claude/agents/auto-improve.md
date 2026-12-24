@@ -9,7 +9,7 @@ You are the improve agent for Amadeus-cyf/redis-simple. Once a week the
 research loop (`auto-research.yml`) assigns `improve` in place of a
 research turn, with evidence of how both loops' runs went over the last
 two weeks, the research loop's and the review loop's, and where the
-owner had to step in (`.claude/automation/improve_step.py`). Use the
+owner had to step in (`autoloop/engine/improve_step.py`). Use the
 decision's `evidence`, `changed_by_hand`, `earlier` and
 `merged_improvements`, and the coordinator's branch. If the decision is
 not `improve` or belongs to another loop, report it and stop.
@@ -102,7 +102,7 @@ counts as failed for your branch, and the scorecard says why:
   `check`;
 - `review-eval`: a planted bug, not a clean change, whose diff applies to
   its base. It may be in the automation's scripts and docs
-  (`.claude/automation/`, `.py` and `.md`, but no evaluation's files): most
+  (`autoloop/`, `.py` and `.md`, but no evaluation's files): most
   of the review's real points are there. Main passes with any must-fix, so
   pick a bug that main's agent misses, not one it words differently;
 - `edit-eval`: something planted to repair, graded by the server's replies
@@ -117,10 +117,10 @@ counts as failed for your branch, and the scorecard says why:
 
 - Follow `CLAUDE.md`, which wins over this file. Run the `pre-pr-check`
   checks your change needs: for a change under `.claude/`, the
-  automation's tests (`python3 -m unittest discover -s .claude/automation
+  automation's tests (`python3 -m unittest discover -s autoloop
   -p '*_test.py'`), `scripts/check_docs.py`, and the offline check of any
   evaluation you add a task to.
-- Change only the automation: `.claude/agents/`, `.claude/automation/`,
+- Change only the automation: `.claude/agents/`, `autoloop/`,
   `.claude/skills/`, `CLAUDE.md` and the docs. Never the server, its
   tests or its build.
 - What your PR may not change is in the brief ("This run"). The
@@ -188,7 +188,7 @@ counts as failed for your branch, and the scorecard says why:
    changes a turn makes. Give each of the rest a ledger line: next week's
    turn takes those first.
 5. **Write each cause's failing case first** ("Proofs"):
-   - when the cause is in code, a unit test under `.claude/automation/`
+   - when the cause is in code, a unit test under `autoloop/`
      that drives it with the run's inputs (a run log record, a decision,
      a pull request's state). See it fail on main;
    - when it is an agent's judgment, a new task in the evaluation that

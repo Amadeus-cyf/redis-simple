@@ -4,7 +4,7 @@ run-name: >-
   on ${{ inputs.model || 'the live model' }}
 
 # Scores the research agent on slowdowns planted in the server, whose
-# cost is known (.claude/automation/auto-research/eval/implement-tasks/,
+# cost is known (autoloop/redis/auto-research/eval/implement-tasks/,
 # eval_implement.py). For each task and attempt, the agent, with its
 # definition from `definition_ref` (and with `baseline`, main's too), gets
 # a snapshot of main with the task's plants applied: one commit, without
@@ -108,11 +108,11 @@ jobs:
           fi
           git fetch --quiet origin "${REF}"
           candidate="$(git rev-parse FETCH_HEAD)"
-          python3 .claude/automation/models.py --candidate "${MODEL}" >> "$GITHUB_OUTPUT"
+          python3 autoloop/engine/models.py --candidate "${MODEL}" >> "$GITHUB_OUTPUT"
           # The branch's new tasks, as data beside main's: its scorers stay.
-          python3 .claude/automation/eval_tasks.py take --evaluation implementation-eval \
+          python3 autoloop/engine/eval_tasks.py take --evaluation implementation-eval \
             --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
-          cp -R added/tasks/. .claude/automation/
+          cp -R added/tasks/. autoloop/
           mkdir -p definitions
           definition=.claude/agents/auto-research.md
           # Historical candidates used a single agent for research and repairs.
@@ -126,7 +126,7 @@ jobs:
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-          matrix="$(python3 .claude/automation/auto-research/eval_implement.py matrix "${arguments[@]}")"
+          matrix="$(python3 autoloop/engine/auto-research/eval_implement.py matrix "${arguments[@]}")"
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           if [[ "${BASELINE}" == true ]]; then
             echo "labels=candidate main" >> "$GITHUB_OUTPUT"
@@ -174,7 +174,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: evaluator
-          sparse-checkout: .claude/automation
+          sparse-checkout: autoloop
           persist-credentials: false
       # Outside the snapshot, which commits everything in the workspace.
       - name: Move the evaluator out of the checkout
@@ -214,7 +214,7 @@ jobs:
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
         run: >-
-          "${RUNNER_TEMP}/evaluator/.claude/automation/eval_sandbox.sh"
+          "${RUNNER_TEMP}/evaluator/autoloop/engine/eval_sandbox.sh"
           "${RUNNER_TEMP}/sandbox" .
       - name: Make the snapshot and the brief
         id: brief
@@ -222,7 +222,7 @@ jobs:
           TASK: ${{ matrix.task }}
           LABEL: ${{ matrix.label }}
         run: |
-          evaluator="${RUNNER_TEMP}/evaluator/.claude/automation"
+          evaluator="${RUNNER_TEMP}/evaluator/autoloop"
           [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." "${evaluator}/"
           python3 "${evaluator}/auto-research/eval_implement.py" prepare --task "${TASK}" --into . \
             --definition "${RUNNER_TEMP}/definitions/${LABEL}.md" --brief "${RUNNER_TEMP}/brief.md"
@@ -302,7 +302,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: evaluator
-          sparse-checkout: .claude/automation
+          sparse-checkout: autoloop
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -331,12 +331,12 @@ jobs:
         env:
           TASK: ${{ matrix.task }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/.claude/automation/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/autoloop/
           mkdir -p run out
           [[ -f run/change.diff ]] || : > run/change.diff
           report=()
           [[ -s run/report.json ]] && report=(--report run/report.json)
-          python3 evaluator/.claude/automation/auto-research/eval_implement.py measure --task "${TASK}" \
+          python3 evaluator/autoloop/engine/auto-research/eval_implement.py measure --task "${TASK}" \
             --base-tree base --change run/change.diff "${report[@]}" \
             --work "${RUNNER_TEMP}/work" --out out/measurement.json
           cp "${RUNNER_TEMP}/work/measure.log" out/ 2> /dev/null || true
@@ -381,7 +381,7 @@ jobs:
           ATTEMPTS: ${{ inputs.attempts }}
           TASKS: ${{ inputs.tasks }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." .claude/automation/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/
           # Each run's folder gets its change, report, transcript, and
           # measurement, under the name eval_implement.py reads.
           mkdir -p runs
@@ -399,7 +399,7 @@ jobs:
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
           # shellcheck disable=SC2086
-          python3 .claude/automation/auto-research/eval_implement.py score --runs runs \
+          python3 autoloop/engine/auto-research/eval_implement.py score --runs runs \
             --labels ${LABELS} --finds finds --run "${GITHUB_RUN_ID}" \
             "${arguments[@]}" | tee scorecard.md
           cat scorecard.md >> "$GITHUB_STEP_SUMMARY"
@@ -481,7 +481,7 @@ jobs:
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-          python3 .claude/automation/auto-research/eval_implement.py score --runs runs \
+          python3 autoloop/engine/auto-research/eval_implement.py score --runs runs \
             --labels "${labels[@]}" --finds finds --run "${RESCORE}" \
             "${arguments[@]}" | tee scorecard.md
           {
