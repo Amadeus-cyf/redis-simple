@@ -936,7 +936,7 @@ class MainMovedTest(CiCase):
         # state for the pull request says whose the merge is now.
         self.conflict(139)
         self.responses[f"{BASE}/issues/139/comments"] = [
-            {"body": review_step.MERGE_LEFT + " origin/main: both rewrote it",
+            {"body": review_step.MERGE_LEFT[0] + " origin/main: both rewrote it",
              "created_at": at(5), "user": {"login": "Amadeus-cyf"}}]
         for whose, do in (("owner", "nothing"), ("agent", "fire")):
             with mock.patch.object(review_step, "pr_state",

@@ -68,7 +68,9 @@ The tags, the thread replies, the LGTM's two parts, the conclusion line, the
 draft rules and the review table are the review agent's: follow
 `.claude/agents/auto-review.md` from "Rules", "Rounds", "LGTM" and "Review
 loop table" for the form of every post. `next_step.py` counts them, so keep
-them exact. What to check comes from this file, not from that one.
+them exact. What to check comes from this file, not from that one. The
+answers are the design agent's: they start `🛠️ **Design agent**`, or
+`🛠️ **Implementation agent**` in older posts, and come from `claude[bot]`.
 
 - Post only while the pull request is ready for review. A review that leaves
   a must-fix or should-fix changes it to draft, right after posting.

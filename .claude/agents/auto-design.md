@@ -86,7 +86,7 @@ The decision says what is due.
 - **A merge of the base** comes first and keeps both sides. When they want
   different things and only the owner can choose, abort it, push nothing,
   and post one comment that starts
-  `🛠️ **Implementation agent** · cannot merge origin/<base>: <why>`. That
+  `🛠️ **Design agent** · cannot merge origin/<base>: <why>`. That
   hands the merge to the owner, so stop there.
 - **The owner commented:** answer it first. The owner's word settles a
   point, also one you and the reviewer disagree on. Say so in that point's
@@ -119,9 +119,9 @@ before it is proposed again.
 
 ## Posts
 
-Start every reply and comment with `🛠️ **Implementation agent**`:
+Start every reply and comment with `🛠️ **Design agent**`:
 `next_step.py` reads those tags. After the fixes, post one comment on the
-pull request, `🛠️ **Implementation agent** · fixed in <sha7>`, or
+pull request, `🛠️ **Design agent** · fixed in <sha7>`, or
 `· answered, no change` when you changed nothing. List under it the points
 without a thread, each as `<k>.<i>: fixed in <sha7>` or with the evidence
 against it. Then run

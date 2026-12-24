@@ -1562,7 +1562,7 @@ class NextStepTest(unittest.TestCase):
         # It said so after the head's commit: the merge is the owner's, and
         # nothing else happens on the pull request until it is made.
         self.pull().update(mergeable_state="dirty", mergeable=False)
-        self.comment(review_step.MERGE_LEFT + " origin/main: both rewrote "
+        self.comment(review_step.MERGE_LEFT[0] + " origin/main: both rewrote "
                      "dispatch()", time="2026-12-01T22:00:00Z")
         decision = self.decide()
         self.assertEqual((decision["action"], decision["merges_left"]),
@@ -1594,13 +1594,29 @@ class NextStepTest(unittest.TestCase):
         self.pull().update(mergeable_state="dirty", mergeable=False)
         owed = "review round 1 is not answered"
         self.assertEqual(self.decide()["also"], [owed])
-        self.comment(review_step.MERGE_LEFT + " origin/main: both rewrote "
+        self.comment(review_step.MERGE_LEFT[0] + " origin/main: both rewrote "
                      "dispatch()", time="2026-12-01T22:00:00Z")
         self.assertEqual(self.decide()["action"], "none")
         self.comment("Keep main's dispatch().", time="2026-12-01T23:00:00Z")
         decision = self.decide()
         self.assertEqual(decision["action"], "fix")
         self.assertIn(owed, decision["also"])
+
+    def test_the_design_agents_posts_are_read_like_the_fix_agents(self):
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        owed = "review round 1 is not answered"
+        self.assertIn(owed, self.decide()["reason"])
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        self.comment("🛠️ **Design agent** · cannot merge origin/main: both "
+                     "changed phase 2", time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("left to the owner", decision["reason"])
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        self.comment("🛠️ **Design agent** · answered, no change",
+                     time="2026-12-01T22:30:00Z")
+        self.assertNotIn(owed, self.decide()["reason"])
 
     def test_a_strangers_comment_or_forged_review_moves_nothing(self):
         before = self.decide()

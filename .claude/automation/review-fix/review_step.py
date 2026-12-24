@@ -73,9 +73,11 @@ MAIN = "main"
 # The issue event GitHub records when it moves a pull request to another
 # base itself, after deleting its base branch.
 RETARGETED = "automatic_base_change_succeeded"
-# How the fix agent's comment starts when it cannot make a merge
-# keeping both sides' intent: the merge is then the owner's.
-MERGE_LEFT = "🛠️ **Implementation agent** · cannot merge"
+# How the fix agent's comment, or on a design the design agent's, starts when
+# it cannot make a merge keeping both sides' intent: the merge is then the
+# owner's.
+MERGE_LEFT = ("🛠️ **Implementation agent** · cannot merge",
+              "🛠️ **Design agent** · cannot merge")
 # How the fix agent's comment starts when it drops (or, on a
 # labeled pull request, reverts) the commit that lost an earlier head's
 # gain: it spends that head's pass (passed_before).

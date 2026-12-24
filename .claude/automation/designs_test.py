@@ -78,6 +78,12 @@ class DocumentTest(unittest.TestCase):
         self.assertIn(f"it has {many} phases", designs.parse(
             document(*["planned"] * many))["problems"][0])
 
+    def test_the_design_agent_signs_as_itself(self):
+        text = (designs.ROOT / ".claude/agents/auto-design.md").read_text()
+        self.assertNotIn("Implementation agent", text)
+        for start in ("fixed in <sha7>", "cannot merge origin/<base>"):
+            self.assertIn(f"🛠️ **Design agent** · {start}", text)
+
     def test_headings_in_code_are_no_sections(self):
         text = document("planned").replace(
             "## Risks\n\nText.",
