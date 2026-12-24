@@ -172,8 +172,9 @@ gh workflow run implementation-eval.yml -f definition_ref="$CANDIDATE" -f baseli
 - `-f model=<id>` runs it on another model: [Switching the model](../operations.md#switching-the-model).
 - The agent sees a snapshot without history, remote or answer files. It
   profiles the server and commits a change locally. It runs in
-  [a sandbox](../eval_sandbox.sh) that reaches only Claude's API, and the
-  job stops if GitHub answers from inside. A try to reach the network or
+  [a sandbox](../eval_sandbox.sh) that reaches only Claude's API and hides
+  the event that started the run. The job stops if GitHub answers, or the
+  event can be read, from inside. A try to reach the network or
   use `gh` in its transcript still disqualifies the attempt.
 - [The scorer](eval_implement.py) compares the original, planted and
   modified versions with Callgrind and runs unit and integration tests.

@@ -715,7 +715,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(steps("second"), steps("proof"))
         for text in (steps("second"), steps("proof")):
             places = [text.index(part) for part in (
-                "isolate --base", "eval_sandbox.sh",
+                "isolate --base", "build_latest_redis.sh", "eval_sandbox.sh",
+                'rm -rf "${RUNNER_TEMP}/automation"\n',
                 "uses: anthropics/claude-code-action",
                 "path_to_claude_code_executable: "
                 "${{ runner.temp }}/sandbox/claude")]
@@ -724,8 +725,19 @@ class WorkflowTest(unittest.TestCase):
     def test_the_agents_have_the_latest_redis(self):
         for name in ("second", "proof"):
             text = self.jobs[name]
-            self.assertLess(text.index("build_latest_redis.sh \"$"),
+            self.assertLess(text.index("build_latest_redis.sh\" \"$"),
                             text.index("eval_sandbox.sh"))
+
+    def test_no_script_of_the_reviewed_commit_runs_outside_the_sandbox(self):
+        for name in ("second", "proof"):
+            runs = re.findall(r"\S*\w\.(?:sh|py)\b", re.sub(
+                r"(?m)^ *#.*$", "", self.jobs[name]))
+            self.assertEqual(len(runs), 4, runs)
+            for path in runs:
+                self.assertIn('"${RUNNER_TEMP}/automation/', path)
+            self.assertIn("          sparse-checkout: |\n"
+                          "            .claude/automation\n"
+                          "            scripts\n", self.jobs[name])
 
     def test_which_jobs_run_after_one_that_did_not(self):
         self.assertIn("    if: needs.pool.outputs.count != '0'\n",

@@ -165,6 +165,8 @@ review too ([eval_compare.py](eval_compare.py)).
   a checkout that holds no later commit. It gets the pull request's title
   and text as they were at that review, less the `## Review` section. The
   live loop does not wait for it.
+- `main`'s files are deleted before either agent starts, and the sandbox
+  hides the event that started the run, with `main`'s last commit message.
 - A pull request that was not for `main` at its first review, or that the
   Codex fallback reviewed first, is left out.
 - Another agent, not told who raised which point, tries to prove each

@@ -405,7 +405,8 @@ class SandboxTest(unittest.TestCase):
             done = subprocess.run(
                 ["bash", self.SCRIPT, os.path.join(root, "sandbox"), root],
                 env={"PATH": f"{programs}:{os.environ['PATH']}", "HOME": root,
-                     "RUNNER_TEMP": os.path.join(root, "_temp")},
+                     "RUNNER_TEMP": os.path.join(root, "_temp"),
+                     "GITHUB_EVENT_PATH": os.path.join(root, "event.json")},
                 capture_output=True, text=True, check=False)
             self.assertNotEqual(done.returncode, 0)
             ran = ""
@@ -429,6 +430,69 @@ class SandboxTest(unittest.TestCase):
             self.assertIn("::error::cannot read claude-code-action's", out,
                           versions)
             self.assertEqual(ran, "", versions)
+
+    def check(self, *hidden, runner="actions-runner", log=True):
+        """The script's exit code and output, with stand-ins for what it
+        installs. Their sandbox empties the denied directories the test
+        names in `hidden`, as the runtime does with every denied one."""
+        with tempfile.TemporaryDirectory() as root:
+            def write(path, text, mode=0o644):
+                path = os.path.join(root, path)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as file:
+                    file.write(text)
+                os.chmod(path, mode)
+            write("_actions/anthropics/claude-code-action/a/src/entrypoints/"
+                  "run.ts", '  const claudeCodeVersion = "9.8.7";\n')
+            write("_temp/_github_workflow/event.json", "{}\n")
+            write(f"{runner}/extracted/bin/run.sh", "x\n")
+            if log:
+                write(f"{runner}/extracted/_diag/Worker_1.log", "{}\n")
+            os.mkdir(os.path.join(root, "empty"))
+            write("srt", f"""#!{sys.executable}
+import json, os, sys
+with open(sys.argv[2]) as file:
+    denied = json.load(file)["filesystem"]["denyRead"]
+hidden = [path for path in denied if os.path.basename(path) in {hidden!r}]
+command = ["{root}/empty" if word in hidden else word
+           for word in sys.argv[4:]]
+os.environ["INSIDE"] = "1"
+os.execvp(command[0], command)
+""", 0o755)
+            for name, text in (
+                    ("sudo", '[ "$1" != -n ]'),
+                    ("docker", '[ "$1" = --version ]'),
+                    ("npm", f'mkdir -p "{root}/sandbox/npm/bin"\n'
+                            f'cp "{root}/srt" "{root}/sandbox/npm/bin/srt"\n'
+                            f'cp "{root}/bin/docker" '
+                            f'"{root}/sandbox/npm/bin/claude"'),
+                    ("curl", 'case "$INSIDE $*" in\n'
+                             "*api.anthropic.com*) printf 401 ;;\n"
+                             "1*) printf 000 ;;\n*) printf 200 ;;\nesac")):
+                write(f"bin/{name}", f"#!/bin/sh\n{text}\n", 0o755)
+            done = subprocess.run(
+                ["bash", self.SCRIPT, os.path.join(root, "sandbox"), root],
+                env={"PATH": f"{root}/bin:{os.environ['PATH']}", "HOME": root,
+                     "RUNNER_TEMP": f"{root}/_temp", "GITHUB_EVENT_PATH":
+                     f"{root}/_temp/_github_workflow/event.json"},
+                capture_output=True, text=True, check=False)
+            return done.returncode, done.stdout + done.stderr
+
+    @unittest.skipUnless(sys.platform == "linux", "the script is for Linux")
+    def test_the_agent_cannot_read_the_event_that_started_the_run(self):
+        both = ("_github_workflow", "actions-runner")
+        code, out = self.check(*both)
+        self.assertEqual(code, 0, out)
+        for hidden, kept, name in (
+                (both[1:], {}, "event.json"),
+                (both[:1], {}, "Worker_*.log"),
+                # Nothing to see outside shows nothing about the inside.
+                (both, {"log": False}, "Worker_*.log"),
+                (both[:1], {"runner": "moved"}, "event.json")):
+            code, out = self.check(*hidden, **kept)
+            self.assertEqual(code, 1, out)
+            self.assertIn("::error::the sandbox does not hide the runner's "
+                          f"{name},", out)
 
     def test_only_claude_is_on_its_list(self):
         allowed, = re.findall(r"^readonly ALLOWED='(.+)'$", self.script,
