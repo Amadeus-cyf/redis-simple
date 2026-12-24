@@ -421,3 +421,10 @@
 - 2026-12-25 · #255 · four places still say the model judge's flags are for the owner or decide nothing · should-fix
 - 2026-12-25 · #255 · the fix agent's flags answer reaches the reviewer that is meant to judge without the flags · should-fix
 - 2026-12-25 · #255 · new rules without a test that fails when they are removed · should-fix; 4 of 5 removals went unnoticed
+- 2026-12-25 · #255 · round 1 answered in 754a584: 9 of 9 points accepted, one only partly fixed (two workflow comments) · 1,021 automation tests pass, 11 of 11 removed rules caught by a test
+- 2026-12-25 · #255 · the Claude GitHub App's token cannot push changes under .github/workflows (no workflows permission): leave such edits to the owner as a patch in the thread · 1 push refused
+- 2026-12-25 · #255 · a grading and a review start in the same run and the grading ends first, so a step that changes on the scorecard must keep the review it replaces (`then`, review_step.without_flags) · #251: scorecard 11:51:28, review 11:52:37
+- 2026-12-25 · #256 · Decide crashes with AttributeError once a usage limit stops a design's phase: unfinished() reads phase as a dict, but plans and the log store a string; the research loop then stays stopped with no log row or alert · must-fix, 3 of 3 next research turns fail, main plans all 3
+- 2026-12-25 · #256 · unfinished() also matches finished or different steps (pull request already open, fix reviewed since, another flaky test); an agent that reports the earlier pull request ends as no-progress · should-fix, 3 cases reproduced
+- 2026-12-25 · #256 · after a second usage limit the brief can list unfinished/1 twice or tell the agent to undo a real commit · should-fix, 2 cases reproduced
+- 2026-12-25 · #256 · commits on a local branch that no worktree has checked out are not saved, and the brief says nothing unpushed was changed · should-fix, 2 cases reproduced
