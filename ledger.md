@@ -367,3 +367,9 @@
 - 2026-12-24 · #249 · LGTM at b56284e in round 2 of 3 · 965 tests pass on the head and on its merge with main, 6 of 6 seeded mistakes caught
 - 2026-12-24 · #248 · model_quota.py is run alone with `python3 -I` by automation.yml, so a top-level import of a sibling module fails every agent job; fixed in 7814f6b with a test that runs it both ways · must-fix, verified
 - 2026-12-24 · #248 · LGTM at 7814f6b in round 3 of 7; server unchanged, no benchmark needed · 2 must-fix, 8 should-fix, 3 nits, all settled
+- 2026-12-24 · #250 Design: Pub/sub · answered the owner's comment: Performance section and a Speed line per phase, from a throwaway prototype against Redis 8.12.2 on Linux x86_64 with 4 CPUs · head 45361c6, 498 lines
+- 2026-12-24 · #250 pub/sub threads · subscribers stay on their I/O threads instead of moving to the main thread · main thread per delivery to 1,000 clients 0.06 µs (Redis 5.9; prototype with subscribers on the main thread 5.3, with I/O threads helping it write 1.8); lone message p50 47 µs against Redis 43
+- 2026-12-24 · #250 pub/sub fan-out · 64 clients per iteration instead of all at once · longest PING of another client during a PUBLISH to 10,000: 96 to 1.1 ms, Redis 95; pipelined deliveries/s about the same
+- 2026-12-24 · #250 pub/sub frames and buffers · share from 1 KiB instead of 4, subscriber buffer 1 KiB instead of 16 · 1,500 bytes 9.6 to 8.8 µs, 4,000 bytes 10.5 to 9.9 µs per delivery; 10-13 to 1.4-4.6 KiB resident per active subscriber, Redis 1.1
+- 2026-12-24 · MatchesGlob · today's is slower than Redis' stringmatchlen; a loop that compares plain characters first and skips to the next literal after `*` gave the same results on 20M random patterns · 29/61/56 to 5/9/4 ns per pattern; planned in phase 5 of #250, SCAN MATCH uses it too
+- 2026-12-24 · first request of an idle client · slower than Redis because idle clients keep no buffers, not specific to pub/sub · PING 13.2 against 10.9 µs of server CPU, 2 runs
