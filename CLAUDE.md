@@ -822,11 +822,16 @@ Before committing, run the relevant build and tests.
   judge pass.
 - Research opens `auto/` PRs titled `[autoresearch] Area: what changes`,
   with at most two open. The review loop can review one PR while it
-  fixes a different one. The four definitions in `.claude/agents/`
+  fixes a different one. The definitions in `.claude/agents/`
   separate responsibilities. `auto-research.md` owns `implement` and
   `upgrade` through initial handoff. `auto-review.md` owns `review` and
   `final-check`. `auto-fix.md` owns repairs, CI fixes, `ready` and `close`.
   `auto-improve.md` owns `improve`, the week's improvement (below).
+  A Redis feature too large for one pull request starts as a design in
+  `docs/designs/`: `auto-design.md` owns `design` and answers its reviews,
+  `auto-design-review.md` reviews it, and the owner sees it only once they
+  agree. Merging it approves it, and `auto-research.md` then builds one
+  phase a pull request (`designs.py`).
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as

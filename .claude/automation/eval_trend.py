@@ -32,6 +32,7 @@ import sys
 
 import agent_evidence as evidence
 import coordinator
+import designs
 import review_loop
 import review_step
 from gh_rest import RateLimitError, Rest, RestError
@@ -41,9 +42,10 @@ REQUESTS = 600
 SERIOUS = ("must-fix", "should-fix")
 STOPPED = "usage-limit"
 REVIEW_LOOP = ("auto-review", "auto-fix")
-# Who took the review loop's steps: until the loops were split, on
-# 2026-12-22, the implementation agent made its fixes.
-AGENTS = REVIEW_LOOP + ("auto-implement",)
+# Who took the review loop's steps: the design agents on a design, and
+# until the loops were split, on 2026-12-22, the implementation agent made
+# its fixes.
+AGENTS = REVIEW_LOOP + (designs.AGENT, designs.REVIEWER, "auto-implement")
 # A commit on main that corrects an earlier one, by its title.
 CORRECTS = re.compile(
     r"^(?:\[auto-fix\]|(?:[\w /-]+: )?fix(?:es)?\b|revert\b)", re.IGNORECASE)

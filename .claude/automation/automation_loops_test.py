@@ -253,6 +253,7 @@ class Coordinator(unittest.TestCase):
     def test_each_step_has_one_definition_and_only_implement_scores_ideas(self):
         roles = {"auto-research": ("implement", "upgrade"),
                  "auto-improve": ("improve",),
+                 "auto-design": ("design",),
                  "auto-review": ("review", "final-check"),
                  "auto-fix": ("fix", "fix-ci", "fix-flake", "ready",
                               "settle", "close")}

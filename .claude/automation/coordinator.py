@@ -95,6 +95,7 @@ import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.RESEARCH)
 import change_judge  # noqa: E402
+import designs  # noqa: E402
 import improve_evals  # noqa: E402
 import improve_step  # noqa: E402
 import eval_idea  # noqa: E402
@@ -139,6 +140,7 @@ STATE_BRANCH = "auto-research-state"
 AGENTS = {
     "upgrade": "auto-research",
     "implement": "auto-research",
+    "design": designs.AGENT,
     "improve": "auto-improve",
     "fix": "auto-fix",
     "close": "auto-fix",
@@ -149,11 +151,15 @@ AGENTS = {
     "review": "auto-review",
     "final-check": "auto-review",
 }
-CODE_AGENTS = frozenset({"auto-research", "auto-improve", "auto-fix"})
-# The research loop's steps open new pull requests: research, or the week's
-# improvement to the automation (improve_step.py).
-RESEARCH_ACTIONS = frozenset(action for action, agent in AGENTS.items()
-                             if agent in ("auto-research", "auto-improve"))
+CODE_AGENTS = frozenset({"auto-research", "auto-improve", "auto-fix",
+                         designs.AGENT})
+REVIEW_AGENTS = frozenset({"auto-review", designs.REVIEWER})
+# The research loop's steps open new pull requests: research, the design of
+# a large feature (designs.py), or the week's improvement to the automation
+# (improve_step.py).
+RESEARCH_ACTIONS = frozenset(
+    action for action, agent in AGENTS.items()
+    if agent in ("auto-research", "auto-improve", designs.AGENT))
 EVENT_ACTIONS = frozenset(AGENTS) - RESEARCH_ACTIONS
 # Review can pair a reviewer and a fixer on different PRs.
 MAX_AUTO = 2
@@ -241,6 +247,9 @@ KIND_LABELS = {
     "feature": ("autoresearch: feature", "1d76db",
                 "A Redis command or option the auto-research automation "
                 "added"),
+    "design": ("autoresearch: design", "bfdadc",
+               "The design of a large Redis feature, or a correction to "
+               "one, for the owner to approve"),
     "upgrade": ("autoresearch: upgrade", "fbca04",
                 "An upgrade (Redis, the toolchain, a dependency) the "
                 "auto-research automation opened"),
@@ -311,8 +320,9 @@ HARD_RULES = """\
   improvement on a same-repository `improve/` branch, which gets `settle`
   and merges of its base before it has the label. Change draft state only
   as your definition allows. Close only on a verified `no-gain` verdict,
-  in `settle` an `improve/` PR with no change left, or in `improve` the
-  ones its decision lists as `stuck`.
+  in `close` a design whose rounds ended without agreement, in `settle` an
+  `improve/` PR with no change left, or in `improve` the ones its decision
+  lists as `stuck`.
   Never force-push outside the fix agent's explicit exception. On a
   labeled or `improve/` PR never rebase, force-push, or create a
   replacement branch.
@@ -377,6 +387,50 @@ performance work. When no idea passes the screen, add a Redis feature
 instead (`python3 .claude/automation/auto-research/redis_gaps.py`, the first gap no pull
 request or note covers) and say so in your summary.""",
 }
+
+PHASE_BRIEF = """\
+## This run's work: one phase of an approved design
+
+Build phase {number} of {of}, "{title}", of `{path}`, and nothing of a later
+phase. The owner approved the design by merging it, so its feature may need
+what your definition leaves to the owner (replication, cluster, a new
+command family). Do not look for another idea.
+
+1. Read the whole design, and the merged pull requests of its earlier
+   phases. If main has this phase already, only its `Status` line is wrong:
+   correct that, as in step 4.
+2. Do what the phase's `Adds` says, by your definition's rules for a Redis
+   feature, and make each of its `Checks` a test that runs in CI. Compare
+   with the latest Redis wherever both can answer.
+3. In the same pull request, set the phase's `Status` line to `built`. Put
+   `Design-Phase: {design}/{number}` on a line of its own in the body. If a
+   detail of the design turned out wrong, correct it there too, and say so
+   under `## Design changes` with the evidence.
+4. If the design is wrong in what a later phase needs, or in its scope,
+   build nothing. Open the pull request with the corrected design alone,
+   titled `[autoresearch] Design: ...`, and the evidence. The design's
+   reviewers take it, and a later run builds the phase.
+
+designs.py chose the phase on this feature turn: a recheck by next_step.py
+that says `implement` leaves it standing."""
+PHASE_REVIEW = """\
+This pull request builds a phase of a design that the owner approved:
+`Design-Phase:` in its body names it, and the design is in `docs/designs/`.
+Read the design first. Beside your usual checks, each of these is a must-fix
+when it does not hold: it does what the phase's `Adds` says and nothing of a
+later phase, each of the phase's `Checks` is a test that runs in CI, the
+phase's `Status` line is `built`, and `## Design changes` gives evidence for
+every other change to the design."""
+DESIGN_BRIEF = """\
+## This run's work: the design of a large Redis feature
+
+{what} This lists what the latest Redis has and this server lacks, by area:
+`python3 .claude/automation/auto-research/redis_gaps.py --areas`. A note that
+says only that an area waits for the owner, or needs what this server lacks,
+is no reason against a design: a design is how the owner is asked. Open the
+pull request with the design alone, then stop: its review is a separate
+run's. designs.py chose this step on a feature turn: a recheck by
+`next_step.py --loop research` that says `implement` leaves it standing."""
 
 SMOKE_BRIEF = """\
 The auto-research coordinator started you in GitHub Actions to check that
@@ -562,6 +616,12 @@ def branch_for(action, decision, pr_branch, main_sha, now, run_number):
         return fix_branch
     if pr_branch:
         return pr_branch
+    if action == "design":
+        return f"{designs.DESIGN_PREFIX}{tokyo(now):%Y-%m-%d}-{run_number}"
+    if decision.get("phase"):
+        phase = decision["phase"]
+        return (f"{designs.PHASE_PREFIX}{phase['design']}-{phase['number']}-"
+                f"{run_number}")
     if action in ("implement", "upgrade"):
         return f"auto/{tokyo(now):%Y-%m-%d}-{action}-{run_number}"
     if action == "improve":
@@ -570,6 +630,15 @@ def branch_for(action, decision, pr_branch, main_sha, now, run_number):
     if action in ("fix-ci", "fix-flake"):
         return f"auto/{action}-{(main_sha or '')[:7]}"
     return ""
+
+
+def agent_for(decision):
+    """The agent that takes a decision's step, or None: on a design's pull
+    request the design agents do what the code ones do on the others."""
+    action = decision.get("action") or "none"
+    if decision.get("design") is True and action in designs.STEPS:
+        return designs.STEPS[action]
+    return AGENTS.get(action)
 
 
 def label_for(plan_):
@@ -581,9 +650,10 @@ def label_for(plan_):
 
 def implement_focus(log):
     """The focus of the next implementation run: the other one than the
-    last implementation run's whose turn was taken, a feature first."""
+    last implementation run's whose turn was taken, a feature first. A
+    design takes a feature's turn."""
     for record in reversed(log):
-        if (record.get("action") == "implement" and
+        if (record.get("action") in ("implement", "design") and
                 record.get("focus") in FOCUSES and
                 record.get("outcome") in TURN_TAKEN):
             return FOCUSES[1 - FOCUSES.index(record["focus"])]
@@ -684,7 +754,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return result
     if failed:
         return hold(f"next_step.py could not decide: {result['reason']}")
-    agent = AGENTS.get(action)
+    agent = agent_for(decision)
     if agent is None:
         return hold(f"no step to take: {result['reason']}")
     if kind != "scheduled" and action not in EVENT_ACTIONS:
@@ -706,7 +776,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         # The next idea, or next week's improvement, may start from the
         # same main commit. A completed turn ends the previous one's retry
         # history.
-        if (action in ("implement", "improve") and
+        if (action in ("implement", "design", "improve") and
                 record.get("outcome") in COMPLETED):
             break
         if record.get("outcome") in FAILED:
@@ -751,6 +821,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     # Re-plan from GitHub on a later trigger. A missing report, a stale
     # reset, or the generic 30-minute backoff cannot authorize API spend.
     codex = (now < confirmed and mode == "live" and ref == "main" and
+             agent not in (designs.AGENT, designs.REVIEWER) and
+             not decision.get("phase") and
              model_quota.eligible(decision, head, pr_branch, main_sha) and
              model_quota.available(codex_limit, today, result["key"]))
     if now < until and not codex:
@@ -788,7 +860,13 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         if pr:
             # Advancing an existing PR still leaves the scheduled idea due.
             result["quota_wait"] = True
-    if action == "implement":
+    if decision.get("phase"):
+        phase = decision["phase"]
+        result.update(focus="feature",
+                      phase=f"{phase['design']}/{phase['number']}")
+    elif action == "design":
+        result["focus"] = "feature"
+    elif action == "implement":
         result["focus"] = implement_focus(log)
     result["label"] = label_for(result)
     return result
@@ -921,7 +999,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         return SMOKE_BRIEF.format(repository=repository,
                                   branch=plan_["branch"]) + "\n"
     action = decision.get("action")
-    if action and (action != plan_["action"] or AGENTS.get(action) != plan_["agent"]
+    if action and (action != plan_["action"] or
+                   agent_for(decision) != plan_["agent"]
                    or not in_loop(decision, plan_.get("loop"))):
         raise ValueError("the assigned agent or loop does not match the step")
     caller = {"research": "`auto-research.yml`", "review": "`auto-review-fix.yml`"}.get(
@@ -976,19 +1055,34 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     elif plan_["agent"] == "auto-improve":
         lines += ["", improve_brief(), "", "## Notes", "",
                   notes or "(none yet)"]
+    elif action == "design":
+        what = (f"The owner asks for: {decision['request']}."
+                if decision.get("request") else
+                "Choose the feature yourself, by your definition.")
+        lines += ["", DESIGN_BRIEF.format(what=what), "", "## Notes", "",
+                  notes or "(none yet)"]
+    elif plan_["agent"] == designs.AGENT:
+        lines += ["", "Handle only the assigned step on this design. Never "
+                  "review it, start another design or write server code. "
+                  "Use next_step.py --loop review for any recheck."]
     elif plan_["agent"] == "auto-fix":
         lines += ["", "Handle only the assigned repair or PR transition. "
                   "Never give a review or start a research idea or upgrade. "
                   "Use next_step.py --loop review for any recheck."]
-    if plan_["agent"] == "auto-review":
+    if plan_["agent"] in REVIEW_AGENTS:
         lines += ["", "Review the assigned PR without changing its code. "
                   "Use next_step.py --loop review for any recheck.",
                   f"Put the line `{REVIEW_MARKER}` in every review body "
                   "you post, after its first line and before any line your "
                   "rules say must come last, so that GitHub does not start "
                   "another run for your own review."]
+    if (plan_["agent"] in ("auto-review", "auto-fix") and
+            designs.phase_of(decision.get("branch"))):
+        lines += ["", PHASE_REVIEW]
     if plan_["agent"] == "auto-research":
-        if plan_.get("focus") in FOCUS_BRIEFS:
+        if plan_.get("phase"):
+            lines += ["", PHASE_BRIEF.format(**decision["phase"])]
+        elif plan_.get("focus") in FOCUS_BRIEFS:
             lines += ["", FOCUS_BRIEFS[plan_["focus"]]]
         if plan_.get("finds"):
             lines += ["", finds_section(plan_["finds"])]
@@ -1020,10 +1114,12 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
 def rejection_evidence(plan_, report):
     """Only a completed research turn can finish without an open PR: a
     measured experiment, or an improvement that found nothing in its
-    evidence still to change, with what it checked as ledger lines."""
+    evidence still to change or a design turn that found no feature worth
+    one, with what it checked as ledger lines."""
     if (plan_.get("loop") == "research" and
-            plan_.get("agent") == "auto-improve" and
-            plan_.get("action") == "improve" and plan_.get("pr") is None and
+            plan_.get("action") in ("improve", "design") and
+            plan_.get("agent") == AGENTS[plan_["action"]] and
+            plan_.get("pr") is None and
             report.get("pr") is None and report.get("done") is True and
             isinstance(report.get("summary"), str) and
             report["summary"].strip() and ledger_lines(report)):
@@ -1120,7 +1216,7 @@ def log_line(plan_, outcome, *, run, report, after):
         line["loop"] = plan_["loop"]
         if plan_["loop"] == "research" and plan_["action"] == "none":
             line["research_wait"] = True
-    if plan_.get("agent") in AGENTS.values():
+    if plan_.get("agent") in {*AGENTS.values(), designs.REVIEWER}:
         line["provider"] = plan_.get("provider", "claude")
     if plan_.get("quota_wait") and (plan_.get("dispatch") or plan_.get("agent")):
         # Recording a benchmark during a pause must not spend the day's
@@ -1136,6 +1232,8 @@ def log_line(plan_, outcome, *, run, report, after):
         line["paused"] = True
     if plan_.get("focus"):
         line["focus"] = plan_["focus"]
+    if plan_.get("phase"):
+        line["phase"] = plan_["phase"]
     if plan_.get("slot"):
         line["slot"] = plan_["slot"]
     if plan_.get("finds"):
@@ -1604,12 +1702,18 @@ def upstream_check(out):
 
 def pr_kind(branch, body, files):
     """An auto/ pull request's kind (KIND_LABELS), for one its agent did
-    not label: a CI fix or an upgrade by its branch, a performance idea by
-    its Benchmark-Targets line, a Redis feature by a command it adds to the
-    command table, and anything else as other."""
+    not label: a CI fix, a design, a phase of one or an upgrade by its
+    branch, a performance idea by its Benchmark-Targets line, a Redis
+    feature by a command it adds to the command table, and anything else as
+    other."""
     name = branch.split("/", 1)[-1]
     if name.startswith(("fix-ci-", "fix-flake-")):
         return "ci fix"
+    if designs.is_design(branch, [file.get("filename") or ""
+                                  for file in files]):
+        return "design"
+    if designs.phase_of(branch):
+        return "feature"
     if re.match(r"\d{4}-\d{2}-\d{2}-upgrade-", name):
         return "upgrade"
     if re.search(r"^Benchmark-Targets:", body or "", re.MULTILINE):
@@ -1883,6 +1987,22 @@ def environment():
     }
 
 
+def design_turn(step, log, now, asked):
+    """The steps of a research turn that designs have a say in (designs.py).
+    When GitHub cannot say what is under way, no design and no phase starts,
+    so none is done twice."""
+    rest = Rest()
+    try:
+        found = designs.state(
+            designs.load(ROOT),
+            rest.get_all(f"repos/{REPOSITORY}/pulls?state=open"),
+            rest.get_all(f"repos/{REPOSITORY}/pulls?state=closed"),
+            REPOSITORY, asked)
+    except (RestError, KeyError, TypeError, ValueError) as error:
+        found = {"waits": f"error: reading them: {error}"}
+    return [designs.take(step, found, log, now, asked)]
+
+
 def command_decide(arguments, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     env = environment()
@@ -1930,7 +2050,8 @@ def command_decide(arguments, now=None):
     # A scheduled research turn goes to the week's improvement when one is
     # due (improve_step.py), from the live agents' log on main.
     improve, improve_why = None, ""
-    if research and kind == "scheduled" and env["mode"] != "off":
+    asked = designs.requested(env["hint"]) if research else ""
+    if research and kind == "scheduled" and env["mode"] != "off" and not asked:
         if os.environ.get("AUTO_IMPROVE", "") == "off":
             improve_why = "off (the AUTO_IMPROVE variable)"
         else:
@@ -1947,6 +2068,9 @@ def command_decide(arguments, now=None):
                                        else ALTERNATIVES)
         steps = [step for step in steps if in_loop(step, loop)] or [
             {"action": "none", "reason": "no eligible step in this loop"}]
+    if (research and not failed and not improve and env["mode"] != "off" and
+            designs.concerns(steps[0], implement_focus(log), asked)):
+        steps = design_turn(steps[0], log, now, asked)
     # A pull request at its day's cap does not hold up the others. With
     # nothing else due, plan() says that it waits.
     waiting = []
@@ -2116,7 +2240,8 @@ def command_decide(arguments, now=None):
             attempted = attempted_finds(log) if feature else set()
             found = gather_finds(Rest(), now, ledger + rejected,
                                  arguments.out, attempted=attempted)
-            if feature and found and found[0]["id"] not in attempted:
+            if (feature and found and not plan_.get("phase") and
+                    found[0]["id"] not in attempted):
                 plan_["focus"] = "performance"
                 plan_["why"] += ("; a real gain an evaluation found takes "
                                  "this implementation run")

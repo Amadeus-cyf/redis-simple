@@ -280,9 +280,11 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", post)
         self.assertIn("needs.review_input.outputs.snapshot", post)
         self.assertIn("REVIEW_PUBLISH_TOKEN:", post)
-        self.assertIn('["auto-research", "auto-improve", "auto-fix", '
+        self.assertIn('["auto-research", "auto-design", '
+                      '"auto-design-review", "auto-improve", "auto-fix", '
                       '"smoke"]', workflow)
-        self.assertIn("agent_2 == 'auto-fix'", workflow)
+        self.assertIn('["auto-fix", "auto-design", "auto-design-review"]\'), '
+                      "needs.decide.outputs.agent_2)", workflow)
         record = workflow.split("\n  record:\n")[1]
         self.assertIn("agent_2, review_input, reviewer, review_post", record)
         self.assertEqual(record.count("needs.review_input.result != 'success'"), 2)

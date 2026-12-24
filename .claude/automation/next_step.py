@@ -32,7 +32,9 @@ Without --loop, show the combined queue for older callers and diagnostics.
                 head is "no-gain" on the targets its body names, and no
                 earlier head passed on them (or one did, and a commit was
                 dropped or reverted for it since): the fix agent
-                closes it, an auto/ one or a labeled one
+                closes it, an auto/ one or a labeled one. Or a design's
+                rounds ended without an LGTM: the design agent closes it
+                (designs.py)
   ready         a review is due, but the pull request is a draft whose turn
                 is the fix agent's (mark_ready: before its first
                 review, an opted-in one's too, or after a review that asks

@@ -431,6 +431,54 @@ class NextStepTest(unittest.TestCase):
                               decision["max_fixes"]),
                              (rounds, rounds + 1, rounds))
 
+    def design(self, branch="auto/design-2026-12-01-5"):
+        self.pull()["head"]["ref"] = branch
+        self.responses[history(branch)] = self.responses[HISTORY]
+
+    def test_a_design_gets_three_rounds_at_any_length(self):
+        self.pull().update(additions=2000, deletions=0)
+        for branch in ("auto/design-2026-12-01-5", "auto/phase-a-2-77"):
+            self.design(branch)
+            self.files()[:] = [{"filename": "docs/designs/a.md"}]
+            decision = self.decide()
+            self.assertEqual((decision["max_rounds"], decision["design"]),
+                             (3, True))
+        # A phase that builds has rounds by its size, and one that adds only
+        # scripts or other docs is no design.
+        self.files()[:] = [{"filename": "docs/designs/a.md"},
+                           {"filename": "README.md"}]
+        decision = self.decide()
+        self.assertEqual((decision["max_rounds"], decision["design"],
+                          decision["docs_only"]), (7, False, True))
+        self.build_code()
+        self.assertEqual(self.decide()["max_rounds"], 7)
+
+    def test_a_design_without_agreement_never_reaches_the_owner(self):
+        self.design()
+        ends = ("🔍 **Review agent** · final check · head 5505e7a · not "
+                "ready after 3 rounds")
+        self.review(ends)
+        decision = self.decide()
+        self.assertEqual(decision["action"], "close")
+        self.assertIn("without agreement", decision["reason"])
+        # With one, it waits for the owner like any other.
+        self.reviews().pop()
+        self.review("🔍 **Review agent** · LGTM · head 5505e7a")
+        self.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{HEAD}")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("waits for the owner to merge", decision["reason"])
+
+    def test_a_design_that_used_up_its_reviews_is_closed(self):
+        self.design()
+        self.tagged_rounds(3, 3)
+        self.assertEqual(self.decide()["round"], "final")
+        self.review("🔍 **Review agent** · final check · head 46ca30a · not "
+                    "ready after 3 rounds", time="2026-12-01T14:00:00Z")
+        self.comment("🛠️ **Implementation agent** · answered, no change",
+                     time="2026-12-01T14:30:00Z")
+        self.assertEqual(self.decide()["action"], "close")
+
     def tagged_rounds(self, rounds, of, head="46ca30a"):
         """Only rounds 1 to `rounds`, tagged "of `of`" on head, an hour
         apart from 2026-12-01T10:00, each answered by the implementation

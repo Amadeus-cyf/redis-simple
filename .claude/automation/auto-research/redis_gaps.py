@@ -11,6 +11,9 @@ for the owner. Commands that need something this server does not have are
 left out, with the reason (LEFT_OUT).
 
 Usage: redis_gaps.py [--source DIR] [--version X.Y.Z] [--limit N] [--json]
+                     [--areas]
+--areas lists those two kinds by area instead: they need an approved design
+first (designs.py).
 --source reads a Redis source tree, such as one build_latest_redis.sh made.
 Without it, the release's source archive is downloaded and only its command
 definitions are read, in memory. The release is the latest stable one
@@ -128,6 +131,22 @@ def gaps(definitions, ours):
             "left_out": sorted(left_out, key=lambda g: g["name"])}
 
 
+def areas(definitions, ours):
+    """{area: [missing commands]} of what no feature turn may add by
+    itself: the families the server does not cover, and what the commands
+    left out need. A design may (designs.py)."""
+    covered = {definitions[n].get("group") for n in ours if n in definitions}
+    found = {}
+    for name, definition in sorted(definitions.items()):
+        if name in ours:
+            continue
+        group = definition.get("group")
+        area = LEFT_OUT.get(name) or (group if group not in covered else None)
+        if area:
+            found.setdefault(area, []).append(name)
+    return found
+
+
 def text(result, limit=None):
     shown = result["gaps"][:limit] if limit else result["gaps"]
     lines = [f"Redis {result['version']}: this server has {result['ours']} "
@@ -151,6 +170,8 @@ def main(argv=None):
     parser.add_argument("--version", help="the release (default: latest)")
     parser.add_argument("--limit", type=int, help="list only the first N")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--areas", action="store_true",
+                        help="list the areas that need a design first")
     arguments = parser.parse_args(argv)
     try:
         version = arguments.version or latest_version()
@@ -161,13 +182,17 @@ def main(argv=None):
             definitions = download(version)
         if not definitions:
             raise ValueError("no command definitions found")
-        result = dict(gaps(definitions, our_commands()), version=version)
+        result = dict(gaps(definitions, our_commands()), version=version,
+                      areas=areas(definitions, our_commands()))
     except (OSError, ValueError, subprocess.SubprocessError,
             tarfile.TarError) as error:
         print(f"redis_gaps.py: {error}", file=sys.stderr)
         return 1
     if arguments.json:
         print(json.dumps(result, indent=1))
+    elif arguments.areas:
+        for area, names in result["areas"].items():
+            print(f"{area} ({len(names)}): {', '.join(names)}")
     else:
         print(text(result, arguments.limit))
     return 0

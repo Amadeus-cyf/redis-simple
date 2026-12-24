@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [Research guide](auto-research/README.md) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Find and test an optimization, Redis feature or upgrade. Open at most one new PR. |
 | [Review and fix guide](review-fix/README.md) | [auto-review-fix.yml](../../.github/workflows/auto-review-fix.yml) | Review existing PRs, address findings, repair CI and follow up on benchmarks. |
+| [Large features](auto-research/README.md#large-features) | both | Design a Redis feature too large for one PR, review the design until its agents agree, then build it in phases once the owner approves. |
 | [Weekly improvement](auto-research/README.md#weekly-improvement) | [auto-research.yml](../../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
 | [Operator guide](operations.md) | [automation.yml](../../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
 
@@ -14,6 +15,7 @@
 | Title | Label | What it changes |
 | --- | --- | --- |
 | `[autoresearch]` | `autoresearch: performance`, `feature`, `upgrade` or `other` | the server |
+| `[autoresearch] Design:` | `autoresearch: design` | [docs/designs](../../docs/designs/README.md): merging it approves the feature |
 | `[self-improve: run issue]` | `self-improve: run issue` | the agents: what went wrong in their own runs |
 | `[self-improve: agent knowledge]` | `self-improve: agent knowledge` | the agents: new guidance from Anthropic or OpenAI |
 | `[self-improve: model]` | `self-improve: model` | the agents: a newer Claude model |

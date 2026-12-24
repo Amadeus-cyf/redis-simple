@@ -224,7 +224,7 @@ jobs:
     needs: decide
     if: >-
       needs.decide.outputs.run == 'true' &&
-      (contains(fromJSON('["auto-research", "auto-improve", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
+      (contains(fromJSON('["auto-research", "auto-design", "auto-design-review", "auto-improve", "auto-fix", "smoke"]'), needs.decide.outputs.agent) ||
       needs.decide.outputs.agent == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04
@@ -339,7 +339,7 @@ jobs:
     needs: decide
     if: >-
       inputs.loop == 'review' && needs.decide.outputs.run_2 == 'true' &&
-      (needs.decide.outputs.agent_2 == 'auto-fix' ||
+      (contains(fromJSON('["auto-fix", "auto-design", "auto-design-review"]'), needs.decide.outputs.agent_2) ||
       needs.decide.outputs.agent_2 == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment: ${{ github.ref == 'refs/heads/main' && 'auto-research' || 'auto-research-test' }}
     runs-on: ubuntu-26.04

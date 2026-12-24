@@ -17,11 +17,13 @@ review queue. Open CI and flaky-test repair PRs do not use research slots.
 | --- | --- | --- |
 | `upgrade` | First uncovered release of Redis, a dependency, LLVM or an action | [check_upstream.py](check_upstream.py) and [research_step.py](research_step.py) check releases and prior PRs. Confirm the release before changing a pin. |
 | `implement` with feature focus | A missing Redis command or option from a supported family, newest first | [redis_gaps.py](redis_gaps.py) and the [Redis differential check](../../skills/redis-differential-check/SKILL.md) |
+| `design` | A feature too large for one PR, at most one in 14 days | [Large features](#large-features) |
+| `implement` with a `phase` | The next phase of an approved design, before any other feature | [Large features](#large-features) |
 | `implement` with performance focus | An optimization with a concrete mechanism, target and forecast | [hot_functions.py](hot_functions.py), [eval_idea.py](eval_idea.py) and a [local comparison](../../skills/benchmark-against-baseline/SKILL.md) |
 
 The coordinator alternates feature and performance work, starting with a
 feature. Each can fall back to the other when no candidate qualifies.
-New command families wait for the owner. Check open and closed PRs, the
+New command families need [an approved design](#large-features). Check open and closed PRs, the
 ledger and rejected attempts. Retrying an idea requires new evidence.
 
 - A [find](finds.py) the agent has yet to try takes a feature turn, which
@@ -96,6 +98,46 @@ agent-reported. They never certify a gain.
 A valid rejection consumes that turn and ends that experiment's retry
 history. Three stalls on the same step still trigger a hold. See
 [recovery and alerts](../operations.md#recovery-and-alerts).
+
+## Large features
+
+Replication, cluster or a new command family takes several PRs, so it starts
+with a design. [designs.py](../designs.py) decides what a feature turn does
+from GitHub and [docs/designs](../../../docs/designs/README.md) alone.
+
+```mermaid
+flowchart LR
+  F["Feature turn"] -->|no design under way| D["auto-design writes it"]
+  D --> R["auto-design-review: three reviewers"]
+  R -->|points| A["auto-design answers"]
+  A --> R
+  R -->|agreed| O["Owner merges: approved"]
+  R -->|not agreed after 3 rounds| C["Closed"]
+  O --> P["auto-research builds the next phase"]
+  F -->|approved design has phases left| P
+  P --> V["Usual review, CI, benchmark"]
+  V --> M["Owner merges the phase"]
+  M --> F
+```
+
+- **The coordinator only assigns.** Designing, reviewing and building are
+  three agents in separate runs, and none sees another's reasoning.
+- **One at a time:** one design and one phase open. Performance turns go on
+  in between. A design or phase that waits for the owner uses one of the two
+  open research PRs.
+- **A phase closed without merging** holds its design until the owner asks
+  for it.
+- **The owner can ask** for a design, or for the next phase of an approved
+  one, by its file's name. This also skips the 14 days:
+
+```sh
+gh workflow run auto-research.yml -f design="pub/sub"
+gh workflow run auto-research.yml -f design=replication
+```
+
+Preview the next phase with `python3 .claude/automation/designs.py next`,
+and the areas a design could take with
+`python3 .claude/automation/auto-research/redis_gaps.py --areas`.
 
 ## Weekly improvement
 

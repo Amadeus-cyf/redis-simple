@@ -80,6 +80,17 @@ class GapsTest(unittest.TestCase):
         self.assertIn("... and 2 more", text)
         self.assertIn("Left out: MOVE (one database", text)
 
+    def test_the_areas_that_need_a_design(self):
+        definitions = {
+            "GET": {"group": "string"}, "LCS": {"group": "string"},
+            "PSYNC": {"group": "server"}, "INFO": {"group": "server"},
+            "CLUSTER": {"group": "cluster"},
+            "TRIMSLOTS": {"group": "server"}, "XADD": {"group": "stream"}}
+        # LCS is a feature turn's: its family is covered.
+        self.assertEqual(redis_gaps.areas(definitions, {"GET", "INFO"}), {
+            "cluster": ["CLUSTER", "TRIMSLOTS"], "replication": ["PSYNC"],
+            "stream": ["XADD"]})
+
     def test_an_archive_is_read_in_memory(self):
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w:gz") as archive:

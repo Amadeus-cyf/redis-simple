@@ -18,6 +18,7 @@ import zipfile
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import ci_failures  # noqa: E402
+import designs  # noqa: E402
 import review_body  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
@@ -788,6 +789,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
+        "design": designs.is_design(branch, names),
         "targets": line,
         "reviews": review_events(reviews, review_comments),
         # Its commits that its base lacks, for merge_only.
@@ -1183,6 +1185,14 @@ def decide_pr(pr, now):
     # waits only for the gate, and then for the review agent's next check.
     idle = idle_round(pr)
 
+    def ended(why):
+        """The rounds ended without an LGTM: the owner decides, but a design
+        the agents do not agree on never reaches them (designs.py)."""
+        if pr["design"] and last["kind"] != "lgtm":
+            return "close", ("the design's rounds ended without agreement: "
+                             "close it, and say what was left open"), extra
+        return "none", why, extra
+
     def wait(what, otherwise):
         if not idle:
             return "none", otherwise, extra
@@ -1301,13 +1311,13 @@ def decide_pr(pr, now):
                    "comment)" if current else "new commits since the LGTM",
                    "final")
         elif fix_capped(pr, max_rounds):
-            return ("none", f"left to the owner: the last review asks for "
-                    f"more fixes than the {max_rounds} it gets", extra)
+            return ended("left to the owner: the last review asks for "
+                         f"more fixes than the {max_rounds} it gets")
         elif grown_past(pr, max_rounds):
             due = ("final-check", f"the final check ended its {rounds} "
                    f"rounds, and it now gets {max_rounds}", rounds + 1)
         elif last["kind"] == "final" and not answered and last["not_ready"]:
-            return "none", "the final check left it to the owner", extra
+            return ended("the final check left it to the owner")
         elif answer := review_answer(pr, posts_by):
             return "fix", answer, extra
         elif last["kind"] == "round" and rounds < max_rounds:
@@ -1317,8 +1327,8 @@ def decide_pr(pr, now):
                    "only the final check is left", "final")
     action, reason, round_ = due
     if review_capped(pr, max_rounds):
-        return ("none", f"left to the owner: it had the {max_rounds + 1} "
-                "reviews it gets", extra)
+        return ended(f"left to the owner: it had the {max_rounds + 1} "
+                     "reviews it gets")
     if pr["draft"]:
         if extra["mark_ready"]:
             return ("ready", f"{reason}, but it is a draft: mark it ready for "
@@ -1342,7 +1352,9 @@ def rounds_for(pr):
     every pull request; once a round is posted, never fewer than the
     largest N a round was tagged with ("round k of N"): N never shrinks as
     fixes change the pull request, but grows with it, or with a larger
-    table."""
+    table. A design gets designs.ROUNDS, whatever its length."""
+    if pr.get("design"):
+        return designs.ROUNDS
     size = next((rounds for most, rounds in ROUNDS_BY_SIZE
                  if pr["changed"] <= most), MAX_ROUNDS)
     tagged = max((e["of"] for e in pr["reviews"]
@@ -1361,7 +1373,8 @@ def step_for_pr(state, pr, now):
                 "mergeable_state": pr["mergeable_state"],
                 "base": pr["base"],
                 "judge_changed": not extra["approvable"],
-                "docs_only": pr["docs_only"], "targets": pr["targets"],
+                "docs_only": pr["docs_only"], "design": pr["design"],
+                "targets": pr["targets"],
                 "ci": pr["ci"], "benchmark": pr["benchmark"],
                 "open_threads": pr["open_threads"],
                 "rounds_used": max((e.get("round", 0) for e in pr["reviews"]),

@@ -1358,7 +1358,9 @@ class ImproveTest(unittest.TestCase):
                       "which gets `settle` and merges of its base before it "
                       "has the label.", rules)
         self.assertIn("Close only on a verified `no-gain` verdict, in "
-                      "`settle` an `improve/` PR with no change left, or in "
+                      "`close` a design whose rounds ended without "
+                      "agreement, in `settle` an `improve/` PR with no "
+                      "change left, or in "
                       "`improve` the ones its decision lists as `stuck`.",
                       rules)
 
@@ -1395,8 +1397,9 @@ class ImproveTest(unittest.TestCase):
             research = file.read()
         self.assertIn("  workflow_dispatch:\n    inputs:\n      improve:\n",
                       research)
-        self.assertIn("hint: ${{ inputs.improve && 'improve' || '' }}",
-                      research)
+        self.assertIn("hint: ${{ inputs.design && format('design:{0}', "
+                      "inputs.design) || inputs.improve && 'improve' || '' "
+                      "}}", research)
 
     def test_its_notes_are_the_earlier_improvements_ledger_lines(self):
         self.assertEqual(coordinator.improve_notes(LEDGER).splitlines()[1:],
@@ -1469,6 +1472,13 @@ class CommandsTest(unittest.TestCase):
             return_value=(None, "not Sunday in Asia/Tokyo"))
         self.improve = improve.start()
         self.addCleanup(improve.stop)
+        # And the designs, on a feature turn: none is due, unless a test
+        # says so.
+        self.design_turn = coordinator.design_turn
+        turn = unittest.mock.patch.object(
+            coordinator, "design_turn", side_effect=lambda step, *_: [step])
+        self.designs = turn.start()
+        self.addCleanup(turn.stop)
 
     def write(self, name, data):
         path = os.path.join(self.root, name)
@@ -2549,6 +2559,160 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(into, "README.md"), encoding="utf-8") as f:
             self.assertIn("auto-research-state", f.read())
 
+
+
+PHASE = {"design": "pub-sub", "path": "docs/designs/pub-sub.md", "of": 3,
+         "number": 2, "title": "Patterns", "status": "planned", "needs": "1",
+         "adds": "PSUBSCRIBE", "checks": "a test"}
+
+
+class DesignTest(unittest.TestCase):
+    """A large feature: a design first, then a pull request a phase."""
+
+    BRANCH = "auto/design-2026-12-13-42"
+
+    def setUp(self):
+        self.cmd = CommandsTest()
+        self.cmd.setUp()
+        self.addCleanup(self.cmd.doCleanups)
+
+    def turn(self, found, log="", hint="", step=None):
+        """A scheduled research turn, with designs.state()'s answer."""
+        os.makedirs(os.path.join(self.cmd.root, "state"), exist_ok=True)
+        self.cmd.write("state/runs.jsonl", log)
+        self.cmd.designs.side_effect = self.cmd.design_turn
+        with unittest.mock.patch.object(coordinator, "Rest"), \
+                unittest.mock.patch.object(
+                    coordinator.designs, "state",
+                    side_effect=found if isinstance(found, Exception)
+                    else lambda *_: found) as state, \
+                unittest.mock.patch.dict(os.environ, {
+                    "AUTOMATION_LOOP": "research", "HINT": hint,
+                    "EVENT": "workflow_dispatch"}):
+            plan_, out = self.cmd.decide(step or IMPLEMENT, now=SUNDAY_0107)
+        self.state = state
+        return plan_, coordinator.read_text(os.path.join(out, "brief.md"))
+
+    def test_a_feature_turn_proposes_a_design(self):
+        plan_, brief = self.turn({"design": True})
+        self.assertEqual((plan_["agent"], plan_["action"], plan_["branch"]),
+                         ("auto-design", "design", self.BRANCH))
+        self.assertIn("Choose the feature yourself", brief)
+        self.assertIn(f"Push only to the branch `{self.BRANCH}`", brief)
+        self.assertIn("agent=auto-design\n", self.cmd.outputs())
+
+    def test_the_next_turn_is_a_performance_one(self):
+        log = json.dumps({"time": "2026-12-10T00:00:00+00:00", "mode": "live",
+                          "ref": "main", "action": "design", "agent":
+                          "auto-design", "focus": "feature",
+                          "outcome": "success"}) + "\n"
+        plan_, _ = self.turn({"design": True}, log=log)
+        self.assertEqual((plan_["action"], plan_["focus"]),
+                         ("implement", "performance"))
+        self.state.assert_not_called()
+
+    def test_a_phase_of_an_approved_design_is_built(self):
+        find = {"id": "f1"}
+        with unittest.mock.patch.object(coordinator, "gather_finds",
+                                        return_value=[find]), \
+                unittest.mock.patch.object(coordinator, "finds_section",
+                                           return_value="FINDS"):
+            plan_, brief = self.turn({"phase": PHASE})
+        self.assertEqual(
+            (plan_["agent"], plan_["focus"], plan_["phase"], plan_["branch"]),
+            ("auto-research", "feature", "pub-sub/2",
+             "auto/phase-pub-sub-2-42"))
+        self.assertIn('Build phase 2 of 3, "Patterns", of '
+                      "`docs/designs/pub-sub.md`", brief)
+        self.assertIn("`Design-Phase: pub-sub/2`", brief)
+        self.assertNotIn("Take the first one that no open", brief)
+        self.assertNotIn("FINDS", brief)
+        line = coordinator.log_line(plan_, "success", run={}, report={},
+                                    after=None)
+        self.assertEqual(line["phase"], "pub-sub/2")
+
+    def test_the_owner_asks_for_one(self):
+        plan_, brief = self.turn({"design": True}, hint="design:cluster mode",
+                                 step={"action": "upgrade", "pr": None,
+                                       "reason": "behind"})
+        self.assertEqual(plan_["action"], "design")
+        self.assertIn("The owner asks for: cluster mode.", brief)
+        self.cmd.improve.assert_not_called()
+        plan_, _ = self.turn({"waits": "one is open"}, hint="design:cluster")
+        self.assertIsNone(plan_["agent"])
+        self.assertIn("one is open", plan_["reason"])
+
+    def test_without_github_it_stays_a_feature_turn(self):
+        plan_, brief = self.turn(coordinator.RestError("500"))
+        self.assertEqual((plan_["agent"], plan_["focus"]),
+                         ("auto-research", "feature"))
+        self.assertIn("designs: error: reading them", plan_["reason"])
+
+    def test_who_takes_a_step_on_a_design(self):
+        correction = {"branch": "auto/phase-a-2-7", "design": True}
+        code = {"branch": "auto/phase-a-2-7", "design": False}
+        for step, agent in (
+                ({"action": "review", "branch": self.BRANCH},
+                 "auto-design-review"),
+                ({"action": "final-check", "branch": self.BRANCH},
+                 "auto-design-review"),
+                ({"action": "fix", "branch": self.BRANCH}, "auto-design"),
+                ({"action": "ready", "branch": self.BRANCH}, "auto-design"),
+                ({"action": "close", "branch": self.BRANCH}, "auto-design"),
+                ({"action": "fix-ci", "branch": self.BRANCH}, "auto-fix"),
+                (dict(correction, action="review"), "auto-design-review"),
+                (dict(correction, action="fix"), "auto-design"),
+                (dict(code, action="review"), "auto-review"),
+                (dict(code, action="fix"), "auto-fix")):
+            with self.subTest(step=step):
+                step = dict({"design": True}, pr=250, reason="due", **step)
+                plan_ = make_plan(step, head="b" * 40,
+                                  pr_branch=step["branch"])
+                self.assertEqual(plan_["agent"], agent)
+                brief = coordinator.brief(
+                    dict(plan_, loop="review"), step,
+                    coordinator.agent_definition(agent))
+                self.assertEqual("builds a phase of a design" in brief,
+                                 step["branch"] != self.BRANCH and
+                                 agent in ("auto-review", "auto-fix"))
+                self.assertEqual(coordinator.REVIEW_MARKER in
+                                 brief.split("# This run", 1)[1],
+                                 agent in coordinator.REVIEW_AGENTS)
+                self.assertEqual("Push nothing" in brief,
+                                 agent in coordinator.REVIEW_AGENTS)
+
+    def test_codex_takes_no_design_and_no_phase(self):
+        reset = int((MONDAY_1500 + datetime.timedelta(hours=3)).timestamp())
+        log = [dict(record(MONDAY_1500, outcome="usage-limit",
+                           usage_reset=reset))]
+        for step, codex in (
+                (IMPLEMENT, True), (dict(IMPLEMENT, phase=PHASE), False),
+                ({"action": "design", "pr": None, "reason": "due"}, False)):
+            plan_ = make_plan(step, kind="scheduled", log=log, codex_limit=5)
+            self.assertEqual(plan_.get("provider") == "codex", codex, step)
+
+    def test_a_turn_that_finds_nothing_worth_it_is_complete(self):
+        plan_ = {"loop": "research", "action": "design", "pr": None,
+                 "agent": "auto-design", "mode": "live", "key": "k",
+                 "why": "due"}
+        report = {"done": True, "summary": "none", "pr": None,
+                  "ledger": ["2026-12-13 · cluster · too early"]}
+        for change, outcome in (({}, "rejected"), ({"ledger": []},
+                                                   "no-progress"),
+                                ({"done": False}, "no-progress")):
+            self.assertEqual(coordinator.classify(
+                plan_, "success", False, "k", report=dict(report, **change)),
+                outcome)
+
+    def test_its_pull_requests_labels(self):
+        only = [{"filename": "docs/designs/a.md"}]
+        for branch, files, kind in (
+                (self.BRANCH, only, "design"),
+                ("auto/phase-a-2-7", only, "design"),
+                ("auto/phase-a-2-7", only + [{"filename": "server/x.cpp"}],
+                 "feature")):
+            self.assertEqual(coordinator.pr_kind(branch, "", files), kind)
+        self.assertIn("design", coordinator.KIND_LABELS)
 
 
 class AlertTest(unittest.TestCase):

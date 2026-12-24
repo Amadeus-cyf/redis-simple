@@ -138,8 +138,9 @@ def costs(pulls, activity, rates):
                              f"{selected} | {opened} |")
     if any(r.get("agent") for r in activity):
         lines += ["", "| Agent | Completed steps |", "| --- | ---: |"]
-        for agent in ("auto-research", "auto-improve", "auto-review",
-                      "auto-fix", "auto-implement"):
+        for agent in ("auto-research", "auto-design", "auto-improve",
+                      "auto-review", "auto-design-review", "auto-fix",
+                      "auto-implement"):
             rows = [r for r in activity if r.get("agent") == agent]
             if rows:
                 successes = sum(r["outcome"] in coordinator.COMPLETED for r in rows)
