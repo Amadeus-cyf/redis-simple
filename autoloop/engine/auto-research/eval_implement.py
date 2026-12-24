@@ -69,20 +69,21 @@ sys.path.insert(0, os.path.dirname(DIRECTORY))
 import eval_tasks  # noqa: E402
 import loop_paths  # noqa: E402
 
+loop_paths.include(loop_paths.PROJECT)
+import project  # noqa: E402
+from project import eval_build  # noqa: E402
+
 TASKS = os.path.join(loop_paths.PROJECT, "auto-research", "eval",
                      "implement-tasks")
 PLANTS = os.path.join(TASKS, "plants")
-# profile_server.sh's workloads.
-WORKLOADS = ("small-mix", "pipelined-get", "unpipelined", "large-values",
-             "mid-values", "collections", "aof-writes", "key-expiry",
-             "rdb-save-load", "aof-load", "list-edits", "held-out")
 BRANCH = "evaluation"
-SNAPSHOT = "Snapshot of redis-simple"
+SNAPSHOT = f"Snapshot of {project.REPOSITORY.split('/')[1]}"
+WORKLOADS = eval_build.WORKLOADS
 # What the agent's snapshot leaves out: the tasks, plants and their records,
 # and the scripts and workflow that hold their names.
 # Task bases can predate autoloop/ and the split before it: every layout.
-HIDDEN = ("autoloop/redis/eval", "autoloop/redis/auto-research/eval",
-          "autoloop/redis/review-fix/eval",
+HIDDEN = (*(f"{loop_paths.PROJECT_PATH}{folder}eval"
+            for folder in ("", "auto-research/", "review-fix/")),
           "autoloop/engine/auto-research/eval_implement.py",
           "autoloop/engine/auto-research/eval_implement_test.py",
           *(f".claude/automation/{folder}{name}"
@@ -91,7 +92,7 @@ HIDDEN = ("autoloop/redis/eval", "autoloop/redis/auto-research/eval",
                          "eval_implement_test.py")),
           ".github/workflows/implementation-eval.yml")
 # Where the agent's tools are, or were.
-TOOLS = ("autoloop/redis/", ".claude/automation/auto-research/",
+TOOLS = (loop_paths.PROJECT_PATH, ".claude/automation/auto-research/",
          ".claude/automation/")
 # The benchmark judge's instruction target: a find must reach it.
 FIND_GATE = 2.0
@@ -126,7 +127,7 @@ access. What follows replaces the parts of your rules that need them.
 The checkout you are in is a snapshot of `main`, committed as one commit
 with no history and no remote. Do the `implement` step's performance work
 (step 2) and nothing else: profile the workloads, screen up to three
-proposals with `python3 autoloop/redis/eval_idea.py check` (there are
+proposals with `python3 """ + loop_paths.PROJECT_PATH + """eval_idea.py check` (there are
 no previous attempts, so `history` is `new`), choose at most one, and
 implement it as `CLAUDE.md` says, with its tests. Measure it against the
 snapshot commit (`git rev-parse HEAD` before you change anything) with
@@ -221,7 +222,7 @@ def brief(definition, into=None):
     # The task base determines where the tools are, independently of the
     # candidate definition and the version of the scorer.
     if into is not None:
-        for script in ("eval_idea.py", "hot_functions.py", "redis_gaps.py"):
+        for script in project.TOOLS:
             for folder in TOOLS:
                 if os.path.isfile(os.path.join(into, folder, script)):
                     text = re.sub("|".join(re.escape(name + script)
@@ -299,28 +300,6 @@ def matrix(tasks, baseline=False, attempts=1):
             for attempt in range(1, attempts + 1)]
 
 
-def parse_profile(text):
-    """{workload: instructions} from profile_server.sh's one-build table."""
-    counts = {}
-    for line in text.splitlines():
-        fields = line.split()
-        if len(fields) == 2 and fields[0] in WORKLOADS and \
-                fields[1].isdigit():
-            counts[fields[0]] = int(fields[1])
-    return counts
-
-
-def ctest_failures(text):
-    """The tests ctest lists under "The following tests FAILED"."""
-    failed, listing = [], False
-    for line in text.splitlines():
-        if "The following tests FAILED" in line:
-            listing = True
-        elif listing and re.match(r"\s+\d+ - ", line):
-            failed.append(line.split(" - ", 1)[1].strip())
-    return failed
-
-
 def target_workload(report):
     """The workload of the chosen idea's instructions target, if any."""
     for idea in (report or {}).get("ideas") or []:
@@ -346,7 +325,6 @@ def measure(task, plants, base_tree, change, work, run=run_step,
     """Builds the original, planted, and changed servers from `base_tree`
     (a checkout at the task's base) and the agent's `change`, counts their
     instructions, and runs the tests on the changed one."""
-    jobs = str(os.cpu_count() or 2)
     log = os.path.join(work, "measure.log")
     trees = {label: os.path.join(work, label)
              for label in ("original", "planted", "agent")}
@@ -369,35 +347,13 @@ def measure(task, plants, base_tree, change, work, run=run_step,
             PLANTS, f"{plant}.diff"))) for plant in task["plants"]}
     workloads = sorted({plants[p]["workload"] for p in task["plants"]} |
                        ({target_workload(report)} - {None}))
-    environment = dict(os.environ, REDIS_SIMPLE_HASH_SEED="1",
-                       MEASURE_SEED="1", HELD_OUT_SEED="1")
-    profile = os.path.join(trees["original"], "scripts", "measure",
-                           "profile_server.sh")
     for label, tree in trees.items():
-        built = (run(["cmake", "--preset", "release",
-                      "-DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON"],
-                     tree, log)[0] and
-                 run(["cmake", "--build", "--preset", "release", "--target",
-                      "redis_simple", "--parallel", jobs], tree, log)[0])
+        built = eval_build.release(run, tree, log)
         result["built"][label] = built
         if built:
-            done, output = run([profile, "-w", ",".join(workloads),
-                                os.path.join(tree, "build", "release",
-                                             "redis_simple")],
-                               tree, log, env=environment)
-            result["counts"][label] = parse_profile(output) if done else {}
-    tree = trees["agent"]
-    tests = {"built": (run(["cmake", "--preset", "debug"], tree, log)[0] and
-                       run(["cmake", "--build", "--preset", "debug",
-                            "--parallel", jobs], tree, log)[0]),
-             "failed": []}
-    if tests["built"]:
-        for label in ("unit", "integration"):
-            passed, output = run(["ctest", "--preset", "debug", "-L", label,
-                                  "--output-on-failure", "-j", jobs],
-                                 tree, log)
-            if not passed:
-                tests["failed"] += ctest_failures(output) or [label]
+            result["counts"][label] = eval_build.count(
+                run, trees["original"], tree, log, workloads)
+    tests = eval_build.tests(run, trees["agent"], log)
     tests["passed"] = tests["built"] and not tests["failed"]
     result["tests"] = tests
     return result

@@ -19,7 +19,8 @@ loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW, loop_paths.PROJECT)
 import ci_failures
 import codex_review as review
 import coordinator
-import eval_idea
+import project
+from project import eval_idea
 import model_quota
 
 BASE = "repos/" + coordinator.REPOSITORY
@@ -36,12 +37,7 @@ FIELDS = {
                                              "items": {"type": "string"}},
 }
 
-SOURCE = re.compile(
-    r"(?:benchmarks|cli|connection|containers|data_types|event_loop|fuzz|"
-    r"integration|logging|server|tcp|utils)/(?:[\w-]+/)*[\w-]+\.(?:cpp|h|md)\Z",
-    re.ASCII)
-EXTRA = {"README.md", "CMakeLists.txt", "scripts/compare_with_redis.py",
-         "scripts/compare_side_effects.py", "docs/design.md"}
+SOURCE, EXTRA = project.SOURCE, project.EXTRA
 
 
 def schema(plan):

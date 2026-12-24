@@ -163,7 +163,7 @@ under **Round <k>, checked** with '- k.i: verified in <commit>' or
 '- **should-fix** path:line ...' per issue. Only must-fixes on a final round.
 For clean, include benchmark evidence if applicable, rounds and what is
 left for the owner, or explicitly say nothing. Use blocked if you
-cannot verify a requirement, including Redis feature parity, prior fixes,
+cannot verify a requirement, including feature parity, prior fixes,
 test evidence or an incomplete diff. Never claim to have run tests.
 """)
 

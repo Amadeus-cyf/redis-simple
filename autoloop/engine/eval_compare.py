@@ -38,7 +38,7 @@ import sys
 
 import loop_paths
 
-loop_paths.include(loop_paths.REVIEW)
+loop_paths.include(loop_paths.REVIEW, loop_paths.PROJECT)
 import coordinator  # noqa: E402
 import eval_transcript  # noqa: E402
 import model_quota  # noqa: E402
@@ -46,6 +46,7 @@ import review_body  # noqa: E402
 import review_step  # noqa: E402
 from eval_transcript import squeezed  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
+from project import eval_briefs  # noqa: E402
 from review_loop import Writer  # noqa: E402
 
 REPOSITORY = review_step.REPOSITORY
@@ -107,8 +108,7 @@ PROOF_BRIEF = """\
 Reviewers raised the points below about one change to this repository. It is
 checked out at the change's last commit, and `git diff origin/main...HEAD`
 shows the change. Find out for each point whether it is true. You have no
-network. You may build, run and write tests, and undo what you change. The
-latest Redis is on your PATH, to compare replies with.
+network. You may build, run and write tests, and undo what you change. """ + eval_briefs.REFERENCE + """
 
 Report one answer for each id, as the schema says. A report that skips an id
 does not count.

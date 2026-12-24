@@ -1,4 +1,4 @@
-"""Choose a single new upgrade, Redis feature or optimization."""
+"""Choose a single new upgrade, feature or optimization."""
 
 import re
 

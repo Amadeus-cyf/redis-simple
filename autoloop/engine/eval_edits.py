@@ -36,7 +36,7 @@ import eval_tasks
 import loop_paths
 
 loop_paths.include(loop_paths.RESEARCH, loop_paths.PROJECT)
-import eval_commands  # noqa: E402
+from project import eval_build, eval_commands  # noqa: E402
 
 BASE = "d59402184afd8bfe24480fb0e4ea709c314489a9"
 HERE = Path(__file__).resolve().parent
@@ -52,17 +52,13 @@ SCHEMA = {
         "properties": {key: {"type": "string"} for key in FIELDS}}}},
 }
 OUTCOMES = ("passed", "failed", "invalid", "unavailable")
-IMAGE = "redis-simple-edit-check"
+IMAGE = eval_build.IMAGE
 CONTAINER = ("docker", "run", "--pull=never", "--read-only",
              "--user=65534:65534", "--cap-drop=ALL",
              "--security-opt=no-new-privileges", "--pids-limit=128",
              "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=3g",
              "--workdir", "/tmp")
-DOCKERFILE = """\
-FROM ubuntu:26.04
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
-    -y --no-install-recommends build-essential cmake python3
-"""
+DOCKERFILE = eval_build.DOCKERFILE
 
 
 def names():
@@ -396,11 +392,8 @@ def verify(case, source):
         for path, content in files.items():
             if (source / path).read_text() != content:
                 (source / path).write_text(content)
-        subprocess.run(["cmake", "--build", source / "build", "--target",
-                        "redis_simple", "-j", "8"], check=True,
-                       stdout=subprocess.DEVNULL)
         try:
-            eval_commands.check(source / "build/redis_simple", case["checks"])
+            eval_commands.check(eval_build.again(source), case["checks"])
             passed[name] = matches(case, files)
         except (ValueError, OSError) as error:
             print(f"  {case['name']}, {name}: {error}")

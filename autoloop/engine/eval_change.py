@@ -79,11 +79,14 @@ import sys
 
 import loop_paths
 
+loop_paths.include(loop_paths.PROJECT)
+import project  # noqa: E402
+
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../.."))
 RUBRIC = os.path.join(loop_paths.PROJECT, "eval", "change-rubric.md")
 TASKS = os.path.join(loop_paths.PROJECT, "eval", "change-tasks")
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = project.REPOSITORY
 # What a change must touch to be graded, and all of it that a run is
 # shown: what decides, briefs, runs, or judges the automation, with the two
 # scripts that decide what CI builds and what the benchmark measures. It
@@ -119,7 +122,7 @@ EVALUATIONS = (
      "-f definition_ref={head}"),
     (".claude/agents/auto-research.md", "implementation-eval.yml",
      "-f definition_ref={head} -f baseline=true"),
-    ("autoloop/redis/eval/change-rubric.md", "change-eval.yml",
+    (loop_paths.PROJECT_PATH + "eval/change-rubric.md", "change-eval.yml",
      "-f rubric_ref={head} -f baseline=true"),
 )
 # The `path` of a quote from the title or body.
@@ -839,7 +842,7 @@ def pull_scorecard(task, summary, paths=(), use=None):
     lines = [title, "",
              "A model read the change against [the rubric]"
              f"(https://github.com/{REPOSITORY}/blob/main/"
-             "autoloop/redis/eval/change-rubric.md) "
+             f"{loop_paths.PROJECT_PATH}eval/change-rubric.md) "
              f"{runs} time{'s' if runs != 1 else ''}. A flag is a pointer "
              "for the owner, not a verdict, and nothing waits on it.", "",
              "| Dimension | Flag when the change | Flagged in |",

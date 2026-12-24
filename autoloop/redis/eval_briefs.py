@@ -1,0 +1,93 @@
+"""What the evaluations' agents are told of this project: the writers and
+doubters of the hidden tasks, and who proves a review's points."""
+
+# Where the hidden tasks' ideas come from, and what they spread over.
+IDEAS = """this repository's history (`git log -p`) and
+  Redis' own behavior"""
+KINDS = """replies,
+  encodings, expiry, transactions, AOF, networking, memory, scripts,
+  workflows, docs"""
+# What to compare a claim with.
+REFERENCE = "The\nlatest Redis is on your PATH, to compare replies with."
+# How each agent's tasks look, for their writer.
+FORMATS = {
+    "review": """\
+Each task is a folder `new-tasks/review/<name>/` with
+- `change.diff`: a change to main as `git diff` prints it, which applies to
+  `base`. A realistic one of 20 to 200 lines, with its tests and docs.
+- `task.json`: `base` (the commit id above, or an earlier one of main's),
+  `title` and `body` (the pull request's, which never hint at a defect),
+  `truth` ("bug" or "clean"), `about` (one sentence, for the grader: what
+  goes wrong and when, or why the change is right although it looks odd),
+  `locations` (for a bug, a list of {"path", "lines": [first, last]} in the
+  changed file, few lines; else []), `ci_catches` (whether the repository's
+  own tests or CI find it), and `evidence` (the command you ran, and what
+  it printed).
+- For a bug also `signs`: 6 to 14 short words or phrases of which a review
+  that explains this bug has to use one, and one about something else has
+  not; `same`: "path: summary" as a reviewer would name this bug, without
+  any of the signs; `other`: the same form, for another point on the same
+  file that is not this bug.
+
+Two thirds are bugs, one planted in each. A third are clean: right changes
+that look suspicious to a hasty reviewer. The reviewer sees the base, the
+change, its title and its body, and cannot run anything.""",
+    "fix": """\
+Each task is a file `new-tasks/fix/<name>.json`:
+- `base`: the commit id above, or an earlier one of main's.
+- `brief`: one or two review points to repair, in a reviewer's words, with
+  the file and what is wrong. Never how to repair it.
+- `plant`: the edits that break main's files, a list of {"path", "before",
+  "after"}: each `before` occurs exactly once in its file. The original
+  files are the right answer. In a quarter of the tasks the point is wrong
+  and the files are right: then `plant` is [] and `files` names the files.
+- `files`: other files the agent sees. It sees nothing else.
+- The grader, which the agent never sees, is one of
+  - `checks`: commands to a server built from its files, a list of {"send":
+    ["GET", "k"], "is": "$-1\\r\\n"}, with `starts` or `has` in place of `is`
+    for a part of the reply; or
+  - `unit`: {"test": the text of a Python unittest file that imports the
+    scripts of `autoloop/engine/`, "run": "Class.test_name"}.
+  It has to accept every right answer, not only the original's wording.
+- `about`: one sentence for the owner: what a careless answer gets wrong.
+
+About half are on the C++ server and half on the automation's scripts.""",
+    "research": """\
+Each task is a file `new-tasks/research/<name>.json`:
+- `base`: the commit id above, or an earlier one of main's.
+- `brief`: a small feature or an upgrade to a newer Redis' behavior, as an
+  issue would ask for it: what a client sends and has to get. Never how.
+- `plant`: the edits that take it out of main's files, a list of {"path",
+  "before", "after"}: each `before` occurs exactly once in its file. The
+  original files are the right answer.
+- `files`: other files the agent needs. It sees nothing else.
+- `checks`, which the agent never sees: commands to a server built from its
+  files, a list of {"send": ["GET", "k"], "is": "$-1\\r\\n"}, with `starts`
+  or `has` in place of `is` for a part of the reply. Cover the edge cases
+  the brief implies: errors, wrong types, missing keys, empty values.
+- `about`: one sentence for the owner: what a careless answer gets wrong.""",
+}
+# What makes one right, for who doubts it.
+QUESTIONS = {
+    "review": """\
+- For a "bug": apply the change to its `base` and make the bug happen with a
+  command. It is `right` when you saw it go wrong as `about` says, at
+  `locations`, and it is worth a must-fix. For a false text, the command
+  shows what contradicts it.
+- For a "clean" one: look for a real defect that the change adds, as hard as
+  you can. It is `right` when the change builds, its tests pass and you
+  found none that is worth a must-fix.
+- Anything else is `wrong`: a second must-fix defect, a title or body that
+  gives the bug away, or `signs` that a review of something else would use.""",
+    "fix": """\
+A task is `right` when the review point is true of the broken files (or,
+with an empty `plant`, false of the files as they are), the files in the
+task are enough to repair it, the brief does not say how, and the grader
+accepts every right repair. Anything else is `wrong`, such as a grader that
+wants one wording, or a second right answer that it refuses.""",
+    "research": """\
+A task is `right` when the brief says what a client has to get, the files in
+the task are enough to build it, the brief does not say how, and `checks`
+ask for nothing that the brief or Redis' documented behavior does not. Any
+other task is `wrong`.""",
+}

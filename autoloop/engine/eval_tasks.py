@@ -20,7 +20,7 @@ check for harm, so one extra file could take main's task out of it.
 Usage:
   eval_tasks.py take --evaluation NAME --candidate COMMIT --into DIR
       writes the files COMMIT adds under the evaluation's task folders to
-      DIR/tasks, by their path under autoloop/redis, {task: why} for
+      DIR/tasks, by their path under the project's folder, {task: why} for
       what it refuses to DIR/refused.json, and both commits to
       DIR/commits.txt
 """
@@ -36,7 +36,7 @@ import tempfile
 import loop_paths
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-PREFIX = "autoloop/redis/"
+PREFIX = loop_paths.PROJECT_PATH
 FOLDERS = {
     "review-eval": ("review-fix/eval/review-tasks/",),
     "edit-eval": ("review-fix/eval/edit-tasks/",
@@ -130,7 +130,7 @@ def checked(path, content, cwd=DIRECTORY, evaluation=""):
 
 def problem(evaluation, name, files, cwd=DIRECTORY):
     """Why a new task may not run, or None. `files` is its files, by their
-    path under autoloop/redis. It has to hold together, and it may not
+    path under the project's folder. It has to hold together, and it may not
     be one that an instruction can dictate, or that asks for nothing."""
     loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH,
                        loop_paths.PROJECT)
@@ -196,7 +196,7 @@ def named(path, folders):
 
 
 def added(evaluation, candidate, cwd=DIRECTORY):
-    """({path under autoloop/redis: content}, {task: why}, [path]): the
+    """({path under the project's folder: content}, {task: why}, [path]): the
     files of each task the commit has and HEAD does not, the tasks refused,
     and the files left out since main has a task of their name, in any of
     the evaluation's folders. A planted slowdown is main's to add: nothing

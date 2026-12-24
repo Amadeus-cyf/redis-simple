@@ -23,10 +23,10 @@ this script and hidden-check.yml run there, called by its own check.yml.
            pairs right whose answer is known
   verdict  a one-sided Fisher test at 5% for each count. Worse on one is
            "fail". Anything else is "no clear harm found", or "better"
-  posted   on the head, by REDIS_SIMPLE_STATUS_TOKEN, only when POST is on
+  posted   on the head, by the token project.STATUS_TOKEN names, only when POST is on
 
 Usage (HIDDEN_HOME is a checkout of the private repository, and this file is
-in one of redis-simple's main with its history):
+in one of the public repository's main with its history):
   eval_hidden.py check
   eval_hidden.py exposed
   eval_hidden.py plan --results DIR --into DIR [--agent A] [--only TASK ...]
@@ -60,10 +60,11 @@ import eval_edits  # noqa: E402
 import eval_review  # noqa: E402
 import improve_step  # noqa: E402
 import models  # noqa: E402
+import project  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import Rest  # noqa: E402
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = project.REPOSITORY
 AGENTS = {"review": "auto-review", "fix": "auto-fix",
           "research": "auto-research"}
 LOOPS = {"fix": "review-fix", "research": "auto-research"}
@@ -439,13 +440,13 @@ def status(verdicts):
 
 
 def post(head, state, text):
-    """One commit status on redis-simple, or an error that ends the job."""
+    """One commit status on the public repository, or an error that ends the job."""
     body = json.dumps({"state": state, "context": CONTEXT,
                        "description": text})
     done = subprocess.run(
         ["gh", "api", "-X", "POST", f"repos/{REPOSITORY}/statuses/{head}",
          "--input", "-"], input=body, text=True, capture_output=True,
-        env=dict(os.environ, GH_TOKEN=os.environ["REDIS_SIMPLE_STATUS_TOKEN"]),
+        env=dict(os.environ, GH_TOKEN=os.environ[project.STATUS_TOKEN]),
         check=False)
     if done.returncode:
         raise RuntimeError("the status was not posted: " +

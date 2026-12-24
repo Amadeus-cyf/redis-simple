@@ -98,14 +98,15 @@ import change_judge  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
 import improve_step  # noqa: E402
-import eval_idea  # noqa: E402
+import project  # noqa: E402
+from project import briefs, eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = project.REPOSITORY
 # The owner's request to release a held pull request. A label is GitHub
 # state, so it outlasts the run that should honor it: GitHub keeps one
 # waiting run per concurrency group and drops the one before it, inputs
@@ -228,8 +229,7 @@ ALERT_STREAK = 3
 ALERT_LABEL = "auto-research-alert"
 STREAK_OUTCOMES = FAILED | {"decide-error"}
 # What an implementation run works on, in turns (the owner's choice): a
-# command the latest Redis has and this server lacks (redis_gaps.py), or a
-# performance idea. A turn passes once a run's agent finished, whatever it
+# feature the project lacks, or a performance idea. A turn passes once a run's agent finished, whatever it
 # did; a run that a usage limit or a cancel cut short keeps its turn.
 FOCUSES = ("feature", "performance")
 TURN_TAKEN = frozenset({"success", "no-progress", "failure", "dry-run", "rejected"})
@@ -245,14 +245,11 @@ KIND_LABELS = {
     "performance": ("autoresearch: performance", "0e8a16",
                     "An optimization the auto-research automation measured"),
     "feature": ("autoresearch: feature", "1d76db",
-                "A Redis command or option the auto-research automation "
-                "added"),
+                briefs.KINDS["feature"]),
     "design": ("autoresearch: design", "bfdadc",
-               "The design of a large Redis feature, or a correction to "
-               "one, for the owner to approve"),
+               briefs.KINDS["design"]),
     "upgrade": ("autoresearch: upgrade", "fbca04",
-                "An upgrade (Redis, the toolchain, a dependency) the "
-                "auto-research automation opened"),
+                briefs.KINDS["upgrade"]),
     "other": ("autoresearch: other", "c5def5",
               "Docs, tests, style, or another change the auto-research "
               "automation opened"),
@@ -275,7 +272,7 @@ FORMER_KIND_LABELS = {"autoresearch: ci fix"}
 
 ATTRIBUTION = (
     f"Co-Authored-By: {models.title(models.live())} <noreply@anthropic.com>",
-    "Co-Authored-By: 久遠寺有珠 <43771138+Amadeus-cyf@users.noreply.github.com>",
+    project.OWNER_TRAILER,
 )
 PR_FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 REVIEW_MARKER = "<!-- auto-research:routine -->"
@@ -366,53 +363,6 @@ CODE_ATTRIBUTION = """\
   {footer}"""
 
 
-FOCUS_BRIEFS = {
-    "feature": """\
-## This run's focus: a Redis feature
-
-Research runs take turns between a feature from the latest Redis and
-a performance idea, and this one is a feature run. Run
-`python3 autoloop/redis/redis_gaps.py --limit 20`: it lists the commands
-the latest Redis has and this server lacks, in the families it covers,
-newest first. Take the first one that no open or closed `auto/` pull
-request, the ledger, or "Tried and rejected" already covers, and follow
-your definition's rules for a Redis feature. When it lists nothing you can
-take, do a performance idea instead and say so in your summary.""",
-    "performance": """\
-## This run's focus: performance
-
-Research runs take turns between a feature from the latest Redis and
-a performance idea, and this one is a performance run: step 2's
-performance work. When no idea passes the screen, add a Redis feature
-instead (`python3 autoloop/redis/redis_gaps.py`, the first gap no pull
-request or note covers) and say so in your summary.""",
-}
-
-PHASE_BRIEF = """\
-## This run's work: one phase of an approved design
-
-Build phase {number} of {of}, "{title}", of `{path}`, and nothing of a later
-phase. The owner approved the design by merging it, so its feature may need
-what your definition leaves to the owner (replication, cluster, a new
-command family). Do not look for another idea.
-
-1. Read the whole design, and the merged pull requests of its earlier
-   phases. If main has this phase already, only its `Status` line is wrong:
-   correct that, as in step 4.
-2. Do what the phase's `Adds` says, by your definition's rules for a Redis
-   feature, and make each of its `Checks` a test that runs in CI. Compare
-   with the latest Redis wherever both can answer.
-3. In the same pull request, set the phase's `Status` line to `built`. Put
-   `Design-Phase: {design}/{number}` on a line of its own in the body. If a
-   detail of the design turned out wrong, correct it there too, and say so
-   under `## Design changes` with the evidence.
-4. If the design is wrong in what a later phase needs, or in its scope,
-   build nothing. Open the pull request with the corrected design alone,
-   titled `[autoresearch] Design: ...`, and the evidence. The design's
-   reviewers take it, and a later run builds the phase.
-
-designs.py chose the phase on this feature turn: a recheck by next_step.py
-that says `implement` leaves it standing."""
 PHASE_REVIEW = """\
 This pull request builds a phase of a design that the owner approved:
 `Design-Phase:` in its body names it, and the design is in `docs/designs/`.
@@ -421,17 +371,9 @@ when it does not hold: it does what the phase's `Adds` says and nothing of a
 later phase, each of the phase's `Checks` is a test that runs in CI, the
 phase's `Status` line is `built`, and `## Design changes` gives evidence for
 every other change to the design."""
-DESIGN_BRIEF = """\
-## This run's work: the design of a large Redis feature
-
-{what} This lists what the latest Redis has and this server lacks, by area:
-`python3 autoloop/redis/redis_gaps.py --areas`. A note that
-says only that an area waits for the owner, or needs what this server lacks,
-is no reason against a design: a design is how the owner is asked. Open the
-pull request with the design alone, then stop: its review is a separate
-run's. designs.py chose this step on a feature turn: a recheck by
-`next_step.py --loop research` that says `implement` leaves it standing."""
-
+FOCUS_BRIEFS = briefs.FOCUS
+PHASE_BRIEF = briefs.PHASE
+DESIGN_BRIEF = briefs.DESIGN
 SMOKE_BRIEF = """\
 The auto-research coordinator started you in GitHub Actions to check that
 its agents can work here. Change nothing: no commit, push, comment, review,
@@ -449,9 +391,7 @@ check in `summary`, as `<check>: ok` or `<check>: failed: <error>`. Leave
    GitHub App's (a push with the workflow's own waits for the owner's
    approval before its CI runs).
 5. `git push --dry-run origin HEAD:refs/heads/{branch}` is accepted.
-6. `cmake --version`, `python3 --version`, `clang-format --version` (it must
-   be version 23), and `valgrind --version` each print a version.
-7. `cmake --preset debug` configures the build.
+{tools}
 8. `TZ=JST-9 date '+%F %H:%M'` prints the time in Asia/Tokyo."""
 
 
@@ -995,6 +935,7 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     now = parse_time(plan_["time"])
     if plan_["agent"] == "smoke":
         return SMOKE_BRIEF.format(repository=repository,
+                                  tools=briefs.SMOKE_TOOLS,
                                   branch=plan_["branch"]) + "\n"
     action = decision.get("action")
     if action and (action != plan_["action"] or
@@ -1046,7 +987,7 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
     if plan_["agent"] in CODE_AGENTS:
         lines += [CODE_ATTRIBUTION.format(attribution=attribution, footer=PR_FOOTER)]
     if plan_["agent"] == "auto-research":
-        lines += ["", "Open at most one new PR for an optimization, Redis feature "
+        lines += ["", "Open at most one new PR for an optimization, feature "
                   "or version upgrade. Stop after opening it and marking it ready. "
                   "Never review, repair, close or otherwise change an existing PR. "
                   "Use next_step.py --loop research for any recheck."]
@@ -1694,16 +1635,16 @@ def upstream_check(out):
     next_step.py reports a file it cannot read."""
     path = os.path.join(out, "upstream.json")
     with open(path, "w", encoding="utf-8") as file:
-        run_script(os.path.join(loop_paths.PROJECT, "check_upstream.py"), "--json", stdout=file)
+        run_script(os.path.join(loop_paths.PROJECT, project.UPSTREAM),
+                   "--json", stdout=file)
     return path
 
 
 def pr_kind(branch, body, files):
     """An auto/ pull request's kind (KIND_LABELS), for one its agent did
     not label: a CI fix, a design, a phase of one or an upgrade by its
-    branch, a performance idea by its Benchmark-Targets line, a Redis
-    feature by a command it adds to the command table, and anything else as
-    other."""
+    branch, a performance idea by its Benchmark-Targets line, a feature by
+    what it adds (project.adds_feature), and anything else as other."""
     name = branch.split("/", 1)[-1]
     if name.startswith(("fix-ci-", "fix-flake-")):
         return "ci fix"
@@ -1716,11 +1657,8 @@ def pr_kind(branch, body, files):
         return "upgrade"
     if re.search(r"^Benchmark-Targets:", body or "", re.MULTILINE):
         return "performance"
-    for file in files:
-        if (file.get("filename") == "server/commands/command.cpp" and
-                re.search(r'^\+\s*\w+Command\(\s*"[A-Z]',
-                          file.get("patch") or "", re.MULTILINE)):
-            return "feature"
+    if any(map(project.adds_feature, files)):
+        return "feature"
     return "other"
 
 

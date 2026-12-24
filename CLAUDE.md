@@ -709,6 +709,11 @@ Before committing, run the relevant build and tests.
   `redis-differential-check` cover performance and Redis comparisons,
   `add-command` lists every place a new or changed command touches, and
   `track-redis-release` covers a new Redis release that fails CI.
+- The automation's code is in `autoloop/`. `engine/` works for any
+  repository and never names Redis or this one. What only this project
+  knows is in `redis/`, and the engine imports `redis/project.py` alone
+  (`boundary_test.py`). Put a new fact, limit, agent text, build step or
+  evaluation task on the side it belongs to.
 - Use `evaluate-autoresearch` to screen optimization ideas before coding
   and to evaluate the agent across PRs. Keep forecasts, independent
   judgments of proposals and measured gains separate. A local experiment
@@ -880,8 +885,8 @@ Before committing, run the relevant build and tests.
   only when the bootstrap changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, effort and schedule. Keep `autoloop/README.md` a short
-  overview with links to `auto-research/README.md` for new experiments,
-  `review-fix/README.md` for PR follow-up and `operations.md` for setup,
+  overview with links to `redis/README.md` for new experiments,
+  `engine/review-fix/README.md` for PR follow-up and `operations.md` for setup,
   shared limits, recovery and the optional cloud routine. Keep detailed
   rules with the scripts, agents and prompt.
   `autoloop/engine/review-fix/review_loop.py`, which the review agent runs after
@@ -1248,12 +1253,12 @@ Before committing, run the relevant build and tests.
   runner noise. Keep a path that can change the server binary, its build,
   or the measurement out of that script's "unchanged" list.
 - CI runs only its Quality job for a pull request whose paths nothing
-  builds: Markdown, `LICENSE`, and
-  `.claude/`, all "docs" to `scripts/only_docs_changed.sh` and
+  builds: Markdown, `LICENSE`, `.claude/` and
+  `autoloop/`, all "docs" to `scripts/only_docs_changed.sh` and
   `next_step.py`'s `docs_only`. Quality runs for every change and runs the
   automation's unit tests, so those tests are all that checks a change to
   `autoloop/`. Keep anything a build, test, or other CI job reads
-  out of `.claude/`, and keep every path outside `.claude/` that
+  out of these two folders, and keep every path outside them that
   `next_step.py`'s `BUILT_CODE` matches counted as code by the script.
 - Avoid unrelated refactors while making focused changes.
 - Do not reintroduce stale mock targets that are not part of CTest or normal

@@ -12,9 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import coordinator
 import codex_review as review
 import designs
+import project
 from gh_rest import Rest
 import review_loop
 import review_threads
+from project import briefs
 
 
 def assignment(folder):
@@ -50,9 +52,7 @@ def binary(span):
     return any(line.startswith(b"-\t-\t") for line in numstat.splitlines())
 
 
-# CI's job that runs compare_with_redis.py, compare_side_effects.py, and the
-# AOF and RDB interoperability checks against the latest Redis.
-COMPATIBILITY_CHECK = "Redis Compatibility / Ubuntu"
+COMPATIBILITY_CHECK = project.COMPATIBILITY_CHECK
 EVIDENCE_LIMIT = 4 * 1024 * 1024
 TAG = re.compile(r"🔍 \*\*Review agent\*\* · (?:round \d+ of \d+|final check|LGTM)"
                  r" · head ([0-9a-f]{7,40})")
@@ -139,15 +139,7 @@ review-input/since-review.diff holds the commits since the last reviewed
 head without merges, for checking only the fixes, and
 review-input/merges.diff each merge's resolution against Git's own merge
 (git show --remerge-diff), for a re-check after merges.
-Redis parity without a shell: it is verified when the head's
-"Redis Compatibility / Ubuntu" check succeeded (it runs
-compare_with_redis.py, compare_side_effects.py and the AOF and RDB
-interoperability checks against the latest Redis) and the diff adds cases
-for each new or changed command to both compare scripts and its
-command-family integration test. In place of seeding a mistake, name for
-each new case the wrong reply it would catch. A missing case, or that
-check not successful, is a must-fix.
-Return verdict, Markdown body and threads. Omit tags and conclusion lines.
+""" + briefs.PARITY + """Return verdict, Markdown body and threads. Omit tags and conclusion lines.
 For each numeric id in blocking_threads give exactly one check with that
 id, status (verified, accepted or open) and specific evidence from this
 head. Check only those roots. Return [] if none. For an open issue use
@@ -161,7 +153,7 @@ On the final check only must-fixes block. For clean, include evidence,
 previous findings checked, rounds and anything left for the owner. The
 publisher routes judge changes to the owner. Return blocked if a check
 cannot be verified from the supplied evidence, including a missing diff,
-unverified Redis parity or unresolved threads. Never approve or merge.
+unverified parity or unresolved threads. Never approve or merge.
 """
 
 

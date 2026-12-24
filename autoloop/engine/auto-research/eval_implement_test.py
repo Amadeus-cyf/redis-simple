@@ -231,21 +231,6 @@ class SnapshotTest(unittest.TestCase):
 
 
 class ParseTest(unittest.TestCase):
-    def test_profile_and_ctest_output(self):
-        text = ("workload          instructions\n"
-                "pipelined-get        123456789\n"
-                "collections             1000\n"
-                "callgrind files: /tmp/x\n")
-        self.assertEqual(eval_implement.parse_profile(text),
-                         {"pipelined-get": 123456789, "collections": 1000})
-        ctest = ("90% tests passed, 2 tests failed out of 20\n"
-                 "The following tests FAILED:\n"
-                 "\t  4 - ListpackTest (Failed)\n"
-                 "\t 17 - redis_simple_integration_key (Timeout)\n")
-        self.assertEqual(eval_implement.ctest_failures(ctest),
-                         ["ListpackTest (Failed)",
-                          "redis_simple_integration_key (Timeout)"])
-
     def test_matrix_and_target(self):
         tasks = eval_implement.load_tasks()
         runs = eval_implement.matrix(tasks, baseline=True, attempts=2)

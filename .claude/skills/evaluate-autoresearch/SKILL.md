@@ -24,8 +24,8 @@ planted slowdowns. Use `autoloop/engine/review-fix/` for review tasks
 and CI repairs. For routing changes, test both loops and Codex publication.
 
 ```sh
-python3 -m unittest discover -s autoloop -p 'automation_loops_test.py'
-python3 -m unittest discover -s autoloop -p 'codex_*_test.py'
+python3 -m unittest discover -s autoloop/engine -p 'automation_loops_test.py'
+python3 -m unittest discover -s autoloop/engine -p 'codex_*_test.py'
 ```
 
 ## Screen optimization ideas before coding

@@ -11,8 +11,8 @@
 # build_latest_redis.sh, benchmark.yml, and this script). Everything else
 # cannot: docs, tests and their helpers, the test client library (cli/, which
 # only tests link), the integration and fuzz targets, microbenchmarks, other
-# workflows, other scripts, .claude/, and autoloop/. No paths at all count as a change:
-# the caller could not list them.
+# workflows, other scripts, .claude/, and autoloop/. No paths at all count as
+# a change: the caller could not list them.
 set -euo pipefail
 found=0
 while IFS= read -r path || [[ -n "${path}" ]]; do

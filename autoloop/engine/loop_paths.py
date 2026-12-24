@@ -6,8 +6,10 @@ import sys
 HERE = Path(__file__).resolve().parent
 RESEARCH = str(HERE / "auto-research")
 REVIEW = str(HERE / "review-fix")
-# What only this project knows: its checks, its tasks and project.py.
-PROJECT = str(HERE.parent / "redis")
+# What only this project knows. The engine imports project.py from there and
+# nothing else, and names the folder nowhere but here (boundary_test.py).
+PROJECT_PATH = "autoloop/redis/"        # in the repository
+PROJECT = str(HERE.parents[1] / PROJECT_PATH)
 
 
 def include(*directories):

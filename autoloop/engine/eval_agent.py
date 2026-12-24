@@ -20,7 +20,7 @@ from pathlib import Path
 
 import agent_evidence as evidence
 import coordinator
-import eval_idea
+from project import eval_idea
 from gh_rest import Rest, RestError
 
 

@@ -87,7 +87,7 @@ its own:
 
 How to add a task:
 
-| Evaluation | A new file | Checked by |
+| Evaluation | A new file in `autoloop/redis/` | Checked by |
 | --- | --- | --- |
 | `review-eval` | `review-fix/eval/review-tasks/<task>/task.json` and `change.diff` | `eval_review.py check` |
 | `edit-eval`, fix agent | `review-fix/eval/edit-tasks/<task>.json` | `eval_edits.py check`, then `verify` |
@@ -98,7 +98,7 @@ How to add a task:
 task of main's, in either loop, is left out, and main's runs. One it refuses
 counts as failed for your branch, and the scorecard says why:
 - every task: its `base` is a commit of main, it names only plain files of
-  the repository, none under `.claude/`, and it passes its evaluation's
+  the repository, none under `.claude/` or `autoloop/`, and it passes its evaluation's
   `check`;
 - `review-eval`: a planted bug, not a clean change, whose diff applies to
   its base. It may be in the automation's scripts and docs
@@ -116,9 +116,9 @@ counts as failed for your branch, and the scorecard says why:
 ## Rules
 
 - Follow `CLAUDE.md`, which wins over this file. Run the `pre-pr-check`
-  checks your change needs: for a change under `.claude/`, the
-  automation's tests (`python3 -m unittest discover -s autoloop
-  -p '*_test.py'`), `scripts/check_docs.py`, and the offline check of any
+  checks your change needs: for a change under `.claude/` or
+  `autoloop/`, the automation's tests (`python3 -m unittest discover -s
+  autoloop/engine -p '*_test.py'`, and the same with `autoloop/redis`), `scripts/check_docs.py`, and the offline check of any
   evaluation you add a task to.
 - Change only the automation: `.claude/agents/`, `autoloop/`,
   `.claude/skills/`, `CLAUDE.md` and the docs. Never the server, its

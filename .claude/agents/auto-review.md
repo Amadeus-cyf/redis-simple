@@ -107,8 +107,8 @@ the code around it, and the earlier rounds and their threads.
   head (read `verdict.json` from the run's `verdict` artifact, or the
   verdict line of the workflow's comment, not the run's result or its
   `Benchmark verdict` check: an `incomplete` run passes with a neutral
-  check); not measured when only docs and
-  `.claude/` change. A performance or memory pull request names its gains on a
+  check); not measured when only docs,
+  `.claude/` and `autoloop/` change. A performance or memory pull request names its gains on a
   `Benchmark-Targets:` line and the verdict confirms each; the body's
   tables and verdict section match the run and its head. No regression on
   any platform, in any metric (the judge reads throughput and p50 and p99

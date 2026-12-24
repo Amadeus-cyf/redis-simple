@@ -376,7 +376,7 @@ class NextStepTest(unittest.TestCase):
                             "not-needed")
 
     def test_a_rename_counts_its_old_path(self):
-        # A script moved from scripts/ into .claude/ takes a path CI runs
+        # A script moved from scripts/ into autoloop/ takes a path CI runs
         # away, so its old path makes the pull request code.
         self.files().append({"filename": "autoloop/check.sh"})
         self.assertTrue(self.decide()["docs_only"])
@@ -2346,8 +2346,8 @@ class ServerUnchangedTest(unittest.TestCase):
 class OnlyDocsTest(unittest.TestCase):
     """scripts/only_docs_changed.sh, by which ci.yml skips every job but
     Quality and benchmark.yml skips measuring, as next_step.py calls it.
-    Its "docs" are the paths nothing is built from: Markdown, LICENSE, and
-    .claude/."""
+    Its "docs" are the paths nothing is built from: Markdown, LICENSE,
+    .claude/ and autoloop/."""
 
     SCRIPT = os.path.join(review_step.ROOT, "scripts", "only_docs_changed.sh")
 
@@ -2377,8 +2377,10 @@ class OnlyDocsTest(unittest.TestCase):
                      "server/db/db.cpp", "integration/commands/key_test.cpp",
                      "CMakeLists.txt", "CMakePresets.json", ".clang-tidy",
                      "third_party/mimalloc", ".agents/skills",
-                     # Only the .claude directory at the root is docs.
-                     ".claude", ".claude-old/run.py", "fuzz/.claude/fuzz.cpp"):
+                     # Only the two folders at the root are docs.
+                     ".claude", ".claude-old/run.py", "fuzz/.claude/fuzz.cpp",
+                     "autoloop", "autoloop-old/run.py",
+                     "fuzz/autoloop/fuzz.cpp"):
             with self.subTest(path=path):
                 self.assertFalse(self.docs(path))
                 self.assertFalse(self.docs(

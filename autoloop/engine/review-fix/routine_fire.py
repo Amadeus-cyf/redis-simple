@@ -105,11 +105,15 @@ import urllib.request
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.PROJECT)
 import ci_failures  # noqa: E402
+import project  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = project.REPOSITORY
 BRANCH = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}"
 PAYLOAD = re.compile(r"((ci-failure|gate-passed) run \d{1,20} attempt "
                      r"\d{1,3} workflow (ci|benchmark)|pr-event pr \d{1,10} "

@@ -83,14 +83,18 @@ import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.PROJECT)
 import designs  # noqa: E402
+import project  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 from review_body import (CHECKS, HEADING, SEVERITIES,  # noqa: E402
                          TAGGED_ITEM, body_checks, body_points,
                          severity_name)
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = project.REPOSITORY
 # Not the agent kit's `<!-- review-loop -->`: a session's own loop may keep
 # that comment on the same pull request, and neither must edit the other's.
 MARKER = "<!-- auto-research:review-loop -->"

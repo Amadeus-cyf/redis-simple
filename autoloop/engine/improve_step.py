@@ -139,12 +139,12 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              "autoloop/engine/improve_evals.py",
              "autoloop/engine/improve_units.py",
              "autoloop/engine/loop_paths.py",
-             "autoloop/engine/models.py")
+             "autoloop/engine/models.py",
+             loop_paths.PROJECT_PATH + "project.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.
-EVAL_INPUTS = ("autoloop/redis/eval/",
-               "autoloop/redis/review-fix/eval/",
-               "autoloop/redis/auto-research/eval/")
+EVAL_INPUTS = tuple(loop_paths.PROJECT_PATH + folder for folder in (
+    "eval/", "review-fix/eval/", "auto-research/eval/"))
 # The evaluations' scorers and the sandbox their agent runs in
 # (eval_sandbox.sh). Their tests may change with what they test.
 SCORER = re.compile(r"autoloop/(?:[\w-]+/){1,2}eval_\w+\.(?:py|sh)")

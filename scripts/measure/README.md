@@ -221,7 +221,7 @@ move more:
   pull request cancels an older one.
 - **Not measured:** a pull request that cannot change the server or how it
   is measured (`scripts/server_unchanged.sh`), such as docs, tests, the test
-  client, `.claude/`, or other workflows. Two identical servers on shared
+  client, `.claude/`, `autoloop/`, or other workflows. Two identical servers on shared
   runners only show noise, such as a p99 35% apart. The scripts that measure
   and judge come from `main`, never from the pull request.
 

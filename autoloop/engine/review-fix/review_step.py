@@ -17,31 +17,32 @@ import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.PROJECT)
 import ci_failures  # noqa: E402
 import designs  # noqa: E402
+import project  # noqa: E402
 import review_body  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = project.REPOSITORY
 BRANCH_PREFIX = "auto/"
 # Review rounds by changed lines (additions plus deletions): 3 up to 300,
 # 5 up to 1000, and MAX_ROUNDS above. With N rounds, a pull request gets at
 # most N + 1 reviews and N fixes (counted()).
 ROUNDS_BY_SIZE = ((300, 3), (1000, 5))
 MAX_ROUNDS = 7
-# The files benchmark.yml's setup job treats as editing the judge.
-JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
-                         r"|\.github/workflows/benchmark\.yml$)")
+JUDGE_PATHS = project.JUDGE_PATHS
 # What the compilers build ("built_code" in the decision). Narrower than
 # the code that only_docs() asks about, which also counts what CI runs or
 # reads (scripts/, .github/): a pull request that changes only scripts
 # builds nothing, but still gets CI's whole matrix and a benchmark.
-# Outside .claude/, every path this matches is code to only_docs() too
-# (next_step_test.py). Nothing builds what is under .claude/, so the script
-# counts all of it as docs, even a .claude/tools/probe.cpp this matches.
-BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
-                        r"|^CMakePresets\.json$|^cmake/|^third_party/)")
+# Outside .claude/ and autoloop/, every path this matches is code to
+# only_docs() too (next_step_test.py). Nothing builds what is under these
+# two, so the script counts all of it as docs, even a .claude/tools/probe.cpp this matches.
+BUILT_CODE = project.BUILT_CODE
 CI_WORKFLOW = ".github/workflows/ci.yml"
 BENCHMARK_WORKFLOW = ".github/workflows/benchmark.yml"
 BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
@@ -614,7 +615,7 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
 def only_docs(names, root):
     """scripts/only_docs_changed.sh's answer for these files. "Docs" there,
     and in the docs_only key, means the paths nothing is built from:
-    Markdown, LICENSE, and .claude/. CI then runs only its Quality job, and
+    Markdown, LICENSE, .claude/ and autoloop/. CI then runs only its Quality job, and
     the benchmark measures nothing."""
     script = os.path.join(root, "scripts", "only_docs_changed.sh")
     result = subprocess.run([script], input="\n".join(names) + "\n",

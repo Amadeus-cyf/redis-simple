@@ -65,6 +65,7 @@ read is listed in "ci_errors", and that part of the scan is skipped.
 
 import datetime
 
+import project
 from gh_rest import RestError
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
@@ -88,19 +89,7 @@ VERDICT_STEPS = frozenset({VERDICT_STEP, 'Fail unless the verdict is "pass"'})
 # no steps, as a job no runner took has none, so classify() and
 # scripts/rerun_unacquired_jobs.sh both leave it out by this name.
 VERDICT_CHECK = "Benchmark verdict"
-# Steps whose outcome a rerun of the same commit does not change. A test
-# step is left out: a test can fail now and then. So is "Build Redis",
-# which downloads Redis.
-DETERMINISTIC_STEPS = frozenset({
-    "Check clang-format", "Configure compile commands", "Run clang-tidy",
-    "Test the benchmark judge", "Test the automation's scripts",
-    "Configure debug build", "Build debug target", "Build debug targets",
-    "Configure release build", "Build release targets",
-    "Configure sanitizer build", "Build sanitizer targets",
-    "Configure ThreadSanitizer build", "Build ThreadSanitizer targets",
-    "Build server", "Configure fuzz build", "Build fuzz targets",
-    "Build base and head",
-})
+DETERMINISTIC_STEPS = project.DETERMINISTIC_STEPS
 # GitHub's own steps around a job's: their failures are not the repository's.
 GITHUB_STEPS = frozenset({"Set up job", "Complete job"})
 RERUN_GRACE_MINUTES = 20

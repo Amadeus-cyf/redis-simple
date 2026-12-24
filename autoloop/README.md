@@ -10,6 +10,17 @@
 | [Weekly improvement](redis/README.md#weekly-improvement) | [auto-research.yml](../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
 | [Operator guide](operations.md) | [automation.yml](../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
 
+**Where the code is.** The agents and skills are in
+[.claude](../.claude/agents/), and everything they run is here:
+
+| Folder | What it holds |
+| --- | --- |
+| [engine/](engine/loop_paths.py) | The loops for any repository: steps, limits, reviews, reports and evaluations. It never names Redis. |
+| [redis/](redis/README.md) | What only this project knows: its facts and limits ([project.py](redis/project.py)), what its agents are told ([briefs.py](redis/briefs.py), [eval_briefs.py](redis/eval_briefs.py)), how it is built and measured ([eval_build.py](redis/eval_build.py)), the scripts that find work, and the evaluations' tasks. |
+
+The engine imports `project.py` and nothing else from `redis/`.
+[boundary_test.py](engine/boundary_test.py) checks both rules.
+
 **Who opened a PR** shows in its title and label:
 
 | Title | Label | What it changes |
@@ -261,7 +272,7 @@ that a change is good: the review and the owner judge that.
 
 | Evaluation | A new task is refused when |
 | --- | --- |
-| Every one | It fails the evaluation's own `check`, names a commit that is not main's, or a path outside the checkout or under `.claude/` |
+| Every one | It fails the evaluation's own `check`, names a commit that is not main's, or a path outside the checkout or under `.claude/` or `autoloop/` |
 | review-eval | It is a clean change (as a proof), or its diff does not apply. Scripts and docs of `autoloop/` are allowed |
 | edit-eval | It is graded by a text (`exact`, `requires`), plants nothing, or its replies do not tell broken from good, as when CMake does not configure the files |
 | implementation-eval | It brings its own slowdown, or `best` is not every plant that costs 2% or more |
@@ -325,5 +336,6 @@ The last command runs offline, including both directories' tests.
 ```sh
 python3 autoloop/engine/next_step.py --loop research --max-auto 2
 python3 autoloop/engine/next_step.py --loop review --max-auto 2 --alternatives 4
-python3 -m unittest discover -s autoloop -p '*_test.py'
+python3 -m unittest discover -s autoloop/engine -p '*_test.py'
+python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 ```

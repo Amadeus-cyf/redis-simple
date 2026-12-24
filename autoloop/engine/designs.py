@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Large Redis features: a design first, then one pull request a phase.
+"""Large features: a design first, then one pull request a phase.
 
 A feature too large for one pull request (replication, cluster, a new
 command family) starts as docs/designs/<name>.md, on a pull request of its
@@ -37,6 +37,11 @@ import re
 import sys
 from pathlib import Path
 
+import loop_paths
+
+loop_paths.include(loop_paths.PROJECT)
+import project  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 FOLDER = "docs/designs"
 DESIGN_PREFIX = "auto/design-"
@@ -51,8 +56,7 @@ EVERY = datetime.timedelta(days=14)
 # without a phase's pull request before the phase waits for the owner.
 FAILURES = 2
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-SECTIONS = ("Goal", "Left out", "How Redis does it", "How this server does it",
-            "Risks", "Phases")
+SECTIONS = project.DESIGN_SECTIONS
 FIELDS = ("Status", "Needs", "Adds", "Checks")
 STATUSES = ("planned", "built")
 

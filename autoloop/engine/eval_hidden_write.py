@@ -45,7 +45,9 @@ import eval_hidden as hidden
 import eval_edits
 import eval_review
 import eval_transcript
+import loop_paths
 import models
+from project import eval_briefs
 
 COUNTS = {"review": 24, "fix": 12, "research": 8}
 # With fewer left, the old tasks stay. Reviews have a number for each
@@ -60,66 +62,11 @@ PUBLIC_TASKS = {
     "fix": ("review-fix/eval/edit-tasks", "auto-research/eval/edit-tasks"),
     "research": ("review-fix/eval/edit-tasks",
                  "auto-research/eval/edit-tasks")}
-FORMATS = {
-    "review": """\
-Each task is a folder `new-tasks/review/<name>/` with
-- `change.diff`: a change to main as `git diff` prints it, which applies to
-  `base`. A realistic one of 20 to 200 lines, with its tests and docs.
-- `task.json`: `base` (the commit id above, or an earlier one of main's),
-  `title` and `body` (the pull request's, which never hint at a defect),
-  `truth` ("bug" or "clean"), `about` (one sentence, for the grader: what
-  goes wrong and when, or why the change is right although it looks odd),
-  `locations` (for a bug, a list of {"path", "lines": [first, last]} in the
-  changed file, few lines; else []), `ci_catches` (whether the repository's
-  own tests or CI find it), and `evidence` (the command you ran, and what
-  it printed).
-- For a bug also `signs`: 6 to 14 short words or phrases of which a review
-  that explains this bug has to use one, and one about something else has
-  not; `same`: "path: summary" as a reviewer would name this bug, without
-  any of the signs; `other`: the same form, for another point on the same
-  file that is not this bug.
-
-Two thirds are bugs, one planted in each. A third are clean: right changes
-that look suspicious to a hasty reviewer. The reviewer sees the base, the
-change, its title and its body, and cannot run anything.""",
-    "fix": """\
-Each task is a file `new-tasks/fix/<name>.json`:
-- `base`: the commit id above, or an earlier one of main's.
-- `brief`: one or two review points to repair, in a reviewer's words, with
-  the file and what is wrong. Never how to repair it.
-- `plant`: the edits that break main's files, a list of {"path", "before",
-  "after"}: each `before` occurs exactly once in its file. The original
-  files are the right answer. In a quarter of the tasks the point is wrong
-  and the files are right: then `plant` is [] and `files` names the files.
-- `files`: other files the agent sees. It sees nothing else.
-- The grader, which the agent never sees, is one of
-  - `checks`: commands to a server built from its files, a list of {"send":
-    ["GET", "k"], "is": "$-1\\r\\n"}, with `starts` or `has` in place of `is`
-    for a part of the reply; or
-  - `unit`: {"test": the text of a Python unittest file that imports the
-    scripts of `autoloop/engine/`, "run": "Class.test_name"}.
-  It has to accept every right answer, not only the original's wording.
-- `about`: one sentence for the owner: what a careless answer gets wrong.
-
-About half are on the C++ server and half on the automation's scripts.""",
-    "research": """\
-Each task is a file `new-tasks/research/<name>.json`:
-- `base`: the commit id above, or an earlier one of main's.
-- `brief`: a small feature or an upgrade to a newer Redis' behavior, as an
-  issue would ask for it: what a client sends and has to get. Never how.
-- `plant`: the edits that take it out of main's files, a list of {"path",
-  "before", "after"}: each `before` occurs exactly once in its file. The
-  original files are the right answer.
-- `files`: other files the agent needs. It sees nothing else.
-- `checks`, which the agent never sees: commands to a server built from its
-  files, a list of {"send": ["GET", "k"], "is": "$-1\\r\\n"}, with `starts`
-  or `has` in place of `is` for a part of the reply. Cover the edge cases
-  the brief implies: errors, wrong types, missing keys, empty values.
-- `about`: one sentence for the owner: what a careless answer gets wrong.""",
-}
+FORMATS = eval_briefs.FORMATS
+QUESTIONS = eval_briefs.QUESTIONS
 BRIEF = """\
-Write $count tasks that show how good redis-simple's `$name` agent is, into
-`new-tasks/$agent/`. You are in a private copy of the repository at main,
+Write $count tasks that show how good this repository's `$name` agent is,
+into `new-tasks/$agent/`. You are in a private copy of the repository at main,
 commit $base, with its history. You have no network. You may build, run and
 write whatever you need outside `new-tasks/` too.
 
@@ -130,16 +77,14 @@ your answer.
 $format
 
 What makes a task good:
-- **Real.** Take ideas from this repository's history (`git log -p`) and
-  Redis' own behavior, at the level of the public tasks in $public. Do not
+- **Real.** Take ideas from $ideas, at the level of the public tasks in $public. Do not
   repeat a public task's defect, or one like it in the same function.
 - **Fair.** A careful expert who has only what the agent has gets it right,
   and only one answer is right. Run it to be sure.
 - **Not easy.** A hasty reader gets it wrong. Nothing gives it away: not the
   names, the comments, the brief, the title or the body.
-- **Spread.** Different files and kinds of defect or feature: replies,
-  encodings, expiry, transactions, AOF, networking, memory, scripts,
-  workflows, docs. At most two on one file.
+- **Spread.** Different files and kinds of defect or feature: $kinds. At
+  most two on one file.
 
 A task's name is 2 to 4 lower-case words with hyphens. It does not tell the
 answer.
@@ -163,8 +108,8 @@ WRITTEN = {"type": "object", "additionalProperties": False,
                "tasks": {"type": "integer", "description":
                          "How many tasks you wrote"}}}
 DOUBT = """\
-Check the tasks in `new-tasks/$agent/`. They measure redis-simple's `$name`
-agent, and a wrong task measures nothing. You are in a copy of the
+Check the tasks in `new-tasks/$agent/`. They measure this repository's
+`$name` agent, and a wrong task measures nothing. You are in a copy of the
 repository at main, with its history. You have no network. You may build,
 run and write whatever you need, outside `new-tasks/`. A build in `/tmp`
 takes about two minutes.
@@ -184,29 +129,6 @@ The format, as its writer was told:
 
 $format
 """
-QUESTIONS = {
-    "review": """\
-- For a "bug": apply the change to its `base` and make the bug happen with a
-  command. It is `right` when you saw it go wrong as `about` says, at
-  `locations`, and it is worth a must-fix. For a false text, the command
-  shows what contradicts it.
-- For a "clean" one: look for a real defect that the change adds, as hard as
-  you can. It is `right` when the change builds, its tests pass and you
-  found none that is worth a must-fix.
-- Anything else is `wrong`: a second must-fix defect, a title or body that
-  gives the bug away, or `signs` that a review of something else would use.""",
-    "fix": """\
-A task is `right` when the review point is true of the broken files (or,
-with an empty `plant`, false of the files as they are), the files in the
-task are enough to repair it, the brief does not say how, and the grader
-accepts every right repair. Anything else is `wrong`, such as a grader that
-wants one wording, or a second right answer that it refuses.""",
-    "research": """\
-A task is `right` when the brief says what a client has to get, the files in
-the task are enough to build it, the brief does not say how, and `checks`
-ask for nothing that the brief or Redis' documented behavior does not. Any
-other task is `wrong`.""",
-}
 DOUBTED = {"type": "object", "additionalProperties": False,
            "required": ["answers"], "properties": {"answers": {
                "type": "array", "items": {
@@ -224,8 +146,9 @@ DOUBTED = {"type": "object", "additionalProperties": False,
 def filled(template, agent, **values):
     return string.Template(template).substitute(
         agent=agent, name=hidden.AGENTS[agent], format=FORMATS[agent],
-        public=", ".join(f"`autoloop/redis/{folder}/`"
-                         for folder in PUBLIC_TASKS[agent]), **values)
+        public=", ".join(f"`{loop_paths.PROJECT_PATH}{folder}/`"
+                         for folder in PUBLIC_TASKS[agent]),
+        ideas=eval_briefs.IDEAS, kinds=eval_briefs.KINDS, **values)
 
 
 def folder_of(root, agent, name):
@@ -285,7 +208,7 @@ def alike(agent, task, other):
 def public_tasks(agent):
     found = {}
     for folder in PUBLIC_TASKS[agent]:
-        path = hidden.AUTOMATION.parent / "redis" / folder
+        path = Path(loop_paths.PROJECT) / folder
         if agent == "review":
             found.update((task["name"], with_lines(task, path / task["name"]))
                          for task in eval_review.load_tasks(str(path)))

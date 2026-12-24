@@ -20,7 +20,7 @@ import loop_paths
 loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW, loop_paths.PROJECT)
 import ci_failures
 import coordinator
-import eval_idea
+from project import eval_idea
 import review_step
 import review_loop
 from gh_rest import RestError
