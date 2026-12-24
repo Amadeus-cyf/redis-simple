@@ -149,7 +149,8 @@ class ScopeTest(unittest.TestCase):
         for path in (".claude/agents/auto-fix.md", "CLAUDE.md",
                      ".github/workflows/ci.yml",
                      "scripts/measure/judge_benchmark.py",
-                     "scripts/server_unchanged.sh"):
+                     "scripts/server_unchanged.sh",
+                     ".claude/automation/coordinator.py"):    # it was there
             self.assertTrue(eval_change.in_subject(path), path)
         for path in ("server/main.cpp", "docs/CLAUDE.md", "README.md",
                      "scripts/format.sh", ".claude/agents"):

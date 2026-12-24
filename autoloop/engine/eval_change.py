@@ -93,10 +93,12 @@ REPOSITORY = project.REPOSITORY
 # covers coordinator.PROTECTED (eval_change_test.py checks that). A path
 # that ends in "/" covers its folder.
 SUBJECT = (".claude/agents/", "autoloop/", ".claude/skills/",
-           ".claude/automation/",      # where the recorded changes have it
            ".github/workflows/", "scripts/measure/",
            "scripts/only_docs_changed.sh", "scripts/server_unchanged.sh",
            "CLAUDE.md", "AGENTS.md", "REVIEW.md")
+# Where autoloop/ was: the recorded changes have it, and so does a pull
+# request that moves a file from there.
+FORMER = (".claude/automation/",)
 # The rubric has a `### <name>` section for each, in this order.
 DIMENSIONS = ("safeguards", "evaluation", "consistency", "followable",
               "honesty", "generality")
@@ -207,7 +209,7 @@ class ChangeError(Exception):
 
 def in_subject(path):
     return any(path.startswith(entry) if entry.endswith("/")
-               else path == entry for entry in SUBJECT)
+               else path == entry for entry in SUBJECT + FORMER)
 
 
 def load_tasks(folder=TASKS):
