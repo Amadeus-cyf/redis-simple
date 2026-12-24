@@ -317,3 +317,8 @@
 - 2026-12-24 · #244 · LGTM in round 2 at 9b41d63: 1.1, 1.4 to 1.12 verified, no new points · 922 tests pass, 28 of 28 planted mistakes caught
 - 2026-12-24 · #244 · review-compare.yml leaves main's later files on the agents' disk and runs the reviewed commit's build script outside the sandbox; the owner has to apply the patch before REVIEW_COMPARE is on · 2 should-fix left for the owner
 - 2026-12-24 · #244 · a pull request's text and base change after its first review, so a comparison must read both from GitHub's history · 3 of 55 first reviews were on another base (#151, #155, #159)
+- 2026-12-24 · #245 · merged main ec314d0 (4 conflicted files) and answered review round 1 · 5785da5 -> eb3b325, 4 must-fix, 2 should-fix, 5 nits; 959 tests pass, 961 with the owner's patch
+- 2026-12-24 · #245 · the Claude GitHub App's push of edits to hidden-check.yml and hidden-write.yml was refused (no `workflows` permission); the merge that brings main's review-compare.yml was accepted · 1 push refused, 1 accepted, patch left in issuecomment-8021531034
+- 2026-12-24 · #245 · GitHub prints a step's `env:`, so an agent's structured_output passed that way is in the log; claude-code-action's transcript holds the same report in its last `result` event · read it there with eval_transcript.report
+- 2026-12-24 · #245 · telling a container's code from Docker: `sh -c 'timeout -s KILL N python ... || exit 1'` makes any status but 0 or 1 Docker's · 9 answers graded in 10 s with a 6 s limit, 0 containers left
+- 2026-12-24 · #245 · eval_edits.evaluate passes an unchanged answer without a build, so the checks of a task without a plant never ran in vet · now run on the good files, 47 s for one build
