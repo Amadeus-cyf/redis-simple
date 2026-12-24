@@ -294,9 +294,12 @@ jobs:
           EDITS: ${{ needs.plan.outputs.edits }}
         run: |
           mkdir -p answers
+          # Without the image or the clone the edits have no result, and the
+          # round still counts, with the reviews' results.
           if [[ "${EDITS}" != '[]' ]]; then
-            python3 public/.claude/automation/eval_edits.py image
-            git clone --quiet --recurse-submodules public base
+            { python3 public/.claude/automation/eval_edits.py image &&
+              git clone --quiet --recurse-submodules public base; } ||
+              echo '::warning::nothing can grade the edits'
           fi
           python3 "${HIDDEN}" grade --plan plan/plan.json --runs answers --source base --into graded
       - uses: actions/upload-artifact@v7

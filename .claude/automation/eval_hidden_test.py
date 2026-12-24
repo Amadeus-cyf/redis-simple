@@ -388,6 +388,7 @@ class GradeTest(unittest.TestCase):
                                       run[run.index("--name") + 1]])
             self.assertIn("remove", tree)
 
+    @unittest.skipUnless(shutil.which("timeout"), "macOS has no timeout")
     def test_code_that_hangs_or_ends_python_has_failed(self):
         # The container's own command, with the timeout and the shell that
         # are here, on a stand-in for Python.
@@ -877,6 +878,32 @@ class WorkflowTest(unittest.TestCase):
         for name in ("vet", "keep"):
             text = next(job for job in jobs if job.startswith(f"{name}:"))
             self.assertNotIn("secrets.", text)
+
+    def test_no_answer_goes_through_a_steps_environment(self):
+        # GitHub prints `env:` in the log, which may name no task.
+        self.assertNotIn("structured_output", self.write)
+        self.assertNotIn("show_full_output", self.write)
+        self.assertNotIn("display_report", self.write)
+
+    def test_the_edits_graders_failing_to_start_ends_no_round(self):
+        step = self.check.split("- name: Grade by script")[1]
+        script = step.split("        run: |\n")[1].split("      - uses:")[0]
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("python3", "git"):
+                path = Path(folder) / name
+                path.write_text(
+                    "#!/bin/sh\necho \"$*\" >> ran\n"
+                    'case "$*" in *image*) exit 1;; esac\n')
+                path.chmod(0o755)
+            done = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", script], cwd=folder,
+                env={"PATH": f"{folder}:{os.environ['PATH']}",
+                     "EDITS": "[1]", "HIDDEN": "hidden.py"},
+                capture_output=True, text=True, check=False)
+            ran = (Path(folder) / "ran").read_text().split("\n")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning::", done.stdout)
+        self.assertTrue(ran[-2].startswith("hidden.py grade "), ran)
 
     def test_only_the_owner_changes_them(self):
         names = [".github/workflows/hidden-check.yml",

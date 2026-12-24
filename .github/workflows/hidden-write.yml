@@ -91,14 +91,14 @@ jobs:
             --disallowedTools "WebFetch,WebSearch"
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
-      - name: Keep the report and the transcript
+      # The transcript holds the report too. The action's output with it may
+      # not go through `env:`, which GitHub prints in the log.
+      - name: Keep the transcript
         if: always()
         env:
-          REPORT: ${{ steps.claude.outputs.structured_output }}
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           mkdir -p "${RUNNER_TEMP}/run"
-          printf '%s' "${REPORT}" > "${RUNNER_TEMP}/run/report.json"
           [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
       - uses: actions/upload-artifact@v7
         with:
@@ -221,14 +221,14 @@ jobs:
             --disallowedTools "WebFetch,WebSearch"
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
-      - name: Keep the report and the transcript
+      # The transcript holds the report too. The action's output with it may
+      # not go through `env:`, which GitHub prints in the log.
+      - name: Keep the transcript
         if: always()
         env:
-          REPORT: ${{ steps.claude.outputs.structured_output }}
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           mkdir -p "${RUNNER_TEMP}/run"
-          printf '%s' "${REPORT}" > "${RUNNER_TEMP}/run/report.json"
           [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
       - uses: actions/upload-artifact@v7
         if: always()
