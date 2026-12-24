@@ -34,7 +34,7 @@ import eval_change
 from gh_rest import Rest, RestError
 import loop_paths
 
-loop_paths.include(loop_paths.REVIEW)
+loop_paths.include(loop_paths.REVIEW, loop_paths.PROJECT)
 import review_step  # noqa: E402
 
 REPOSITORY = eval_change.REPOSITORY

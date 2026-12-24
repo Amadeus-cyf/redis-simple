@@ -79,7 +79,8 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
-loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH)
+loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH,
+                   loop_paths.PROJECT)
 import ci_failures  # noqa: E402
 import eval_change  # noqa: E402
 import next_step  # noqa: E402

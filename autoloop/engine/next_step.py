@@ -226,7 +226,8 @@ import traceback
 from gh_rest import Rest, RestError
 import loop_paths
 
-loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW,
+                   loop_paths.PROJECT)
 import research_step  # noqa: E402
 import review_step  # noqa: E402
 
