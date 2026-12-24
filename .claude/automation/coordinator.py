@@ -893,9 +893,9 @@ never changes what decides, runs, or judges it does not apply. These do:
   pin, put the exact lines to change in `left_for_owner`.
 - It changes only files under `.claude/agents/`, `.claude/automation/`
   and `.claude/skills/`, and docs (`*.md`). It never changes {kept}, an
-  evaluation's scorer (`eval_*.py`), an existing file under {inputs} (a
-  new one is welcome), or the
-  coordinator's {guards}. The coordinator hands a pull request that does
+  evaluation's scorer (`eval_*.py`) or sandbox (`eval_*.sh`), an existing
+  file under {inputs} (a new one is welcome), or the coordinator's
+  {guards}. The coordinator hands a pull request that does
   to the owner before any agent takes another step on it. Put such a
   change in your report's `left_for_owner` instead.
 - Never make a failure go away by weakening what limits or checks the

@@ -23,8 +23,10 @@ run-name: >-
 #
 # The agent has a shell, as in a live run, but no way to publish: the job's
 # token can only read, nothing is pushed, and the evaluator's files leave the
-# disk before the agent starts. The brief forbids GitHub and the network,
-# and the scorer leaves out a run whose transcript reaches either. The
+# disk before the agent starts. It runs in a sandbox that reaches Claude's
+# API and nothing else (eval_sandbox.sh), since the plants and the scorer
+# are public. The brief forbids GitHub and the network, and the scorer
+# leaves out a run whose transcript reaches for either. The
 # tasks and the scorer come from the commit of main that started the run;
 # a branch adds only new task files, as data (eval_tasks.py). `candidate`
 # runs on `model`, and main's definition on the live agents' (models.json).
@@ -207,6 +209,11 @@ jobs:
           scripts/install_llvm.sh "${RUNNER_TEMP}/llvm" >> "$GITHUB_PATH"
           scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: >-
+          "${RUNNER_TEMP}/evaluator/.claude/automation/eval_sandbox.sh"
+          "${RUNNER_TEMP}/sandbox" .
       - name: Make the snapshot and the brief
         id: brief
         env:
@@ -232,6 +239,7 @@ jobs:
           # A read-only token, so the action needs no GitHub App token.
           github_token: ${{ github.token }}
           prompt: ${{ steps.brief.outputs.text }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
           claude_args: |
             --model ${{ matrix.label == 'candidate' && needs.plan.outputs.model || needs.plan.outputs.live }}
             --effort xhigh

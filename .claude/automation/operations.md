@@ -218,7 +218,7 @@ the tools before the next live turn.
 
 - **Weekly improvement:** an `improve/` PR may change only the automation
   and docs, and not the workflows, `scripts/measure/`, the step's own files,
-  a scorer or an existing evaluation input, or the coordinator's caps,
+  an evaluation's scorer, sandbox or existing input, or the coordinator's caps,
   guardrails and its check and brief for the step ([improve_step.py](improve_step.py)).
   One that does goes to the owner. What main changed after the branch last
   had it does not count. The check covers the direct routes; the owner's
@@ -358,6 +358,8 @@ gh workflow run implementation-eval.yml --ref main -f model="$MODEL" -f baseline
   the live model.
 - A model too new for the action's Claude Code fails every run. Move the
   action's pin first, in the owner's own PR.
+  `implementation-eval`'s [sandbox](eval_sandbox.sh) reads its Claude Code
+  version from the pinned action, and stops the job when it cannot.
 - To switch, change `models.json` in one PR. Smoke-test the agents after it
   merges (step 3 of [Coordinator setup](#coordinator-setup)).
 

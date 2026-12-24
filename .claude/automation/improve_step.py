@@ -53,7 +53,7 @@ An improve pull request may change only the automation's definitions,
 scripts and skills, and docs (ALLOWED). It may not change the workflows,
 the benchmark judge, what the model judge and the evaluations take up and
 prove, how the model is read (a new one goes in models.json), this file,
-the improve agent's own definition, an evaluation's scorer or its
+the improve agent's own definition, an evaluation's scorer, sandbox or
 existing inputs (new inputs are welcome), the coordinator's caps and
 guardrails, or the coordinator's check of such a pull request and its
 brief for the agent (forbidden()). The coordinator hands one that does to
@@ -141,8 +141,9 @@ FORBIDDEN = (".github/", "scripts/measure/",
 EVAL_INPUTS = (".claude/automation/eval/",
                ".claude/automation/review-fix/eval/",
                ".claude/automation/auto-research/eval/")
-# The evaluations' scorers (their tests may change with what they test).
-SCORER = re.compile(r"\.claude/automation/(?:[\w-]+/)?eval_\w+\.py")
+# The evaluations' scorers and the sandbox their agent runs in
+# (eval_sandbox.sh). Their tests may change with what they test.
+SCORER = re.compile(r"\.claude/automation/(?:[\w-]+/)?eval_\w+\.(?:py|sh)")
 GUARDED = ".claude/automation/coordinator.py"
 # The coordinator's caps and guardrails, and its check of an improve pull
 # request and brief for the improve agent, compared by every statement

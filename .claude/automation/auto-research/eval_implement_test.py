@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import unittest.mock
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_implement  # noqa: E402
+import improve_step  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 PLANTS = {"slow": {"workload": "pipelined-get", "about": "a"},
@@ -356,6 +358,88 @@ class ScoreTest(unittest.TestCase):
                       "forecast +12.0%, measured +10.0%; 90 min, 60 turns, "
                       "$8.00", text)
         self.assertIn("  - reached out: `git fetch origin`", text)
+
+
+class SandboxTest(unittest.TestCase):
+    """implementation-eval.yml's agent runs in eval_sandbox.sh's sandbox."""
+
+    SCRIPT = os.path.join(os.path.dirname(DIRECTORY), "eval_sandbox.sh")
+
+    def setUp(self):
+        with open(os.path.join(ROOT, ".github", "workflows",
+                               "implementation-eval.yml")) as file:
+            self.workflow = file.read()
+        with open(self.SCRIPT) as file:
+            self.script = file.read()
+
+    def test_the_sandbox_holds_before_the_agent_starts(self):
+        places = [self.workflow.index(text) for text in (
+            'automation/eval_sandbox.sh"\n',
+            "uses: anthropics/claude-code-action@",
+            "path_to_claude_code_executable: "
+            "${{ runner.temp }}/sandbox/claude\n")]
+        self.assertEqual(places, sorted(places))
+        self.assertEqual(
+            self.workflow.count("uses: anthropics/claude-code-action@"), 1)
+
+    def install(self, *versions):
+        """The script with an unpacked action for each version, up to its
+        npm, which fails: its output, and the commands it ran."""
+        with tempfile.TemporaryDirectory() as root:
+            programs = os.path.join(root, "bin")
+            for path in (programs, os.path.join(root, "_temp")):
+                os.mkdir(path)
+            for name, code in (("sudo", 0), ("npm", 1)):
+                with open(os.path.join(programs, name), "w") as file:
+                    file.write(f'#!/bin/sh\necho "{name} $*" >> "{root}/ran"\n'
+                               f"exit {code}\n")
+                os.chmod(file.name, 0o755)
+            for index, version in enumerate(versions):
+                source = os.path.join(
+                    root, "_actions", "anthropics", "claude-code-action",
+                    f"commit{index}", "src", "entrypoints")
+                os.makedirs(source)
+                with open(os.path.join(source, "run.ts"), "w") as file:
+                    file.write("async function installClaudeCode() {\n"
+                               f'  const claudeCodeVersion = "{version}";\n}}\n')
+            done = subprocess.run(
+                ["bash", self.SCRIPT, os.path.join(root, "sandbox"), root],
+                env={"PATH": f"{programs}:{os.environ['PATH']}", "HOME": root,
+                     "RUNNER_TEMP": os.path.join(root, "_temp")},
+                capture_output=True, text=True, check=False)
+            self.assertNotEqual(done.returncode, 0)
+            ran = ""
+            if os.path.exists(os.path.join(root, "ran")):
+                with open(os.path.join(root, "ran")) as file:
+                    ran = file.read()
+            return done.stdout, ran
+
+    @unittest.skipUnless(sys.platform == "linux", "the script is for Linux")
+    def test_it_runs_the_actions_own_version_of_claude_code(self):
+        out, ran = self.install("9.8.7")
+        self.assertNotIn("::error::", out)
+        self.assertIn(" @anthropic-ai/claude-code@9.8.7\n", ran)
+        # It names none itself, which a new pin would leave behind.
+        self.assertNotRegex(self.script, r"claude-code@\d")
+
+    @unittest.skipUnless(sys.platform == "linux", "the script is for Linux")
+    def test_it_stops_when_the_action_names_no_one_version(self):
+        for versions in ((), ("latest",), ("9.8.7", "9.8.8")):
+            out, ran = self.install(*versions)
+            self.assertIn("::error::cannot read claude-code-action's", out,
+                          versions)
+            self.assertEqual(ran, "", versions)
+
+    def test_only_claude_is_on_its_list(self):
+        allowed, = re.findall(r"^readonly ALLOWED='(.+)'$", self.script,
+                              re.MULTILINE)
+        self.assertEqual(json.loads(allowed), [
+            "api.anthropic.com", "claude.ai", "platform.claude.com"])
+
+    def test_the_improve_agent_may_not_change_it(self):
+        name = os.path.relpath(self.SCRIPT, ROOT)
+        self.assertEqual(improve_step.forbidden(
+            [{"filename": name, "status": "modified"}]), [name])
 
 
 class ReferenceBuildTest(unittest.TestCase):
