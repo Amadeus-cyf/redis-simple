@@ -360,3 +360,5 @@
 - 2026-12-24 · #248 · model_quota.py imports designs at the top, but automation.yml runs it with `python3 -I` (stdin and by path), so the quota step fails after every agent run and usage limits are logged as failures · must-fix, 3 workflow calls affected, not caught by CI
 - 2026-12-24 · #248 · round 1's points checked on 9eb9491 · 11 of 11 verified and resolved
 - 2026-12-24 · #248 · the description's limits miss the two-run hold on a phase and the LGTM exception to closing a design · nit
+- 2026-12-24 · #248 · review round 2 answered in 7814f6b: must-fix fixed, description nit declined for the owner · 1 fixed, 1 declined; 1,007 automation tests and 77 judge tests pass on the head and merged with main 4455bd2
+- 2026-12-24 · #248 · cause found: automation.yml runs model_quota.py with `python3 -I` (piped and by path), so a module-level import of a sibling module breaks it while unit tests still pass; import siblings inside the functions that use them · exit 1 on 9eb9491 in both calls, exit 0 on 7814f6b
