@@ -412,3 +412,12 @@
 - 2026-12-25 · #253 · review round 1 answered in 90a3b4b: the routine's prompt and claude_review.py had their own copies of the agents' tags and missed the design agents' new ones; a test now ties the prompt to review_step.MERGE_LEFT, and the pattern is built from REVIEWER_TAG · 1 should-fix and 4 nits, 1018 automation tests pass, 7 of 7 undone lines caught
 - 2026-12-25 · #253 · a comment-only edit to .github/workflows/routine-fire.yml was left to the owner as a patch, since the Claude GitHub App has no `workflows` permission · push not tried, patch in discussion_r5050146043 applies on 90a3b4b
 - 2026-12-25 · #253 · some of the automation's test files print nothing when run directly (no unittest.main()), so a mutation check must run them with `python3 -m unittest discover -p <file>` and include an unchanged control · 6 false misses and an empty control on the first try, 7 of 7 caught after
+- 2026-12-25 · #253 · assigned merge of origin/main not made: the owner pushed the same merge (1f4745f) after the decision on 90a3b4b, so nothing was written · 1019 automation and 77 judge tests pass on it
+- 2026-12-25 · #253 · clean-merge overlap: .claude/automation/README.md:66 (from #251) still says four design reviewers · the agent's table has 5
+- 2026-12-25 · #255 · a grading that ends during a review makes the read-only publisher refuse that review as stale, and the run is logged as success · should-fix; on #251 the scorecard was posted at 11:51:28 and the review at 11:52:37, both from run 51578546116
+- 2026-12-25 · #255 · a `ready` step replaced by a flags-only `fix` loses the last review's unanswered points · should-fix
+- 2026-12-25 · #255 · a flag fix pushed after an LGTM that used the last review leaves a head no review can follow · should-fix; 4 of 4 reviews used
+- 2026-12-25 · #255 · the new flags rule in auto-fix.md asks for edits of the pull request's text that two other rules there forbid on labeled ones · should-fix
+- 2026-12-25 · #255 · four places still say the model judge's flags are for the owner or decide nothing · should-fix
+- 2026-12-25 · #255 · the fix agent's flags answer reaches the reviewer that is meant to judge without the flags · should-fix
+- 2026-12-25 · #255 · new rules without a test that fails when they are removed · should-fix; 4 of 5 removals went unnoticed
