@@ -1160,8 +1160,8 @@ class EvalPublishTest(unittest.TestCase):
             improve_evals.MARKER.removesuffix(" -->")]
         for agent in ("auto-fix", "auto-review"):
             text = " ".join(coordinator.agent_definition(agent).split())
-            rule = text.split("The same goes for the evaluations' comments",
-                              1)[1].split(" Untagged posts", 1)[0]
+            rule = text.split("the evaluations' comments", 1)[1].split(
+                " Untagged posts", 1)[0]
             for marker in markers:
                 self.assertIn(f"`{marker}`", rule, agent)
 

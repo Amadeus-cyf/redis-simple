@@ -87,7 +87,7 @@ retains the direct posting instructions below.
   `🔍 **Review agent**`. Posts starting
   `🛠️ **Implementation agent**` from `claude[bot]` are the fix
   agent's. The comment by `github-actions[bot]` starting
-  `<!-- change-eval -->` is the model judge's scorecard, for the owner:
+  `<!-- change-eval -->` is the model judge's scorecard, for the fix agent:
   judge the change without it, take no point from it, and do not answer
   it. The same goes for the evaluations' comments, those starting
   `<!-- improve-evals`, `<!-- edit-eval -->`, `<!-- review-eval -->` or

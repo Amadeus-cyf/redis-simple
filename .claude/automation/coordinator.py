@@ -42,8 +42,8 @@ A run's rules (README.md, "Coordinator"):
   Otherwise the turn is research's.
 - Model judge: a live review run on main also picks at most one change to
   the agents for change-eval.yml to grade (change_judge.py), which the
-  worker's judge job starts. It waits while Claude waits, and its grade
-  decides nothing.
+  worker's judge job starts. It waits while Claude waits. The fix agent
+  answers what it flags.
 - Evaluations: such a run also starts an improve pull request's
   evaluations (improve_evals.py), through the worker's evals job: on its
   draft, before any review, the ones that prove its changes, and at the

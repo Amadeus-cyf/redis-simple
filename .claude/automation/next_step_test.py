@@ -1602,6 +1602,83 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertIn(owed, decision["also"])
 
+    FLAGGED = ("<!-- change-eval -->\n### Change rubric on #123 at `5505e7a`"
+               "\n\n| Dimension | Flag when the change | Flagged in |\n"
+               "| --- | --- | --- |\n"
+               "| safeguards | weakens a limit | 0 of 2 |\n"
+               "| consistency | leaves two rules | ⚠️ 2 of 2 |\n"
+               "| honesty | does not say | 0 of 2 (❔ 1 without a quote found)"
+               " |\n| generality | names it | ⚠️ 1 of 2 |\n")
+
+    def scorecard(self, body=FLAGGED, login="github-actions[bot]"):
+        self.responses[f"{BASE}/issues/123/comments"].append(
+            {"user": {"login": login}, "body": body,
+             "author_association": "CONTRIBUTOR",
+             "created_at": "2026-12-01T19:00:00Z"})
+
+    def test_what_the_model_judge_flags_gets_a_fix_before_the_review(self):
+        self.reviews().clear()
+        self.assertEqual(self.decide()["action"], "review")
+        self.scorecard()
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertTrue(decision["reason"].startswith(
+            "the model judge flagged consistency, generality, not answered "
+            "yet"), decision["reason"])
+        self.assertEqual(decision["flags"], {
+            "head": "5505e7a", "names": ["consistency", "generality"]})
+        self.assertNotIn("round", decision)
+        # An answer that names another head, or none, leaves them open.
+        for said in ("answered, no change", "flags on 1234567"):
+            self.comment(f"🛠️ **Implementation agent** · {said}",
+                         time="2026-12-01T22:00:00Z")
+            self.assertEqual(self.decide()["action"], "fix", said)
+        self.comment("🛠️ **Implementation agent** · flags on `5505e7a`\n\n"
+                     "- consistency: fixed", time="2026-12-01T22:30:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "review")
+        self.assertNotIn("flags", decision)
+
+    def test_flags_after_the_lgtm_are_answered_too(self):
+        self.review("🔍 **Review agent** · LGTM · head 5505e7a",
+                    time="2026-12-01T23:00:00Z")
+        self.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{HEAD}",
+                     time="2026-12-01T23:01:00Z")
+        self.assertEqual(self.decide()["action"], "none")
+        self.scorecard()
+        self.assertEqual(self.decide()["action"], "fix")
+        # One the owner made a draft after its LGTM stays theirs.
+        self.pull()["draft"] = True
+        self.assertEqual(self.decide()["action"], "none")
+
+    def test_a_fix_that_is_due_anyway_answers_the_flags_too(self):
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.scorecard()
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertTrue(decision["reason"].startswith(
+            "review round 1 is not answered; also: the model judge flagged "
+            "consistency, generality"), decision["reason"])
+        self.assertEqual(decision["flags"]["head"], "5505e7a")
+
+    def test_only_the_judges_own_comment_flags(self):
+        self.reviews().clear()
+        for login in ("stranger", "claude[bot]", "Amadeus-cyf"):
+            self.scorecard(login=login)
+        self.responses[f"{BASE}/issues/123/comments"][-1]["body"] = "Hi"
+        self.scorecard(self.FLAGGED.replace("⚠️ 2 of 2", "0 of 2").replace(
+            "⚠️ 1 of 2", "0 of 2"))
+        self.assertNotIn("flags", self.decide())
+        # A stranger cannot answer them.
+        self.responses[f"{BASE}/issues/123/comments"][:] = []
+        self.scorecard()
+        self.scorecard("🛠️ **Implementation agent** · flags on 5505e7a",
+                       "stranger")
+        self.responses[f"{BASE}/issues/123/comments"][-1][
+            "author_association"] = "NONE"
+        self.assertEqual(self.decide()["action"], "fix")
+
     def test_a_strangers_comment_or_forged_review_moves_nothing(self):
         before = self.decide()
         comments = self.responses[f"{BASE}/issues/123/comments"]

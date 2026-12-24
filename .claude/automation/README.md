@@ -279,7 +279,8 @@ python3 .claude/automation/improve_units.py --base origin/main --every
 [The change workflow](../../.github/workflows/change-eval.yml) has a model
 read a change to what decides, briefs, runs, or judges the automation
 against [a rubric](eval/change-rubric.md). [The scorer](eval_change.py)
-counts a flag only with a quote it finds in the change.
+counts a flag only with a quote it finds in the change. The fix agent then
+checks each flag, and fixes it or says on the pull request why it is wrong.
 
 | Dimension | A flag says the change |
 | --- | --- |

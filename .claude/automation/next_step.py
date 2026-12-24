@@ -26,8 +26,10 @@ Without --loop, show the combined queue for older callers and diagnostics.
                 passed: "passed_before"), it needs a merge (it conflicts
                 with its base, or its base branch's pull request merged),
                 a review round with points or the owner's comment is
-                unanswered ("mark_ready": it marks the draft ready once
-                done)
+                unanswered, or the model judge flagged its change to the
+                agents ("flags": the head it graded and what it flagged)
+                and no answer names that head ("mark_ready": it marks the
+                draft ready once done)
   close         a full benchmark run's verdict on the open pull request's
                 head is "no-gain" on the targets its body names, and no
                 earlier head passed on them (or one did, and a commit was

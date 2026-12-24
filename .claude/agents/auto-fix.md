@@ -45,8 +45,8 @@ wait for new CI or benchmark results.
   and existing threads. Posts starting `🔍 **Review agent**` from
   `claude[bot]` are the review agent's. The comment by
   `github-actions[bot]` starting `<!-- change-eval -->` is the model
-  judge's scorecard, for the owner: change nothing for it unless the
-  owner asks, and do not answer it. The same goes for the evaluations'
+  judge's scorecard, for the fix agent: answer it when the decision has
+  `flags` ("fix"), and not otherwise. Never answer the evaluations'
   comments, those starting `<!-- improve-evals`, `<!-- edit-eval -->`,
   `<!-- review-eval -->` or `<!-- implementation-eval -->`: "settle"
   brings what they ask of you.
@@ -280,6 +280,17 @@ Do what `reason` says, on the same pull request, then mark it ready when
   resolve threads. Keep `## Review` current: each point, how it was
   handled, and anything left for the owner. After two contested answers on
   one point, leave it to the owner.
+- `flags` (alone, or beside another reason): the model judge flagged the
+  change to the agents. Read what each flag says in its scorecard, the
+  comment starting `<!-- change-eval -->`, and check it against the files at
+  your head. A flag is a model's reading, not a verdict. When it is right,
+  fix the cause, in the pull request's text when that is what is wrong.
+  When it is wrong, change nothing for it. Never reword something only so
+  that it is not flagged again, and never touch the rubric or its tasks for
+  it. Then post one comment that starts `🛠️ **Implementation agent** · flags
+  on <flags.head>`, with a line for each flag: fixed in which commit, or
+  what shows that it is wrong. `next_step.py` reads that first line, and
+  gives the step again without it.
 - After answering a round (pushed, and replied in each thread), run
   `python3 .claude/automation/review-fix/review_loop.py <n>`: it edits the pull
   request's review loop table in place. A failure (exit 1) blocks nothing:

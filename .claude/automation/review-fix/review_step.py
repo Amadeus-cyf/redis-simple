@@ -81,6 +81,19 @@ MERGE_LEFT = "🛠️ **Implementation agent** · cannot merge"
 # gain: it spends that head's pass (passed_before).
 LOST_GAIN = ("🛠️ **Implementation agent** · dropped ",
              "🛠️ **Implementation agent** · reverted ")
+# The comment change-eval.yml keeps with the model judge's scorecard
+# (eval_change.pull_scorecard): the head it graded, and a row for each
+# dimension, "⚠️" where a run flagged it. The fix agent answers the flags on
+# a head once, in a comment that starts so.
+JUDGE_BOT = "github-actions[bot]"
+JUDGE_COMMENT = "<!-- change-eval -->"
+_GRADED = re.compile(r"^### Change rubric on #\d+ at `([0-9a-f]{7,40})`$",
+                     re.MULTILINE)
+_FLAGGED = re.compile(r"^\| ([a-z]+) \|.*\| ⚠️ \d+ of \d+\b", re.MULTILINE)
+_FLAGS_ANSWERED = re.compile(r"^🛠️ \*\*Implementation agent\*\* · "
+                             r"flags on `?([0-9a-f]{7,40})\b")
+WAITS_FOR_MERGE = "LGTM on the head: waits for the owner to merge"
+
 FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
@@ -389,6 +402,29 @@ def ci_state(runs, check_runs):
                     check.get("conclusion") in FAILED)
     return {**state, "state": "failure", "conclusion": run["conclusion"],
             "failed": failed}
+
+
+def open_flags(issue_comments):
+    """What the model judge flagged and the fix agent has not answered:
+    {"head": the graded head's short id, "names": the dimensions}, or None.
+    An answer names that head, so one written while a newer grading ran
+    does not count for it."""
+    for comment in issue_comments:
+        body = (comment.get("body") or "").replace("\r", "")
+        if (comment["user"]["login"] != JUDGE_BOT or
+                not body.startswith(JUDGE_COMMENT)):
+            continue
+        graded, names = _GRADED.search(body), _FLAGGED.findall(body)
+        if not graded or not names:
+            return None
+        for answer in issue_comments:
+            said = _FLAGS_ANSWERED.match(answer.get("body") or "")
+            if said and same_commit(said[1], graded[1]) and poster(
+                    answer["body"], answer["user"]["login"],
+                    answer.get("author_association")) == "implementation":
+                return None
+        return {"head": graded[1], "names": names}
+    return None
 
 
 def benchmark_comment(issue_comments):
@@ -794,6 +830,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         # Its commits that its base lacks, for merge_only.
         "commits": commits,
         "posts": posts(reviews, issue_comments, review_comments),
+        "flags": open_flags(issue_comments),
         "open_threads": open_threads(review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
@@ -1180,7 +1217,28 @@ def no_gain(pr, benchmark, extra):
 
 
 def decide_pr(pr, now):
-    """The action for the open pull request, and why."""
+    """The action for the open pull request, and why. What the model judge
+    flagged (open_flags) comes before a review, and after an LGTM: the fix
+    agent checks each flag, and fixes it or says why it is wrong. A fix that
+    is due anyway answers them too. They wait for CI and the benchmark as a
+    review does, and never bring back a pull request left to the owner."""
+    action, reason, extra = due_step(pr, now)
+    flags = pr["flags"]
+    if not flags or extra.get("dispatch"):
+        return action, reason, extra
+    said = f"the model judge flagged {', '.join(flags['names'])}"
+    if action == "fix":
+        return action, f"{reason}; also: {said}", {**extra, "flags": flags}
+    if action in ("review", "final-check", "ready") or (
+            reason == WAITS_FOR_MERGE and not pr["draft"]):
+        extra = {key: value for key, value in extra.items()
+                 if key != "round"}
+        return "fix", f"{said}, not answered yet", {**extra, "flags": flags}
+    return action, reason, extra
+
+
+def due_step(pr, now):
+    """decide_pr() without the model judge's flags."""
     ci, benchmark = pr["ci"], pr["benchmark"]
     approvable = not pr["judge_changed"] and benchmark["status"] != (
         "judge-changed")
@@ -1319,8 +1377,7 @@ def decide_pr(pr, now):
             "raised no points and the gate is known")
         if last["kind"] == "lgtm":
             if current and pr["lgtm_comment"]:
-                return ("none", "LGTM on the head: waits for the owner to "
-                        "merge", extra)
+                return "none", WAITS_FOR_MERGE, extra
             due = ("final-check", "the LGTM on the head is not finished (its "
                    "comment)" if current else "new commits since the LGTM",
                    "final")
