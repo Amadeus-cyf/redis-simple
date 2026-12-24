@@ -117,6 +117,10 @@ jobs:
           # and from dropping the unproven ones (improve_evals.py): its
           # draft then waits for the owner.
           IMPROVE_EVALS: ${{ vars.IMPROVE_EVALS }}
+          # `on` has it wait for the hidden check of an improve pull
+          # request's definitions too, a commit status by the owner's
+          # account.
+          HIDDEN_CHECK: ${{ vars.HIDDEN_CHECK }}
           # `off` keeps the research loop from proposing the week's
           # improvement to the automation (improve_step.py).
           AUTO_IMPROVE: ${{ vars.AUTO_IMPROVE }}
