@@ -453,3 +453,8 @@
 - 2026-12-25 · #259 · entries of a tool result's list are still read without a check in eval_transcript.commands() · nit, 0 of 30 transcripts affected
 - 2026-12-25 · #259 · eval_hidden_test needs a real git checkout: in a git archive export it fails on main too · 12 errors of 42 tests
 - 2026-12-25 · #250 Design: Pub/sub · answered the owner's comment of 2026-12-24 22:36 UTC in one line, no change to the document, as asked; first post signed as the design agent · head stays f17e1ad, both document checks pass on the merge with main fc6090a, next step is final-check (round 2), 1 of 4 reviews and 1 of 3 fixes used
+- 2026-12-25 · #256 · round 2 LGTM at 5c37f3a, all eight round 1 points verified in 90b727c · 1055 automation tests pass, also merged with main 71b2017; 18 of 18 seeded mistakes caught
+- 2026-12-25 · #256 · the rule that gives a stopped step its work back, replayed over the run log · 13 of 99 fix, design and research runs would get earlier work, all correct matches
+- 2026-12-25 · #256 · CLAUDE.md's "or its pull request is open" reads as if a fix never gets its work back; only new work is meant · nit
+- 2026-12-25 · #256 · the brief can list a branch that is not unfinished (a merged pull request's head fetched locally, or work rewritten before its push) · nit
+- 2026-12-25 · #256 · the description does not say that local branches without a worktree are saved too · nit
