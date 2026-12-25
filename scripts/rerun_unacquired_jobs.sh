@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # Reruns a failed workflow run when nothing in it failed except jobs that no
-# hosted runner took. GitHub gives up on such a job after about 15 minutes,
-# which happens to macOS arm64 jobs when it is short of them. Any other
-# failure, even next to such a job, is left alone.
+# hosted runner took, or whose runner GitHub lost. It gives up on the first
+# after about 15 minutes, which happens to macOS arm64 jobs when it is short
+# of them. It notices the second after about 45, mostly on macOS Intel. Any
+# other failure, even next to such a job, is left alone.
 #
 # usage: rerun_unacquired_jobs.sh RUN_ID
 # Environment: GITHUB_REPOSITORY, GH_TOKEN; DRY_RUN=1 only says what it would
@@ -54,20 +55,29 @@ fi
 # run's own, or another run's on that commit. It is neutral when the verdict
 # is incomplete and has no annotation, so in that run it looked like a job
 # that failed by itself and stopped the rerun.
+#
+# A lost runner leaves a failed job with steps that never ended, and none that
+# failed: the rule of ci_failures.py's lost_runner, which has to agree, or a
+# job would wait for a rerun that does not come.
 jobs="$(gh api "${runs}/attempts/${attempt}/jobs" --paginate --jq '.jobs[] |
   select(.conclusion != "success" and .conclusion != "skipped" and
     .name != "Report" and .name != "Benchmark verdict") |
-  "\(.id)\t\(.name)"')"
+  ([.steps[]?.conclusion] | (any(. == null) and
+    all(. == null or . == "success" or . == "skipped"))) as $unfinished |
+  "\(.id)\t\(.conclusion == "failure" and $unfinished)\t\(.name)"')"
 unacquired=0
-while IFS=$'\t' read -r id name; do
+while IFS=$'\t' read -r id lost name; do
   [[ -n "${id}" ]] || continue
   messages="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${id}/annotations" \
     --jq '.[].message')"
-  if [[ "${messages}" != *"${UNACQUIRED}"* ]]; then
+  if [[ "${messages}" == *"${UNACQUIRED}"* ]]; then
+    echo "${name}: no runner took it"
+  elif [[ "${lost}" == true ]]; then
+    echo "${name}: its runner was lost"
+  else
     echo "${name} failed by itself; not rerunning"
     exit 0
   fi
-  echo "${name}: no runner took it"
   unacquired=$((unacquired + 1))
 done <<< "${jobs}"
 if [[ "${unacquired}" -eq 0 ]]; then
