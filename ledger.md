@@ -474,3 +474,4 @@
 - 2026-12-25 · #250 · pub/sub paths slower than Redis, named with targets · lone message with I/O threads +15%; stalled client CPU with I/O threads +25%; a subscriber's own requests one at a time with I/O threads 62% of Redis' rate; publishing past a stalled client with 1 thread -3%
 - 2026-12-25 · #250 · pub/sub prototype against main without subscribers · instructions: small-mix +0.4%, pipelined-get +0.3%, unpipelined +0.7 to +1.6% in three runs (target 1%), collections -1.3%
 - 2026-12-25 · #250 · dropped: pacing publishers by measured write time · at 31 MiB/s factors 1, 2 and 3 closed all 100 readers, 4 closed none; a fixed 256 ns a delivery + 1 ns a byte closed none
+- 2026-12-25 · #252 · the model judge's consistency flag on 2810e0c was right (the evaluate-autoresearch skill named the wrong folders) and already fixed by the owner in 18e21f0; answered without a push · flagged in 2 of 2 runs; 1,062 automation tests and 77 scripts/measure tests pass at ba8320b
