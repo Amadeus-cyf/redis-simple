@@ -531,3 +531,6 @@
 - 2026-12-26 · #263 · LGTM at 44c8ba5 in round 2 of 5: all 5 inline points of round 1 verified · 988 engine tests pass, 18 of 18 mutations caught
 - 2026-12-26 · #263 · review_loop.py raised KeyError or IndexError once a final check's tag was edited away; fixed in 44c8ba5 · must-fix, 4 of 4 variants read as on main
 - 2026-12-26 · #263 · a must-fix that only round 3's body lists, marked still open by the final check, does not count toward a design's extra round · nit, left for the owner
+- 2026-12-26 · #264 · round 1 answered: a research run that stopped with `done: false` ended as `no-progress`, which passed the turn to the other focus, so its saved work was never given back; the new outcome `unfinished` keeps the turn · at most 2 stops in a row, the third is no-progress; 7 points, 6 fixed in 6610e54, 1 by the owner in 86036cd
+- 2026-12-26 · #264 · a refused step waited for the week's pace when another pull request's step came first, and was not seen past the fourth step of the queue · Decide read 4 steps, now the whole queue while a refused step is open
+- 2026-12-26 · #264 · breaking the change's conditions one at a time showed two without a test: the second slot's artifact name, and a run that only waited after a refusal · 23 of 25 caught, 25 of 25 after two added tests
