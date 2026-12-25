@@ -458,3 +458,14 @@
 - 2026-12-25 · #256 · CLAUDE.md's "or its pull request is open" reads as if a fix never gets its work back; only new work is meant · nit
 - 2026-12-25 · #256 · the brief can list a branch that is not unfinished (a merged pull request's head fetched locally, or work rewritten before its push) · nit
 - 2026-12-25 · #256 · the description does not say that local branches without a worktree are saved too · nit
+- 2025-12-25 → 2026-12-25 · #250 · design review round 2 posted, not ready; 18 of 19 round 1 points verified, 1.5 still open · 4 must-fix, 6 should-fix, 9 nits
+- 2026-12-25 · #250 · publishers are not held back for readers of 16 KiB at a time, or at all with one thread · 100 of 100 reading clients closed, Redis 0 · must-fix
+- 2026-12-25 · #250 · thresholds for waiting publishers ignore --client-output-buffer-limit · at 2 to 6 MiB 100 of 100 reading clients closed, Redis 0 at the limits compared · must-fix
+- 2026-12-25 · #250 · a message overtakes the confirmation of its subscription when a pipeline stops · 5 of 5 runs, Redis sends the confirmation first · must-fix
+- 2026-12-25 · #250 · with I/O threads a subscriber's own requests take an extra thread hop · SUBSCRIBE+UNSUBSCRIBE 24k pairs/s against 38k, GET 25k against 39k · must-fix
+- 2026-12-25 · #250 · the list of clients to write to never gives its served front back · about 1 MiB/s of growth under one steady publisher · should-fix
+- 2026-12-25 · #250 · memory of clients that read is left out · 582 MiB against 70 with 10,000 clients; about 18 KiB a subscriber against 5 at 10 messages at a time · should-fix
+- 2026-12-25 · #250 · the once-a-second client sweep can check the soft limit in place of a second list · one list and its leaving rule go away · should-fix
+- 2026-12-25 · #250 · checks that pass without the feature · graceful stop passed 8 of 10 runs without its code; the pipeline-stop case never reaches the bound · should-fix
+- 2026-12-25 · #250 · a graceful stop drops the replies of a waiting publisher · 0 of 1,701 replies here, 1,701 on Redis · should-fix
+- 2026-12-25 · #250 · phase 2's speed targets can hardly be missed · 0.15 µs a delivery allowed in memory, the whole path took 0.09 · should-fix
