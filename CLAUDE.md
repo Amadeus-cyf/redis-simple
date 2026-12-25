@@ -1019,12 +1019,13 @@ Before committing, run the relevant build and tests.
     task did worse, the changed definitions also run on tasks in the
     owner's private repository (`eval_hidden.py`). An agent writes them
     there (`eval_hidden_write.py`), and no session may see them, or a
-    change could be fitted to them. Its answer is the commit status
-    `hidden-check` by the owner's account, one verdict for each agent and
-    no counts. "fail" counts as worse, and after 72 hours without an
-    answer a comment tells the owner. A pull request that only switches
-    the model has none. Raise `eval_hidden.GRADING` when an answer starts
-    to be graded differently.
+    change could be fitted to them. A rewrite keeps, for each agent, up to
+    five tasks that caught a bad change (`stays`). The check's answer is
+    the commit status `hidden-check` by the owner's account, one verdict
+    for each agent and no counts. "fail" counts as worse, and after 72
+    hours without an answer a comment tells the owner. A pull request that
+    only switches the model has none. Raise `eval_hidden.GRADING` when an
+    answer starts to be graded differently.
   - What is not shown or worse is reverted by the fix agent (`settle`),
     commit by commit. When nothing is left, it closes the pull request.
     The owner merges what remains.

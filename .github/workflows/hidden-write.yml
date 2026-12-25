@@ -2,8 +2,8 @@ name: hidden-write
 
 # Has an agent write the hidden check's tasks, in the private repository
 # that keeps them (autoloop/engine/eval_hidden_write.py). It replaces
-# every earlier task there, or none. That repository calls it, and this one
-# holds nothing of what it writes.
+# the earlier tasks there but the few that caught a bad change, or none.
+# That repository calls it, and this one holds nothing of what it writes.
 on:
   workflow_call:
     inputs:
@@ -19,6 +19,10 @@ on:
         description: 'Whether to replace the tasks: false only tries the way there'
         type: boolean
         default: true
+      fresh:
+        description: 'Whether to replace every task, after a leak: none stays'
+        type: boolean
+        default: false
       ref:
         description: 'The branch of redis-simple with these scripts'
         type: string
@@ -30,8 +34,44 @@ on:
 permissions: {}
 
 jobs:
+  # The writers learn a number from it, and nothing else of the tasks.
+  stay:
+    name: Count the tasks that stay
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      kept: ${{ steps.stay.outputs.kept }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: home
+          fetch-depth: 0      # the branch `results`
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/redis-simple
+          ref: ${{ inputs.ref }}
+          path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the results so far
+        run: |
+          mkdir -p results
+          if git -C home rev-parse --verify --quiet origin/results > /dev/null; then
+            git -C home archive origin/results | tar -x -C results
+          fi
+      - name: Count them
+        id: stay
+        env:
+          HIDDEN_HOME: ${{ github.workspace }}/home
+          RESULTS: ${{ !inputs.fresh && 'results' || '' }}
+        run: python3 public/autoloop/engine/eval_hidden_write.py staying --results "${RESULTS}"
+
   write:
     name: Write (${{ matrix.agent }})
+    needs: stay
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     permissions:
@@ -82,9 +122,10 @@ jobs:
         env:
           AGENT: ${{ matrix.agent }}
           COUNT: ${{ inputs.count }}
+          KEPT: ${{ toJSON(fromJSON(needs.stay.outputs.kept)[matrix.agent]) }}
         run: >-
           python3 autoloop/engine/eval_hidden_write.py brief
-          --agent "${AGENT}" --count "${COUNT}" --new new-tasks
+          --agent "${AGENT}" --count "${COUNT}" --kept "${KEPT}" --new new-tasks
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -301,6 +342,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: home
+          fetch-depth: 0      # the branch `results`
       - uses: actions/checkout@v7
         with:
           repository: Amadeus-cyf/redis-simple
@@ -308,6 +350,12 @@ jobs:
           path: public
           fetch-depth: 0
           persist-credentials: false
+      - name: Take the results so far
+        run: |
+          mkdir -p results
+          if git -C home rev-parse --verify --quiet origin/results > /dev/null; then
+            git -C home archive origin/results | tar -x -C results
+          fi
       - uses: actions/download-artifact@v8
         with:
           pattern: '{vetted,doubt}-*'
@@ -316,6 +364,7 @@ jobs:
         env:
           HIDDEN_HOME: ${{ github.workspace }}/home
           LEAST: ${{ inputs.least }}
+          RESULTS: ${{ !inputs.fresh && 'results' || '' }}
         run: |
           mkdir -p written answers
           for agent in review fix research; do
@@ -323,7 +372,7 @@ jobs:
             mv "found/doubt-${agent}" "answers/${agent}"
           done
           python3 public/autoloop/engine/eval_hidden_write.py keep \
-            --written written --answers answers --least "${LEAST}"
+            --written written --answers answers --results "${RESULTS}" --least "${LEAST}"
           python3 public/autoloop/engine/eval_hidden.py check > /dev/null
       - name: Replace the earlier ones
         if: inputs.keep
