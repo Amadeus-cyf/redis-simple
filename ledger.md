@@ -547,3 +547,8 @@
 - 2026-12-26 · #264 · a commit message that contains the word push clears a refused push in `unfinished.refused` · nit
 - 2026-12-26 · #264 · no test covers `action not in RESEARCH_ACTIONS` in `plan()`: 184 coordinator tests pass without it · nit
 - 2026-12-26 · #264 · the description does not mention the outcome `unfinished` · nit
+- 2026-12-26 · #267 · auto-review-fix's run-name uses workflow_run.name, which is the pull request's title for benchmark runs · should-fix
+- 2026-12-26 · #267 · pre-pr-check skill, routine_fire.py and ci_failures.py text still describe the runner kind as only jobs no runner took · should-fix
+- 2026-12-26 · #267 · lost runner is known by annotation in rerun_unacquired_jobs.sh and by steps in ci_failures.py; where they differ neither reruns the job, main reran it once (made-up jobs, none recorded) · nit
+- 2026-12-26 · #267 · 107-character line in docs/development.md · nit
+- 2026-12-26 · #267 · lost runners on record: 7 jobs in 203 failed or rerun attempts (3 ci macos-26-intel, 4 benchmark macOS x86_64 Measure), all with the lost-communication annotation and no failed step · evidence
