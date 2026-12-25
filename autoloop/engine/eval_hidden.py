@@ -112,9 +112,12 @@ def tasks_of(agent, root=None):
 
 def tasks_digest(agent, root=None):
     """What the tasks are, with the checks in their files: new runs when
-    one changes."""
+    one changes. A file that is no UTF-8 has a digest too: a rewrite, which
+    replaces it, compares the note beside the tasks first."""
     root = root or TASKS
-    return digest([[str(path.relative_to(root)), path.read_text()]
+    return digest([[str(path.relative_to(root)),
+                    path.read_text(encoding="utf-8",
+                                   errors="surrogateescape")]
                    for path in sorted((root / agent).rglob("*"))
                    if path.is_file()])
 

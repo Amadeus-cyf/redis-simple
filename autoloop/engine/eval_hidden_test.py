@@ -1126,13 +1126,16 @@ class WriteTest(Tasks):
                          ["caught-b", "one-task"])
 
     def test_a_damaged_earlier_task_stops_no_rewrite(self):
-        for damaged in ("fix/old-task.json", "review/old-task/task.json",
-                        "review/old-task/base"):
-            with self.subTest(damaged):
+        for damaged, content in (
+                ("fix/old-task.json", b"{"), ("fix/old-task.json", b"\xff"),
+                ("review/old-task/task.json", b"{"),
+                ("review/old-task/base", b"{"),
+                ("review/old-task/change.diff", b"+\xe9\n")):
+            with self.subTest(damaged, content=content):
                 shutil.rmtree(self.root / "written", ignore_errors=True)
                 (self.tasks / damaged).parent.mkdir(parents=True,
                                                     exist_ok=True)
-                (self.tasks / damaged).write_text("{")
+                (self.tasks / damaged).write_bytes(content)
                 self.note()
                 self.keep(results=str(self.root))
                 for agent in hidden.AGENTS:
