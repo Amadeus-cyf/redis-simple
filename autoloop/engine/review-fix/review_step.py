@@ -282,11 +282,12 @@ def open_threads(review_comments):
 
 def design_events(events, posted, review_comments):
     """A design's reviews (review_events) with its one extra round: when its
-    first final check left one or two must-fix threads open
-    (designs.EXTRA_POINTS) and it never had an LGTM, that check is marked
-    `extra` and asks for a fix, as a round does, instead of ending the
-    rounds. The threads count as they were before the next review or answer
-    (`posted`: posts())."""
+    first final check left one or two must-fix points (designs.EXTRA_POINTS)
+    and it never had an LGTM, that check is marked `extra` and asks for a
+    fix, as a round does, instead of ending the rounds. The points are the
+    must-fix threads open before the next review or answer (`posted`:
+    posts()), or the must-fix points the check itself raised when those are
+    more, since its body may list one that has no thread."""
     first = next((index for index, event in enumerate(events)
                   if event["kind"] == "final" and event["not_ready"]), None)
     if first is None or any(e["kind"] == "lgtm" for e in events[:first]):
@@ -295,12 +296,13 @@ def design_events(events, posted, review_comments):
     later = [event["time"] for event in events[first + 1:]] + [
         when for when, who in posted
         if who == "implementation" and when > check["time"]]
-    left = open_thread_ids(review_comments, ("must-fix",),
-                           min(later, default=None))
-    if not 1 <= len(left) <= designs.EXTRA_POINTS:
+    left = max(check["points"].count("must-fix"),
+               len(open_thread_ids(review_comments, ("must-fix",),
+                                   min(later, default=None))))
+    if not 1 <= left <= designs.EXTRA_POINTS:
         return events
-    return [*events[:first], dict(check, extra=True, not_ready=False,
-                                  out_of_rounds=False), *events[first + 1:]]
+    return [*events[:first], dict(check, extra=True, not_ready=False),
+            *events[first + 1:]]
 
 
 def by_review_agent(item):

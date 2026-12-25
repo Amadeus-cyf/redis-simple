@@ -776,7 +776,11 @@ class Loop:
             return (f"{LGTM_VERDICT} at {short}, " +
                     review_step.next_after_lgtm(pull["head"]["ref"]))
         if last["kind"] == "final":
-            if self.pr["reviews"][-1].get("extra") and not answered:
+            # self.pr lacks a review whose tag was edited away, which `last`
+            # may still be, so only the extra round is read from it.
+            extra = any(e.get("extra") for e in self.pr["reviews"][-1:])
+            ends = last["not_ready"] and not extra
+            if extra and not answered:
                 return ("waiting for the design agent to fix what the final "
                         "check left: one more round" + draft)
             if review_step.grown_past(self.pr, self.rounds):
@@ -785,12 +789,10 @@ class Loop:
                 used = max(e["round"] for e in self.pr["reviews"]
                            if e["kind"] == "round")
                 return due(f"review round {used + 1}")
-            if (self.pr["reviews"][-1]["not_ready"] and
-                    review_step.without_agreement(self.pr)):
+            if ends and review_step.without_agreement(self.pr):
                 return ("waiting for the design agent to close it: its "
                         "rounds ended without agreement" + draft)
-            if (answered and draft and
-                    self.pr["reviews"][-1]["not_ready"]):
+            if answered and ends and draft:
                 return "left to the owner, who marks it ready" + draft
             if answered:
                 return due("the final check")

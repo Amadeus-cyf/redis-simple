@@ -474,6 +474,29 @@ class SyntheticTest(unittest.TestCase):
         pull.data["files"].append({"filename": "server/server.cpp"})
         self.assertIn("Caps: 3 of 5 rounds used", pull.render())
 
+    def test_a_final_check_edited_to_no_tag_still_ends_the_rounds(self):
+        # The table keeps the check it saw before the edit; next_step.py
+        # reads the review as it is now, so its last one is round 3, or none.
+        for rounds in (3, 0):
+            for branch, now in (
+                    ("lookup-inline", "left to the owner (draft)"),
+                    ("auto/design-2026-12-01-5", "waiting for the design "
+                     "agent to close it: its rounds ended without agreement "
+                     "(draft)")):
+                with self.subTest(rounds=rounds, branch=branch):
+                    pull = Synthetic(A, draft=True, branch=branch)
+                    pull.data["files"] = [{"filename": "docs/designs/a.md"}]
+                    for k in range(1, rounds + 1):
+                        pull.review(f"🔍 **Review agent** · round {k} of 3 · "
+                                    "head aaaaaaa", ["must-fix"])
+                        pull.comment("🛠️ **Implementation agent** · answered")
+                    pull.review("🔍 **Review agent** · final check · head "
+                                "aaaaaaa · not ready after 3 rounds")
+                    pull.comment(pull.render())
+                    pull.data["reviews"][-1]["body"] = (
+                        "🔍 **Review agent** · withdrawn, see below")
+                    self.assertEqual(pull.table()[1], now)
+
     def test_an_agreed_design_is_left_to_the_owner(self):
         pull = Synthetic(A, B, draft=True, branch="auto/phase-a-2-77")
         pull.data["files"] = [{"filename": "docs/designs/a.md"}]

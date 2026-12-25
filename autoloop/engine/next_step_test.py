@@ -513,19 +513,27 @@ class NextStepTest(unittest.TestCase):
     CHECK = ("🧭 **Design review agent** · final check · head 5505e7a · not "
              "ready after 3 rounds")
 
-    def checked_design(self, left, time="2026-12-02T14:00:00Z"):
-        """A design whose final check left so many must-fix points, one of
+    def checked_design(self, left, time="2026-12-02T14:00:00Z",
+                       check=CHECK, body="Summary."):
+        """A design whose final check left so many must-fix threads, one of
         them open since round 3."""
         self.design()
         self.tagged_rounds(3, 3)
         self.close_threads("2026-12-01T10:10:00Z")
         old = self.must_fix(2, "2026-12-01T12:00:00Z")
-        self.reply(old[0], "🧭 **Design review agent** · verified in 46ca30a",
-                   "2026-12-01T13:59:00Z")
+        for thread in old[:1 if left else 2]:
+            self.reply(thread, "🧭 **Design review agent** · verified in "
+                       "46ca30a", "2026-12-01T13:59:00Z")
         self.must_fix(left - 1, time)
         self.pull()["draft"] = True
-        self.review(self.CHECK, time=time)
+        self.review(check, time=time, body=body)
         return old[1]
+
+    def now_line(self):
+        """What the review table says the loop waits for."""
+        table = review_loop.render(review_loop.gather(
+            self.rest(), REPOSITORY, 123), REPOSITORY, NOW)
+        return re.search(r"^Now: (.*)$", table, re.MULTILINE)[1]
 
     def test_a_final_check_that_leaves_little_gives_one_more_round(self):
         for left in (1, 2):
@@ -544,10 +552,14 @@ class NextStepTest(unittest.TestCase):
             # The answer brings one more final check.
             self.comment("📐 **Design agent** · fixed in 5505e7a",
                          time="2026-12-02T15:00:00Z")
+            self.assertEqual(self.decide()["action"], "ready")
+            self.assertEqual(self.now_line(), "waiting for the fix agent to "
+                             "mark it ready for the final check")
             self.pull()["draft"] = False
             decision = self.decide()
             self.assertEqual((decision["action"], decision["round"]),
                              ("final-check", "final"))
+            self.assertEqual(self.now_line(), "waiting for the final check")
             # Whatever it closes and raises then, the round was given, and
             # there is no second one.
             self.reply(thread, "🧭 **Design review agent** · verified in "
@@ -581,6 +593,33 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual((decision["action"], decision["max_rounds"]),
                          ("close", 3))
+
+    def test_a_push_without_an_answer_keeps_the_extra_round(self):
+        # The design agent pushed its fix and posted no tagged answer, so
+        # only the next final check bounds what the first one left.
+        self.checked_design(1, check=self.CHECK.replace("5505e7a",
+                                                        "46ca30a"))
+        self.pull()["draft"] = False
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("final-check", "final"))
+        self.must_fix(2, "2026-12-02T16:00:00Z")
+        self.review(self.CHECK, time="2026-12-02T16:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["max_rounds"]),
+                         ("close", 4))
+
+    def test_a_must_fix_only_the_final_checks_body_lists_counts(self):
+        for threads, listed, action, rounds in (
+                (0, 1, "fix", 4), (0, 2, "fix", 4), (0, 3, "close", 3),
+                (2, 2, "fix", 4), (2, 4, "close", 3)):
+            with self.subTest(threads=threads, listed=listed):
+                self.setUp()
+                self.checked_design(threads, body="### must-fix\n" + "".join(
+                    f"- Point {number}.\n" for number in range(listed)))
+                decision = self.decide()
+                self.assertEqual((decision["action"], decision["max_rounds"]),
+                                 (action, rounds))
 
     def test_only_a_design_gets_the_extra_round(self):
         self.checked_design(2)
