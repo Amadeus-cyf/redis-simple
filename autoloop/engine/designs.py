@@ -176,8 +176,9 @@ def given_up(closed, repository):
 
 def fruitless(log):
     """{phase, as the log names it: its runs since the last one that opened
-    a pull request}. One that a usage limit stopped, or whose result GitHub
-    could not confirm, is not counted."""
+    a pull request}. One that a usage limit stopped, whose work the next one
+    goes on from (`unfinished`), or whose result GitHub could not confirm,
+    is not counted."""
     runs, opened = collections.Counter(), set()
     for record in reversed(log):
         phase, outcome = record.get("phase"), record.get("outcome")

@@ -811,11 +811,17 @@ Before committing, run the relevant build and tests.
   (`coordinator.unfinished`), unless a review ran since or its pull request
   is open. When that fails, it starts over. The review agents always start
   over: a review judges the change as it is now. So does the improve agent.
+- Such a run keeps its turn: the next research turn has the same focus,
+  phase or design. When the agent said so itself (`done: false`, outcome
+  `unfinished`), the next run starts at once and the day's failures do not
+  grow. The third stop in a row on the same work (`stops` in its log line)
+  is `no-progress` and ends the turn (`coordinator.STOPS`).
 - An agent's GitHub token expires after an hour, so every brief tells it to
   push and post within 50 minutes (`TOKEN_RULE`). When GitHub refuses the
   token or the push of an agent whose work is saved (outcome `refused`), the
-  next run starts at once, ahead of the week's pace, and it is no failed
-  attempt. A second one in a row on the same commit is.
+  next run starts at once, ahead of the week's pace and of the steps that
+  wait for it, and it is no failed attempt. Every further one in a row on
+  the same commit is.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
   limit, except on a pull request the owner released (`retry`). Decide

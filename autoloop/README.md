@@ -137,10 +137,14 @@ failed attempts at a step hand it to the owner.
 
 After a usage limit, [resume.yml](../.github/workflows/resume.yml) sleeps
 until the reset and starts the loop again
-([restart.py](engine/restart.py)). A fix, design or research agent that
-stopped before it was done goes on from its own work
-([unfinished.py](engine/unfinished.py)). When GitHub had refused its token
-or its push, that next run starts at once.
+([restart.py](engine/restart.py)).
+
+A fix, design or research agent that stopped before it was done goes on
+from its own work ([unfinished.py](engine/unfinished.py)). That next run
+starts at once when the agent's time was over or GitHub had refused its
+token or its push. The third run in a row that stops on the same work ends
+its turn.
+
 [Recovery and alerts](operations.md#recovery-and-alerts) explain the retry
 label, quotas, and how to inspect a held step.
 

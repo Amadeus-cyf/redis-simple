@@ -112,7 +112,7 @@ class LaterTest(unittest.TestCase):
     def test_the_job_outlives_the_longest_sleep(self):
         text = (WORKFLOWS / "resume.yml").read_text()
         minutes = int(text.split("timeout-minutes: ")[1].split("\n")[0])
-        self.assertLess(restart.LONGEST / 60 + 10, minutes)
+        self.assertEqual(restart.LONGEST / 60 + 20, minutes)
         self.assertLess(minutes, 360)
 
     def test_it_holds_no_secret_and_starts_no_model(self):
@@ -146,6 +146,16 @@ class CommandTest(unittest.TestCase):
         started, slept = self.main("later", "--until", str(BACK), plan=plan)
         self.assertEqual(given(started)["loop"], "research")
         self.assertEqual(slept, [])
+
+    def test_sundays_improve_turn_is_still_one_after_a_wait(self):
+        # The schedule's own turn: nobody had asked for it.
+        plan = {"loop": "research", "hint": "", "action": "improve"}
+        started, _ = self.main("later", "--until", str(BACK), plan=plan)
+        self.assertEqual(given(started)["hint"], "improve")
+        started, _ = self.main("wait", "--until", str(BACK), "--loop",
+                               "research", "--hint", given(started)["hint"])
+        self.assertEqual(given(started), {"resume": "true",
+                                          "improve": "true"})
 
     def test_it_sleeps_until_the_reset_and_no_longer_than_a_job(self):
         for until, pause in ((BACK, 3600 + restart.SPARE),

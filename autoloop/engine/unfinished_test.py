@@ -352,6 +352,8 @@ class SavedTest(unittest.TestCase):
 class RefusedTest(unittest.TestCase):
     """What GitHub answered on 2026-12-25, and what is no refusal."""
     PUSH = "cd repo; git push origin auto/x 2>&1 | tail -n 5"
+    READ = "gh api repos/o/r/pulls/1 --jq .state"
+    DENIED = "gh: Bad credentials (HTTP 401)"
     EXPIRED = ("remote: Invalid username or token. Password authentication "
                "is not supported for Git operations.\nfatal: Authentication "
                "failed for 'https://github.com/o/r.git/'")
@@ -368,19 +370,31 @@ class RefusedTest(unittest.TestCase):
     def test_the_last_thing_it_sent_was_refused(self):
         for command, said in (
                 (self.PUSH, self.EXPIRED), (self.PUSH, self.WORKFLOW),
-                ("gh api repos/o/r/pulls/1", "gh: Bad credentials (HTTP "
-                                             "401)"),
+                (self.READ, self.DENIED),
                 ("git -C w push", "fatal: unable to access 'x': The "
                  "requested URL returned error: 403")):
             self.assertTrue(self.refused((command, said)), said)
             # What it does afterwards on its own machine changes nothing.
             self.assertTrue(self.refused((command, said), ("ls", "a")), said)
 
+    def test_a_read_that_works_does_not_get_over_a_refused_push(self):
+        # The token is good, but may not push a workflow file.
+        self.assertTrue(self.refused((self.PUSH, self.WORKFLOW),
+                                     (self.READ, "open")))
+        self.assertTrue(self.refused((self.PUSH, self.EXPIRED),
+                                     (self.READ, self.DENIED),
+                                     (self.READ, "open")))
+        self.assertTrue(self.refused((self.READ, self.DENIED),
+                                     (self.PUSH, self.WORKFLOW),
+                                     (self.READ, "open")))
+
     def test_what_is_no_refusal(self):
         for commands in (
                 [], [(self.PUSH, "To github.com\n   1..2  x -> x")],
                 # Got over: the next push went through.
                 [(self.PUSH, self.EXPIRED), (self.PUSH, "x -> x")],
+                [(self.READ, self.DENIED), (self.PUSH, "x -> x")],
+                [(self.READ, self.DENIED), (self.READ, "open")],
                 # Behind its branch: the agent merges and pushes again.
                 [(self.PUSH, " ! [rejected] x -> x (fetch first)")],
                 # A file or a log that only names one.
@@ -483,29 +497,28 @@ class FoundTest(unittest.TestCase):
             "head": HEAD}
 
     def found(self, *rows, plan=None):
-        return coordinator.unfinished(plan or self.PLAN, [
+        """The number of the row whose work is found, or None."""
+        return (coordinator.unfinished(plan or self.PLAN, [
             dict(self.PLAN, provider="claude", run=number, **row)
             if "agent" not in row else dict(self.PLAN, run=number, **row)
-            for number, row in enumerate(rows, 1)])
+            for number, row in enumerate(rows, 1)]) or {}).get("run")
 
     def test_the_last_run_of_the_step_decides(self):
         stopped, waited = {"outcome": "usage-limit"}, {
             "agent": None, "outcome": "quota-wait"}
         self.assertIsNone(self.found())
-        self.assertEqual(self.found(stopped), (1, "unfinished"))
-        self.assertEqual(self.found(stopped, waited, waited),
-                         (1, "unfinished"))
-        self.assertEqual(self.found(stopped, dict(stopped, slot=2)),
-                         (2, "unfinished-2"))
+        self.assertEqual(self.found(stopped), 1)
+        self.assertEqual(self.found(stopped, waited, waited), 1)
+        self.assertEqual(self.found(stopped, dict(stopped, slot=2)), 2)
         for outcome in ("success", "failure", "no-progress"):
             self.assertIsNone(self.found(stopped, {"outcome": outcome}))
         # Whatever its outcome, when its line says that work was saved.
-        for outcome in ("refused", "no-progress", "success", "failure"):
-            self.assertEqual(self.found({"outcome": outcome, "saved": True}),
-                             (1, "unfinished"))
+        for outcome in ("refused", "unfinished", "no-progress", "success",
+                        "failure"):
+            self.assertEqual(
+                self.found({"outcome": outcome, "saved": True}), 1)
         # Its own push may have moved the head before the limit came.
-        self.assertEqual(self.found(dict(stopped, head=MOVED)),
-                         (1, "unfinished"))
+        self.assertEqual(self.found(dict(stopped, head=MOVED)), 1)
 
     def test_other_work_is_left_alone(self):
         stopped = {"outcome": "usage-limit"}
@@ -513,8 +526,7 @@ class FoundTest(unittest.TestCase):
             self.assertIsNone(self.found(dict(stopped, **other)))
             # And it does not hide the step's own.
             self.assertEqual(
-                self.found(stopped, {"outcome": "success", **other}),
-                (1, "unfinished"))
+                self.found(stopped, {"outcome": "success", **other}), 1)
         for other in ({"action": "close"}, {"provider": "codex"}):
             self.assertIsNone(self.found(dict(stopped, agent="auto-fix",
                                               **other)))
@@ -531,14 +543,11 @@ class FoundTest(unittest.TestCase):
                 review = {"agent": agent, "action": "review",
                           "provider": "claude", "outcome": outcome}
                 self.assertIsNone(self.found(stopped, review))
-                self.assertEqual(self.found(review, stopped),
-                                 (2, "unfinished"))
-                self.assertEqual(self.found(stopped, dict(review, pr=8)),
-                                 (1, "unfinished"))
+                self.assertEqual(self.found(review, stopped), 2)
+                self.assertEqual(self.found(stopped, dict(review, pr=8)), 1)
         # One that waited for the quota never started.
         self.assertEqual(self.found(stopped, {
-            "agent": None, "action": "review", "outcome": "quota-wait"}),
-                         (1, "unfinished"))
+            "agent": None, "action": "review", "outcome": "quota-wait"}), 1)
 
     def planned(self, decision, loop, main=HEAD):
         plan = coordinator.plan(
@@ -567,7 +576,7 @@ class FoundTest(unittest.TestCase):
             log = self.stopped(plan, after=plan["key"])
             for other in plans:
                 self.assertEqual(coordinator.unfinished(other, log),
-                                 (5, "unfinished") if other is plan else None,
+                                 log[0] if other is plan else None,
                                  (plan, other))
 
     def test_new_work_whose_pull_request_is_open_is_done(self):
@@ -587,7 +596,7 @@ class FoundTest(unittest.TestCase):
             log = self.stopped(repair(action, "1234567"))
             # Main may move on while the repair waits.
             self.assertEqual(coordinator.unfinished(
-                repair(action, "1234567", MOVED), log), (5, "unfinished"))
+                repair(action, "1234567", MOVED), log), log[0])
             self.assertIsNone(coordinator.unfinished(
                 repair(action, "89abcde"), log))
 

@@ -19,8 +19,8 @@ and benchmark verdicts. The run log (runs.jsonl) keeps only what GitHub does
 not: what each run tried and how it ended. So a run that crashes, is
 cancelled, or meets a usage limit leaves nothing to repair. The next run
 plans again from GitHub and the log, and takes up the step where it stands.
-After a usage limit, the fix, design and research agents also get back the
-work they had not pushed (unfinished.py).
+The fix, design and research agents also get back the work that the last run
+of their step had not pushed when it stopped (unfinished.py).
 
 A run's rules (README.md, "Coordinator"):
 - Mode comes from the caller. AUTO_REVIEW_MODE defaults to AUTO_RESEARCH_MODE.
@@ -211,6 +211,9 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
 #                saved and the next run starts at once (unfinished.py). A
 #                second one in a row on the same commit is judged as any
 #                other run is: a new token did not help.
+#   unfinished   the agent ended before it was done, and its work is saved: its
+#                turn is not over, and the next run goes on. After STOPS of
+#                them in a row on the same work, one more is no-progress.
 #   skipped      the plan chose an agent, but its job did not run
 #   dispatched   the step was a full benchmark run (next_step.py's
 #                "dispatch"), and the coordinator started it
@@ -227,7 +230,12 @@ AGENTLESS_EVENTS = frozenset({"push"})
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "skipped", "quota-wait", "unverified", "fallback-unavailable",
-                     "fallback-stale", "refused"})
+                     "fallback-stale", "refused", "unfinished"})
+# Outcomes after which the next run starts at once: the work waits for it.
+GOES_ON = frozenset({"refused", "unfinished"})
+# How many runs in a row may stop with their work saved and keep their turn.
+# The next one is the last of STEP_ATTEMPTS, so its turn is over.
+STOPS = STEP_ATTEMPTS - 1
 # A run that ended so started no Claude agent, so it left no transcript.
 NO_TRANSCRIPT = frozenset({"none", "decide-error", "dry-run", "quota-wait",
                            "skipped", "dispatched", "fallback-unavailable",
@@ -241,7 +249,8 @@ ALERT_LABEL = "auto-research-alert"
 STREAK_OUTCOMES = FAILED | {"decide-error"}
 # What an implementation run works on, in turns (the owner's choice): a
 # feature the project lacks, or a performance idea. A turn passes once a run's agent finished, whatever it
-# did; a run that a usage limit or a cancel cut short keeps its turn.
+# did; a run that a usage limit or a cancel cut short keeps its turn, and so
+# does one whose work is saved for the next (keeps_turn).
 FOCUSES = ("feature", "performance")
 TURN_TAKEN = frozenset({"success", "no-progress", "failure", "dry-run", "rejected"})
 
@@ -636,6 +645,12 @@ def label_for(plan_):
     return f"{plan_['action']} {target}"
 
 
+def keeps_turn(record):
+    """Whether the run stopped with its work saved and the next one goes on
+    from it: `stops` counts such runs in a row on the same work."""
+    return 0 < (record.get("stops") or 0) <= STOPS
+
+
 def implement_focus(log):
     """The focus of the next implementation run: the other one than the
     last implementation run's whose turn was taken, a feature first. A
@@ -643,7 +658,8 @@ def implement_focus(log):
     for record in reversed(log):
         if (record.get("action") in ("implement", "design") and
                 record.get("focus") in FOCUSES and
-                record.get("outcome") in TURN_TAKEN):
+                record.get("outcome") in TURN_TAKEN and
+                not keeps_turn(record)):
             return FOCUSES[1 - FOCUSES.index(record["focus"])]
     return FOCUSES[0]
 
@@ -776,7 +792,10 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         if (action in ("implement", "design", "improve") and
                 record.get("outcome") in COMPLETED):
             break
-        if record.get("outcome") in FAILED:
+        # Research has its turns: there, STOPS bounds the unfinished ones.
+        if (record.get("outcome") in FAILED or
+                record.get("outcome") == "unfinished" and
+                action not in RESEARCH_ACTIONS):
             tries += 1
     if tries >= STEP_ATTEMPTS:
         return hold(f"{tries} agents left this step where it was, so it "
@@ -834,7 +853,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     # pace reaches it. Codex spends none of it, and a pull request the
     # owner released is the owner's call.
     if (weekly and not codex and not (pr and retry == pr) and
-            not goes_on(log, action, pr)):
+            (action, pr) not in refused_steps(log)):
         reading = weekly()
         resume = model_quota.pace(reading, now)
         if reading:
@@ -877,12 +896,12 @@ def repairs_main(plan_):
 
 
 def unfinished(plan_, log):
-    """Where the work is that the last run of this step left unfinished, at
-    a usage limit or as its line says (`saved`): (the run, its artifact's
-    name), or None. It is the last run of the same agent on the same pull
-    request, or on the same kind of new work, a repair of main on the same
-    commit. The pull request's head may have moved since, also by what that
-    run had pushed: the brief says so (unfinished.restore)."""
+    """The log line of the run whose work this step goes on from, or None:
+    the last run of this step, when a usage limit stopped it or its line
+    says that work was `saved`. It is the last run of the same agent on the
+    same pull request, or on the same kind of new work, a repair of main on
+    the same commit. The pull request's head may have moved since, also by
+    what that run had pushed: the brief says so (unfinished.restore)."""
     if (plan_.get("agent") not in unfinished_work.AGENTS or
             plan_.get("provider") == "codex"):
         return None
@@ -906,26 +925,25 @@ def unfinished(plan_, log):
                 # Its pull request is open, and the review loop's now.
                 str(row.get("next")).startswith("opened #")):
             return None
-        return row["run"], ("unfinished-2" if row.get("slot") == 2 else
-                            "unfinished")
+        return row
     return None
 
 
-def goes_on(log, action, pr):
-    """Whether GitHub refused the token or push of the last agent on this
-    step: what is left is mostly sent already, so it does not wait for the
-    week's pace."""
-    last = next((row for row in reversed(log) if row.get("agent") and
-                 row.get("pr") == pr and row.get("action") == action), {})
-    return last.get("outcome") == "refused"
+def refused_steps(log):
+    """The steps, as (action, pull request), of which GitHub refused the
+    last agent's token or push: what is left is mostly sent already, so
+    they do not wait for the week's pace."""
+    last = {(row.get("action"), row.get("pr")): row.get("outcome")
+            for row in log if row.get("agent")}
+    return {step for step, outcome in last.items() if outcome == "refused"}
 
 
 def refused_before(plan_, log):
-    """Whether the last run of this very step, on the same commit, also
-    ended because GitHub refused its token or its push."""
+    """Whether GitHub also refused the token or push of the last run of
+    this very step, on the same commit, whatever that run's outcome."""
     last = next((row for row in reversed(log) if
                  row.get("key") == plan_.get("key") and row.get("agent")), {})
-    return last.get("outcome") == "refused"
+    return bool(last.get("refused"))
 
 
 def relay(plan_, event):
@@ -1198,14 +1216,15 @@ def rejection_evidence(plan_, report):
 
 
 def classify(plan_, agent_result, usage_limit, after_key, ran=True,
-             report=None, dispatched=None, refused=False):
+             report=None, dispatched=None, refused=False, saved=False):
     """The run's outcome (see FAILED). `after_key` is the step due once the
     agent ended, or None when next_step.py could not say. `ran` is whether
     Claude started at all, and a smoke run passes only on a report that says
     every check did. `dispatched` is how starting a planned benchmark run
     ended (the step's outcome: success, failure, or skipped). `refused` is
     whether GitHub refused the token or push of an agent that was not done,
-    even if part of its work had moved the step on."""
+    even if part of its work had moved the step on. `saved` is whether the
+    work of an agent that was not done is kept for the next run."""
     if plan_.get("dispatch"):
         if plan_["mode"] != "live":
             return "dry-run"
@@ -1236,6 +1255,9 @@ def classify(plan_, agent_result, usage_limit, after_key, ran=True,
             return "success"
         if rejection_evidence(plan_, report or {}):
             return "rejected"
+        # A refusal gets here only when it is not the first in a row.
+        if saved and not refused and plan_.get("stops", 0) < STOPS:
+            return "unfinished"
         return "no-progress"
     if agent_result in ("failure", "cancelled"):
         # The job failed, as it does when the agent ends without its
@@ -1352,8 +1374,7 @@ def should_chain(plan_, outcome, after_decision):
     and the step now due is one a run other than a scheduled one takes.
     That run plans again with every limit, so this only saves the wait for
     the next fire. A step relayed (relay) always starts one."""
-    if outcome == "refused":
-        # The next run's token is new, and the work is waiting for it.
+    if outcome in GOES_ON:
         return plan_["mode"] == "live"
     if plan_.get("loop") == "research":
         return False
@@ -1905,19 +1926,33 @@ def next_decisions(upstream=None, path=None, skip=(), loop=None,
     return steps, failed
 
 
-def released_first(steps, retry):
-    """The steps with the one due on the released pull request `retry`
-    first, and whether its release waits instead: a merge would bring main's
-    failure into the branch, so main's own CI fix stays ahead of one."""
-    released = next((step for step in steps if step.get("pr") == retry and
-                     step["action"] != "none"), None)
-    if released is None:
+def put_first(steps, first):
+    """The steps with `first` (one of them, or None) first, and whether it
+    waits instead: a merge would bring main's failure into the branch, so
+    main's own CI fix stays ahead of one."""
+    if first is None:
         return steps, False
-    if released.get("merge") and any(
+    if first.get("merge") and any(
             step["action"] == "fix-ci" and not step.get("pr")
             for step in steps):
         return steps, True
-    return [released] + [step for step in steps if step is not released], False
+    return [first] + [step for step in steps if step is not first], False
+
+
+def released_first(steps, retry):
+    """put_first() for the step due on the released pull request."""
+    return put_first(steps, next(
+        (step for step in steps if step.get("pr") == retry and
+         step["action"] != "none"), None))
+
+
+def refused_first(steps, log):
+    """put_first() for a step that goes on after a refusal. The steps
+    before it wait for the week's pace, and it does not."""
+    refused = refused_steps(log)
+    return put_first(steps, next(
+        (step for step in steps if (step.get("action"), step.get("pr")) in
+         refused), None))[0]
 
 
 def second_step(steps, first):
@@ -2147,8 +2182,8 @@ def command_decide(arguments, now=None):
         steps, failed = [{"action": "none", "reason": "no research turn due"}], False
     else:
         steps, failed = next_decisions(upstream, arguments.decision, skip=skip,
-                                       loop=loop, count=ALL_STEPS if retry
-                                       else ALTERNATIVES)
+                                       loop=loop, count=ALL_STEPS if retry or
+                                       refused_steps(log) else ALTERNATIVES)
         steps = [step for step in steps if in_loop(step, loop)] or [
             {"action": "none", "reason": "no eligible step in this loop"}]
     if (research and not failed and not improve and env["mode"] != "off" and
@@ -2224,6 +2259,12 @@ def command_decide(arguments, now=None):
                     settle["pr"]]
             else:
                 steps = [settle] + others
+    # A step that waits for the week's pace does not hold up a refused one,
+    # which does not wait. The quota is read only when the order changes.
+    first = refused_first(steps, log)
+    if (not retry and not failed and first[0] is not steps[0] and
+            model_quota.pace(weekly(), now)):
+        steps = first
     decision = steps[0]
     head, branch, protected = None, None, []
     pr = decision.get("pr")
@@ -2341,11 +2382,15 @@ def command_decide(arguments, now=None):
             if plan_["focus"] == "performance":
                 plan_["finds"] = found
         earlier = unfinished(plan_, log) if runs_agent(plan_) else None
+        source = ""
         if earlier:
-            plan_["unfinished"] = earlier[0]
+            plan_["unfinished"] = earlier["run"]
+            plan_["stops"] = earlier.get("stops", 0)
+            source = ("unfinished-2" if earlier.get("slot") == 2 else
+                      "unfinished")
         output = suffix.replace("-", "_")
-        write_output(f"unfinished{output}", str(earlier[0]) if earlier else "")
-        write_output(f"unfinished_from{output}", earlier[1] if earlier else "")
+        write_output(f"unfinished{output}", str(plan_.get("unfinished", "")))
+        write_output(f"unfinished_from{output}", source)
         write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
                    json.dumps(step, indent=1, ensure_ascii=False) + "\n")
         write_text(os.path.join(arguments.out, f"plan{suffix}.json"),
@@ -2435,12 +2480,14 @@ def command_record(arguments):
                 not arguments.decision):
             opened = opened_key(Rest(), plan_)
             after_key = opened
+    saved = os.environ.get("SAVED") == "true"
+    refused = os.environ.get("REFUSED") == "true"
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
                        os.environ.get("USAGE_LIMIT") == "true", after_key,
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
                        report=report,
                        dispatched=os.environ.get("DISPATCHED"),
-                       refused=os.environ.get("REFUSED") == "true")
+                       refused=refused, saved=saved)
     if (plan_.get("provider") == "codex" and
             os.environ.get("CODEX_STALE") == "true"):
         outcome = "fallback-stale"
@@ -2463,8 +2510,16 @@ def command_record(arguments):
     if (ran and plan_["agent"] != "smoke" and not report and
             os.environ.get("AGENT_RAN", "true") != "false"):
         line["no_report"] = True
-    if os.environ.get("SAVED") == "true":
+    if refused:
+        line["refused"] = True
+    if saved:
         line["saved"] = True
+        # The runs in a row that left this work where it was. One that a
+        # limit or GitHub stopped is not the agent's: the count stays.
+        stops = 0 if outcome == "success" else plan_.get("stops", 0) + (
+            outcome not in ("usage-limit", "refused"))
+        if stops:
+            line["stops"] = stops
     write_text(os.path.join(arguments.out, "line.json"),
                json.dumps(line, ensure_ascii=False) + "\n")
     write_text(os.path.join(arguments.out, "ledger.txt"),

@@ -73,6 +73,7 @@ class RunKindTest(unittest.TestCase):
             return record(SUNDAY_0107, **dict({
                 "loop": "research", "kind": "scheduled"}, **fields))
         waits = [turn(outcome="usage-limit"), turn(outcome="refused"),
+                 turn(outcome="unfinished"),
                  turn(outcome="quota-wait"),
                  turn(outcome="none", quota_wait=True)]
         for line in waits:
@@ -642,18 +643,43 @@ class ClassifyTest(unittest.TestCase):
         again = dict(self.plan, refused_before=True)
         self.assertEqual(coordinator.classify(
             again, "success", False, key, refused=True), "no-progress")
+        self.assertEqual(coordinator.classify(
+            again, "success", False, key, refused=True, saved=True),
+            "no-progress")
+
+    def test_saved_work_leaves_the_step_unfinished_a_few_times(self):
+        key = self.plan["key"]
+        for stops, expected in ((0, "unfinished"), (1, "unfinished"),
+                                (2, "no-progress"), (3, "no-progress")):
+            plan_ = dict(self.plan, stops=stops)
+            self.assertEqual(coordinator.classify(
+                plan_, "success", False, key, saved=True), expected, stops)
+            for result, after, other in (
+                    ("success", "fix #175 x", "success"),
+                    ("success", None, "unverified"),
+                    ("failure", key, "failure"),
+                    ("cancelled", key, "cancelled")):
+                self.assertEqual(coordinator.classify(
+                    plan_, result, False, after, saved=True), other)
+        self.assertFalse({"unfinished"} & (
+            coordinator.FAILED | coordinator.STREAK_OUTCOMES |
+            coordinator.TURN_TAKEN))
 
     def test_only_the_same_step_was_refused_before(self):
         def line(outcome, **fields):
             return record(MONDAY_1500, **dict({
                 "outcome": outcome, "key": self.plan["key"],
                 "agent": "auto-review"}, **fields))
+        first = line("refused", refused=True)
         for log, expected in (
-                ([], False), ([line("refused")], True),
-                ([line("refused"), line("success")], False),
+                ([], False), ([first], True),
+                ([first, line("success")], False),
+                # Each one after the first counts, not every other one.
+                ([first, line("no-progress", refused=True)], True),
+                ([first, line("no-progress")], False),
                 # The next commit's step, and a run that only waited.
-                ([line("refused", key="review #175 other")], False),
-                ([line("refused"), line("quota-wait", agent=None)], True)):
+                ([dict(first, key="review #175 other")], False),
+                ([first, line("quota-wait", agent=None)], True)):
             self.assertIs(coordinator.refused_before(self.plan, log),
                           expected, log)
 
@@ -720,12 +746,14 @@ class ChainAndNoticeTest(unittest.TestCase):
         self.assertFalse(coordinator.should_chain(
             dry, "success", {"action": "fix"}))
 
-    def test_a_refused_run_starts_the_next_at_once(self):
+    def test_a_run_whose_work_waits_starts_the_next_at_once(self):
         for loop in ("review", "research"):
             plan_ = dict(make_plan(REVIEW), loop=loop)
-            self.assertTrue(coordinator.should_chain(plan_, "refused", None))
-            self.assertFalse(coordinator.should_chain(
-                dict(plan_, mode="dry-run"), "refused", None))
+            for outcome in ("refused", "unfinished"):
+                self.assertTrue(coordinator.should_chain(
+                    plan_, outcome, None))
+                self.assertFalse(coordinator.should_chain(
+                    dict(plan_, mode="dry-run"), outcome, None))
 
     def test_when_the_loop_is_started_again(self):
         plan_ = make_plan(REVIEW)
@@ -1613,6 +1641,10 @@ class CommandsTest(unittest.TestCase):
                          ("auto-fix", 77))
         self.assertIn("unfinished=77\nunfinished_from=unfinished\n",
                       self.outputs())
+        self.write("state/runs.jsonl", json.dumps(dict(stopped, slot=2)))
+        self.decide(fix, now=MONDAY_1500 + datetime.timedelta(hours=6))
+        self.assertIn("unfinished=77\nunfinished_from=unfinished-2\n",
+                      self.outputs())
         self.assertEqual(coordinator.log_line(
             plan_, "success", run={}, report={}, after=None)["unfinished"],
                          77)
@@ -2126,6 +2158,47 @@ class CommandsTest(unittest.TestCase):
                 (dict(refused, outcome="success"), None)):
             self.write("state/runs.jsonl", line)
             self.assertEqual(self.decide(REVIEW)[0]["agent"], agent, line)
+        # A run that only waited since does not end that.
+        waited = dict(refused, agent=None, outcome="none")
+        self.write("state/runs.jsonl", "".join(
+            json.dumps(line) + "\n" for line in (refused, waited)))
+        self.assertEqual(self.decide(REVIEW)[0]["agent"], "auto-review")
+
+    def test_a_refused_step_goes_before_those_that_wait_for_the_pace(self):
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        os.makedirs(os.path.join(self.root, "state"))
+        self.write("state/runs.jsonl", record(
+            MONDAY_1500, action="fix", pr=179, agent="auto-fix",
+            outcome="refused"))
+        fix = {"action": "fix", "pr": 179, "reason": "round 1"}
+        merge = dict(fix, merge={"branch": "main"})
+        main_ci = {"action": "fix-ci", "pr": None, "reason": "main fails"}
+        self.weekly.return_value = (0.3, reset)
+        for steps, pr, agent in (
+                ([REVIEW, fix], 179, "auto-fix"),
+                ([fix, REVIEW], 179, "auto-fix"),
+                ([REVIEW, dict(fix, action="close")], 175, None),
+                # main's own CI fix comes before a merge of main.
+                ([main_ci, merge], None, None)):
+            plan_, _ = self.decide(steps)
+            self.assertEqual((plan_["pr"], plan_["agent"]), (pr, agent))
+        # Below the pace every step has its own turn.
+        self.weekly.return_value = (0.25, reset)
+        self.assertEqual(self.decide([REVIEW, fix])[0]["pr"], 175)
+
+    def test_a_refused_step_is_looked_for_in_the_whole_queue(self):
+        for outcome, count in (("success", coordinator.ALTERNATIVES),
+                               ("refused", coordinator.ALL_STEPS)):
+            os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+            self.write("state/runs.jsonl", record(
+                MONDAY_1500, action="fix", pr=179, agent="auto-fix",
+                outcome=outcome))
+            with unittest.mock.patch.object(
+                    coordinator, "next_decisions",
+                    return_value=([dict(REVIEW)], False)) as steps:
+                self.decide(REVIEW)
+            self.assertEqual(steps.call_args.kwargs["count"], count)
 
     def test_the_label_stays_on_for_the_run_after_a_refusal(self):
         fix = {"action": "fix", "pr": 175, "reason": "round 1"}
@@ -2240,6 +2313,7 @@ class CommandsTest(unittest.TestCase):
                 "REFUSED": "true", "REPORT": json.dumps({"done": False})}
         line, _ = self.record(plan_, fix, **said)
         self.assertEqual((line["outcome"], line["saved"]), ("refused", True))
+        self.assertNotIn("stops", line)
         self.assertIn("chain=true\n", self.outputs())
         self.write("state/runs.jsonl", line)
         # The next run goes on from it, and the second one in a row counts.
@@ -2250,6 +2324,41 @@ class CommandsTest(unittest.TestCase):
         line, _ = self.record(plan_, fix, **said)
         self.assertEqual(line["outcome"], "no-progress")
         self.assertTrue(line["saved"])
+        # So does every later one, until the owner gets the step.
+        rows = []
+        for outcome in ("no-progress", "no-progress", "none"):
+            rows.append(dict(line, time=(
+                MONDAY_1500 - datetime.timedelta(days=1)).isoformat()))
+            self.write("state/runs.jsonl",
+                       "".join(json.dumps(row) + "\n" for row in rows))
+            plan_, _ = self.decide(fix)
+            line, _ = self.record(plan_, fix, **said)
+            self.assertEqual(line["outcome"], outcome)
+        self.assertTrue(plan_["needs_owner"])
+
+    def test_a_fix_that_is_never_done_reaches_the_owner(self):
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        rows = []
+        for number, outcome in enumerate((
+                "unfinished", "unfinished", "no-progress", "none"), 1):
+            os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+            self.write("state/runs.jsonl",
+                       "".join(json.dumps(row) + "\n" for row in rows))
+            plan_, _ = self.decide(fix)
+            line, _ = self.record(plan_, fix, AGENT_RESULT="success",
+                                  SAVED="true" if plan_["agent"] else "",
+                                  RUN_ID=str(number),
+                                  REPORT=json.dumps({"done": False}))
+            self.assertEqual(line["outcome"], outcome)
+            rows.append(line)
+        self.assertTrue(plan_["needs_owner"])
+        # What it had pushed moved the step on: the count starts again.
+        self.write("state/runs.jsonl", json.dumps(rows[1]) + "\n")
+        plan_, _ = self.decide(fix)
+        line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success",
+                              SAVED="true")
+        self.assertEqual(line["outcome"], "success")
+        self.assertNotIn("stops", line)
 
     def test_the_judge_alone_reads_no_quota_until_it_has_a_change(self):
         opened = MONDAY_1500 - datetime.timedelta(hours=12)
@@ -2841,6 +2950,90 @@ class DesignTest(unittest.TestCase):
             self.assertTrue(plan_["agent"], plan_)
             self.assertNotIn("unfinished", plan_)
 
+    TURNS = (       # designs.state()'s answer, and the turn it makes
+        ({"waits": "none"}, ("implement", "performance", None)),
+        ({"waits": "none"}, ("implement", "feature", None)),
+        ({"phase": PHASE}, ("implement", "feature", "pub-sub/2")),
+        ({"design": True}, ("design", "feature", None)))
+
+    def runs(self, found, kind, results):
+        """The log lines of runs in a row that saved their work and opened
+        no pull request, each of the turn `kind` and with the work of the
+        one before. The days and main's commits differ, so that no cap for
+        failures holds the next."""
+        rows, last = [], None
+        if kind[1] == "performance":
+            rows.append(record(SUNDAY_0107 - datetime.timedelta(days=9),
+                               loop="research", action="implement",
+                               focus="feature", agent="auto-research"))
+        for number, result in enumerate(results, 1):
+            coordinator.write_text(self.cmd.output, "")
+            plan_, _ = self.turn(found, log="".join(
+                json.dumps(row) + "\n" for row in rows))
+            self.assertEqual((plan_["action"], plan_["focus"],
+                              plan_.get("phase")), kind)
+            self.assertEqual(plan_.get("unfinished"), last)
+            self.assertIn(f"unfinished={last or ''}\nunfinished_from="
+                          f"{'unfinished' if last else ''}\n",
+                          self.cmd.outputs())
+            with unittest.mock.patch.object(coordinator, "opened_key",
+                                            return_value=plan_["key"]):
+                line, _ = self.cmd.record(
+                    plan_, {}, AGENT_RESULT=result, SAVED="true",
+                    RUN_ID=str(70 + number), REPORT=json.dumps(
+                        {"done": False}) if result == "success" else "")
+            last = line["run"]
+            rows.append(dict(line, key=f"k{number}", time=(
+                SUNDAY_0107 - datetime.timedelta(days=8 - number)
+                ).isoformat()))
+            yield line, rows
+
+    def test_an_agent_that_is_not_done_keeps_its_turn(self):
+        for found, kind in self.TURNS:
+            with self.subTest(kind=kind):
+                said = []
+                for line, rows in self.runs(found, kind, ["success"] * 3):
+                    over = line["outcome"] == "no-progress"
+                    said.append((line["outcome"], line["stops"]))
+                    # Until then the next run starts at once, no design
+                    # waits two weeks, and no phase is held.
+                    self.assertIn(f"chain={'false' if over else 'true'}\n",
+                                  self.cmd.outputs())
+                    self.assertEqual(coordinator.designs.spent(
+                        [line], SUNDAY_0107), over and kind[0] == "design")
+                    self.assertEqual(coordinator.designs.fruitless([line]),
+                                     {kind[2]: 1} if over and kind[2] else {})
+                    self.assertEqual(coordinator.implement_focus(rows) !=
+                                     kind[1], over)
+                self.assertEqual(said, [("unfinished", 1), ("unfinished", 2),
+                                        ("no-progress", 3)])
+
+    def test_an_agent_that_failed_gets_its_work_back_too(self):
+        for found, kind in self.TURNS:
+            with self.subTest(kind=kind):
+                said = [line["outcome"] for line, _ in self.runs(
+                    found, kind, ["failure", "success"])]
+                self.assertEqual(said, ["failure", "unfinished"])
+
+    def test_a_limit_between_two_stops_does_not_start_the_count_again(self):
+        def goes_on(line, **environment):
+            log = json.dumps(dict(line, time=(
+                SUNDAY_0107 - datetime.timedelta(days=1)).isoformat())
+                ) + "\n" if line else ""
+            plan_, _ = self.turn({"phase": PHASE}, log=log)
+            with unittest.mock.patch.object(coordinator, "opened_key",
+                                            return_value=plan_["key"]):
+                return self.cmd.record(plan_, {}, AGENT_RESULT="success",
+                                       SAVED="true", **environment)[0]
+        line, said = None, []
+        for environment in ({}, {"USAGE_LIMIT": "true"}, {},
+                            {"REFUSED": "true"}, {}):
+            line = goes_on(line, **environment)
+            said.append((line["outcome"], line["stops"]))
+        self.assertEqual(said, [
+            ("unfinished", 1), ("usage-limit", 1), ("unfinished", 2),
+            ("refused", 2), ("no-progress", 3)])
+
     def test_a_phase_that_runs_cannot_build_gives_the_turn_back(self):
         # Each from another main commit, so STEP_ATTEMPTS counts neither.
         log = "".join(json.dumps({
@@ -3024,6 +3217,14 @@ class FocusTest(unittest.TestCase):
             cut = dict(done, focus="performance", outcome=outcome)
             self.assertEqual(coordinator.implement_focus([done, cut]),
                              "performance", outcome)
+        # And so does one whose work is saved, a few times in a row.
+        for outcome in ("failure", "no-progress"):
+            for stops, focus in ((0, "feature"), (1, "performance"),
+                                 (2, "performance"), (3, "feature")):
+                cut = dict(done, focus="performance", outcome=outcome,
+                           stops=stops)
+                self.assertEqual(coordinator.implement_focus([done, cut]),
+                                 focus, (outcome, stops))
         # Other steps do not count.
         other = record(MONDAY_1500, action="review", focus="feature")
         self.assertEqual(coordinator.implement_focus([other]), "feature")

@@ -68,26 +68,34 @@ REFUSAL = re.compile(
     r"Bad credentials|Invalid username or token|\[remote rejected\]|"
     r"Authentication failed for|refusing to allow|"
     r"The requested URL returned error: 40[13]")
-SENDS = re.compile(r"\bgit\b[^\n;|&]*\bpush\b|\bgh\s+(?:api|pr|issue)\b")
+PUSHES = re.compile(r"\bgit\b[^\n;|&]*\bpush\b")
+ASKS = re.compile(r"\bgh\s+(?:api|pr|issue)\b")
 
 
 def refused(events):
-    """Whether GitHub refused the last command with which the agent asked
-    or sent it something: an earlier refusal was got over."""
-    asked, last = set(), False
+    """Whether GitHub had refused the agent when it stopped: a later push
+    that went through got over any refusal, and an answer to `gh` only over
+    one of `gh`, since a token that may read may still not push."""
+    asked, last = {}, None      # last: what was refused, "push" or "ask"
     for event in events if isinstance(events, list) else []:
         if not isinstance(event, dict):
             continue
         content = (event.get("message") or {}).get("content")
         for part in content if isinstance(content, list) else []:
             if part.get("type") == "tool_use" and part.get("name") == "Bash":
-                if SENDS.search(str((part.get("input") or {}).get(
-                        "command"))):
-                    asked.add(part["id"])
+                command = str((part.get("input") or {}).get("command"))
+                if PUSHES.search(command):
+                    asked[part["id"]] = "push"
+                elif ASKS.search(command):
+                    asked[part["id"]] = "ask"
             elif (part.get("type") == "tool_result" and
                   part.get("tool_use_id") in asked):
-                last = bool(REFUSAL.search(result_text(part)))
-    return last
+                kind = asked[part["tool_use_id"]]
+                if REFUSAL.search(result_text(part)):
+                    last = "push" if "push" in (kind, last) else "ask"
+                elif kind == "push" or last == "ask":
+                    last = None
+    return last is not None
 
 
 def result_text(part):

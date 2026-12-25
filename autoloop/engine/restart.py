@@ -7,7 +7,8 @@ hours apart). So a step that waited for the quota went on long after the
 reset. Record asks this script for the next run instead:
 
   now    after a run whose work was saved because GitHub refused its token
-         or a push (coordinator's outcome "refused"): starts the loop.
+         or a push, or because its time was over (coordinator.GOES_ON):
+         starts the loop.
   later  while the quota makes a step wait: starts resume.yml, which sleeps
          until then and starts the loop. One waits for each loop, and
          another time replaces it (resume.yml's concurrency group).
@@ -41,7 +42,7 @@ LOOPS = {"review": "auto-review-fix.yml", "research": "auto-research.yml"}
 TITLE = "resume {loop} at {at}"
 TOKYO = datetime.timezone(datetime.timedelta(hours=9), "Asia/Tokyo")
 SPARE = 60                  # after the reset, for clocks that differ
-LONGEST = 5.5 * 3600        # resume.yml's job may run ten minutes longer
+LONGEST = 5.5 * 3600        # resume.yml's job may run twenty minutes longer
 
 
 def tokyo(seconds):
@@ -116,6 +117,8 @@ def main(argv=None):
     plan = json.loads(Path(arguments.plan).read_text())
     # Without a loop of its own, a plan is the review loop's to go on with.
     loop, hint = plan.get("loop") or "review", plan.get("hint") or ""
+    if plan.get("action") == "improve":
+        hint = "improve"    # Sunday's turn, which may go on after Sunday.
     if arguments.command == "now":
         gh(start(loop, hint))
         return 0
