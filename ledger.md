@@ -562,3 +562,9 @@
 - 2026-12-26 · #265 · the description counts 18 new tests where eval_cases_test.py has 27 · nit
 - 2026-12-26 · #267 · round 1 answered: the owner's a29461c fixes all four points, checked with no further push, marked ready for round 2 · 4 of 4 fixed; 1,178 tests pass merged with main 9ce98e9; 3 of 3 recorded lost jobs read as runner by both the script and the classifier
 - 2026-12-26 · #267 · cause found: main's classifier takes a lost macOS Intel runner for a failed step named None, so next_step.py picks fix-flake for it until #267 merges · 2 runs in 7 days (eval-model-input, quota-restart); the quota-restart one, 51790668131, confirmed as a lost runner
+- 2026-12-26 · #268 · a hidden-task rewrite certifies kept tasks without checking written.json, so tasks not written there or already seen pass exposed(), and no input replaces them all after a leak · must-fix
+- 2026-12-26 · #268 · keep() loads every earlier hidden task, so one unreadable task blocks every rewrite (3 of 3 damaged cases fail, the merge base replaces them) · should-fix
+- 2026-12-26 · #268 · tasks that stay are not counted by kind: with 5 bugs staying about 6 clean reviews are written instead of 8 while 5 are needed (enough left in 66% against 94% if 80% hold), and research passes with 0 new tasks · should-fix
+- 2026-12-26 · #268 · the order test passes through the name tie-break and no review task that stays is tested; 6 mutations pass all 50 tests · should-fix
+- 2026-12-26 · #268 · a catch is lost when main's definition changes before its six rounds are done, since `against` is noted only in candidate rounds · nit
+- 2026-12-26 · #268 · CLAUDE.md: "Its answer" follows the new sentence on rewrites and no longer reads as the check's · nit
