@@ -873,28 +873,43 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     return result
 
 
+def repairs_main(plan_):
+    """Whether it opens a repair of main or of a flaky test. Its branch
+    names the commit that failed, which its key, with main's head, does
+    not."""
+    return (plan_.get("action") in ("fix-ci", "fix-flake") and
+            not plan_.get("pr"))
+
+
 def unfinished(plan_, log):
     """Where the work is that a usage limit cut short in the last run of
     this step: (the run, its artifact's name), or None. It is the last run
     of the same agent on the same pull request, or on the same kind of new
-    work. The pull request's head may have moved since, also by what that
-    run had pushed: the brief says so (unfinished.restore)."""
+    work, a repair of main on the same commit. The pull request's head may
+    have moved since, also by what that run had pushed: the brief says so
+    (unfinished.restore)."""
     if (plan_.get("agent") not in unfinished_work.AGENTS or
             plan_.get("provider") == "codex"):
         return None
-
-    def work(row):
-        phase = row.get("phase") or {}
-        return [row.get(key) for key in ("action", "focus")] + [
-            phase.get(key) for key in ("design", "number")]
-
+    same = ["action", "focus", "phase"]
+    if repairs_main(plan_):
+        same.append("branch")
     for row in reversed(log):
-        if (any(row.get(key) != plan_.get(key)
-                for key in ("agent", "pr", "loop")) or
+        if any(row.get(key) != plan_.get(key) for key in ("pr", "loop")):
+            continue
+        if row.get("agent") in REVIEW_AGENTS:
+            # A review is only due once the step before it is done, so what
+            # is due now came after it. How it ended does not matter: a
+            # limit can come after a review was posted.
+            return None
+        if (row.get("agent") != plan_["agent"] or
                 row.get("outcome") in NO_TRANSCRIPT):
             continue
-        if (row["outcome"] != "usage-limit" or work(row) != work(plan_) or
-                row.get("provider") == "codex"):
+        if (row.get("outcome") != "usage-limit" or
+                row.get("provider") == "codex" or
+                any(row.get(key) != plan_.get(key) for key in same) or
+                # Its pull request is open, and the review loop's now.
+                str(row.get("next")).startswith("opened #")):
             return None
         return row["run"], ("unfinished-2" if row.get("slot") == 2 else
                             "unfinished")
@@ -1263,6 +1278,8 @@ def log_line(plan_, outcome, *, run, report, after):
         line["focus"] = plan_["focus"]
     if plan_.get("phase"):
         line["phase"] = plan_["phase"]
+    if repairs_main(plan_) and plan_.get("branch"):
+        line["branch"] = plan_["branch"]
     if plan_.get("slot"):
         line["slot"] = plan_["slot"]
     if plan_.get("finds"):

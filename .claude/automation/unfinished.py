@@ -6,16 +6,19 @@ An agent's runner is gone once its job ends, and with it what the agent had
 not pushed. So automation.yml runs this around the agents in AGENTS:
 
   save     after a usage limit: a branch `unfinished/<n>` for each worktree
-           with something that main and the pushed branches lack, its last
-           commit holding what was not committed, and a record of what the
-           agent said, ran and saw. They are one artifact, `unfinished`.
+           and each other local branch with something that main and the
+           pushed branches lack, a worktree's last commit holding what was
+           not committed, and a record of what the agent said, ran and saw.
+           They are one artifact, `unfinished`.
   restore  before the agent, when coordinator.unfinished finds such a run
            of its step: brings the branches back and adds to the brief how
            to go on. When that fails, the agent starts over.
 
 What an earlier save held is kept beside the new, so a second limit loses
-nothing either. The review agents are not here: a review is read and posted
-in one go, and it has to judge the change as it is now.
+nothing either, apart from a branch that the agent has since pushed or
+deleted. The review agents are not here: a review is read and posted in one
+go, and it has to judge the change as it is now. Nor is auto-improve, which
+starts over: it has one turn a week, and no limit has stopped one yet.
 
 `save` runs from main's copy on its own (`python3 -I`), where no module
 beside it is found.
@@ -28,13 +31,14 @@ Usage:
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 AGENTS = ("auto-fix", "auto-design", "auto-research")
-PREFIX = "refs/heads/unfinished/"
+SAVED = re.compile(r"unfinished/([0-9]+)")      # a branch that save() made
 MAIN = "refs/remotes/origin/main"
 MOST_BYTES = 1 << 20        # of a file that git does not know yet
 RECORD = 500_000            # characters of a run's record, from its end
@@ -64,22 +68,27 @@ def worktrees(repo):
     return found
 
 
-def snapshot(folder):
+def snapshot(folder, others=()):
     """What a worktree holds: {"commit", "head", "uncommitted", "merging",
-    "left_out"}. A commit on top of its head has what is not committed.
-    Neither its index nor its files change."""
-    head, left_out = git(folder, "rev-parse", "HEAD"), []
+    "left_out"}. A commit on top of its head has what is not committed,
+    but for large files and other repositories inside it, of which git
+    would keep only a commit's name. `others` are the worktrees, which are
+    saved on their own. Neither its index nor its files change."""
+    head, left_out, inside = git(folder, "rev-parse", "HEAD"), [], []
     for name in git(folder, "ls-files", "--others", "--exclude-standard",
                     "-z").split("\0"):
         path = folder / name
-        if name and path.is_file() and path.stat().st_size > MOST_BYTES:
+        if name.endswith("/") and path.resolve() in others:
+            inside.append(name)
+        elif name.endswith("/") or (name and path.is_file() and
+                                    path.stat().st_size > MOST_BYTES):
             left_out.append(name)
     with tempfile.TemporaryDirectory() as temporary:
         index = Path(temporary) / "index"
         shutil.copyfile(folder / git(folder, "rev-parse", "--git-path",
                                      "index"), index)
         git(folder, "add", "--all", "--", ".",
-            *(f":(exclude,top,literal){name}" for name in left_out),
+            *(f":(exclude,top,literal){name}" for name in left_out + inside),
             index=index)
         tree = git(folder, "write-tree", index=index)
     uncommitted = tree != git(folder, "rev-parse", "HEAD^{tree}")
@@ -93,12 +102,26 @@ def snapshot(folder):
 
 
 def branches(repo):
-    """{number: commit} of the branches that save() made."""
-    return {int(name): commit for commit, name in (
+    """{name: commit} of the local branches."""
+    return {name: commit for commit, name in (
         line.split(" ") for line in git(
-            repo, "for-each-ref", PREFIX,
-            "--format=%(objectname) %(refname:lstrip=3)").split("\n")
-        if line) if name.isdigit()}
+            repo, "for-each-ref", "refs/heads/",
+            "--format=%(objectname) %(refname:lstrip=2)").split("\n")
+        if line)}
+
+
+def lacking(repo, commit, kept=()):
+    """Whether a commit has something that neither a pushed branch nor one
+    of the commits `kept` has."""
+    return bool(git(repo, "rev-list", "--max-count=1", commit, "--not",
+                    "--remotes", *kept))
+
+
+def of_commit(commit):
+    """What a branch holds that no worktree has open, as snapshot() says
+    it."""
+    return {"commit": commit, "head": commit, "uncommitted": False,
+            "merging": None}
 
 
 def cut(text, first, last=0):
@@ -152,20 +175,61 @@ def save(arguments):
     work = json.loads(listed.read_text()) if listed.is_file() else {
         "runs": [], "branches": []}
     number = len(work["runs"]) + 1
-    known = branches(repo)
-    for folder, branch in worktrees(repo):
-        found = snapshot(folder)
-        if found["commit"] in known.values() or git(
-                repo, "branch", "--remotes", "--contains", found["commit"]):
-            continue
-        name = max(known, default=0) + 1
-        git(repo, "update-ref", f"{PREFIX}{name}", found["commit"])
+    here, bundle = branches(repo), into.resolve() / "work.bundle"
+    # Counted before any is dropped, so that no name comes to mean two.
+    last = max((int(SAVED.fullmatch(name)[1]) for name in (
+        *here, *(one["name"] for one in work["branches"]))
+                if SAVED.fullmatch(name)), default=0)
+    # The agent may have pushed or deleted an earlier branch, which is then
+    # done with, or gone on in it, so that its entry is no longer true.
+    known = {name: commit for name, commit in here.items()
+             if SAVED.fullmatch(name) and lacking(repo, commit)}
+    work["branches"] = [one for one in work["branches"]
+                        if known.get(one["name"]) == one["commit"]]
+    still = {one["name"] for one in work["branches"]}
+    work["branches"] += [
+        dict(of_commit(commit), name=name, run=number, branch="")
+        for name, commit in known.items() if name not in still]
+
+    def keep(found, branch):
+        nonlocal last
+        last += 1
+        name = f"unfinished/{last}"
+        git(repo, "update-ref", f"refs/heads/{name}", found["commit"])
         known[name] = found["commit"]
-        work["branches"].append(dict(found, name=f"unfinished/{name}",
-                                     run=number, branch=branch))
+        work["branches"].append(dict(found, name=name, run=number,
+                                     branch=branch))
+
+    def lose(folder, what):
+        work.setdefault("lost", []).append(
+            {"run": number, "folder": str(folder), "what": what})
+
+    folders = worktrees(repo)
+    for folder, branch in folders:
+        try:
+            found = snapshot(folder, {one.resolve() for one, _ in folders})
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            # Its branch is still saved below, and so are the others.
+            said = getattr(error, "stderr", None) or str(error)
+            lose(folder, "what was not committed, since git could not read "
+                 f"it ({' '.join(said.split())[:300]})")
+            continue
+        left_out = found.pop("left_out")
+        if left_out:
+            lose(folder, ", ".join(f"`{name}`" for name in left_out[:10]) +
+                 " (too large, or a repository of its own)")
+        if (found["commit"] not in known.values() and
+                lacking(repo, found["commit"])):
+            keep(found, branch)
+    for branch, commit in here.items():
+        if (not SAVED.fullmatch(branch) and
+                lacking(repo, commit, known.values())):
+            keep(of_commit(commit), branch)
     if known:
-        git(repo, "bundle", "create", str(into.resolve() / "work.bundle"),
-            *(f"{PREFIX}{name}" for name in sorted(known)), "--not", MAIN)
+        git(repo, "bundle", "create", str(bundle),
+            *(f"refs/heads/{name}" for name in known), "--not", MAIN)
+    else:
+        bundle.unlink(missing_ok=True)      # an earlier save's
     events = json.loads(Path(arguments.transcript).read_text())
     (into / f"{number}.md").write_text(record(events) + "\n")
     work["runs"].append({key: plan.get(key) for key in (
@@ -201,7 +265,8 @@ def restore(arguments):
     work = json.loads((folder / "work.json").read_text())
     if (folder / "work.bundle").is_file():
         git(Path.cwd(), "fetch", "--quiet",
-            str((folder / "work.bundle").resolve()), f"{PREFIX}*:{PREFIX}*")
+            str((folder / "work.bundle").resolve()),
+            "refs/heads/unfinished/*:refs/heads/unfinished/*")
     lines = []
     for one in reversed(work["branches"]):
         text = (f"- Branch `{one['name']}`, from run {one['run']}"
@@ -215,10 +280,10 @@ def restore(arguments):
             text += (f" A merge of {one['merging'][:12]} was under way, so "
                      "that commit may hold conflict markers: do the merge "
                      "again, and take what was solved from it.")
-        if one["left_out"]:
-            text += (" Too large to keep: " + ", ".join(
-                f"`{name}`" for name in one["left_out"][:10]) + ".")
         lines.append(text)
+    for one in work.get("lost", []):
+        lines.append(f"- Not kept from `{one['folder']}` of run "
+                     f"{one['run']}: {one['what']}.")
     if not lines:
         lines.append("- It had changed no file that is not pushed.")
     for number, run in reversed(list(enumerate(work["runs"], 1))):

@@ -2,10 +2,12 @@
 saved by one run and brought back by the next."""
 
 import contextlib
+import datetime
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -110,7 +112,8 @@ class SavedTest(unittest.TestCase):
         text = self.restore()
         self.assertIn("Branch `unfinished/1`, from run 1, which had it as "
                       "`feature`", text)
-        self.assertIn("Too large to keep: `large`.", text)
+        self.assertIn(f"Not kept from `{work}` of run 1: `large` (too "
+                      "large, or a repository of its own).", text)
         self.assertNotIn("The pull request's head was", text)
         git(clone, "switch", "--quiet", "-c", "feature", "unfinished/1")
         git(clone, "reset", "--quiet", "HEAD^")     # as the brief says
@@ -141,9 +144,115 @@ class SavedTest(unittest.TestCase):
                         text.index("`unfinished/1`, from run 1"))
         self.assertEqual(git(clone, "log", "--format=%s", "unfinished/2"),
                          "Two\nOne\nMain")
+        self.assertEqual(git(clone, "log", "--format=%s", "unfinished/1"),
+                         "One\nMain")
         for number in (1, 2, 3):
             self.assertIn(f"saved/{number}.md`", text)
         self.assertIn("built", (self.root / "saved/1.md").read_text())
+
+    def test_an_earlier_branch_that_the_agent_deleted_is_done_with(self):
+        commit(self.runner(), "One", a="2\n")
+        self.save()
+        for delete in (("branch", "--quiet", "-D", "unfinished/1"),
+                       ("branch", "--quiet", "-m", "unfinished/1", "mine")):
+            with self.subTest(delete=delete[2]):
+                shutil.copytree(self.root / "saved", self.root / delete[2])
+                clone = self.runner()
+                self.restore(delete[2])
+                git(clone, "switch", "--quiet", "-c", "feature",
+                    "unfinished/1")
+                git(clone, *delete)
+                commit(clone, "Two", b="2\n")
+                self.save(delete[2])
+                clone = self.runner()
+                text = self.restore(delete[2])
+                self.assertIn("Branch `unfinished/2`, from run 2, which had "
+                              "it as `feature`", text)
+                self.assertNotIn("`unfinished/1`", text)
+                self.assertEqual(git(clone, "log", "--format=%s",
+                                     "unfinished/2"), "Two\nOne\nMain")
+                self.assertEqual(git(clone, "branch", "--list",
+                                     "unfinished/1"), "")
+
+    def test_an_agent_that_goes_on_in_the_earlier_branch(self):
+        clone = self.runner()
+        (clone / "a").write_text("2\n")
+        self.save()
+        clone = self.runner()
+        self.assertIn("`git reset HEAD^`", self.restore())
+        git(clone, "switch", "--quiet", "unfinished/1")
+        git(clone, "reset", "--quiet", "HEAD^")
+        commit(clone, "Mine", a="2\n")
+        self.save()
+        clone = self.runner()
+        text = self.restore()
+        # Its top commit is the agent's own now, and not one to undo.
+        self.assertIn("Branch `unfinished/1`, from run 2. Its head was "
+                      f"{git(clone, 'rev-parse', 'unfinished/1')[:12]}.",
+                      text)
+        self.assertNotIn("git reset HEAD^", text)
+        self.assertEqual(text.count("Branch `"), 1)
+        # Pushed, it is done with, and nothing brings it back.
+        git(clone, "push", "--quiet", "origin", "unfinished/1:feature")
+        self.save()
+        clone = self.runner()
+        self.assertIn("It had changed no file that is not pushed.",
+                      self.restore())
+        self.assertEqual(git(clone, "branch", "--list", "unfinished/*"), "")
+
+    def test_a_branch_that_no_worktree_has_open_comes_back(self):
+        clone = self.runner()
+        git(clone, "switch", "--quiet", "-c", "feature")
+        commit(clone, "Switched away", a="2\n")
+        git(clone, "switch", "--quiet", "main")
+        work = self.root / "work"
+        git(clone, "worktree", "add", "--quiet", "-b", "removed", str(work))
+        commit(work, "Worktree gone", b="2\n")
+        git(clone, "worktree", "remove", str(work))
+        # One that another saved branch holds is not listed again.
+        git(clone, "branch", "same", "feature")
+        self.save()
+        clone = self.runner()
+        text = self.restore()
+        for number, name, subject in ((1, "feature", "Switched away"),
+                                      (2, "removed", "Worktree gone")):
+            self.assertIn(f"Branch `unfinished/{number}`, from run 1, which "
+                          f"had it as `{name}`", text)
+            self.assertEqual(git(clone, "log", "-1", "--format=%s",
+                                 f"unfinished/{number}"), subject)
+        self.assertEqual(text.count("Branch `"), 2)
+
+    def test_a_worktree_that_git_cannot_read_costs_only_itself(self):
+        clone = self.runner()
+        (clone / "a").write_text("2\n")
+        work = self.root / "work"
+        git(clone, "worktree", "add", "--quiet", "--no-checkout", "-b",
+            "empty", str(work))
+        self.assertEqual(self.save(), "saved=true\n")
+        clone = self.runner()
+        text = self.restore()
+        self.assertIn(f"Not kept from `{work}` of run 1: what was not "
+                      "committed, since git could not read it (", text)
+        self.assertEqual(git(clone, "show", "unfinished/1:a"), "2")
+
+    def test_repositories_inside_the_checkout(self):
+        clone = self.runner()
+        inside = clone / ".claude/worktrees/x"
+        git(clone, "worktree", "add", "--quiet", "-b", "feature", str(inside))
+        commit(inside, "Inside", a="2\n")
+        git(clone, "init", "--quiet", str(clone / "scratch"))
+        self.save()
+        clone = self.runner()
+        text = self.restore()
+        # The checkout itself has nothing to keep, so it gets no branch.
+        self.assertIn("Branch `unfinished/1`, from run 1, which had it as "
+                      "`feature`", text)
+        self.assertEqual(text.count("Branch `"), 1)
+        self.assertIn("of run 1: `scratch/` (too large, or a repository of "
+                      "its own)", text)
+        self.assertNotIn("worktrees/x", text)
+        self.assertEqual(git(clone, "log", "-1", "--format=%s",
+                             "unfinished/1"), "Inside")
 
     def test_work_that_is_pushed_is_not_kept_again(self):
         clone = self.runner()
@@ -308,18 +417,73 @@ class FoundTest(unittest.TestCase):
             self.assertIsNone(coordinator.unfinished(
                 plan, [dict(plan, run=1, outcome="usage-limit")]))
 
+    def test_a_step_after_a_review_is_another_one(self):
+        stopped = {"outcome": "usage-limit"}
+        for agent in ("auto-review", "auto-design-review"):
+            # A limit can also come once the review is posted.
+            for outcome in ("success", "usage-limit"):
+                review = {"agent": agent, "action": "review",
+                          "provider": "claude", "outcome": outcome}
+                self.assertIsNone(self.found(stopped, review))
+                self.assertEqual(self.found(review, stopped),
+                                 (2, "unfinished"))
+                self.assertEqual(self.found(stopped, dict(review, pr=8)),
+                                 (1, "unfinished"))
+        # One that waited for the quota never started.
+        self.assertEqual(self.found(stopped, {
+            "agent": None, "action": "review", "outcome": "quota-wait"}),
+                         (1, "unfinished"))
+
+    def planned(self, decision, loop, main=HEAD):
+        plan = coordinator.plan(
+            dict(decision, pr=None), kind="scheduled", mode="live", log=[],
+            now=datetime.datetime(2026, 12, 25, tzinfo=datetime.timezone.utc),
+            main_sha=main, run_number=42)
+        self.assertIn(plan["agent"], unfinished.AGENTS)
+        return dict(plan, loop=loop)
+
+    def stopped(self, plan, after=None):
+        """The log after a limit stopped it, as Record writes the line."""
+        return [json.loads(json.dumps(coordinator.log_line(
+            plan, "usage-limit", run={"run": 5, "attempt": 1}, report={},
+            after=after)))]
+
     def test_new_work_goes_on_with_the_same_kind(self):
-        plan = {"agent": "auto-research", "action": "implement", "pr": None,
-                "loop": "research", "focus": "feature",
-                "phase": {"design": "pub-sub", "number": 1}}
-        row = dict(plan, run=5, outcome="usage-limit")
-        self.assertEqual(coordinator.unfinished(plan, [row]),
-                         (5, "unfinished"))
-        for change in ({"action": "upgrade"}, {"focus": "performance"},
-                       {"phase": {"design": "pub-sub", "number": 2}},
-                       {"phase": None}):
+        phase = {"design": "pub-sub", "number": 1}
+        decisions = [
+            {"action": "implement", "phase": phase},
+            {"action": "implement", "phase": dict(phase, number=2)},
+            {"action": "implement"}, {"action": "upgrade"},
+            {"action": "design"}]
+        plans = [self.planned(one, "research") for one in decisions]
+        plans.append(dict(plans[2], focus="performance"))
+        for plan in plans:
+            log = self.stopped(plan, after=plan["key"])
+            for other in plans:
+                self.assertEqual(coordinator.unfinished(other, log),
+                                 (5, "unfinished") if other is plan else None,
+                                 (plan, other))
+
+    def test_new_work_whose_pull_request_is_open_is_done(self):
+        plan = self.planned({"action": "implement"}, "research")
+        self.assertIsNone(coordinator.unfinished(
+            plan, self.stopped(plan, after="opened #300")))
+
+    def test_a_repair_of_main_goes_on_with_the_same_commit(self):
+        def repair(action, commit, main=HEAD):
+            branch = f"auto/{action}-{commit}"
+            return self.planned(
+                {"action": action, "fix_branch": branch}
+                if action == "fix-flake" else
+                {"action": action, "failure": {"fix_branch": branch}},
+                "review", main)
+        for action in ("fix-ci", "fix-flake"):
+            log = self.stopped(repair(action, "1234567"))
+            # Main may move on while the repair waits.
+            self.assertEqual(coordinator.unfinished(
+                repair(action, "1234567", MOVED), log), (5, "unfinished"))
             self.assertIsNone(coordinator.unfinished(
-                dict(plan, **change), [row]), change)
+                repair(action, "89abcde"), log))
 
 
 if __name__ == "__main__":

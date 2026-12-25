@@ -2653,6 +2653,26 @@ class DesignTest(unittest.TestCase):
                                     after=None)
         self.assertEqual(line["phase"], "pub-sub/2")
 
+    def test_a_phase_that_a_limit_stopped_gets_its_work_back(self):
+        plan_, _ = self.turn({"phase": PHASE})
+        stopped = coordinator.log_line(
+            plan_, "usage-limit", run={"run": 77, "attempt": 1}, report={},
+            after=plan_["key"])
+        stopped["time"] = "2026-12-12T06:00:00+00:00"
+        log = json.dumps(stopped) + "\n"
+        plan_, _ = self.turn({"phase": PHASE}, log=log)
+        self.assertEqual((plan_["phase"], plan_["unfinished"]),
+                         ("pub-sub/2", 77))
+        # Other work is planned without it.
+        for found, step in (({"phase": dict(PHASE, number=3)}, None),
+                            ({"design": True}, None),
+                            (coordinator.RestError("500"), None),
+                            ({}, {"action": "upgrade", "pr": None,
+                                  "reason": "behind"})):
+            plan_, _ = self.turn(found, log=log, step=step)
+            self.assertTrue(plan_["agent"], plan_)
+            self.assertNotIn("unfinished", plan_)
+
     def test_a_phase_that_runs_cannot_build_gives_the_turn_back(self):
         # Each from another main commit, so STEP_ATTEMPTS counts neither.
         log = "".join(json.dumps({
