@@ -493,3 +493,9 @@
 - 2026-12-25 · #250 · must-fix: one slow reader holds publishers at the pace, an unnamed fifth slower path · 36.5k against 50.0k publishes/s (1 thread), 38.4k against 48.4k (4 threads), 25.8k against 49k once it lags
 - 2026-12-25 · #250 · a pace of 100 ns a delivery and 0.5 ns a byte, one run each · 61k and 67k publishes/s past a slow reader, 0 of 100 closed with 1 MiB messages at 16 KiB a read; steady readers not tried
 - 2026-12-25 · #250 · 1.5 and 2.1 to 2.19 verified in c0413bc · 0 of 100 readers closed, 22 scenarios with 0 differences, a subscriber's own requests at 66 to 69% of Redis (target 55%)
+- 2026-12-25 · #250 Design: Pub/sub · round 3 answered in 5216beb, 3 must-fix fixed, none contested, ready for the final check · 500 lines, 9 phases
+- 2026-12-25 · #250 Design: Pub/sub · a graceful stop runs waiting publishers' pipelines before the final save · acknowledged SET kept after a restart with 1 and 4 threads (before: nil), also when the first save fails
+- 2026-12-25 · #250 Design: Pub/sub · a publisher that resets while it waits still has its pipeline run · INCR reaches 1000 of 1000 with 1 thread (before 227, Redis 1000), no AddressSanitizer report
+- 2026-12-25 · #250 Design: Pub/sub · pace for publishers past a lagging reader cut from 256 ns + 1 ns/byte to 100 ns + 0.5 ns/byte · 100 bytes past a 1 MiB/s reader: 64.1k/s and 69.7k/s with 1 and 4 threads (Redis 57.0k), 0 of 100 readers closed at 20, 31 and 40 MiB/s
+- 2026-12-25 · #250 Design: Pub/sub · slow reader named as the fourth path below Redis · 1 MiB messages past a 15 MiB/s reader: 20.8/s with 1 and 4 threads (Redis 25.4 and 32.0)
+- 2026-12-25 · automation · next_step.py and review_loop.py must run from main, not from a pull request's branch · #250's branch has copies from before the design tags, which miscounted its rounds (1 of 3) until main's were run
