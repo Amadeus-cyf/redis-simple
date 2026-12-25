@@ -446,3 +446,6 @@
 - 2026-12-25 · #255 · LGTM at b64f3cd after two reviews and one fix; all nine points of round 1 verified · 15 of 16 removed rules fail a test
 - 2026-12-25 · #255 · coordinator.py:2340: no test covers looking behind the flags only for review plans; without the condition a flags step that did nothing would log as success · nit
 - 2026-12-25 · #255 · eval_change.py:837: the scorecard says the fix agent checks each flag, also where flags give no step (every review used, a PR outside the loop) · nit
+- 2026-12-25 · #252 · merge of main (fc6090a) resolved and tested but not pushed: the Claude GitHub App has no `workflows` permission, and 4 workflow files combine both sides, so they match neither branch · 1 push refused, 6 conflicts, 1 overlap, script in issuecomment-8053009765 gives tree 190bea9
+- 2026-12-25 · #252 · a merge of main cannot be pushed by the App when main and the branch both changed the same workflow file; earlier merges that only brought main's own versions were accepted (#234, #245) · 5 workflow files in the merge, 1 equal to main's, 4 combined
+- 2026-12-25 · #252 · model judge's consistency flag on 2810e0c was right and already fixed in 18e21f0 (evaluate-autoresearch names autoloop/redis/ for hot_functions.py and eval_idea.py); its answer comment is still due after the merge · flagged in 2 of 2 runs
