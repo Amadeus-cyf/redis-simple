@@ -512,3 +512,9 @@
 - 2026-12-26 · #263 · review round 1 answered in 44c8ba5: 5 inline points fixed, 1 body-only nit declined (owner's description) · 988 + 81 + 77 tests pass, 10 of 10 mutations caught
 - 2026-12-26 · #263 · cause: review_loop.py keeps a review whose tag was edited away, but review_step's events drop it, so reading a final check's fields from the last of those events crashes · KeyError after rounds 1 to 3, IndexError when it was the only review
 - 2026-12-26 · #263 · the fix took the PR past 300 changed lines, so its rounds grew · 3 to 5 rounds, 1 used
+- 2026-12-26 · #264 · work a research run saves at minute 50 (done: false, no-progress) is never restored, because the turn's focus switches · must-fix · 0 of 3 later turns get it; 2 such runs hold a design phase
+- 2026-12-26 · #264 · a refused step waits for the week's pace when another pull request's step comes first · should-fix · reproduced with 2 steps due
+- 2026-12-26 · #264 · parallel graders at one usage limit upload the same artifact name, and overwrite is a delete then a create, so one job can fail · should-fix · 2 attempts in parallel, from the action's source, not reproduced
+- 2026-12-26 · #264 · a refusal that never goes away alternates refused and no-progress before the step is held · nit · 6 agent runs instead of 3
+- 2026-12-26 · #264 · a successful gh read after a rejected push hides the refusal · nit · simulated
+- 2026-12-26 · #264 · a Sunday improve turn that resumes on Monday becomes a research turn · nit · restart.py passes improve only for the owner's hint
