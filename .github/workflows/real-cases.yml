@@ -75,6 +75,15 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Only the last job uses it, after both agents.
+      - name: Check the publisher is configured before spending model allowance
+        env:
+          CONFIGURED: ${{ secrets.REVIEW_PUBLISH_TOKEN != '' }}
+        run: |
+          [[ "${CONFIGURED}" == true ]] || {
+            echo "::error::Configure REVIEW_PUBLISH_TOKEN: it opens the pull request"
+            exit 1
+          }
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -357,16 +366,23 @@ jobs:
           LABEL_TOKEN: ${{ github.token }}
           LABEL: 'self-improve: cases'
         run: |
-          branch="cases/$(TZ=Asia/Tokyo date +%F)-${GITHUB_RUN_ID}"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch --quiet --create "${branch}"
-          git add --all autoloop/redis/review-fix/eval/review-tasks
-          git commit --quiet -m "Review evaluation: ${COUNT} tasks from real pull requests"
-          git push --quiet --force origin "HEAD:refs/heads/${branch}"
-          number="$(gh api "repos/${GITHUB_REPOSITORY}/pulls" \
-            -f title="[self-improve: cases] Review evaluation: ${COUNT} tasks from real pull requests" \
-            -f head="${branch}" -f base=main -F "body=@${RUNNER_TEMP}/body.md" --jq .number)"
+          # A rerun after the pull request was made only adds the label: the
+          # loop may have pushed a fix to its branch since.
+          number="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state all --limit 100 \
+            --json number,headRefName --jq "[.[] | select(.headRefName
+              | startswith(\"cases/\") and endswith(\"-${GITHUB_RUN_ID}\")) | .number][0] // empty")"
+          if [[ -z "${number}" ]]; then
+            branch="cases/$(TZ=Asia/Tokyo date +%F)-${GITHUB_RUN_ID}"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git switch --quiet --create "${branch}"
+            git add --all autoloop/redis/review-fix/eval/review-tasks
+            git commit --quiet -m "Review evaluation: ${COUNT} tasks from real pull requests"
+            git push --quiet --force origin "HEAD:refs/heads/${branch}"
+            number="$(gh api "repos/${GITHUB_REPOSITORY}/pulls" \
+              -f title="[self-improve: cases] Review evaluation: ${COUNT} tasks from real pull requests" \
+              -f head="${branch}" -f base=main -F "body=@${RUNNER_TEMP}/body.md" --jq .number)"
+          fi
           export GH_TOKEN="${LABEL_TOKEN}"
           gh label create "${LABEL}" --force --color fbca04 --repo "${GITHUB_REPOSITORY}" \
             --description "New evaluation tasks: only the owner merges them"

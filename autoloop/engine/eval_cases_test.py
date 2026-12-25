@@ -393,6 +393,20 @@ class RulesTest(unittest.TestCase):
         self.assertIn(f"name: {cases.FOUND}\n", self.jobs["find"])
         self.assertIn("actions: write", self.jobs["find"])
 
+    def test_no_agent_works_for_a_pull_request_that_cannot_open(self):
+        write = self.jobs["write"]
+        self.assertLess(write.index("secrets.REVIEW_PUBLISH_TOKEN != ''"),
+                        write.index("claude-code-action@"))
+
+    def test_a_rerun_overwrites_no_open_pull_request(self):
+        step = self.jobs["open"].split("- name: Open it\n")[1]
+        found = step.index('endswith(\\"-${GITHUB_RUN_ID}\\")')
+        guard = step.index('if [[ -z "${number}" ]]; then')
+        self.assertLess(found, guard)
+        self.assertLess(guard, step.index("git push --quiet --force"))
+        self.assertLess(step.index("git push --quiet --force"),
+                        step.index("\n          fi\n"))
+
     def test_the_prover_is_not_the_review_agent(self):
         self.assertIn("eval_hidden_write.py doubt", self.jobs["doubt"])
         self.assertNotIn("auto-review.md", self.flow)

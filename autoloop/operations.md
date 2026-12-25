@@ -124,7 +124,9 @@ Set `REVIEW_PUBLISH_TOKEN` in the main-only `agents` environment.
 Use a dedicated collaborator token for this repository with read and write
 access to pull requests and issues, read-only contents and no workflow
 writes. Check the collaborator has write access to the repository.
-The preflight checks for configuration before starting a paid review.
+The preflight checks for configuration before starting a paid review. The
+weekly `real-cases.yml` opens its pull requests with it too, and checks for
+it before its first agent.
 
 ```sh
 gh secret set REVIEW_PUBLISH_TOKEN --env agents --repo Amadeus-cyf/redis-simple
