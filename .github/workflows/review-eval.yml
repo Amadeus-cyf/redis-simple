@@ -4,7 +4,7 @@ run-name: >-
   on ${{ inputs.model || 'the live model' }}
 
 # Scores the review agent on changes whose answer is known
-# (.claude/automation/review-fix/eval/review-tasks/, eval_review.py). Each task's
+# (autoloop/redis/review-fix/eval/review-tasks/, eval_review.py). Each task's
 # change is reviewed once by the agent's definition at `definition_ref`,
 # and with `baseline` once more by main's. `attempts` repeats both, since
 # a review varies from run to run, and the scorecard compares them over
@@ -104,11 +104,11 @@ jobs:
           echo "attempts=${ATTEMPTS}" >> "$GITHUB_OUTPUT"
           git fetch --quiet origin "${REF}"
           candidate="$(git rev-parse FETCH_HEAD)"
-          python3 .claude/automation/models.py --candidate "${MODEL}" >> "$GITHUB_OUTPUT"
+          python3 autoloop/engine/models.py --candidate "${MODEL}" >> "$GITHUB_OUTPUT"
           # The branch's new tasks, as data beside main's: its scorers stay.
-          python3 .claude/automation/eval_tasks.py take --evaluation review-eval \
+          python3 autoloop/engine/eval_tasks.py take --evaluation review-eval \
             --candidate "${candidate}" --into added >> "$GITHUB_STEP_SUMMARY"
-          cp -R added/tasks/. .claude/automation/
+          cp -R added/tasks/. autoloop/redis/
           mkdir -p definitions
           git show "${candidate}:.claude/agents/auto-review.md" > definitions/candidate.md
           cp .claude/agents/auto-review.md definitions/main.md
@@ -118,7 +118,7 @@ jobs:
           # Word splitting is wanted: task names hold no spaces.
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-          matrix="$(python3 .claude/automation/review-fix/eval_review.py matrix "${arguments[@]}")"
+          matrix="$(python3 autoloop/engine/review-fix/eval_review.py matrix "${arguments[@]}")"
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           if [[ "${BASELINE}" == true ]]; then
             echo "labels=candidate main" >> "$GITHUB_OUTPUT"
@@ -167,7 +167,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: evaluator
-          sparse-checkout: .claude/automation
+          sparse-checkout: autoloop
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -183,12 +183,12 @@ jobs:
           TASK: ${{ matrix.task }}
           LABEL: ${{ matrix.label }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/.claude/automation/
-          python3 evaluator/.claude/automation/review-fix/eval_review.py prepare \
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." evaluator/autoloop/redis/
+          python3 evaluator/autoloop/engine/review-fix/eval_review.py prepare \
             --task "${TASK}" --definition "${RUNNER_TEMP}/definitions/${LABEL}.md" \
             --into . --brief "${RUNNER_TEMP}/brief.md"
-          python3 evaluator/.claude/automation/coordinator.py output --name text --file "${RUNNER_TEMP}/brief.md"
-          python3 -c 'import json, sys; sys.path.insert(0, "evaluator/.claude/automation/review-fix"); import eval_review; print("schema=" + json.dumps(eval_review.FINDINGS_SCHEMA, separators=(",", ":")))' >> "$GITHUB_OUTPUT"
+          python3 evaluator/autoloop/engine/coordinator.py output --name text --file "${RUNNER_TEMP}/brief.md"
+          python3 -c 'import json, sys; sys.path.insert(0, "evaluator/autoloop/engine/review-fix"); import eval_review; print("schema=" + json.dumps(eval_review.FINDINGS_SCHEMA, separators=(",", ":")))' >> "$GITHUB_OUTPUT"
           # The tasks' answers leave the disk before the agent starts; the
           # change it reviews is in .review/CHANGE.md, read-only.
           rm -rf evaluator "${RUNNER_TEMP}/added"
@@ -297,7 +297,7 @@ jobs:
           ATTEMPTS: ${{ needs.plan.outputs.attempts }}
           TASKS: ${{ inputs.tasks }}
         run: |
-          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." .claude/automation/
+          [[ ! -d "${RUNNER_TEMP}/added/tasks" ]] || cp -R "${RUNNER_TEMP}/added/tasks/." autoloop/redis/
           mkdir -p findings
           arguments=(--attempts "${ATTEMPTS}" --results results.json
                      --refused "${RUNNER_TEMP}/added/refused.json")
@@ -305,7 +305,7 @@ jobs:
           # shellcheck disable=SC2086
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
           # shellcheck disable=SC2086
-          python3 .claude/automation/review-fix/eval_review.py score --findings findings \
+          python3 autoloop/engine/review-fix/eval_review.py score --findings findings \
             --labels ${LABELS} "${arguments[@]}" | tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()

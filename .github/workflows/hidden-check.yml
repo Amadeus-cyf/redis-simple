@@ -1,6 +1,6 @@
 name: hidden-check
 
-# One round of the hidden check (.claude/automation/eval_hidden.py): what is
+# One round of the hidden check (autoloop/engine/eval_hidden.py): what is
 # due, one attempt of each of its tasks, the grading, and the results on the
 # branch `results`. It holds no task: the owner's private repository calls
 # it, every 6 hours, and everything it writes stays there but one commit
@@ -36,7 +36,7 @@ permissions: {}
 
 env:
   HIDDEN_HOME: ${{ github.workspace }}/home
-  HIDDEN: public/.claude/automation/eval_hidden.py
+  HIDDEN: public/autoloop/engine/eval_hidden.py
 
 jobs:
   plan:
@@ -128,7 +128,7 @@ jobs:
           repository: Amadeus-cyf/redis-simple
           ref: ${{ inputs.ref }}
           path: hidden/public
-          sparse-checkout: .claude/automation
+          sparse-checkout: autoloop
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -321,7 +321,7 @@ jobs:
           # Without the image or the clone the edits have no result, and the
           # round still counts, with the reviews' results.
           if [[ "${EDITS}" != '[]' ]]; then
-            { python3 public/.claude/automation/eval_edits.py image &&
+            { python3 public/autoloop/engine/eval_edits.py image &&
               git clone --quiet --recurse-submodules public base; } ||
               echo '::warning::nothing can grade the edits'
           fi

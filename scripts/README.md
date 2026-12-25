@@ -17,7 +17,7 @@ Run every script from the repository root.
   a real Redis.
 - `only_docs_changed.sh`: reads a pull request's changed paths and
   succeeds when all are docs in its wide sense, paths nothing is built from:
-  Markdown, `LICENSE`, and `.claude/`. `ci.yml` then runs its Quality job
+  Markdown, `LICENSE`, `.claude/`, and `autoloop/`. `ci.yml` then runs its Quality job
   alone.
 - `server_unchanged.sh`: reads changed paths and succeeds when none can
   change the server the benchmark measures, or how it measures. Then the

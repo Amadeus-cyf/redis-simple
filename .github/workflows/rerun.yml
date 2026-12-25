@@ -1,11 +1,11 @@
 name: rerun
 
 # Reruns what a rerun can fix when a ci or benchmark run fails, and starts
-# the cloud routine (.claude/automation/README.md) for what it cannot, or
+# the cloud routine (autoloop/README.md) for what it cannot, or
 # when a run lets the next step start:
 #   - scripts/rerun_unacquired_jobs.sh reruns a run whose only failures are
 #     jobs that no hosted runner took;
-#   - .claude/automation/review-fix/routine_fire.py reruns a first attempt's failed
+#   - autoloop/engine/review-fix/routine_fire.py reruns a first attempt's failed
 #     jobs once when no failed step is one a rerun repeats, to see whether
 #     they are a flake. A job that ran out of time is such a failure,
 #     though its run ends "cancelled", so cancelled runs come here too;
@@ -80,7 +80,7 @@ jobs:
             ${{ vars.ROUTINE_FIRE_ENABLED == 'true' &&
             secrets.ROUTINE_FIRE_URL != '' &&
             secrets.ROUTINE_FIRE_TOKEN != '' }}
-        run: python3 .claude/automation/review-fix/routine_fire.py decide "${RUN_ID}"
+        run: python3 autoloop/engine/review-fix/routine_fire.py decide "${RUN_ID}"
       - name: Start the routine
         if: >-
           ${{ !cancelled() && steps.decide.outputs.fire == 'true' &&
@@ -89,4 +89,4 @@ jobs:
           ROUTINE_FIRE_URL: ${{ secrets.ROUTINE_FIRE_URL }}
           ROUTINE_FIRE_TOKEN: ${{ secrets.ROUTINE_FIRE_TOKEN }}
           TEXT: ${{ steps.decide.outputs.text }}
-        run: python3 .claude/automation/review-fix/routine_fire.py fire
+        run: python3 autoloop/engine/review-fix/routine_fire.py fire

@@ -147,13 +147,13 @@ The code follows Google C++ style without exceptions.
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
 
-[Auto-research](.claude/automation/auto-research/README.md) opens PRs for
+[Auto-research](autoloop/redis/README.md) opens PRs for
 optimizations, Redis features and upgrades. A separate [review and fix
-loop](.claude/automation/review-fix/README.md) handles reviews, CI repairs
+loop](autoloop/engine/review-fix/README.md) handles reviews, CI repairs
 and benchmark follow-up. Only the owner merges.
 
-[Evaluate auto-research](.claude/automation/README.md#agent-evaluation)
+[Evaluate auto-research](autoloop/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use. Compare agent
-definitions with [known fixes, Redis features and upgrades](.claude/automation/README.md#evaluating-edits).
-The [optional Codex fallback](.claude/automation/README.md#codex-fallback)
+definitions with [known fixes, Redis features and upgrades](autoloop/README.md#evaluating-edits).
+The [optional Codex fallback](autoloop/README.md#codex-fallback)
 can continue work during a Claude quota pause.

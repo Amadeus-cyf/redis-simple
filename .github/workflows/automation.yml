@@ -139,10 +139,10 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python3 .claude/automation/coordinator.py decide --state state --out plan
-          python3 .claude/automation/review-fix/claude_review.py route plan
+          python3 autoloop/engine/coordinator.py decide --state state --out plan
+          python3 autoloop/engine/review-fix/claude_review.py route plan
           if [[ -n "$CODEX_FALLBACK_LIMIT" ]]; then
-            python3 .claude/automation/codex_fallback.py digest plan >> "$GITHUB_OUTPUT"
+            python3 autoloop/engine/codex_fallback.py digest plan >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v7
         with:
@@ -301,7 +301,7 @@ jobs:
         if: steps.earlier.outcome == 'success'
         continue-on-error: true
         run: >-
-          python3 .claude/automation/unfinished.py restore
+          python3 autoloop/engine/unfinished.py restore
           --plan "${RUNNER_TEMP}/plan/plan.json" --from "${RUNNER_TEMP}/unfinished"
           --brief "${RUNNER_TEMP}/plan/brief.md"
       - name: Read the brief
@@ -309,7 +309,7 @@ jobs:
         env:
           BRIEF: ${{ runner.temp }}/plan/brief.md
         run: |
-          python3 .claude/automation/coordinator.py output --name text --file "${BRIEF}"
+          python3 autoloop/engine/coordinator.py output --name text --file "${BRIEF}"
       # Pinned to a commit: a new release once turned a default off without
       # notice. This one is the build the evaluations measured the model on,
       # as v1.0.298's Claude Code is too old for it. Dependabot proposes each
@@ -355,7 +355,7 @@ jobs:
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
-          git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
+          git show "${GITHUB_SHA}:autoloop/engine/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
       # For the next run of this step, but not for a review agent. Main's
       # copy of the script, as above: the agent may have changed this one.
       - name: Keep the work that is not pushed
@@ -365,7 +365,7 @@ jobs:
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
-          git show "${GITHUB_SHA}:.claude/automation/unfinished.py" | python3 -I - save \
+          git show "${GITHUB_SHA}:autoloop/engine/unfinished.py" | python3 -I - save \
             --plan "${RUNNER_TEMP}/plan/plan.json" --transcript "${TRANSCRIPT}" \
             --into "${RUNNER_TEMP}/unfinished" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
@@ -450,7 +450,7 @@ jobs:
         if: steps.earlier.outcome == 'success'
         continue-on-error: true
         run: >-
-          python3 .claude/automation/unfinished.py restore
+          python3 autoloop/engine/unfinished.py restore
           --plan "${RUNNER_TEMP}/plan/plan-2.json" --from "${RUNNER_TEMP}/unfinished"
           --brief "${RUNNER_TEMP}/plan/brief-2.md"
       - name: Read the brief
@@ -458,7 +458,7 @@ jobs:
         env:
           BRIEF: ${{ runner.temp }}/plan/brief-2.md
         run: |
-          python3 .claude/automation/coordinator.py output --name text --file "${BRIEF}"
+          python3 autoloop/engine/coordinator.py output --name text --file "${BRIEF}"
       # Pinned to a commit: a new release once turned a default off without
       # notice. This one is the build the evaluations measured the model on,
       # as v1.0.298's Claude Code is too old for it. Dependabot proposes each
@@ -504,7 +504,7 @@ jobs:
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
-          git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
+          git show "${GITHUB_SHA}:autoloop/engine/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
       # For the next run of this step, but not for a review agent. Main's
       # copy of the script, as above: the agent may have changed this one.
       - name: Keep the work that is not pushed
@@ -514,7 +514,7 @@ jobs:
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
-          git show "${GITHUB_SHA}:.claude/automation/unfinished.py" | python3 -I - save \
+          git show "${GITHUB_SHA}:autoloop/engine/unfinished.py" | python3 -I - save \
             --plan "${RUNNER_TEMP}/plan/plan-2.json" --transcript "${TRANSCRIPT}" \
             --into "${RUNNER_TEMP}/unfinished" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
@@ -565,7 +565,7 @@ jobs:
           REVIEW_HASH: ${{ needs.decide.outputs.review_hash }}
         run: |
           [[ "$CONFIGURED" == true ]] || { echo "::error::Configure REVIEW_PUBLISH_TOKEN before live reviews"; exit 1; }
-          python3 .claude/automation/review-fix/claude_review.py prepare "$RUNNER_TEMP/plan"
+          python3 autoloop/engine/review-fix/claude_review.py prepare "$RUNNER_TEMP/plan"
       - uses: actions/upload-artifact@v7
         with:
           name: review-input
@@ -599,7 +599,7 @@ jobs:
           path: review-input
       - name: Load the review criteria
         id: brief
-        run: python3 .claude/automation/review-fix/claude_review.py prompt
+        run: python3 autoloop/engine/review-fix/claude_review.py prompt
       - name: Inspect the change without publication access
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -628,7 +628,7 @@ jobs:
         if: always()
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
-        run: python3 -I .claude/automation/model_quota.py >> "$GITHUB_OUTPUT"
+        run: python3 -I autoloop/engine/model_quota.py >> "$GITHUB_OUTPUT"
 
   review_post:
     name: Publish checked Claude review
@@ -667,7 +667,7 @@ jobs:
           REVIEW_HASH: ${{ needs.decide.outputs.review_hash }}
           SNAPSHOT: ${{ needs.review_input.outputs.snapshot }}
           ANSWER: ${{ needs.reviewer.outputs.answer }}
-        run: python3 .claude/automation/review-fix/claude_review.py publish "$RUNNER_TEMP/plan"
+        run: python3 autoloop/engine/review-fix/claude_review.py publish "$RUNNER_TEMP/plan"
 
   # Only the main checkout supplies tools. Reviews inspect PR objects
   # read-only. Implementation runs work in a disposable checkout.
@@ -716,7 +716,7 @@ jobs:
           CONFIGURED: ${{ secrets.OPENAI_API_KEY != '' && secrets.CODEX_PUBLISH_TOKEN != '' }}
         run: |
           [[ "$CONFIGURED" == true ]] || { echo "::error::Missing Codex fallback credentials"; exit 1; }
-          python3 .claude/automation/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
+          python3 autoloop/engine/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
       - name: Run without publishing credentials
         id: review
         if: steps.prepare.outputs.stale != 'true'
@@ -786,7 +786,7 @@ jobs:
           PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
           ANSWER: ${{ needs.codex.outputs.answer }}
           SNAPSHOT: ${{ needs.codex.outputs.snapshot }}
-        run: python3 .claude/automation/codex_fallback.py publish "${RUNNER_TEMP}/plan"
+        run: python3 autoloop/engine/codex_fallback.py publish "${RUNNER_TEMP}/plan"
 
   record:
     name: Record
@@ -857,7 +857,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 .claude/automation/coordinator.py record --plan "${RUNNER_TEMP}/plan/plan.json" --out "${RUNNER_TEMP}/record"
+        run: python3 autoloop/engine/coordinator.py record --plan "${RUNNER_TEMP}/plan/plan.json" --out "${RUNNER_TEMP}/record"
       # Before the log, so the run's line says whether the notice arrived:
       # one that did not is sent again by the next run (unsent_notice).
       - name: Tell the owner on the pull request
@@ -901,7 +901,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 .claude/automation/coordinator.py record --plan "${RUNNER_TEMP}/plan/plan-2.json" --out "${RUNNER_TEMP}/record-2"
+        run: python3 autoloop/engine/coordinator.py record --plan "${RUNNER_TEMP}/plan/plan-2.json" --out "${RUNNER_TEMP}/record-2"
       - name: Tell the owner on the second agent's pull request
         id: notice_2
         if: inputs.loop == 'review' && steps.record_2.outputs.notify_pr != ''
@@ -927,10 +927,10 @@ jobs:
             else
               git worktree add --quiet --orphan -b auto-research-state "${state}"
             fi
-            python3 .claude/automation/coordinator.py append --into "${state}" --record "${RUNNER_TEMP}/record"
+            python3 autoloop/engine/coordinator.py append --into "${state}" --record "${RUNNER_TEMP}/record"
             subject="$(cat "${RUNNER_TEMP}/record/subject.txt")"
             if [[ -f "${RUNNER_TEMP}/record-2/line.json" ]]; then
-              python3 .claude/automation/coordinator.py append --into "${state}" --record "${RUNNER_TEMP}/record-2"
+              python3 autoloop/engine/coordinator.py append --into "${state}" --record "${RUNNER_TEMP}/record-2"
               subject="${subject}; $(cat "${RUNNER_TEMP}/record-2/subject.txt")"
             fi
             git -C "${state}" add -A
@@ -999,7 +999,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 .claude/automation/coordinator.py labels --out "${RUNNER_TEMP}/labels.tsv"
+          python3 autoloop/engine/coordinator.py labels --out "${RUNNER_TEMP}/labels.tsv"
           while IFS=$'\t' read -r change number text color description; do
             case "${change}" in
               add)

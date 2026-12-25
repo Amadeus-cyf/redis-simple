@@ -97,7 +97,7 @@ bytes-per-key/<n>; memory/<case>` (or `cpu/<workload>`, `throughput/`,
 `latency-p50/`, `latency-p99/<workload> / <command>`, judged on Linux),
 and needs `pass` with them; a full run's `no-gain` on them
 closes it ("close"). A pull request that changes only
-docs and `.claude/` is not measured (`scripts/only_docs_changed.sh`), and
+docs, `.claude/` and `autoloop/` is not measured (`scripts/only_docs_changed.sh`), and
 CI runs only its Quality job. One that edits `scripts/measure/`,
 `scripts/build_latest_redis.sh`, or `benchmark.yml` (`judge-changed`) is
 never approved by the automation; avoid mixing that into another change.
@@ -119,7 +119,7 @@ review.
 ## settle
 
 The week's improvement to the agents (an `improve/` branch), once its
-evaluations are in (`.claude/automation/improve_evals.py`). `drop` lists
+evaluations are in (`autoloop/engine/improve_evals.py`). `drop` lists
 the commits they do not support, newest first, each with why. The
 evaluations decide: argue with none of them, and repair nothing.
 1. Check that the branch's head is the decision's `head`.
@@ -193,9 +193,9 @@ Do what `reason` says, on the same pull request, then mark it ready when
      report that the merge was left to the owner, so the coordinator starts
      the next one.
   4. Run the checks for what the merge touched (`pre-pr-check`): build and
-     `ctest` for C++, and both unittest suites
-     (`python3 -m unittest discover -s .claude/automation -p '*_test.py'`,
-     the same for `scripts/measure`) for files under them.
+     `ctest` for C++, and the unittest suites
+     (`python3 -m unittest discover -s autoloop/engine -p '*_test.py'`,
+     the same for `autoloop/redis` and `scripts/measure`) for files under them.
   5. One merge commit, `Merge origin/<base> (<base sha7>): <the conflicted
      files>` (`none` when the merge was clean, as after GitHub moved it),
      with the attribution lines.
@@ -300,7 +300,7 @@ Do what `reason` says, on the same pull request, then mark it ready when
     again without it. Put nothing else there: the review agent judges
     without that comment.
 - After answering a round (pushed, and replied in each thread), run
-  `python3 .claude/automation/review-fix/review_loop.py <n>`: it edits the pull
+  `python3 autoloop/engine/review-fix/review_loop.py <n>`: it edits the pull
   request's review loop table in place. A failure (exit 1) blocks nothing:
   say so in the report. The table is the comment starting
   `🔍 **Review loop**`: the script's, not the owner's, so never answer it.

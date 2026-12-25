@@ -8,7 +8,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/latency-calibration.yml
-      - .claude/automation/calibrate_latency.py
+      - autoloop/redis/calibrate_latency.py
 
 permissions:
   contents: read
@@ -53,7 +53,7 @@ jobs:
       - name: Compare CPU placement on one runner
         shell: bash
         run: |
-          python3 .claude/automation/calibrate_latency.py controls \
+          python3 autoloop/redis/calibrate_latency.py controls \
             --binary build/release/redis_simple | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()

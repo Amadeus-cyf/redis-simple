@@ -1,7 +1,7 @@
 name: hidden-write
 
 # Has an agent write the hidden check's tasks, in the private repository
-# that keeps them (.claude/automation/eval_hidden_write.py). It replaces
+# that keeps them (autoloop/engine/eval_hidden_write.py). It replaces
 # every earlier task there, or none. That repository calls it, and this one
 # holds nothing of what it writes.
 on:
@@ -76,14 +76,14 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
-        run: .claude/automation/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
+        run: autoloop/engine/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
       - name: Write the brief
         id: brief
         env:
           AGENT: ${{ matrix.agent }}
           COUNT: ${{ inputs.count }}
         run: >-
-          python3 .claude/automation/eval_hidden_write.py brief
+          python3 autoloop/engine/eval_hidden_write.py brief
           --agent "${AGENT}" --count "${COUNT}" --new new-tasks
       - name: Run the agent
         id: claude
@@ -172,7 +172,7 @@ jobs:
           AGENT: ${{ matrix.agent }}
         run: |
           git clone --quiet --recurse-submodules public base
-          python3 public/.claude/automation/eval_hidden_write.py vet \
+          python3 public/autoloop/engine/eval_hidden_write.py vet \
             --agent "${AGENT}" --new new-tasks --source base
       - uses: actions/upload-artifact@v7
         with:
@@ -233,13 +233,13 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
       # The job ends here when the sandbox lets GitHub through.
       - name: Make the sandbox and check that it holds
-        run: .claude/automation/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
+        run: autoloop/engine/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
       - name: Write the brief
         id: brief
         env:
           AGENT: ${{ matrix.agent }}
         run: >-
-          python3 .claude/automation/eval_hidden_write.py doubt
+          python3 autoloop/engine/eval_hidden_write.py doubt
           --agent "${AGENT}" --new new-tasks
           --run "${RUNNER_TEMP}/run" --earlier "${RUNNER_TEMP}/earlier"
       - name: Run the agent
@@ -322,9 +322,9 @@ jobs:
             mv "found/vetted-${agent}" "written/${agent}"
             mv "found/doubt-${agent}" "answers/${agent}"
           done
-          python3 public/.claude/automation/eval_hidden_write.py keep \
+          python3 public/autoloop/engine/eval_hidden_write.py keep \
             --written written --answers answers --least "${LEAST}"
-          python3 public/.claude/automation/eval_hidden.py check > /dev/null
+          python3 public/autoloop/engine/eval_hidden.py check > /dev/null
       - name: Replace the earlier ones
         if: inputs.keep
         run: |

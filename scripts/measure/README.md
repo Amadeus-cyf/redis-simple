@@ -189,7 +189,7 @@ It runs:
 A dispatched run is named for what it measures ("Benchmark pull request
 #<number>", "Benchmark main against Redis", or "Benchmark two commits"),
 since it runs on `main`'s commit and the API does not show its inputs:
-`.claude/automation/next_step.py` reads the name. `workloads` narrows a
+`autoloop/engine/next_step.py` reads the name. `workloads` narrows a
 dispatched run, as `--workloads` does, and `platforms: linux` leaves out
 macOS.
 
@@ -221,7 +221,7 @@ move more:
   pull request cancels an older one.
 - **Not measured:** a pull request that cannot change the server or how it
   is measured (`scripts/server_unchanged.sh`), such as docs, tests, the test
-  client, `.claude/`, or other workflows. Two identical servers on shared
+  client, `.claude/`, `autoloop/`, or other workflows. Two identical servers on shared
   runners only show noise, such as a p99 35% apart. The scripts that measure
   and judge come from `main`, never from the pull request.
 
@@ -245,7 +245,7 @@ change), and fails only on a verdict against the change:
 | `none` | no verdict: the workflow's, for the scan and a run narrowed with `workloads` | passes | neutral (the scan posts no check) |
 
 - **One commit against itself** (`base` and `head` the same), a record for
-  the judge's evaluation (`.claude/automation/eval/`), tests the judge, not
+  the judge's evaluation (`autoloop/redis/eval/`), tests the judge, not
   a change: whatever the verdict, the `report` job passes and the check is
   neutral.
 - **`judge-changed`** says nothing against the change: it edits what
@@ -260,7 +260,7 @@ change), and fails only on a verdict against the change:
   full run.
 - **The check** is posted with the workflow's token, so GitHub may list it
   under another workflow's run on the same commit, and failing to post it is
-  only a warning. `.claude/automation/review-fix/ci_failures.py` knows the failing step
+  only a warning. `autoloop/engine/review-fix/ci_failures.py` knows the failing step
   by its name (`VERDICT_STEPS`): rename the step there too.
 
 ### Tolerances

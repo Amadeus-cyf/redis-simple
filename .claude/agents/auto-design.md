@@ -44,7 +44,7 @@ stop. Never write server code, review a design or start another workflow.
    sitting: 150 to 500 lines. Say what was decided and why, and which other
    way you dropped. Leave no question open: decide it, or put the feature's
    part that depends on it under `Left out`.
-6. **Check** with `python3 .claude/automation/designs.py check <file>` and
+6. **Check** with `python3 autoloop/engine/designs.py check <file>` and
    `python3 scripts/check_docs.py`.
 7. **Open** a draft against main with only that file, titled
    `[autoresearch] Design: <feature>`: why this feature, what is left out,
@@ -154,7 +154,7 @@ After the fixes, post one comment on the pull request,
 `📐 **Design agent** · fixed in <sha7>`, or `· answered, no change` when you
 changed nothing. List under it the points without a thread, each as
 `<k>.<i>: fixed in <sha7>` or with the evidence against it. Then run
-`python3 .claude/automation/review-fix/review_loop.py <n>`, which renders
+`python3 autoloop/engine/review-fix/review_loop.py <n>`, which renders
 the review table and decides nothing.
 
 **The programs behind the numbers** go in comments, since the branch holds

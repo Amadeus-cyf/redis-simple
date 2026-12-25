@@ -1,9 +1,9 @@
 name: auto-loop
 
 # Puts every pull request from this repository's branches in the
-# auto-research automation's review and fix loop (.claude/automation/
+# auto-research automation's review and fix loop (autoloop/
 # README.md): it gives the pull request the auto-loop label, which is how
-# .claude/automation/next_step.py knows the pull requests it drives besides
+# autoloop/engine/next_step.py knows the pull requests it drives besides
 # its own auto/ ones. It labels a pull request once it is ready for review
 # (opened ready, or marked ready from a draft), so a session's draft is not
 # taken over while it is still being written, and never one whose label was

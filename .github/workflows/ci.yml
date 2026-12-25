@@ -22,7 +22,7 @@ env:
 
 jobs:
   # A pull request whose paths nothing builds (Markdown, LICENSE, and
-  # .claude/, all "docs" to scripts/only_docs_changed.sh) runs the Quality job
+  # .claude/ or autoloop/, all "docs" to scripts/only_docs_changed.sh) runs the Quality job
   # alone, which runs for every change and tests the automation's scripts. A
   # push to main runs everything. This job also picks the runners of the
   # Build & Test, Release, and Sanitizers matrices.
@@ -86,7 +86,7 @@ jobs:
 
   # The improve agent's pull requests: each commit that changes a script
   # names a unit test that fails on main without it
-  # (.claude/automation/improve_units.py). The review loop has an unproven
+  # (autoloop/engine/improve_units.py). The review loop has an unproven
   # one reverted before the review (improve_evals.py reads this job by its
   # name). Once the loop has the pull request (its label), a commit without
   # a proof answers the review, and only the named tests have to hold.
@@ -110,7 +110,7 @@ jobs:
         run: |
           every=()
           [[ "${IN_LOOP}" == true ]] || every=(--every)
-          python3 .claude/automation/improve_units.py --base origin/main "${every[@]}"
+          python3 autoloop/engine/improve_units.py --base origin/main "${every[@]}"
 
   quality:
     name: Quality / Ubuntu
@@ -157,7 +157,7 @@ jobs:
           if git cat-file -e FETCH_HEAD:.github/workflows/edit-eval.yml 2>/dev/null; then
             for role in auto-fix auto-research; do
               if ! git diff --quiet FETCH_HEAD HEAD -- ".claude/agents/$role.md"; then
-                tasks="$(python3 .claude/automation/eval_edits.py names --agent "$role")"
+                tasks="$(python3 autoloop/engine/eval_edits.py names --agent "$role")"
                 command="gh workflow run edit-eval.yml -f definition_ref=$HEAD_SHA -f baseline=true -f tasks='$tasks'"
                 echo "::notice title=Score $role before merging::$command"
                 echo "Compare $role with main using \`$command\`." >> "$GITHUB_STEP_SUMMARY"
@@ -168,14 +168,14 @@ jobs:
           # against a rubric: the fix agent answers its flags, and no gate
           # reads them.
           if git cat-file -e FETCH_HEAD:.github/workflows/change-eval.yml 2>/dev/null; then
-            if ! git diff --quiet FETCH_HEAD HEAD -- .claude/automation/eval/change-rubric.md; then
+            if ! git diff --quiet FETCH_HEAD HEAD -- autoloop/redis/eval/change-rubric.md; then
               command="gh workflow run change-eval.yml -f rubric_ref=${HEAD_SHA} -f baseline=true"
               echo "::notice title=The change rubric changed::Score it before merging: ${command}"
               echo "This pull request changes the change rubric. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
             fi
             # Word splitting is wanted: the paths hold no spaces.
             # shellcheck disable=SC2046
-            if ! git diff --quiet FETCH_HEAD HEAD -- $(python3 .claude/automation/eval_change.py paths); then
+            if ! git diff --quiet FETCH_HEAD HEAD -- $(python3 autoloop/engine/eval_change.py paths); then
               command="gh workflow run change-eval.yml -f pr=${PR_NUMBER} -f attempts=3"
               echo "::notice title=The agents changed::A model can grade this change against the rubric: ${command}"
               echo "This pull request changes what decides, briefs, runs, or judges the automation. A model can grade it against the rubric: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
@@ -207,17 +207,19 @@ jobs:
       # CI when a base is missing.
       - name: Fetch the evaluation tasks' base commits
         run: |
-          { python3 .claude/automation/review-fix/eval_review.py bases &&
-            python3 .claude/automation/auto-research/eval_implement.py bases &&
-            python3 .claude/automation/eval_edits.py bases &&
-            python3 .claude/automation/eval_change.py bases; } |
+          { python3 autoloop/engine/review-fix/eval_review.py bases &&
+            python3 autoloop/engine/auto-research/eval_implement.py bases &&
+            python3 autoloop/engine/eval_edits.py bases &&
+            python3 autoloop/engine/eval_change.py bases; } |
             sort -u | xargs -r -n1 git fetch --quiet --depth=1 origin
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'
       - name: Test the automation's scripts
-        run: python3 -m unittest discover -s .claude/automation -p '*_test.py'
+        run: |
+          python3 -m unittest discover -s autoloop/engine -p '*_test.py'
+          python3 -m unittest discover -s autoloop/redis -p '*_test.py'
       # A change to the benchmark judge, or to its records, is scored on the
-      # recorded runs with known answers (.claude/automation/eval_judge.py).
+      # recorded runs with known answers (autoloop/redis/eval_judge.py).
       # main's copy of the script and main's records judge it, so a change
       # cannot edit what judges it. The scorecard goes to the job summary,
       # and the owner decides.
@@ -231,13 +233,13 @@ jobs:
         shell: bash
         run: |
           git fetch --quiet --depth=1 origin main
-          if git diff --quiet FETCH_HEAD HEAD -- scripts/measure .claude/automation/eval .claude/automation/eval_judge.py; then
+          if git diff --quiet FETCH_HEAD HEAD -- scripts/measure autoloop/redis/eval autoloop/redis/eval_judge.py; then
             echo "Neither the benchmark judge nor its records changed."
             exit 0
           fi
           script="${RUNNER_TEMP}/eval_judge.py"
-          git show FETCH_HEAD:.claude/automation/eval_judge.py > "${script}" 2>/dev/null ||
-            cp .claude/automation/eval_judge.py "${script}"
+          git show FETCH_HEAD:autoloop/redis/eval_judge.py > "${script}" 2>/dev/null ||
+            cp autoloop/redis/eval_judge.py "${script}"
           python3 "${script}" --repo . --candidate scripts/measure \
             --baseline-ref FETCH_HEAD --corpus-ref FETCH_HEAD | tee -a "$GITHUB_STEP_SUMMARY"
 

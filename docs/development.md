@@ -22,7 +22,7 @@ Project management files are checked in:
   a flake (a job that ran out of time included, whose run ends
   "cancelled"), unless a failed step is one a rerun cannot change, and starts
   the auto-research routine for a failure that stays or for a pull request
-  the automation drives that passed its gate (`.claude/automation/README.md`;
+  the automation drives that passed its gate (`autoloop/README.md`;
   only once the owner sets the `ROUTINE_FIRE_ENABLED` variable).
 - `.github/workflows/routine-fire.yml`, which starts the same routine for a
   review, a comment, the `auto-loop` label, or a change from draft to ready
@@ -41,10 +41,10 @@ Project management files are checked in:
 - `.claude/agents/` for `auto-research` (new PRs), `auto-review` (independent
   reviews), `auto-fix` (repairs and follow-up), and `auto-design` with
   `auto-design-review` (the [designs](designs/README.md) of large Redis
-  features). See `.claude/automation/` for the shared coordinator and
-  [automation guide](../.claude/automation/README.md).
-  The [research guide](../.claude/automation/auto-research/README.md) and
-  [review and fix guide](../.claude/automation/review-fix/README.md) cover
+  features). `autoloop/` holds the code they run: `engine/` for any repository and
+  `redis/` for this one ([automation guide](../autoloop/README.md)).
+  The [research guide](../autoloop/redis/README.md) and
+  [review and fix guide](../autoloop/engine/review-fix/README.md) cover
   each loop's decisions, tests and evaluation tasks.
 
 The root `CMakeLists.txt` is target-based. Production, test, and benchmark
@@ -94,8 +94,8 @@ The Quality job (clang-format, clang-tidy, the READMEs' length check, and
 the unit tests of the benchmark judge and of the automation's scripts) runs
 for every change. A
 pull request whose paths nothing builds runs it alone:
-`scripts/only_docs_changed.sh` counts Markdown, `LICENSE`, and `.claude/`
-(the agents, the skills, and the automation's Python scripts) as docs,
+`scripts/only_docs_changed.sh` counts Markdown, `LICENSE`, `.claude/`
+(the agents and the skills) and `autoloop/` (the automation's code) as docs,
 meaning nothing is built from them, and everything else as code: scripts,
 workflows, CMake files, sources, tests, and submodules. Before adding a path
 to it, check that no build, test, or CI job but Quality reads it.

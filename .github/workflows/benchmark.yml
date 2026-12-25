@@ -2,7 +2,7 @@ name: benchmark
 
 # A dispatched run is on main's commit and the API does not show its inputs,
 # so its name is the only sign of what it measures:
-# .claude/automation/next_step.py waits for a run named for its pull request
+# autoloop/engine/next_step.py waits for a run named for its pull request
 # and leaves the others alone. A pull request's own run keeps its title.
 run-name: >-
   ${{ github.event_name == 'pull_request' && github.event.pull_request.title ||
@@ -22,7 +22,7 @@ run-name: >-
 # show within its tolerance (judge_benchmark.py's "unclear") is measured
 # again by its job (the Confirm step), and the verdict judges it on both
 # measurements' rounds together. A run of one commit against itself, a
-# record for the judge's evaluation (.claude/automation/eval/), tests the
+# record for the judge's evaluation (autoloop/redis/eval/), tests the
 # judge, not a change: its check is neutral, and the job never fails.
 #
 # The scripts that measure and judge come from main (from the dispatched ref
@@ -689,7 +689,7 @@ jobs:
       # no-gain and regression, unclear (a row worse than one measurement
       # can call, which its job could not measure again), and error (no
       # verdict).
-      # .claude/automation/review-fix/ci_failures.py knows the step by its name
+      # autoloop/engine/review-fix/ci_failures.py knows the step by its name
       # (VERDICT_STEPS), so rename it there too.
       - name: Fail on a verdict against the change
         env:

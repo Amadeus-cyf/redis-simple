@@ -66,7 +66,7 @@ automation to the owner.
    other when it has nothing to do. For performance, filter ideas before
    you spend effort: profile the workloads with
    `PROFILE_OUTPUT_DIR=<dir> scripts/measure/profile_server.sh`, and keep an
-   idea only if `.claude/automation/auto-research/hot_functions.py <dir> --function <name>`
+   idea only if `autoloop/redis/hot_functions.py <dir> --function <name>`
    says the function it changes can reach the 2% gate (exit 0). Read the
    inclusive shares too: a cost in a callee, such as a copy that shows up as
    libc's `memcpy`, belongs to the function that calls it. Exit 2 means the
@@ -78,7 +78,7 @@ automation to the owner.
    `scripts/measure/compare_callgrind.py` names the functions. Then, for
    the ideas that pass, follow the proposal check in `evaluate-autoresearch`
    before coding: check previous attempts, and run up to three credible
-   proposals through `python3 .claude/automation/auto-research/eval_idea.py check`,
+   proposals through `python3 autoloop/redis/eval_idea.py check`,
    estimating the work each change can actually save. For `investigate`,
    collect the missing evidence and check again; drop a `skip`; choose at
    most one `try` on its evidence, likely gain, and correctness risk. When
@@ -91,7 +91,7 @@ automation to the owner.
    ("Real gains the evaluations found"): those come first, as it says,
    and the pull request and the ledger name the find's id.
    A **Redis feature** is a command the latest Redis has and this server
-   lacks: `python3 .claude/automation/auto-research/redis_gaps.py --limit 20` lists them,
+   lacks: `python3 autoloop/redis/redis_gaps.py --limit 20` lists them,
    in the families the server covers, newest first. Take the first that no
    open or closed `auto/` pull request, ledger line, or "Tried and
    rejected" entry covers. Commands that share their code (a command and
