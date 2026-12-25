@@ -5,11 +5,13 @@ A feature too large for one pull request (replication, cluster, a new
 command family) starts as docs/designs/<name>.md, on a pull request of its
 own. The design agent (.claude/agents/auto-design.md) writes it and answers
 its reviews, and the design review agent (auto-design-review.md) reviews it,
-for at most ROUNDS rounds and a final check. Only a design they agree on, an
-LGTM, reaches the owner, who approves it by merging it. The design agent
-closes any other (`close`). The research agent then builds the phases of an
-approved one, one pull request each, in the document's order. A design that
-had an LGTM is never closed for a later review: the owner has seen it.
+for at most ROUNDS rounds and a final check, with one more fix and check when
+that one left no more than EXTRA_POINTS must-fix points. Only a design they
+agree on, an LGTM, reaches the owner, who approves it by merging it. The
+design agent closes any other (`close`). The research agent then builds the
+phases of an approved one, one pull request each, in the document's order. A
+design that had an LGTM is never closed for a later review: the owner has
+seen it.
 
 GitHub and main hold all of the state:
 - An open pull request on a DESIGN_PREFIX branch is a design under review.
@@ -48,6 +50,7 @@ DESIGN_PREFIX = "auto/design-"
 PHASE_PREFIX = "auto/phase-"
 BRANCHES = (DESIGN_PREFIX, PHASE_PREFIX)
 ROUNDS = 3            # of review, whatever the document's length
+EXTRA_POINTS = 2      # must-fix, that a final check may leave for one more
 MOST_PHASES = 12
 # Without a request, a design is proposed at most this often, and only when
 # no other is open or has a phase left.

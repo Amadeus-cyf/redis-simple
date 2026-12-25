@@ -126,8 +126,9 @@ them, it is left to the owner. A review that only re-checks merges of the
 base after an LGTM (merge_only) does not count, nor does a fix that only
 merges the base, fixes CI or the benchmark, or answers the owner's
 comment. An LGTM on the head ends the loop. A design (designs.py) gets three
-rounds at any length, and one that never had an LGTM is closed when they
-end, not left to the owner.
+rounds at any length, and one more when its final check leaves only one or
+two must-fix points (design_events). One that never had an LGTM is closed
+when they end, not left to the owner.
 
 A merge comes before every other step, on any pull request: the first one
 in that order that needs a merge (merge_fix) is handled before the others'

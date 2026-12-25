@@ -12,8 +12,9 @@ approved: its phases may be built, one pull request each.
    it with independent reviewers: against Redis, against this server, for
    speed, phase by phase, and the design itself, for a clearly better way
    and for what is unclear or not settled yet. The two agents have three
-   rounds and a final check to agree. A design they do not agree on is closed
-   and never reaches the owner.
+   rounds and a final check to agree, with one more fix and check when that
+   one leaves only one or two must-fix points. A design they do not agree on
+   is closed and never reaches the owner.
 3. The owner approves it by merging it, closes it, or comments to have it
    changed. The agents check that change too, but no longer close the
    design.

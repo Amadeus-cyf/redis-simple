@@ -776,16 +776,23 @@ class Loop:
             return (f"{LGTM_VERDICT} at {short}, " +
                     review_step.next_after_lgtm(pull["head"]["ref"]))
         if last["kind"] == "final":
+            # self.pr lacks a review whose tag was edited away, which `last`
+            # may still be, so only the extra round is read from it.
+            extra = any(e.get("extra") for e in self.pr["reviews"][-1:])
+            ends = last["not_ready"] and not extra
+            if extra and not answered:
+                return ("waiting for the design agent to fix what the final "
+                        "check left: one more round" + draft)
             if review_step.grown_past(self.pr, self.rounds):
                 # N grew since the final check ended the rounds: the next
                 # round comes, answered or not (as next_step.py decides).
                 used = max(e["round"] for e in self.pr["reviews"]
                            if e["kind"] == "round")
                 return due(f"review round {used + 1}")
-            if last["not_ready"] and review_step.without_agreement(self.pr):
+            if ends and review_step.without_agreement(self.pr):
                 return ("waiting for the design agent to close it: its "
                         "rounds ended without agreement" + draft)
-            if answered and last["not_ready"] and draft:
+            if answered and ends and draft:
                 return "left to the owner, who marks it ready" + draft
             if answered:
                 return due("the final check")
@@ -830,16 +837,22 @@ def facts(data):
     reads it), its open threads, its posts, its commits, its changed lines
     and whether it is a design."""
     pull = data["pull"]
-    return {"reviews": review_step.review_events(data["reviews"],
-                                               data["review_comments"]),
+    events = review_step.review_events(data["reviews"],
+                                       data["review_comments"])
+    posted = review_step.posts(data["reviews"], data["issue_comments"],
+                               data["review_comments"])
+    design = designs.is_design(pull["head"]["ref"],
+                               review_step.changed_names(data["files"]))
+    if design:
+        events = review_step.design_events(events, posted,
+                                           data["review_comments"])
+    return {"reviews": events,
             "open_threads": review_step.open_threads(data["review_comments"]),
-            "posts": review_step.posts(data["reviews"], data["issue_comments"],
-                                     data["review_comments"]),
+            "posts": posted,
             "commits": review_step.branch_commits(data["commits"]),
             "changed": (pull.get("additions") or 0) + (
                 pull.get("deletions") or 0),
-            "design": designs.is_design(
-                pull["head"]["ref"], review_step.changed_names(data["files"]))}
+            "design": design}
 
 
 def counts(data):

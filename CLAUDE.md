@@ -862,10 +862,11 @@ Before committing, run the relevant build and tests.
   `auto-design-review.md` reviews it, and the owner sees it only once they
   agree. Its `Performance` section and each phase's `Speed` hold measured
   costs and targets against Redis. It gets three rounds at any length
-  (`designs.ROUNDS`), and is closed when they end without an LGTM. Merging
-  it approves it, and `auto-research.md` then builds one phase a pull
-  request (`designs.py`). A phase that misses its `Speed` after two more
-  tries opens a correction of the design in place of its code.
+  (`designs.ROUNDS`), one more when the final check leaves only one or two
+  must-fix points (`EXTRA_POINTS`), and is closed when they end without an
+  LGTM. Merging it approves it, and `auto-research.md` then builds one phase
+  a pull request (`designs.py`). A phase that misses its `Speed` after two
+  more tries opens a correction of the design in place of its code.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as
@@ -1063,6 +1064,16 @@ Before committing, run the relevant build and tests.
   shown against a running server or failing tests), whether CI catches it
   (unit, integration, and the Redis comparison scripts), and the words that
   explain it (`signs`). Never edit one so a review passes.
+- `real-cases.yml` adds such tasks from this repository's own pull requests
+  each week (`eval_cases.py`): bugs that reached `main` or that a review
+  found, and clean changes. At most 12 (`MOST`) are kept, and a clean one
+  goes once `main` has corrected its change. No run starts while a `cases/`
+  pull request is open: its tasks are not counted on `main` yet. CI compares
+  each `change.diff` with its pull request's. Three agents stay
+  apart: one writes the answers, one tries to prove them wrong, and the
+  review agent checks the pull request by its rules for cases. Only the
+  owner merges it. No automatic merge may take a `cases/` branch or the
+  label `self-improve: cases`.
 - `review-compare.yml` compares Claude Code's own `/code-review`, which
   follows `REVIEW.md`, with the review agent, while the variable
   `REVIEW_COMPARE` is `on` (`eval_compare.py`). It reads the commit of a
@@ -1088,7 +1099,8 @@ Before committing, run the relevant build and tests.
   evaluation runs, and each evaluation takes a newer one in its `model`
   input. A switch changes that file, and the agents are smoke-tested after
   it merges (`operations.md`, "Switching the model"). Every job pins one
-  build of the action (`coordinator_test.py`'s `ModelTest`).
+  build of the action (`coordinator_test.py`'s `ModelTest`, which finds
+  them by the action they use).
 - Keep CMake target-based. Source files are discovered by scoped directory
   globs in `CMakeLists.txt`; exclude generated, test, or entry-point sources
   explicitly when they do not belong in a library target.
