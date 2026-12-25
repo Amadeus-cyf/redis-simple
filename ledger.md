@@ -505,3 +505,7 @@
 - 2026-12-25 · #250 · pace of 100 ns a delivery and 0.5 ns a byte past one slow reader, Xeon 8573C, 1 and 4 threads · 100 bytes: 66.0k and 70.2k messages/s (Redis 58.3k, 57.4k); 1 MiB: 21.0 and 21.0 (Redis 22.0, 27.0)
 - 2026-12-25 · #250 · after a client passes its output limit Redis stops its pipeline (processInputBuffer, CLIENT_CLOSE_ASAP); the prototype with 4 threads still runs what it has read · nit
 - 2026-12-25 · #250 · a test that needs a 51 KB pipeline in one read must send a 64 KiB request on that connection first · nit · without it 321 of 1,000 pairs ran, in Redis too
+- 2026-12-25 · #263 · review_loop.py raises KeyError 'not_ready' when the last final check's tag is edited away; main renders that table · must-fix
+- 2026-12-25 · #263 · the table after the extra fix is answered is untested; reverting review_loop.py:788 or :793 fails no test · should-fix, 4 of 17 mutations not caught in all
+- 2026-12-25 · #263 · three READMEs and next_step.py's docstring still give designs 3 rounds, 4 reviews, 3 fixes · should-fix, now up to 4, 5, 4
+- 2026-12-25 · #263 · design_events counts only threads, so must-fix points listed only in a final check's body are missed · nit
