@@ -568,3 +568,6 @@
 - 2026-12-26 · #268 · the order test passes through the name tie-break and no review task that stays is tested; 6 mutations pass all 50 tests · should-fix
 - 2026-12-26 · #268 · a catch is lost when main's definition changes before its six rounds are done, since `against` is noted only in candidate rounds · nit
 - 2026-12-26 · #268 · CLAUDE.md: "Its answer" follows the new sentence on rewrites and no longer reads as the check's · nit
+- 2026-12-26 · #264 · On a released pull request every refused push counts as the first, because the retry label stays on after `refused` and `since_retry` then returns an empty log: 12 agents over two days, 4 at the round 2 head · should-fix
+- 2026-12-26 · #264 · `refused()` still takes a heredoc or a later line of a commit message for a push, and misses `GIT_TRACE="" git push`, `git -c user.name="a b" push` and `bash -c "git push"` · nit
+- 2026-12-26 · #264 · Round 2's seven inline points verified in df0e1fa, and merge 1994a88 is right · 23 of 23 broken conditions caught, 1,216 unit tests pass
