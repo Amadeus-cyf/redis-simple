@@ -481,3 +481,9 @@
 - 2026-12-25 · #250 · pub/sub paths slower than Redis, named with targets · lone message with I/O threads +15%; stalled client CPU with I/O threads +25%; a subscriber's own requests one at a time with I/O threads 62% of Redis' rate; publishing past a stalled client with 1 thread -3%
 - 2026-12-25 · #250 · pub/sub prototype against main without subscribers · instructions: small-mix +0.4%, pipelined-get +0.3%, unpipelined +0.7 to +1.6% in three runs (target 1%), collections -1.3%
 - 2026-12-25 · #250 · dropped: pacing publishers by measured write time · at 31 MiB/s factors 1, 2 and 3 closed all 100 readers, 4 closed none; a fixed 256 ns a delivery + 1 ns a byte closed none
+- 2026-12-25 · #252 · final check at ba8320b: round 1 settled and nothing new, handed to the owner because the benchmark judge changed · 8 points verified, 1 accepted
+- 2026-12-25 · #252 · must-fix verified: ci_failures.py and eval_idea_test.py load alone, so unit proofs can run them · improve_units.passes() False at 18e21f0, True at ba8320b
+- 2026-12-25 · #252 · should-fix verified: a grading task's checkout loses the recorded answers in the old folder too · 14 answer files left before, 0 now
+- 2026-12-25 · #252 · should-fix verified: .claude/automation/ is protected beside autoloop/, so a find cannot change it in an old snapshot · FindTest fails without it
+- 2026-12-25 · #252 · should-fix accepted as declined: the change rubric's line 5 keeps the old path until its own pull request, since main's change-eval.yml cannot score this branch's rubric · none
+- 2026-12-25 · #252 · both merges of main kept all of its changes (#251, #253, #255, #256, #259) · 520 constants compared, 1,062 tests pass
