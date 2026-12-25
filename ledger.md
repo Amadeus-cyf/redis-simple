@@ -440,3 +440,9 @@
 - 2026-12-25 · #253 · auto-design-review.md:29 "older ones" does not cover a phase's patch posted under 🛠️ · nit
 - 2026-12-25 · #252 · merged origin/main (5fa8ddb, #251) in 35b86dc: main's edits to the design briefs and sections went to autoloop/redis/briefs.py and project.py · 4 files conflicted, 2 more merged cleanly but named old paths, 1,017 automation tests pass
 - 2026-12-25 · #252 · until it merges, a main commit that edits .claude/automation/ can merge cleanly and still leave old paths behind: search the merge's added lines for `claude/automation` and for links relative to the old folder · 7 links and 1 test path in this merge
+- 2026-12-25 · #256 · a plan's and log row's `phase` is a string (`pub-sub/2`), and a hand-written dict in a test hid a crash of Decide: build test rows with plan() and log_line() · 1 must-fix, 1033 automation tests pass
+- 2026-12-25 · #256 · a usage limit can come after a review was posted, so a review run's outcome does not say whether it was done; the row's `next` does · 2 rows in the run log (#251, #250)
+- 2026-12-25 · #256 · the key of a fix-ci or fix-flake on main holds main's head, not the commit that failed; the branch names that commit · log_line now records the branch
+- 2026-12-25 · #255 · LGTM at b64f3cd after two reviews and one fix; all nine points of round 1 verified · 15 of 16 removed rules fail a test
+- 2026-12-25 · #255 · coordinator.py:2340: no test covers looking behind the flags only for review plans; without the condition a flags step that did nothing would log as success · nit
+- 2026-12-25 · #255 · eval_change.py:837: the scorecard says the fix agent checks each flag, also where flags give no step (every review used, a PR outside the loop) · nit
