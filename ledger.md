@@ -580,3 +580,6 @@
 - 2026-12-26 · #264 · LGTM at afad76e after 3 rounds with points: a refused push on a released PR reaches the owner after 4 agents, not 12 · 1,219 tests pass, 16 of 16 broken conditions caught
 - 2026-12-26 · #264 · a push inside `bash <<'EOF'` or backticks is not seen as a push, so its refusal counts as `unfinished` · nit
 - 2026-12-26 · #264 · main's CI failure on c45e067 (test_a_worktree_that_git_cannot_read_costs_only_itself) is the flake #264 fixes · timing forced: main failed 6 of 6, #264 0 of 6
+- 2026-12-26 · #268 · LGTM in round 2 of 5 at f203c4f; round 1's six points verified · 1,232 tests pass on the tree merged with 2eff4c1, 19 of 20 seeded changes fail a test, the other had no effect
+- 2026-12-26 · #268 · note_against replaces `against` when main's definition changes after the verdict, so a catch can be lost · nit
+- 2026-12-26 · main CI · unfinished_test test_a_worktree_that_git_cannot_read_costs_only_itself failed on c45e067 (git show exit 128), passed on the merged tree; possibly flaky, cause not examined · 1 failure in run 51836526048
