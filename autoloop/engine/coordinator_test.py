@@ -781,6 +781,19 @@ class WorkflowTest(unittest.TestCase):
     keep, which no run on a branch can test: the Claude GitHub App gives
     its token only to main's file."""
 
+    def test_a_loops_run_is_named_for_what_woke_it(self):
+        # Without a name, GitHub shows the title of main's last commit.
+        for caller in ("auto-research.yml", "auto-review-fix.yml"):
+            with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                                   caller), encoding="utf-8") as file:
+                text = file.read()
+            name = text.split("\nrun-name: >-\n", 1)[1].split("\n\n")[0]
+            events = re.findall(r"^  (\w+):$", text.split("\non:\n", 1)[
+                1].split("\n\n")[0], re.MULTILINE)
+            self.assertIn("workflow_dispatch", events)
+            for event in set(events) - {"workflow_dispatch"}:
+                self.assertIn(f"github.event_name == '{event}'", name)
+
     def test_the_agents_checkouts_keep_no_token(self):
         # checkout@v7 leaves the workflow's token where git reads it before
         # the action's credential helper, so the agent's `git push` went out

@@ -3,7 +3,8 @@ routine_fire.py. It only reads GitHub, through gh_rest.py.
 
 Each job that failed in a run's latest attempt is one of these kinds:
 
-  runner   no hosted runner took it: rerun_unacquired_jobs.sh reruns it
+  runner   no hosted runner took it, or GitHub lost the one that did in
+           the middle of a step: rerun_unacquired_jobs.sh reruns it
   verdict  benchmark.yml's Report job failed at its verdict step (on a
            verdict against the change: not on incomplete): that is the
            benchmark's answer, which next_step.py's own step handles
@@ -149,6 +150,17 @@ def cancelled_at_step(job):
     return job.get("conclusion") == "cancelled" and bool(job.get("steps"))
 
 
+def lost_runner(job):
+    """Whether GitHub lost a job's runner: the job failed while its steps
+    were still running or waiting, so none of them did. GitHub notices only
+    after about 45 minutes."""
+    steps = job.get("steps") or []
+    return (job.get("conclusion") == "failure" and
+            any(step.get("conclusion") is None for step in steps) and
+            all(step.get("conclusion") in (None, "success", "skipped")
+                for step in steps))
+
+
 def timeouts(jobs, annotations):
     """The ids of the jobs that ran out of time. annotations(job id) reads a
     job's check-run annotations (None when it cannot); only the jobs
@@ -170,7 +182,7 @@ def classify(job, benchmark=False, timed_out=()):
     failure = {"job": job["name"], "id": job["id"], "url": job.get("html_url"),
                "completed_at": job.get("completed_at")}
     steps = job.get("steps") or []
-    if not steps:
+    if not steps or lost_runner(job):
         return {**failure, "kind": "runner", "step": None,
                 "deterministic": False}
     late = job["id"] in timed_out
@@ -508,7 +520,8 @@ def rerun_coming(target, now):
     recent = minutes_since(target["finished"], now) < RERUN_GRACE_MINUTES
     if not step_failures(failed):
         if target["attempt"] < MAX_ATTEMPTS and recent:
-            return "rerun_unacquired_jobs.sh reruns the jobs no runner took"
+            return ("rerun_unacquired_jobs.sh reruns the jobs no runner took "
+                    "or finished")
     elif target["attempt"] == 1 and rerun_may_fix(failed) and recent:
         return "rerun.yml reruns it once to see whether it is a flake"
     return None
