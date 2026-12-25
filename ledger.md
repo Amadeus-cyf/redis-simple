@@ -509,3 +509,6 @@
 - 2026-12-25 · #263 · the table after the extra fix is answered is untested; reverting review_loop.py:788 or :793 fails no test · should-fix, 4 of 17 mutations not caught in all
 - 2026-12-25 · #263 · three READMEs and next_step.py's docstring still give designs 3 rounds, 4 reviews, 3 fixes · should-fix, now up to 4, 5, 4
 - 2026-12-25 · #263 · design_events counts only threads, so must-fix points listed only in a final check's body are missed · nit
+- 2026-12-26 · #263 · review round 1 answered in 44c8ba5: 5 inline points fixed, 1 body-only nit declined (owner's description) · 988 + 81 + 77 tests pass, 10 of 10 mutations caught
+- 2026-12-26 · #263 · cause: review_loop.py keeps a review whose tag was edited away, but review_step's events drop it, so reading a final check's fields from the last of those events crashes · KeyError after rounds 1 to 3, IndexError when it was the only review
+- 2026-12-26 · #263 · the fix took the PR past 300 changed lines, so its rounds grew · 3 to 5 rounds, 1 used
