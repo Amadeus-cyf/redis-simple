@@ -795,6 +795,14 @@ Before committing, run the relevant build and tests.
   (`.claude/automation/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
   progress before it clears the coordinator alert.
+- A usage limit does not lose the work of the fix, design and research
+  agents (`unfinished.AGENTS`). The job keeps what they had not pushed,
+  committed or not, and a record of what they ran, as the artifact
+  `unfinished`. The next run of the same step gets it back with a note in
+  its brief (`coordinator.unfinished`), unless a review ran since or its
+  pull request is open. When that fails, it starts over. The review agents
+  always start over: a review judges the change as it is now. So does the
+  improve agent, whose weekly turn no limit has stopped yet.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
   limit, except on a pull request the owner released (`retry`). Decide

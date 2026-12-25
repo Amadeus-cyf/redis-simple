@@ -83,6 +83,10 @@ jobs:
       branch_2: ${{ steps.plan.outputs.branch_2 }}
       label_2: ${{ steps.plan.outputs.label_2 }}
       schema_2: ${{ steps.plan.outputs.schema_2 }}
+      unfinished: ${{ steps.plan.outputs.unfinished }}
+      unfinished_from: ${{ steps.plan.outputs.unfinished_from }}
+      unfinished_2: ${{ steps.plan.outputs.unfinished_2 }}
+      unfinished_from_2: ${{ steps.plan.outputs.unfinished_from_2 }}
       judge_pr: ${{ steps.plan.outputs.judge_pr }}
       judge_key: ${{ steps.plan.outputs.judge_key }}
       judge_attempts: ${{ steps.plan.outputs.judge_attempts }}
@@ -280,6 +284,26 @@ jobs:
         with:
           name: plan
           path: ${{ runner.temp }}/plan
+      # What a usage limit kept an earlier run of this step from pushing
+      # (unfinished.py). Without it, or when a step here fails, the agent
+      # starts over.
+      - name: Take the work of an earlier run
+        id: earlier
+        if: needs.decide.outputs.unfinished != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ needs.decide.outputs.unfinished }}
+          github-token: ${{ github.token }}
+          name: ${{ needs.decide.outputs.unfinished_from }}
+          path: ${{ runner.temp }}/unfinished
+      - name: Bring it back
+        if: steps.earlier.outcome == 'success'
+        continue-on-error: true
+        run: >-
+          python3 .claude/automation/unfinished.py restore
+          --plan "${RUNNER_TEMP}/plan/plan.json" --from "${RUNNER_TEMP}/unfinished"
+          --brief "${RUNNER_TEMP}/plan/brief.md"
       - name: Read the brief
         id: brief
         env:
@@ -332,6 +356,26 @@ jobs:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
+      # For the next run of this step, but not for a review agent. Main's
+      # copy of the script, as above: the agent may have changed this one.
+      - name: Keep the work that is not pushed
+        id: unfinished
+        if: always() && steps.usage.outputs.limit == 'true'
+        continue-on-error: true
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          git show "${GITHUB_SHA}:.claude/automation/unfinished.py" | python3 -I - save \
+            --plan "${RUNNER_TEMP}/plan/plan.json" --transcript "${TRANSCRIPT}" \
+            --into "${RUNNER_TEMP}/unfinished" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.unfinished.outputs.saved == 'true'
+        continue-on-error: true
+        with:
+          name: unfinished
+          path: ${{ runner.temp }}/unfinished/
+          retention-days: 14
+          overwrite: true
 
   # The other agent's step, beside the first on another pull request
   # (coordinator.plan_second): the review agent reviews one while the
@@ -391,6 +435,24 @@ jobs:
         with:
           name: plan
           path: ${{ runner.temp }}/plan
+      # As in the Agent job.
+      - name: Take the work of an earlier run
+        id: earlier
+        if: needs.decide.outputs.unfinished_2 != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ needs.decide.outputs.unfinished_2 }}
+          github-token: ${{ github.token }}
+          name: ${{ needs.decide.outputs.unfinished_from_2 }}
+          path: ${{ runner.temp }}/unfinished
+      - name: Bring it back
+        if: steps.earlier.outcome == 'success'
+        continue-on-error: true
+        run: >-
+          python3 .claude/automation/unfinished.py restore
+          --plan "${RUNNER_TEMP}/plan/plan-2.json" --from "${RUNNER_TEMP}/unfinished"
+          --brief "${RUNNER_TEMP}/plan/brief-2.md"
       - name: Read the brief
         id: brief
         env:
@@ -443,6 +505,26 @@ jobs:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           git show "${GITHUB_SHA}:.claude/automation/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
+      # For the next run of this step, but not for a review agent. Main's
+      # copy of the script, as above: the agent may have changed this one.
+      - name: Keep the work that is not pushed
+        id: unfinished
+        if: always() && steps.usage.outputs.limit == 'true'
+        continue-on-error: true
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          git show "${GITHUB_SHA}:.claude/automation/unfinished.py" | python3 -I - save \
+            --plan "${RUNNER_TEMP}/plan/plan-2.json" --transcript "${TRANSCRIPT}" \
+            --into "${RUNNER_TEMP}/unfinished" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.unfinished.outputs.saved == 'true'
+        continue-on-error: true
+        with:
+          name: unfinished-2
+          path: ${{ runner.temp }}/unfinished/
+          retention-days: 14
+          overwrite: true
 
   # Exactly one review slot, even when a fixer works in parallel.
   review_input:

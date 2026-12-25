@@ -271,7 +271,9 @@ explains audits, missing evidence and cost estimates.
 - `runs.jsonl` on `auto-research-state` holds 90 days of outcomes.
   `ledger.md` and `tried-and-rejected.md` supply research notes.
   Plans and available Claude transcripts have 90-day artifact retention.
-  Codex patch artifacts use seven days. Keep secrets out of reports.
+  Codex patch artifacts use seven days, and what a usage limit kept an
+  agent from pushing (`unfinished`, `unfinished-2`) 14. Keep secrets out of
+  reports.
 
 ## Evaluating the automation
 
@@ -341,7 +343,8 @@ the diff, expected rows and controls where available.
   [hidden-check.yml](../../.github/workflows/hidden-check.yml) every six
   hours, and [hidden-write.yml](../../.github/workflows/hidden-write.yml)
   when the owner wants new tasks. After a usage limit stops it, "Re-run
-  failed jobs" goes on from the tasks it finished. No session may see them,
+  failed jobs" goes on from the tasks it finished, and from the answers of
+  the agent that checks them. No session may see them,
   a local one that works on the agents included, so an agent writes them
   there. Nothing is posted on a task that it did not write, or while another
   account can read the repository.
