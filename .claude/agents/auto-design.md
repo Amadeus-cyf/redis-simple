@@ -126,12 +126,14 @@ The decision says what is due.
   whoever builds the phase reads the document.
 - **You have to agree.** The owner sees a design only once every point is
   fixed or accepted (the LGTM). There are at most three rounds, then a final
-  check, and without agreement the design is closed. So each round has to
-  leave less to argue about: do not add what no point asked for.
-- **In the answer to round 3, settle what is still open:** take the
-  reviewer's way, or move the disputed part to `Left out`, with every phase
-  that needs it. Never write that you agree when the evidence says
-  otherwise.
+  check. When it leaves only one or two must-fix points, you get one more
+  fix and it is checked once more. Without agreement the design is closed.
+  So each round has to leave less to argue about: do not add what no point
+  asked for.
+- **In the answer to round 3 and to a final check, settle what is still
+  open:** take the reviewer's way, or move the disputed part to `Left out`,
+  with every phase that needs it. Never write that you agree when the
+  evidence says otherwise.
 - Rewrite, do not append. The document says what will be built, not how the
   review went.
 - Push one commit, post the answers and the programs behind new numbers, run

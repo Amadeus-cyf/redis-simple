@@ -72,14 +72,18 @@ why.
 ## Rounds
 
 The decision gives `round`, `max_rounds` (three) and `approvable`. The owner
-is asked only once you and the design agent agree. Without agreement after
-the final check the design is closed, unless it had an LGTM before: then the
-owner decides. So the rounds have to converge:
+is asked only once you and the design agent agree. A final check that leaves
+one or two must-fix points gives the design agent one more fix and you one
+more final check, once (`max_rounds` is then four). `next_step.py` counts
+your open must-fix threads for that, so each must-fix needs a thread of its
+own in the final check too. Without agreement after that the design is
+closed, unless it had an LGTM before: then the owner decides. So the rounds
+have to converge:
 
 - **Round 1:** everything, at once.
 - **Round 2:** the answers to round 1, and what the new commits changed. No
   new point on text that round 1 could have read, except a must-fix.
-- **Round 3 and the final check:** must-fix points only. Accept what is left
+- **Round 3 and every final check:** must-fix points only. Accept what is left
   of the others.
 - **An answer with evidence counts.** Check it, then accept it or bring
   stronger evidence. Never accept a must-fix that still holds in order to

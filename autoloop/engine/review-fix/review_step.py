@@ -251,20 +251,25 @@ def raised_no_points(rest, body, earlier=None):
     return open_points(body, earlier) == 0
 
 
-def open_thread_ids(review_comments):
+def open_thread_ids(review_comments, severities=("must-fix", "should-fix"),
+                    before=None):
     """Which of the review agent's must-fix and should-fix threads are
     open: those whose latest reply from the review agent does not close
     them. Replies from anyone else leave a thread as it is. A thread's
-    replies name its first comment in in_reply_to_id."""
+    replies name its first comment in in_reply_to_id. `before` leaves out
+    what was posted from that time on."""
     threads = {}
     for index, comment in enumerate(sorted(
             review_comments, key=lambda c: c.get("created_at") or "")):
         if poster(comment.get("body"), comment["user"]["login"],
                   comment.get("author_association")) != "review":
             continue
+        if before and (comment.get("created_at") or "") >= before:
+            break
         root = comment.get("in_reply_to_id")
         if root is None:
-            if _BLOCKING_THREAD.match(first_line(comment["body"])):
+            point = _BLOCKING_THREAD.match(first_line(comment["body"]))
+            if point and point[1].lower() in severities:
                 threads[comment.get("id", f"#{index}")] = False
         elif root in threads:
             threads[root] = bool(_CLOSED.match(first_line(comment["body"])))
@@ -273,6 +278,29 @@ def open_thread_ids(review_comments):
 
 def open_threads(review_comments):
     return len(open_thread_ids(review_comments))
+
+
+def design_events(events, posted, review_comments):
+    """A design's reviews (review_events) with its one extra round: when its
+    first final check left one or two must-fix threads open
+    (designs.EXTRA_POINTS) and it never had an LGTM, that check is marked
+    `extra` and asks for a fix, as a round does, instead of ending the
+    rounds. The threads count as they were before the next review or answer
+    (`posted`: posts())."""
+    first = next((index for index, event in enumerate(events)
+                  if event["kind"] == "final" and event["not_ready"]), None)
+    if first is None or any(e["kind"] == "lgtm" for e in events[:first]):
+        return events
+    check = events[first]
+    later = [event["time"] for event in events[first + 1:]] + [
+        when for when, who in posted
+        if who == "implementation" and when > check["time"]]
+    left = open_thread_ids(review_comments, ("must-fix",),
+                           min(later, default=None))
+    if not 1 <= len(left) <= designs.EXTRA_POINTS:
+        return events
+    return [*events[:first], dict(check, extra=True, not_ready=False,
+                                  out_of_rounds=False), *events[first + 1:]]
 
 
 def by_review_agent(item):
@@ -809,6 +837,11 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
                      if (c.get("body") or "").startswith(LGTM_COMMENTS)]
     commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
     branch = pull["head"]["ref"]
+    design = designs.is_design(branch, names)
+    events = review_events(reviews, review_comments)
+    posted = posts(reviews, issue_comments, review_comments)
+    if design:
+        events = design_events(events, posted, review_comments)
     line = targets[1].strip() if targets else ""
     benchmark = ({"status": "not-needed"}
                  if docs_only or server_unchanged(names, root) else
@@ -829,7 +862,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
                      ci_failures.opted_in(pull)),
         # Waits for its proofs, as proving_drafts says.
         "proving": (improve_draft(pull, repository) and
-                    not review_events(reviews, review_comments)),
+                    not events),
         "changed": (pull.get("additions") or 0) + (pull.get("deletions") or 0),
         "draft": pull["draft"],
         "head": head,
@@ -841,12 +874,12 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
         "docs_only": docs_only,
-        "design": designs.is_design(branch, names),
+        "design": design,
         "targets": line,
-        "reviews": review_events(reviews, review_comments),
+        "reviews": events,
         # Its commits that its base lacks, for merge_only.
         "commits": commits,
-        "posts": posts(reviews, issue_comments, review_comments),
+        "posts": posted,
         "flags": open_flags(issue_comments),
         "open_threads": open_threads(review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
@@ -1062,9 +1095,11 @@ def grown_past(pr, max_rounds):
     """Whether the last review is a not-ready final check that ended the
     rounds of a smaller N ("not ready after <k> rounds", once round k of k
     was posted), and N has grown since (rounds_for): the loop then goes on
-    with round k + 1, which raises what that check left."""
+    with round k + 1, which raises what that check left. A design's extra
+    round (design_events) is no growth: it ends with its final check."""
     events = pr["reviews"]
-    if not events or not events[-1].get("out_of_rounds"):
+    if not events or not events[-1].get("out_of_rounds") or any(
+            event.get("extra") for event in events):
         return False
     rounds = [e for e in events if e["kind"] == "round"]
     if not rounds or not rounds[-1].get("of"):
@@ -1461,9 +1496,10 @@ def rounds_for(pr):
     every pull request; once a round is posted, never fewer than the
     largest N a round was tagged with ("round k of N"): N never shrinks as
     fixes change the pull request, but grows with it, or with a larger
-    table. A design gets designs.ROUNDS, whatever its length."""
+    table. A design gets designs.ROUNDS, whatever its length, and one more
+    after a final check that left it little to fix (design_events)."""
     if pr["design"]:
-        return designs.ROUNDS
+        return designs.ROUNDS + any(e.get("extra") for e in pr["reviews"])
     size = next((rounds for most, rounds in ROUNDS_BY_SIZE
                  if pr["changed"] <= most), MAX_ROUNDS)
     tagged = max((e["of"] for e in pr["reviews"]
