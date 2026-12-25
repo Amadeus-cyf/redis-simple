@@ -555,3 +555,8 @@
 - 2026-12-26 · #264 · round 2 answered in df0e1fa: 2 should-fix and 5 inline nits fixed, 1 nit on the description left to the owner · 1,180 unit tests pass, 23 of 23 broken conditions caught after one added test
 - 2026-12-26 · #264 · cause: `done: false` came to mean "start this step again at once", but the brief did not say so, so an agent with nothing left to do would run three times · up to 2 extra runs of about 50 minutes each
 - 2026-12-26 · #264 · matching `push` anywhere in a git command takes commit messages and other text for a push; requiring git's subcommand with nothing quoted before it does not · 21 transcripts: 8 of 8 pushes and 175 of 175 gh calls found, 6 false matches dropped
+- 2026-12-26 · #265 · LGTM at 2105456: all 9 inline points and 5 nits of round 1 verified · 1 of 7 rounds, 1 fix; 1,175 tests pass on the head merged with main
+- 2026-12-26 · #265 · `git fetch` once per commit fails with "shallow file has changed" only in clones without gc.auto=0; actions/checkout sets it, so ci.yml's `xargs -n1` is safe · 5 of 5 pass with gc.auto=0, 2 of 2 traced runs fail without, 27 commits each
+- 2026-12-26 · #265 · eval_cases.py waits: GitHub re-runs a run for 30 days only, so `due` fails at every fire once an unsuccessful last run is older · nit
+- 2026-12-26 · #265 · eval_cases.py make_way: no test covers its call in brief, and the doubt job lacks it · nit, 17 of 18 seeded mistakes caught
+- 2026-12-26 · #265 · the description counts 18 new tests where eval_cases_test.py has 27 · nit
