@@ -183,7 +183,9 @@ on the same three tasks. The manual workflow consumes model allowance.
 ### Evaluating the review agent
 
 [Compare reviews](engine/review-fix/README.md#evaluating-the-review-agent) on
-four buggy changes and two clean ones. Inspect the actual findings.
+six planted changes (four buggy, two clean) and up to 12 real ones, which
+[real-cases.yml](../.github/workflows/real-cases.yml) proposes each week.
+Inspect the actual findings.
 
 **Against `/code-review`.** With the variable `REVIEW_COMPARE` at `on`,
 [review-compare.yml](../.github/workflows/review-compare.yml) has Claude

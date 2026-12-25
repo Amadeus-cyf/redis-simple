@@ -6,6 +6,8 @@
 #                            the scorer are on GitHub
 #   review-compare.yml       so is the review it is compared with
 #   hidden-write.yml         what it writes has to stay secret
+#   real-cases.yml           what people wrote on GitHub, which it reads,
+#                            could ask it to send something out
 #
 # A brief that forbids the network, or a scorer that leaves out a run whose
 # transcript names it, stops no one. So Claude Code itself runs in
