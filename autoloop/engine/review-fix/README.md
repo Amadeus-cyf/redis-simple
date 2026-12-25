@@ -74,6 +74,7 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 | 301–1,000 | 5 | 6 | 5 |
 | Above 1,000 | 7 | 8 | 7 |
 | A design, at any length | 3 | 4 | 3 |
+| A design whose final check left one or two must-fix points | 4 | 5 | 4 |
 
 - Once posted, the round allowance can grow but never shrink. The extra
   review is a final check. At a cap, the owner takes over.
@@ -169,14 +170,34 @@ See [retries and alerts](../../operations.md#recovery-and-alerts) for the
 
 ## Evaluating the review agent
 
+**Real cases** come once a week from this repository's own pull requests
+([real-cases.yml](../../../.github/workflows/real-cases.yml),
+[eval_cases.py](../eval_cases.py)):
+
+```mermaid
+flowchart LR
+  F["Scripts find: missed, caught, clean"] --> W["An agent writes the answers"]
+  W --> D["Another tries to prove them wrong"]
+  D --> P["Pull request on cases/"]
+  P --> R["Review agent, by its rules for cases"]
+  R --> O["Owner looks and merges"]
+```
+
+- Start one by hand with `gh workflow run real-cases.yml`. Nothing starts
+  while an earlier `cases/` pull request is open.
+- A clean case goes, with the next pull request, once `main` has corrected
+  its change.
+- Costs, and how to stop it: [Evaluating the automation](../../operations.md#evaluating-the-automation).
+
 [review-eval.yml](../../../.github/workflows/review-eval.yml) uses
-[six known changes](../../redis/review-fix/eval/review-tasks/) based on `66ed041`. Each task
-contains a patch, PR description, answer, evidence and identifying signs.
+[known changes](../../redis/review-fix/eval/review-tasks/): six planted ones based on `66ed041`,
+and up to 12 real ones (`real-*`). Each task contains a patch, PR
+description, answer, evidence and identifying signs.
 
 | Input | Expected finding |
 | --- | --- |
-| Four defects, including one missed by CI | No LGTM. A must-fix within three lines of the defect explains it. |
-| Two clean changes | LGTM and no must-fix. |
+| Defects, four of them planted, including one missed by CI | No LGTM. A must-fix within three lines of the defect explains it. |
+| Clean changes, two of them planted | LGTM and no must-fix. |
 
 Run these checks offline. The matrix command only lists the trials.
 
@@ -187,7 +208,8 @@ python3 autoloop/engine/review-fix/eval_review.py matrix --baseline --attempts 3
 ```
 
 **Manual scoring uses model allowance.** Set `CANDIDATE` to the branch or
-commit. Three attempts with a baseline plan 36 reviews before retries.
+commit. Three attempts with a baseline plan six reviews for each task
+before retries.
 
 ```sh
 gh workflow run review-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=3

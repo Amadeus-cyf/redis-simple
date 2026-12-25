@@ -781,6 +781,23 @@ class WorkflowTest(unittest.TestCase):
     keep, which no run on a branch can test: the Claude GitHub App gives
     its token only to main's file."""
 
+    def test_a_loops_run_is_named_for_what_woke_it(self):
+        # Without a name, GitHub shows the title of main's last commit.
+        for caller in ("auto-research.yml", "auto-review-fix.yml"):
+            with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                                   caller), encoding="utf-8") as file:
+                text = file.read()
+            name = text.split("\nrun-name: >-\n", 1)[1].split("\n\n")[0]
+            events = re.findall(r"^  (\w+):$", text.split("\non:\n", 1)[
+                1].split("\n\n")[0], re.MULTILINE)
+            self.assertIn("workflow_dispatch", events)
+            for event in set(events) - {"workflow_dispatch"}:
+                self.assertIn(f"github.event_name == '{event}'", name)
+            # A benchmark of a pull request is named after its title.
+            if "workflow_run" in events:
+                self.assertIn("workflow_run.event == 'pull_request' &&\n"
+                              "  github.event.workflow.name ||", name)
+
     def test_the_agents_checkouts_keep_no_token(self):
         # checkout@v7 leaves the workflow's token where git reads it before
         # the action's credential helper, so the agent's `git push` went out
@@ -849,19 +866,27 @@ class ModelTest(unittest.TestCase):
                                name)) as file:
             return file.read()
 
+    def users(self):
+        """Every workflow that runs the action."""
+        return {name for name in os.listdir(os.path.join(
+            coordinator.ROOT, ".github", "workflows"))
+                if "uses: anthropics/claude-code-action@" in self.read(name)}
+
     def test_every_job_runs_the_model_of_one_file(self):
         # models.json alone names it, so that a branch can change it and
         # the evaluations can compare the two.
         pick = ("${{ matrix.label == 'candidate' && "
                 "needs.plan.outputs.model || needs.plan.outputs.live }}")
-        for name, source, count in (
-                ("automation.yml", "${{ needs.decide.outputs.model }}", 3),
+        jobs = (("automation.yml", "${{ needs.decide.outputs.model }}", 3),
                 ("change-eval.yml", "${{ needs.plan.outputs.model }}", 2),
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
                 ("implementation-eval.yml", pick, 1),
                 ("review-compare.yml", "${{ needs.pick.outputs.model }}", 2),
                 ("hidden-check.yml", "${{ needs.plan.outputs.model }}", 3),
-                ("hidden-write.yml", "${{ steps.brief.outputs.model }}", 2)):
+                ("hidden-write.yml", "${{ steps.brief.outputs.model }}", 2),
+                ("real-cases.yml", "${{ steps.brief.outputs.model }}", 2))
+        self.assertEqual({name for name, *_ in jobs}, self.users())
+        for name, source, count in jobs:
             text = self.read(name)
             self.assertEqual(re.findall(r"--model (.+)", text),
                              [source] * count, name)
@@ -880,11 +905,12 @@ class ModelTest(unittest.TestCase):
         # A model proven on another Claude Code than the agents' is not.
         pins = {name: set(re.findall(r"claude-code-action@(\w+)",
                                      self.read(name)))
-                for name in ("automation.yml", "change-eval.yml",
-                             "review-eval.yml", "edit-eval.yml",
-                             "implementation-eval.yml", "review-compare.yml",
-                             "hidden-check.yml", "hidden-write.yml")}
+                for name in self.users()}
         self.assertEqual(len(set.union(*pins.values())), 1, pins)
+
+    def test_only_the_owner_changes_a_workflow_that_runs_it(self):
+        self.assertEqual({f".github/workflows/{name}" for name in
+                          self.users()} - set(coordinator.PROTECTED), set())
 
     def test_the_commit_credit_names_it(self):
         name = coordinator.models.title(coordinator.models.live())

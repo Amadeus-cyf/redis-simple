@@ -11,8 +11,9 @@ for rerun.yml and routine-fire.yml.
       time is one such failure, though its run ends "cancelled"; any
       other cancelled run (the owner's cancel, or a newer push's) says
       nothing;
-    - jobs no runner took are rerun_unacquired_jobs.sh's, and the
-      benchmark's verdict is next_step.py's: neither fires;
+    - jobs no runner took, or whose runner GitHub lost, are
+      rerun_unacquired_jobs.sh's, and the benchmark's verdict is
+      next_step.py's: neither fires;
     - any other failure fires "ci-failure" when ci_failures.py would fix it
       now: the run is the latest of main's head, or of an open pull
       request's from this repository. A pull request the automation does
@@ -674,8 +675,8 @@ def decide_run(rest, repository, run, clock, sleep):
         return outcome("nothing", "it was cancelled, and no job ran out of "
                        "time")
     if not ci_failures.step_failures(failed):
-        return outcome("nothing", "only jobs no runner took, or the "
-                       "benchmark's verdict, failed")
+        return outcome("nothing", "only jobs no runner took or finished, or "
+                       "the benchmark's verdict, failed")
     if attempt == 1 and ci_failures.rerun_may_fix(failed):
         return outcome("rerun", "no failed step is one a rerun repeats: "
                        "rerunning the failed jobs once")

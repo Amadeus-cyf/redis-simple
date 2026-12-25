@@ -1,0 +1,390 @@
+name: real-cases
+
+# Makes evaluation tasks for the review agent from this repository's own pull
+# requests, once a week (autoloop/engine/eval_cases.py): scripts find
+# them, an agent writes each answer, another tries to prove it wrong, and
+# what is left becomes one pull request on a cases/ branch. The review loop
+# checks it. Only the owner merges it: nothing here does.
+#
+# A fire every four hours, since Claude may wait for a usage limit or the
+# week's pace. `due` lets one run a week begin, and starts the failed jobs of
+# one that a limit stopped again: they go on from what was finished.
+# `gh variable set REAL_CASES --body off` stops the schedule.
+on:
+  schedule:
+    - cron: '23 1-21/4 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: real-cases
+  cancel-in-progress: false
+
+jobs:
+  find:
+    name: Find the pull requests
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name != 'schedule' ||
+      vars.AUTO_RESEARCH_MODE == 'live' && vars.REAL_CASES != 'off')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      actions: write        # starts the failed jobs of a stopped run again
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: See whether a run is due
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet --depth=1 origin auto-research-state
+          git show FETCH_HEAD:runs.jsonl > "${RUNNER_TEMP}/runs.jsonl"
+          python3 autoloop/engine/eval_cases.py due --state "${RUNNER_TEMP}/runs.jsonl"
+      - name: Find them
+        id: find
+        if: steps.due.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINCE: ${{ steps.due.outputs.since }}
+        run: python3 autoloop/engine/eval_cases.py find --into candidates --since "${SINCE}"
+      - uses: actions/upload-artifact@v7
+        if: steps.due.outputs.go == 'true'
+        with:
+          name: candidates
+          path: candidates/
+          retention-days: 90
+
+  write:
+    name: Write
+    needs: find
+    if: needs.find.outputs.found == 'true'
+    environment:
+      name: agents
+      deployment: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    steps:
+      # Only the last job uses it, after both agents.
+      - name: Check the publisher is configured before spending model allowance
+        env:
+          CONFIGURED: ${{ secrets.REVIEW_PUBLISH_TOKEN != '' }}
+        run: |
+          [[ "${CONFIGURED}" == true ]] || {
+            echo "::error::Configure REVIEW_PUBLISH_TOKEN: it opens the pull request"
+            exit 1
+          }
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      # A rerun of the failed jobs goes on from the tasks written before a
+      # usage limit. There are none when it stopped before the first: a
+      # pattern may match nothing, and a download that fails still ends the
+      # job here, before a new writer could replace them.
+      - name: Take what an earlier attempt wrote
+        if: github.run_attempt > 1
+        uses: actions/download-artifact@v8
+        with:
+          pattern: written
+          merge-multiple: true
+          path: new-tasks
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidates
+          path: candidates
+      # To compare replies with Redis', which the sandbox cannot download.
+      - name: Find the latest Redis
+        id: versions
+        run: echo "redis=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Redis ${{ steps.versions.outputs.redis }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/redis
+          key: eval-redis-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.redis }}
+      - name: Install Redis and valgrind
+        # bash -eo pipefail: a failed build is not hidden by tail.
+        shell: bash
+        run: |
+          scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: autoloop/engine/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
+      - name: Write the brief
+        id: brief
+        run: >-
+          python3 autoloop/engine/eval_cases.py brief
+          --from candidates --new new-tasks
+      - name: Run the agent
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          # `due` starts a stopped run again as github-actions.
+          allowed_bots: github-actions,github-actions[bot]
+          prompt: ${{ steps.brief.outputs.text }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+          claude_args: |
+            --model ${{ steps.brief.outputs.model }}
+            --effort xhigh
+            --max-turns 600
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
+      # The transcript holds the report too. The action's output with it may
+      # not go through `env:`, which GitHub prints in the log.
+      - name: Keep the transcript
+        if: always()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/run"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+      # Not when the job ended before the agent: a download cut short leaves
+      # some of an earlier attempt's tasks, which would replace them all.
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.claude.outcome != 'skipped'
+        with:
+          name: written
+          path: new-tasks/
+          include-hidden-files: true
+          overwrite: true       # an earlier attempt's
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: writer
+          path: ${{ runner.temp }}/run/
+          retention-days: 90
+          overwrite: true
+
+  # No secret here. The model's token is not needed to check a form.
+  vet:
+    name: Vet
+    needs: write
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      left: ${{ steps.vet.outputs.left }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidates
+          path: candidates
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: written      # none when no candidate held
+          merge-multiple: true
+          path: new-tasks
+      - name: Drop what does not hold
+        id: vet
+        run: python3 autoloop/engine/eval_cases.py vet --from candidates --new new-tasks
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vetted
+          path: new-tasks/
+          include-hidden-files: true
+          retention-days: 90
+          overwrite: true
+
+  # Another agent, which does not take the writer's word. The review agent
+  # is not this one: it checks the pull request, by its rules for cases.
+  doubt:
+    name: Doubt
+    needs: vet
+    if: needs.vet.outputs.left == 'true'
+    environment:
+      name: agents
+      deployment: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: vetted
+          path: new-tasks
+      # A rerun of the failed jobs goes on from the answers given before a
+      # usage limit. As in `write`, there may be none, and a download that
+      # fails ends the job here.
+      - name: Take what an earlier attempt answered
+        if: github.run_attempt > 1
+        uses: actions/download-artifact@v8
+        with:
+          pattern: doubt
+          merge-multiple: true
+          path: ${{ runner.temp }}/earlier
+      # To compare replies with Redis', which the sandbox cannot download.
+      - name: Find the latest Redis
+        id: versions
+        run: echo "redis=$(scripts/build_latest_redis.sh --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Redis ${{ steps.versions.outputs.redis }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/redis
+          key: eval-redis-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.redis }}
+      - name: Install Redis and valgrind
+        # bash -eo pipefail: a failed build is not hidden by tail.
+        shell: bash
+        run: |
+          scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: autoloop/engine/eval_sandbox.sh "${RUNNER_TEMP}/sandbox" .
+      - name: Write the brief
+        id: brief
+        run: >-
+          python3 autoloop/engine/eval_hidden_write.py doubt
+          --agent review --new new-tasks
+          --run "${RUNNER_TEMP}/run" --earlier "${RUNNER_TEMP}/earlier"
+      - name: Run the agent
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          # `due` starts a stopped run again as github-actions.
+          allowed_bots: github-actions,github-actions[bot]
+          prompt: ${{ steps.brief.outputs.text }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+          claude_args: |
+            --model ${{ steps.brief.outputs.model }}
+            --effort xhigh
+            --max-turns 600
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ steps.brief.outputs.schema }}'
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
+      # The transcript holds the report too. The action's output with it may
+      # not go through `env:`, which GitHub prints in the log.
+      - name: Keep the transcript and the answers so far
+        if: always()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/run"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+          [[ ! -d verdicts ]] || cp -R verdicts "${RUNNER_TEMP}/run/"
+      # Not when the job ended before the agent, as in `write`.
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.claude.outcome != 'skipped'
+        with:
+          name: doubt
+          path: ${{ runner.temp }}/run/
+          retention-days: 90
+          overwrite: true
+
+  # Runs no model, and nothing that one wrote.
+  open:
+    name: Open the pull request
+    needs: [vet, doubt]
+    environment:
+      name: agents
+      deployment: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write       # pushes the cases/ branch
+      issues: write         # makes the label
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: vetted
+          path: ${{ runner.temp }}/vetted
+      - uses: actions/download-artifact@v8
+        with:
+          name: doubt
+          path: ${{ runner.temp }}/doubt
+      - name: Take the tasks that are proven
+        id: keep
+        run: >-
+          python3 autoloop/engine/eval_cases.py keep
+          --written "${RUNNER_TEMP}/vetted" --answers "${RUNNER_TEMP}/doubt"
+          --body "${RUNNER_TEMP}/body.md"
+      # A pull request that this workflow's own token opened would start no
+      # CI, so the review publisher's opens it.
+      - name: Open it
+        if: steps.keep.outputs.count != ''
+        env:
+          COUNT: ${{ steps.keep.outputs.count }}
+          GH_TOKEN: ${{ secrets.REVIEW_PUBLISH_TOKEN }}
+          LABEL_TOKEN: ${{ github.token }}
+          LABEL: 'self-improve: cases'
+        run: |
+          # A rerun after the pull request was made only adds the label: the
+          # loop may have pushed a fix to its branch since.
+          number="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state all --limit 100 \
+            --json number,headRefName --jq "[.[] | select(.headRefName
+              | startswith(\"cases/\") and endswith(\"-${GITHUB_RUN_ID}\")) | .number][0] // empty")"
+          if [[ -z "${number}" ]]; then
+            branch="cases/$(TZ=Asia/Tokyo date +%F)-${GITHUB_RUN_ID}"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git switch --quiet --create "${branch}"
+            git add --all autoloop/redis/review-fix/eval/review-tasks
+            git commit --quiet -m "Review evaluation: ${COUNT} tasks from real pull requests"
+            git push --quiet --force origin "HEAD:refs/heads/${branch}"
+            number="$(gh api "repos/${GITHUB_REPOSITORY}/pulls" \
+              -f title="[self-improve: cases] Review evaluation: ${COUNT} tasks from real pull requests" \
+              -f head="${branch}" -f base=main -F "body=@${RUNNER_TEMP}/body.md" --jq .number)"
+          fi
+          export GH_TOKEN="${LABEL_TOKEN}"
+          gh label create "${LABEL}" --force --color fbca04 --repo "${GITHUB_REPOSITORY}" \
+            --description "New evaluation tasks: only the owner merges them"
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" \
+            -f "labels[]=${LABEL}" --jq '.[].name'

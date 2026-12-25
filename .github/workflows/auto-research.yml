@@ -1,4 +1,9 @@
 name: auto-research
+run-name: >-
+  Research loop:
+  ${{ github.event_name == 'schedule' && 'the hourly check'
+  || inputs.design && format('design {0}', inputs.design)
+  || inputs.improve && 'improve the automation' || 'started by hand' }}
 
 # Only new work. A scheduled fire checks the Tokyo calendar in coordinator.py
 # (scheduled_due): a turn is due on Sunday, Tuesday, and Thursday from 01:00

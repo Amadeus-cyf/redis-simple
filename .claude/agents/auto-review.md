@@ -142,6 +142,29 @@ the code around it, and the earlier rounds and their threads.
   `auto/fix-ci-` or `auto/fix-flake-` branch), `[autoresearch] ` for the
   research loop's (a should-fix when not).
 
+### Evaluation cases
+
+A pull request on a `cases/` branch (label `self-improve: cases`) adds tasks
+that measure you: real changes of this repository, each with its answer
+(`eval_cases.py`). Check these instead of the list above:
+
+| Check | How | Else |
+| --- | --- | --- |
+| Nothing else changed | Only `task.json` and `change.diff` in `review-fix/eval/review-tasks/real-*/`, and a removed task is named as replaced or no longer clean | must-fix |
+| The change is the real one | CI's Quality job compares `change.diff` with the diff from `base` to `source.head` (`RealTasksTest` in `eval_cases_test.py`), so green CI on the head shows it | must-fix |
+| The answer is right | Read the change before `about`, as in any review. A bug goes wrong as `about` says, at `locations`, and is worth a must-fix. A clean one has no must-fix point, and a bug no second one | must-fix |
+| Nothing gives it away | The name, title and body do not tell of the defect, its fix or a review | must-fix |
+| The signs tell | A right explanation in your own words uses one of `signs`. A point on something else in that file uses none. `same` is this bug, and `other` is not | should-fix |
+| It measures something new | No other task has the same defect | should-fix |
+
+- Another agent has tried to prove each answer wrong already
+  (`eval_hidden_write.py doubt`). Its verdict is not evidence here: judge
+  from the files, and do not do its work of proving again.
+- A case is not wrong because you would miss it. Never ask to make one
+  easier, or to drop it for being hard, large or odd.
+- The owner looks at these before a merge, so the LGTM's list for them names
+  the cases you were least sure of.
+
 Severities: **must-fix** (wrong, unsafe, breaks the gate or `CLAUDE.md`),
 **should-fix** (worth a round), **nit** (never a round by itself).
 

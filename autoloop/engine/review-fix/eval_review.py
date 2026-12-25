@@ -147,8 +147,13 @@ def check_tasks(tasks, folder=TASKS):
     problems = []
     for task in tasks:
         name = task["name"]
-        if not re.fullmatch(r"[0-9a-f]{40}", str(task.get("base", ""))):
-            problems.append(f"{name}: base must be a 40-digit commit id")
+        commits = {"base": task.get("base")}
+        if task.get("source"):
+            commits["source.head"] = task["source"].get("head")
+        for field, commit in commits.items():
+            if not re.fullmatch(r"[0-9a-f]{40}", str(commit)):
+                problems.append(f"{name}: {field} must be a 40-digit commit "
+                                "id")
         for field in ("title", "body", "about"):
             if not str(task.get(field, "")).strip():
                 problems.append(f"{name}: no {field}")
@@ -502,7 +507,10 @@ def main(argv=None):
     if arguments.command == "check":
         print(f"{len(tasks)} tasks hold together")
     elif arguments.command == "bases":
-        print("\n".join(sorted({t["base"] for t in tasks})))
+        # And the commit that a real task's change was taken from, with
+        # which eval_cases_test.py compares it.
+        print("\n".join(sorted({t["base"] for t in tasks} | {
+            t["source"]["head"] for t in tasks if t.get("source")})))
     elif arguments.command == "matrix":
         print(json.dumps(matrix(tasks, arguments.baseline,
                                 arguments.attempts)))

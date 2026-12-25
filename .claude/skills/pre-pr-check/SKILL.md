@@ -165,8 +165,9 @@ the conflicts normally. Neither needs a force push.
 
 Read the failed step's log: `gh run view <run id> --log-failed`.
 
-`rerun.yml` reruns failed jobs by itself first: jobs no hosted runner took,
-and once, a first attempt's jobs when no failed step is one a rerun cannot
+`rerun.yml` reruns failed jobs by itself first: jobs no hosted runner took, or
+whose runner GitHub lost ("lost communication with the server"), and once, a
+first attempt's jobs when no failed step is one a rerun cannot
 change (formatting, clang-tidy, configuring, compiling). A job that ran out
 of its `timeout-minutes` counts, though GitHub shows its run as cancelled;
 its annotation says "has exceeded the maximum execution time". So a failure at
