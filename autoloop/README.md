@@ -134,6 +134,9 @@ day. Then it waits for tomorrow, and the others go on. No total caps the
 day: agents wait at a usage limit, and while the week's quota is used
 ahead of an even pace. Three failures pause agents for the day. Three
 failed attempts at a step hand it to the owner.
+
+A fix, design or research agent that a usage limit stops goes on from its
+own work in the next run ([unfinished.py](engine/unfinished.py)).
 [Recovery and alerts](operations.md#recovery-and-alerts) explain the retry
 label, quotas, and how to inspect a held step.
 
@@ -303,7 +306,9 @@ python3 autoloop/engine/improve_units.py --base origin/main --every
 [The change workflow](../.github/workflows/change-eval.yml) has a model
 read a change to what decides, briefs, runs, or judges the automation
 against [a rubric](redis/eval/change-rubric.md). [The scorer](engine/eval_change.py)
-counts a flag only with a quote it finds in the change.
+counts a flag only with a quote it finds in the change. On a pull request
+the review loop drives, [the fix agent](engine/review-fix/README.md#the-review-loop)
+then checks each flag, and fixes it or says there why it is wrong.
 
 | Dimension | A flag says the change |
 | --- | --- |
@@ -326,7 +331,7 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 - Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
 - For an improve pull request the review loop starts those evaluations itself and drops what they do not prove: [Proving an improvement](#proving-an-improvement).
 - The third scores a changed rubric beside main's on those changes, 28 runs.
-- A flag points the owner at something. It decides nothing and holds no gate.
+- A flag is a pointer, not a verdict. It gives the fix agent a step, and no gate reads it.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.
 - A binary file (a judge record's `.json.xz`) is listed by name, as added, edited or deleted, since a diff cannot show it; a flag about one quotes that line.
 - Ten known changes plant a fault and four are clean. Read each reason, not only the marks.

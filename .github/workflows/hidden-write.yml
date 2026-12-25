@@ -206,6 +206,16 @@ jobs:
         with:
           name: vetted-${{ matrix.agent }}
           path: new-tasks
+      # A rerun of the failed jobs goes on from the answers given before a
+      # usage limit. As in `write`, there may be none, and a download that
+      # fails ends the job here.
+      - name: Take what an earlier attempt answered
+        if: github.run_attempt > 1
+        uses: actions/download-artifact@v8
+        with:
+          pattern: doubt-${{ matrix.agent }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/earlier
       # To compare replies with Redis', which the sandbox cannot download.
       - name: Find the latest Redis
         id: versions
@@ -231,6 +241,7 @@ jobs:
         run: >-
           python3 autoloop/engine/eval_hidden_write.py doubt
           --agent "${AGENT}" --new new-tasks
+          --run "${RUNNER_TEMP}/run" --earlier "${RUNNER_TEMP}/earlier"
       - name: Run the agent
         id: claude
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -262,15 +273,17 @@ jobs:
           [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
       # The transcript holds the report too. The action's output with it may
       # not go through `env:`, which GitHub prints in the log.
-      - name: Keep the transcript
+      - name: Keep the transcript and the answers so far
         if: always()
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: |
           mkdir -p "${RUNNER_TEMP}/run"
           [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/run/"
+          [[ ! -d verdicts ]] || cp -R verdicts "${RUNNER_TEMP}/run/"
+      # Not when the job ended before the agent, as in `write`.
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.claude.outcome != 'skipped'
         with:
           name: doubt-${{ matrix.agent }}
           path: ${{ runner.temp }}/run/

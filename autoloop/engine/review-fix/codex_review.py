@@ -43,11 +43,14 @@ def stable(step):
 
 def trusted(row):
     """A post from the owner's side or the agents' bot, not a stranger's,
-    and not the review loop's table, which its script edits in place."""
+    not the review loop's table, which its script edits in place, and not
+    the fix agent's answer to the model judge's flags: a review judges the
+    change without them."""
     login = (row.get("user") or {}).get("login") or ""
     return ((login == review_step.AGENT_BOT or
              row.get("author_association") in review_step.TRUSTED) and
-            not review_loop.generated_table(row))
+            not review_loop.generated_table(row) and
+            not review_step.answers_flags(row.get("body")))
 
 
 def settle(rest, path, done, wait=time.sleep, tries=10):
@@ -88,6 +91,8 @@ def live(rest, plan, step, *, provider="codex"):
     if plan.get("loop", "review") != "review":
         raise ValueError("reviews belong to the review loop")
     current, failed = coordinator.next_decision(pr=number, loop=plan.get("loop"))
+    # Flags that came after the plan do not cancel the review they precede.
+    current = review_step.without_flags(current)
     if (failed or current.get("pr") != number or current.get("head") != head or
             current.get("open_threads") != (step.get("open_threads") if provider == "claude" else 0) or
             current.get("ci", {}).get("state") != "success" or
@@ -176,7 +181,8 @@ def render(step, pull, result, *, provider="codex"):
         raise ValueError("invalid review report")
     text = review_threads.quiet(result["body"].strip())
     if (not text or len(text) > 18000 or "<!--" in text or
-            "🔍" in text or "**Conclusion:" in text or "\0" in text):
+            "🔍" in text or "🧭" in text or "**Conclusion:" in text or
+            "\0" in text):
         raise ValueError("invalid review body")
     number, total, head = step["round"], step["max_rounds"], step["head"]
     final = number == "final"

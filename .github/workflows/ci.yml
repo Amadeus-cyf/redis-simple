@@ -165,7 +165,8 @@ jobs:
             done
           fi
           # main's change-eval.yml has a model grade a change to the agents
-          # against a rubric: flags for the owner, and nothing waits on them.
+          # against a rubric: the fix agent answers its flags, and no gate
+          # reads them.
           if git cat-file -e FETCH_HEAD:.github/workflows/change-eval.yml 2>/dev/null; then
             if ! git diff --quiet FETCH_HEAD HEAD -- autoloop/redis/eval/change-rubric.md; then
               command="gh workflow run change-eval.yml -f rubric_ref=${HEAD_SHA} -f baseline=true"

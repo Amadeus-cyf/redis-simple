@@ -3,8 +3,8 @@
 
 The model judge (change-eval.yml, eval_change.py) reads a pull request's
 change to what decides, briefs, runs, or judges the automation
-(eval_change.SUBJECT) against main's rubric, and flags dimensions for the
-owner. The review loop's Decide asks pending() for at most one pull
+(eval_change.SUBJECT) against main's rubric, and flags dimensions, which the
+fix agent answers. The review loop's Decide asks pending() for at most one pull
 request a run, and the worker's judge job starts change-eval.yml for it.
 
 A pull request the loop drives is graded once it is ready for review,
@@ -15,8 +15,9 @@ a usage limit or the week's pace. A change that covers more than CLAUDE.md
 goes first: a server change often edits a sentence there. GitHub holds
 the state: each run the loop starts names the pull request and the key
 (change-eval.yml's run-name), so nothing is logged to count them. A run
-the owner starts by hand names no key and counts toward no cap. The flags
-decide nothing: no planner, gate, or step reads them.
+the owner starts by hand names no key and counts toward no cap. Flags give
+the fix agent a step (review_step.open_flags), so these caps bound those
+steps too. No gate reads them.
 
 Usage:
   change_judge.py key --pr N   the version of #N's change (empty: none)

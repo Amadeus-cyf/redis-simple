@@ -132,6 +132,11 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertNotIn("main moved", since)
         self.assertNotIn("+first", since)
         self.assertTrue((into / "merges.diff").exists())
+        # A round of the design review agent, on a pull request that has code
+        # by now, counts as well.
+        design = f"🧭 **Design review agent** · round 1 of 3 · head {reviewed[:7]}"
+        self.assertEqual(claude.last_reviewed(json.dumps(
+            {"pulls/{}/reviews": [{"body": design + "\nPoints."}]})), reviewed)
         # Nothing reviewed yet, or the same head: the checks alone.
         again = self.folder / "again"
         again.mkdir()

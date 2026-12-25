@@ -15,6 +15,7 @@ import designs
 import project
 from gh_rest import Rest
 import review_loop
+import review_step
 import review_threads
 from project import briefs
 
@@ -54,7 +55,8 @@ def binary(span):
 
 COMPATIBILITY_CHECK = project.COMPATIBILITY_CHECK
 EVIDENCE_LIMIT = 4 * 1024 * 1024
-TAG = re.compile(r"🔍 \*\*Review agent\*\* · (?:round \d+ of \d+|final check|LGTM)"
+TAG = re.compile(review_step.REVIEWER_TAG +
+                 r" · (?:round \d+ of \d+|final check|LGTM)"
                  r" · head ([0-9a-f]{7,40})")
 
 

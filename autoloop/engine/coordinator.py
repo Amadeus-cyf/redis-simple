@@ -19,6 +19,8 @@ and benchmark verdicts. The run log (runs.jsonl) keeps only what GitHub does
 not: what each run tried and how it ended. So a run that crashes, is
 cancelled, or meets a usage limit leaves nothing to repair. The next run
 plans again from GitHub and the log, and takes up the step where it stands.
+After a usage limit, the fix, design and research agents also get back the
+work they had not pushed (unfinished.py).
 
 A run's rules (README.md, "Coordinator"):
 - Mode comes from the caller. AUTO_REVIEW_MODE defaults to AUTO_RESEARCH_MODE.
@@ -42,8 +44,8 @@ A run's rules (README.md, "Coordinator"):
   Otherwise the turn is research's.
 - Model judge: a live review run on main also picks at most one change to
   the agents for change-eval.yml to grade (change_judge.py), which the
-  worker's judge job starts. It waits while Claude waits, and its grade
-  decides nothing.
+  worker's judge job starts. It waits while Claude waits. The fix agent
+  answers what it flags.
 - Evaluations: such a run also starts an improve pull request's
   evaluations (improve_evals.py), through the worker's evals job: on its
   draft, before any review, the ones that prove its changes, and at the
@@ -93,7 +95,8 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
-loop_paths.include(loop_paths.RESEARCH, loop_paths.PROJECT)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW,
+                   loop_paths.PROJECT)
 import change_judge  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
@@ -103,6 +106,8 @@ from project import briefs, eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
+import review_step  # noqa: E402
+import unfinished as unfinished_work  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -821,6 +826,49 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     return result
 
 
+def repairs_main(plan_):
+    """Whether it opens a repair of main or of a flaky test. Its branch
+    names the commit that failed, which its key, with main's head, does
+    not."""
+    return (plan_.get("action") in ("fix-ci", "fix-flake") and
+            not plan_.get("pr"))
+
+
+def unfinished(plan_, log):
+    """Where the work is that a usage limit cut short in the last run of
+    this step: (the run, its artifact's name), or None. It is the last run
+    of the same agent on the same pull request, or on the same kind of new
+    work, a repair of main on the same commit. The pull request's head may
+    have moved since, also by what that run had pushed: the brief says so
+    (unfinished.restore)."""
+    if (plan_.get("agent") not in unfinished_work.AGENTS or
+            plan_.get("provider") == "codex"):
+        return None
+    same = ["action", "focus", "phase"]
+    if repairs_main(plan_):
+        same.append("branch")
+    for row in reversed(log):
+        if any(row.get(key) != plan_.get(key) for key in ("pr", "loop")):
+            continue
+        if row.get("agent") in REVIEW_AGENTS:
+            # A review is only due once the step before it is done, so what
+            # is due now came after it. How it ended does not matter: a
+            # limit can come after a review was posted.
+            return None
+        if (row.get("agent") != plan_["agent"] or
+                row.get("outcome") in NO_TRANSCRIPT):
+            continue
+        if (row.get("outcome") != "usage-limit" or
+                row.get("provider") == "codex" or
+                any(row.get(key) != plan_.get(key) for key in same) or
+                # Its pull request is open, and the review loop's now.
+                str(row.get("next")).startswith("opened #")):
+            return None
+        return row["run"], ("unfinished-2" if row.get("slot") == 2 else
+                            "unfinished")
+    return None
+
+
 def relay(plan_, event):
     """Leaves an agent's step to a dispatched run when this run's event is
     one the agent's action refuses; the dispatched run plans again."""
@@ -1184,6 +1232,8 @@ def log_line(plan_, outcome, *, run, report, after):
         line["focus"] = plan_["focus"]
     if plan_.get("phase"):
         line["phase"] = plan_["phase"]
+    if repairs_main(plan_) and plan_.get("branch"):
+        line["branch"] = plan_["branch"]
     if plan_.get("slot"):
         line["slot"] = plan_["slot"]
     if plan_.get("finds"):
@@ -1194,6 +1244,9 @@ def log_line(plan_, outcome, *, run, report, after):
                                        if name in attempted]
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
+    if plan_.get("unfinished"):
+        # The run that a usage limit stopped and whose work this one got.
+        line["unfinished"] = plan_["unfinished"]
     if plan_.get("judge"):
         # What Decide chose. Whether it started is GitHub's to say: the
         # judge job's result, and change-eval.yml's runs.
@@ -2194,6 +2247,12 @@ def command_decide(arguments, now=None):
                                  "this implementation run")
             if plan_["focus"] == "performance":
                 plan_["finds"] = found
+        earlier = unfinished(plan_, log) if runs_agent(plan_) else None
+        if earlier:
+            plan_["unfinished"] = earlier[0]
+        output = suffix.replace("-", "_")
+        write_output(f"unfinished{output}", str(earlier[0]) if earlier else "")
+        write_output(f"unfinished_from{output}", earlier[1] if earlier else "")
         write_text(os.path.join(arguments.out, f"decision{suffix}.json"),
                    json.dumps(step, indent=1, ensure_ascii=False) + "\n")
         write_text(os.path.join(arguments.out, f"plan{suffix}.json"),
@@ -2263,6 +2322,10 @@ def command_record(arguments):
                                          pr=plan_.get("pr"), loop=plan_.get("loop"))
         if not failed:
             after_decision = decision
+            if plan_["action"] in ("review", "final-check"):
+                # Flags that came during a review change the next step, but
+                # do not show that the review was posted.
+                decision = review_step.without_flags(decision)
             head = None
             if decision.get("pr"):
                 try:

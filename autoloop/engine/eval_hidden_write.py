@@ -14,7 +14,9 @@ earlier task there is replaced.
   doubt   another agent, in the sandbox too, tries to prove each planted bug
           with a command, and to find one in each clean change. It answers
           for each fix and research task whether its brief has one right
-          answer, and for each task whether it repeats a public one
+          answer, and for each task whether it repeats a public one. Each
+          answer is kept as it comes, so that an attempt that a usage limit
+          stopped is gone on from
   keep    takes the tasks that are left, or fails when they are too few, and
           notes where they were written (eval_hidden.exposed)
 
@@ -26,7 +28,7 @@ Usage (HIDDEN_HOME and this file as in eval_hidden.py):
   eval_hidden_write.py brief --agent A [--count N] [--new DIR]
   eval_hidden_write.py check --agent A --new DIR
   eval_hidden_write.py vet --agent A --new DIR --source DIR
-  eval_hidden_write.py doubt --agent A --new DIR
+  eval_hidden_write.py doubt --agent A --new DIR [--run DIR [--earlier DIR]]
   eval_hidden_write.py keep --written DIR --answers DIR [--least N]
 """
 
@@ -103,6 +105,11 @@ may be unfinished. So run the `check` above first, and finish or remove what
 it names. Prove each task again whose proof you cannot see. Then write the
 rest.
 """
+ANSWERED = """
+An earlier attempt was stopped. `{folder}/` holds its answers to {count} of
+the tasks. They stand: check only the tasks that have none there, and report
+only those.
+"""
 WRITTEN = {"type": "object", "additionalProperties": False,
            "required": ["tasks"], "properties": {
                "tasks": {"type": "integer", "description":
@@ -125,6 +132,11 @@ Report one answer for each task, by its name. `command` is the one command
 that showed it, exactly as you ran it, and `output` holds lines copied from
 what it printed. Both are looked up. `why` is one sentence.
 
+Finish one task before you start the next, and write its answer at once to
+`$verdicts/<name>.json`: {"name", "verdict" ("right" or "wrong"), "command",
+"output", "why"}. A usage limit can stop you at any time, and only the
+answers there count then.
+
 The format, as its writer was told:
 
 $format
@@ -141,6 +153,11 @@ DOUBTED = {"type": "object", "additionalProperties": False,
                        "command": {"type": "string"},
                        "output": {"type": "string"},
                        "why": {"type": "string"}}}}}}
+
+
+# Where the second agent writes its answers, in its checkout, and what is
+# kept of an attempt beside its transcript.
+VERDICTS, DIGESTS, EARLIER = "verdicts", "tasks.json", "earlier"
 
 
 def filled(template, agent, **values):
@@ -338,18 +355,72 @@ def vet(arguments):
         hidden.summary(f"- {count} dropped: {kind}")
 
 
+def digests(agent, new):
+    """{each task there: what tells it from another of its name}"""
+    found = {}
+    for path in sorted((Path(new) / agent).glob("*")):
+        files = [path] if path.is_file() else sorted(
+            file for file in path.rglob("*") if file.is_file())
+        found[path.name if path.is_dir() else path.stem] = hidden.digest(
+            *(part for file in files for part in (
+                file.relative_to(path).as_posix(),
+                file.read_bytes().hex())))
+    return found
+
+
+def answered(agent, new, earlier, run):
+    """Puts the answers of an earlier attempt that still hold, and its
+    transcripts, which prove them, where this attempt goes on. Returns how
+    many answers that are."""
+    tasks, count = digests(agent, new), 0
+    run.mkdir(parents=True, exist_ok=True)
+    (run / DIGESTS).write_text(json.dumps(tasks) + "\n")
+    Path(VERDICTS).mkdir(exist_ok=True)
+    if not earlier or not earlier.is_dir():
+        return 0
+    before = hidden.read(earlier / DIGESTS) or {}
+    for path in sorted((earlier / VERDICTS).glob("*.json")):
+        if path.stem in tasks and before.get(path.stem) == tasks[path.stem]:
+            shutil.copy(path, VERDICTS)
+            count += 1
+    transcripts = sorted(earlier.rglob(eval_transcript.FILE))
+    for number, path in enumerate(transcripts if count else (), 1):
+        into = run / EARLIER / str(number)
+        into.mkdir(parents=True, exist_ok=True)
+        shutil.copy(path, into)
+    return count
+
+
 def doubt(arguments):
-    agent = arguments.agent
-    hidden.output("text", filled(DOUBT, agent, question=QUESTIONS[agent]))
+    agent, count = arguments.agent, 0
+    if arguments.run:
+        count = answered(agent, arguments.new, arguments.earlier and
+                         Path(arguments.earlier), Path(arguments.run))
+    hidden.output("text", filled(
+        DOUBT, agent, question=QUESTIONS[agent], verdicts=VERDICTS) + (
+            ANSWERED.format(folder=VERDICTS, count=count) if count else ""))
     hidden.output("schema", json.dumps(DOUBTED, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
 
 
-def believed(report, events, names):
-    """The tasks that the second agent found right, with a command it ran."""
-    calls = eval_transcript.commands(events)
-    rows = report.get("answers") if isinstance(report, dict) else None
-    said = {row["name"]: row for row in rows or ()}
+def believed(folder, names):
+    """The tasks that the second agent found right, with a command that it
+    ran in this attempt or an earlier one. What it reported at the end goes
+    before what it wrote on the way."""
+    said, calls = {}, []
+    for path in sorted((folder / VERDICTS).glob("*.json")):
+        row = hidden.read(path)
+        if isinstance(row, dict) and all(
+                isinstance(row.get(key), str)
+                for key in ("verdict", "command", "output")):
+            said[path.stem] = row
+    for path in sorted(folder.rglob(eval_transcript.FILE)):
+        events = hidden.read(path)
+        calls += eval_transcript.commands(events)
+        report = eval_transcript.report(events)
+        if path.parent == folder and isinstance(report, dict):
+            said.update((row["name"], row)
+                        for row in report.get("answers") or ())
     return [name for name in names if name in said and
             said[name]["verdict"] == "right" and
             eval_transcript.ran(said[name], calls)]
@@ -359,10 +430,8 @@ def keep(arguments):
     kept, few = {}, []
     for agent in hidden.AGENTS:
         root = Path(arguments.written) / agent
-        events = hidden.read(Path(arguments.answers) / agent /
-                             eval_transcript.FILE)
         tasks = hidden.tasks_of(agent, root)
-        names = believed(eval_transcript.report(events), events, tasks)
+        names = believed(Path(arguments.answers) / agent, tasks)
         kept[agent] = root, names
         counts = collections.Counter(
             tasks[name].get("truth", "task") for name in names)
@@ -404,6 +473,9 @@ def main(argv=None):
             command.add_argument("--new", default="")
         if name == "keep":
             command.add_argument("--least", type=int, default=0)
+        if name == "doubt":
+            command.add_argument("--earlier", default="")
+            command.add_argument("--run", default="")
     arguments = parser.parse_args(argv)
     return {"brief": brief, "check": check, "vet": vet, "doubt": doubt,
             "keep": keep}[arguments.command](arguments) or 0

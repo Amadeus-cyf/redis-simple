@@ -213,7 +213,8 @@ def publish(rest, writer, plan, step, answer, folder, patch, wait=time.sleep):
     if (not isinstance(answer, dict) or set(answer) != set(fields) or
             answer["result"] not in fields["result"]["enum"] or
             any(not isinstance(answer[k], str) or len(answer[k]) > 18000 or
-                any(tag in answer[k] for tag in ("<!--", "🔍", "🛠", "\0"))
+                any(tag in answer[k]
+                    for tag in ("<!--", "🔍", "🧭", "🛠", "📐", "\0"))
                 for k in ("title", "body", "checks")) or
             any(not isinstance(answer[k], list) for k in fields
                 if fields[k]["type"] == "array")):

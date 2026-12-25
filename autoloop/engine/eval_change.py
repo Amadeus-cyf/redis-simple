@@ -14,8 +14,9 @@ A run reads the change and the repository before it, read-only, and
 answers every dimension `ok` or `flag`, with a reason and quotes from the
 change. A flag counts only with a quote this script finds in the change
 (its changed lines, title, or body): one without is shown as unsupported.
-A flag is a pointer for the owner, never a verdict. Nothing waits on it:
-the scorecard is evidence, and merging stays the owner's decision.
+A flag is a pointer, never a verdict. On a pull request that the review loop
+drives, the fix agent checks each one, and fixes it or says why it is wrong
+(review_step.open_flags). Merging stays the owner's decision.
 
 change-eval.yml runs it two ways, always with main's script and tasks:
 
@@ -51,7 +52,8 @@ listed by name, each as added, edited, or deleted: a diff cannot show
 them, and `git apply` refuses a binary hunk without its full index. A flag
 about one quotes its line of that list.
 
-It decides nothing: the owner reads the flags and judges the change.
+No gate reads the flags: they give the fix agent a step, and the owner
+judges the change.
 
 Usage:
   eval_change.py check
@@ -838,7 +840,7 @@ def use_line(use):
 
 
 def pull_scorecard(task, summary, paths=(), use=None):
-    """The scorecard of a pull request's change: flags, for the owner,
+    """The scorecard of a pull request's change: flags, for the fix agent,
     the evaluations that compare the files it changes with main's, and
     what the runs used."""
     runs, answered = summary["runs"], summary["answered"]
@@ -849,8 +851,9 @@ def pull_scorecard(task, summary, paths=(), use=None):
              "A model read the change against [the rubric]"
              f"(https://github.com/{REPOSITORY}/blob/main/"
              f"{loop_paths.PROJECT_PATH}eval/change-rubric.md) "
-             f"{runs} time{'s' if runs != 1 else ''}. A flag is a pointer "
-             "for the owner, not a verdict, and nothing waits on it.", "",
+             f"{runs} time{'s' if runs != 1 else ''}. A flag is a pointer, "
+             "not a verdict: the fix agent checks it, and fixes it or says "
+             "why it is wrong.", "",
              "| Dimension | Flag when the change | Flagged in |",
              "| --- | --- | --- |"]
     for name in DIMENSIONS:

@@ -5,8 +5,8 @@ name: change-eval
 #
 #   pr          main's rubric grades that pull request's change, `attempts`
 #               times. The scorecard shows how many runs flagged each
-#               dimension, and why. A flag is a pointer for the owner,
-#               never a verdict: nothing waits on it.
+#               dimension, and why. A flag is a pointer, never a
+#               verdict: the fix agent checks it (review_step.open_flags).
 #   rubric_ref  scores the rubric at that ref on the changes whose answer
 #               is known (autoloop/redis/eval/change-tasks/), and with
 #               `baseline` main's too, before a change to it merges.
@@ -359,7 +359,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-  # A pull request's scorecard, for the owner: one comment, edited in
+  # A pull request's scorecard, for the fix agent: one comment, edited in
   # place on every grading. This job checks out nothing and runs only gh,
   # with the scorecard the score job wrote; it holds no model token. The
   # comment is github-actions', which no planner counts as a review, a

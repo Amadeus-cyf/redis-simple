@@ -1160,8 +1160,8 @@ class EvalPublishTest(unittest.TestCase):
             improve_evals.MARKER.removesuffix(" -->")]
         for agent in ("auto-fix", "auto-review"):
             text = " ".join(coordinator.agent_definition(agent).split())
-            rule = text.split("The same goes for the evaluations' comments",
-                              1)[1].split(" Untagged posts", 1)[0]
+            rule = text.split("the evaluations' comments", 1)[1].split(
+                " Untagged posts", 1)[0]
             for marker in markers:
                 self.assertIn(f"`{marker}`", rule, agent)
 
@@ -1502,6 +1502,25 @@ class CommandsTest(unittest.TestCase):
             coordinator.command_decide(arguments, now=now)
         with open(os.path.join(out, "plan.json"), encoding="utf-8") as file:
             return json.load(file), out
+
+    def test_a_step_that_a_limit_stopped_gets_its_work_back(self):
+        fix = dict(REVIEW, action="fix")
+        plan_, _ = self.decide(fix)
+        self.assertNotIn("unfinished", plan_)
+        self.assertIn("unfinished=\nunfinished_from=\n", self.outputs())
+        stopped = coordinator.log_line(
+            plan_, "usage-limit", run={"run": 77, "attempt": 1}, report={},
+            after=None)
+        self.write("state/runs.jsonl", json.dumps(stopped) + "\n")
+        plan_, _ = self.decide(fix, now=MONDAY_1500 +
+                               datetime.timedelta(hours=6))
+        self.assertEqual((plan_["agent"], plan_["unfinished"]),
+                         ("auto-fix", 77))
+        self.assertIn("unfinished=77\nunfinished_from=unfinished\n",
+                      self.outputs())
+        self.assertEqual(coordinator.log_line(
+            plan_, "success", run={}, report={}, after=None)["unfinished"],
+                         77)
 
     def test_a_push_hands_an_agents_step_to_a_dispatched_run(self):
         # claude-code-action refuses a push event, so the run takes no
@@ -2436,6 +2455,19 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(line["outcome"], "no-progress")
         self.assertIn("chain=false\n", self.outputs())
 
+    def test_a_scorecard_does_not_show_that_the_review_was_posted(self):
+        # Its flags come before whatever the pull request's step is, so the
+        # step behind them tells whether the review moved it on.
+        plan_, _ = self.decide(REVIEW)
+        flagged = {"action": "fix", "pr": 175, "reason": "flagged",
+                   "flags": {"head": "bbbbbbb", "names": ["honesty"]}}
+        lost = dict(flagged, then={key: REVIEW[key] for key in (
+            "action", "round", "reason")})
+        for after, outcome in ((lost, "no-progress"), (flagged, "success")):
+            line, _ = self.record(plan_, after, AGENT_RESULT="success",
+                                  REPORT="")
+            self.assertEqual(line["outcome"], outcome)
+
     def test_record_raises_the_alert_on_the_third_failure(self):
         plan_, _ = self.decide(REVIEW)
         plan_["streak"] = [{"time": "t", "action": "review", "pr": 175,
@@ -2637,6 +2669,26 @@ class DesignTest(unittest.TestCase):
         line = coordinator.log_line(plan_, "success", run={}, report={},
                                     after=None)
         self.assertEqual(line["phase"], "pub-sub/2")
+
+    def test_a_phase_that_a_limit_stopped_gets_its_work_back(self):
+        plan_, _ = self.turn({"phase": PHASE})
+        stopped = coordinator.log_line(
+            plan_, "usage-limit", run={"run": 77, "attempt": 1}, report={},
+            after=plan_["key"])
+        stopped["time"] = "2026-12-12T06:00:00+00:00"
+        log = json.dumps(stopped) + "\n"
+        plan_, _ = self.turn({"phase": PHASE}, log=log)
+        self.assertEqual((plan_["phase"], plan_["unfinished"]),
+                         ("pub-sub/2", 77))
+        # Other work is planned without it.
+        for found, step in (({"phase": dict(PHASE, number=3)}, None),
+                            ({"design": True}, None),
+                            (coordinator.RestError("500"), None),
+                            ({}, {"action": "upgrade", "pr": None,
+                                  "reason": "behind"})):
+            plan_, _ = self.turn(found, log=log, step=step)
+            self.assertTrue(plan_["agent"], plan_)
+            self.assertNotIn("unfinished", plan_)
 
     def test_a_phase_that_runs_cannot_build_gives_the_turn_back(self):
         # Each from another main commit, so STEP_ATTEMPTS counts neither.
