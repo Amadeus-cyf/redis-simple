@@ -552,3 +552,6 @@
 - 2026-12-26 · #267 · lost runner is known by annotation in rerun_unacquired_jobs.sh and by steps in ci_failures.py; where they differ neither reruns the job, main reran it once (made-up jobs, none recorded) · nit
 - 2026-12-26 · #267 · 107-character line in docs/development.md · nit
 - 2026-12-26 · #267 · lost runners on record: 7 jobs in 203 failed or rerun attempts (3 ci macos-26-intel, 4 benchmark macOS x86_64 Measure), all with the lost-communication annotation and no failed step · evidence
+- 2026-12-26 · #264 · round 2 answered in df0e1fa: 2 should-fix and 5 inline nits fixed, 1 nit on the description left to the owner · 1,180 unit tests pass, 23 of 23 broken conditions caught after one added test
+- 2026-12-26 · #264 · cause: `done: false` came to mean "start this step again at once", but the brief did not say so, so an agent with nothing left to do would run three times · up to 2 extra runs of about 50 minutes each
+- 2026-12-26 · #264 · matching `push` anywhere in a git command takes commit messages and other text for a push; requiring git's subcommand with nothing quoted before it does not · 21 transcripts: 8 of 8 pushes and 175 of 175 gh calls found, 6 false matches dropped
