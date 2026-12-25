@@ -12,9 +12,12 @@ def commands(events):
     """[(command, what it printed)] of a transcript's shell calls."""
     calls, found = {}, []
     for event in events if isinstance(events, list) else []:
-        content = (event.get("message") or {}).get("content") \
-            if isinstance(event, dict) else None
+        # Some events, such as a denied call's, have a text as `message`.
+        message = event.get("message") if isinstance(event, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
         for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
             if part.get("type") == "tool_use" and part.get("name") == "Bash":
                 calls[part["id"]] = str(part["input"].get("command", ""))
             elif part.get("tool_use_id") in calls:
