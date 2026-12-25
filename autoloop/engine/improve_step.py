@@ -141,6 +141,7 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              "autoloop/engine/improve_units.py",
              "autoloop/engine/loop_paths.py",
              "autoloop/engine/models.py",
+             "autoloop/engine/restart.py",
              loop_paths.PROJECT_PATH + "project.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.

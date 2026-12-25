@@ -1,4 +1,4 @@
-"""Tests for unfinished.py: the work of an agent that a usage limit stopped,
+"""Tests for unfinished.py: the work of an agent that was not done,
 saved by one run and brought back by the next."""
 
 import contextlib
@@ -11,7 +11,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -75,11 +78,12 @@ class SavedTest(unittest.TestCase):
             "branch": "feature", "time": "2026-12-25T01:00:00+00:00", **more}))
         return str(path)
 
-    def save(self, into="saved", events=(), **plan):
+    def save(self, into="saved", events=(), limit=True, **plan):
         transcript = self.root / "transcript.json"
         transcript.write_text(json.dumps(list(events)))
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), unittest.mock.patch.dict(
+                os.environ, LIMIT="true" if limit else ""):
             unfinished.main(["save", "--plan", self.plan(**plan),
                              "--transcript", str(transcript), "--into",
                              str(self.root / into)])
@@ -222,6 +226,18 @@ class SavedTest(unittest.TestCase):
                                  f"unfinished/{number}"), subject)
         self.assertEqual(text.count("Branch `"), 2)
 
+    def test_an_edit_in_the_second_of_the_checkout(self):
+        clone = self.runner()
+        time.sleep(1.01 - time.time() % 1)
+        (clone / "a").unlink()
+        git(clone, "checkout", "--quiet", "--", "a")
+        (clone / "a").write_text("2\n")
+        time.sleep(1.01 - time.time() % 1)
+        self.assertEqual(self.save(), "saved=true\n")
+        clone = self.runner()
+        self.restore()
+        self.assertEqual(git(clone, "show", "unfinished/1:a"), "2")
+
     def test_a_worktree_that_git_cannot_read_costs_only_itself(self):
         clone = self.runner()
         (clone / "a").write_text("2\n")
@@ -288,6 +304,26 @@ class SavedTest(unittest.TestCase):
             self.assertEqual(self.save(agent=agent), "", agent)
         self.assertFalse((self.root / "saved").exists())
 
+    def test_why_it_stopped_is_said(self):
+        commit(self.runner(), "One", a="2\n")
+        refusal = call("1", "Bash", {"command": "git push origin x"},
+                       "remote: Invalid username or token.")
+        for number, (limit, events, printed, said) in enumerate((
+                (True, [], "saved=true\n", "A usage limit stopped"),
+                (True, refusal, "saved=true\nrefused=true\n",
+                 "A usage limit stopped"),
+                (False, refusal, "saved=true\nrefused=true\n",
+                 "GitHub refused the token or the push"),
+                (False, [], "saved=true\n", "stopped before it was done"))):
+            into = f"saved-{number}"
+            self.assertEqual(self.save(into, events, limit), printed)
+            self.assertIn(said, self.restore(into))
+
+    def test_the_record_ends_with_the_whole_report(self):
+        report = {"done": False, "summary": "s" * 3000 + "end"}
+        self.assertIn("send", unfinished.record(
+            call("1", "StructuredOutput", report, "ok")))
+
     def test_the_record_has_what_was_said_and_run(self):
         text = unfinished.record([
             {"type": "system"}, "odd",
@@ -311,6 +347,47 @@ class SavedTest(unittest.TestCase):
             self.assertNotIn(part, text)
         self.assertLess(len(text), 5000)
         self.assertEqual(unfinished.record(None), "")
+
+
+class RefusedTest(unittest.TestCase):
+    """What GitHub answered on 2026-12-25, and what is no refusal."""
+    PUSH = "cd repo; git push origin auto/x 2>&1 | tail -n 5"
+    EXPIRED = ("remote: Invalid username or token. Password authentication "
+               "is not supported for Git operations.\nfatal: Authentication "
+               "failed for 'https://github.com/o/r.git/'")
+    WORKFLOW = (" ! [remote rejected] x -> x (refusing to allow a GitHub App "
+                "to create or update workflow `.github/workflows/ci.yml` "
+                "without `workflows` permission)")
+
+    def refused(self, *commands):
+        events = [event for number, (command, said) in enumerate(commands)
+                  for event in call(str(number), "Bash",
+                                    {"command": command}, said)]
+        return unfinished.refused(events)
+
+    def test_the_last_thing_it_sent_was_refused(self):
+        for command, said in (
+                (self.PUSH, self.EXPIRED), (self.PUSH, self.WORKFLOW),
+                ("gh api repos/o/r/pulls/1", "gh: Bad credentials (HTTP "
+                                             "401)"),
+                ("git -C w push", "fatal: unable to access 'x': The "
+                 "requested URL returned error: 403")):
+            self.assertTrue(self.refused((command, said)), said)
+            # What it does afterwards on its own machine changes nothing.
+            self.assertTrue(self.refused((command, said), ("ls", "a")), said)
+
+    def test_what_is_no_refusal(self):
+        for commands in (
+                [], [(self.PUSH, "To github.com\n   1..2  x -> x")],
+                # Got over: the next push went through.
+                [(self.PUSH, self.EXPIRED), (self.PUSH, "x -> x")],
+                # Behind its branch: the agent merges and pushes again.
+                [(self.PUSH, " ! [rejected] x -> x (fetch first)")],
+                # A file or a log that only names one.
+                [("cat autoloop/engine/unfinished.py", self.EXPIRED)]):
+            self.assertFalse(self.refused(*commands), commands)
+        for events in (None, "odd", ["odd", {}]):
+            self.assertFalse(unfinished.refused(events))
 
 
 class WorkflowTest(unittest.TestCase):
@@ -346,8 +423,11 @@ class WorkflowTest(unittest.TestCase):
             for part in (f"plan/plan{file}.json", f"plan/brief{file}.md"):
                 self.assertIn(part, back)
             keep = steps[order[6]]
-            self.assertIn("if: always() && steps.usage.outputs.limit == "
-                          "'true'", keep)
+            self.assertIn(
+                "always() && steps.claude.outputs.execution_file != '' &&\n"
+                "          fromJSON(steps.claude.outputs.structured_output "
+                "|| '{}').done != true", keep)
+            self.assertIn("LIMIT: ${{ steps.usage.outputs.limit }}", keep)
             # The agent may have changed the copy in the checkout.
             self.assertIn('git show "${GITHUB_SHA}:autoloop/engine/'
                           'unfinished.py" | python3 -I - save', keep)
@@ -355,10 +435,32 @@ class WorkflowTest(unittest.TestCase):
             # None of it may fail the run: the agent then starts over.
             for number in (*order[1:3], *order[6:]):
                 self.assertIn("continue-on-error: true", steps[number])
+            for name in ("saved", "refused"):
+                self.assertIn(f"{name}: ${{{{ steps.unfinished.outputs."
+                              f"{name} }}}}", steps[0])
+                self.assertIn(f"{name.upper()}: ${{{{ needs.{job}.outputs."
+                              f"{name} }}}}", "\n".join(self.jobs["record"]))
         for name in ("unfinished", "unfinished_from", "unfinished_2",
                      "unfinished_from_2"):
             self.assertIn(f"{name}: ${{{{ steps.plan.outputs.{name} }}}}",
                           "\n".join(self.jobs["decide"]))
+
+    def test_only_a_usage_limit_leaves_a_failed_agents_job_green(self):
+        for job in ("agent", "agent_2", "reviewer"):
+            steps = self.jobs[job]
+            agent, = (step for step in steps if "        id: claude\n" in step)
+            self.assertIn("\n        continue-on-error: true\n", agent)
+            last = steps[-1]
+            self.assertIn("name: Fail unless a usage limit stopped", last)
+            self.assertIn("if: always() && steps.claude.outcome == "
+                          "'failure'", last)
+            script = textwrap.dedent(last.split("        run: |\n")[1])
+            for limit, code in (("true", 0), ("", 1), ("false", 1)):
+                self.assertEqual(subprocess.run(
+                    ["bash", "-c", script], env={"LIMIT": limit},
+                    capture_output=True, check=False).returncode, code)
+        self.assertIn("needs.reviewer.outputs.usage_limit != 'true'",
+                      self.jobs["review_post"][0])
 
     def test_the_script_needs_no_module_of_the_repository(self):
         folder = Path(__file__).parent
@@ -397,6 +499,10 @@ class FoundTest(unittest.TestCase):
                          (2, "unfinished-2"))
         for outcome in ("success", "failure", "no-progress"):
             self.assertIsNone(self.found(stopped, {"outcome": outcome}))
+        # Whatever its outcome, when its line says that work was saved.
+        for outcome in ("refused", "no-progress", "success", "failure"):
+            self.assertEqual(self.found({"outcome": outcome, "saved": True}),
+                             (1, "unfinished"))
         # Its own push may have moved the head before the limit came.
         self.assertEqual(self.found(dict(stopped, head=MOVED)),
                          (1, "unfinished"))

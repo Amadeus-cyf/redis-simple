@@ -1,0 +1,61 @@
+name: resume
+
+# Starts a loop again once Claude's quota is back (restart.py). The run of a
+# loop that a usage limit or the week's pace makes wait starts this one: the
+# loop's own schedule is hourly, but GitHub skips most of those hours. It
+# calls no model and holds no secret. It sleeps on the runner, so it lasts
+# at most six hours, as any job: when the quota is still away then, the
+# loop's run finds that out and starts the next wait.
+on:
+  workflow_dispatch:
+    inputs:
+      loop:
+        description: 'The loop to start'
+        type: choice
+        options: [review, research]
+        default: review
+      until:
+        description: 'When the quota is back, in Unix seconds'
+        required: true
+        type: string
+      at:
+        description: "The same time in Tokyo, for the run's name"
+        type: string
+        default: ''
+      hint:
+        description: 'What the owner had asked of the research turn'
+        type: string
+        default: ''
+
+# restart.py finds a wait that already runs by this name (TITLE).
+run-name: resume ${{ inputs.loop }} at ${{ inputs.at }}
+
+permissions: {}
+
+# One wait for each loop: a newer time replaces it.
+concurrency:
+  group: resume-${{ inputs.loop }}
+  cancel-in-progress: true
+
+jobs:
+  wait:
+    name: Wait for the quota
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    permissions:
+      actions: write        # starts the loop
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Sleep until then and start the loop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNTIL: ${{ inputs.until }}
+          LOOP: ${{ inputs.loop }}
+          HINT: ${{ inputs.hint }}
+        run: >-
+          python3 autoloop/engine/restart.py wait
+          --until "${UNTIL}" --loop "${LOOP}" --hint "${HINT}"

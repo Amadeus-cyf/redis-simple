@@ -182,6 +182,7 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
              ".github/workflows/auto-review-fix.yml",
              ".github/workflows/auto-loop.yml",
              ".github/workflows/automation.yml",
+             ".github/workflows/resume.yml",
              ".github/workflows/edit-eval.yml",
              ".github/workflows/change-eval.yml",
              ".github/workflows/review-eval.yml",
@@ -206,6 +207,10 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
 #   failure, cancelled  the agent's job failed or was cancelled (a timeout
 #                is a cancel)
 #   usage-limit  the agent stopped on a usage limit
+#   refused      GitHub refused the agent's token or its push, so its work is
+#                saved and the next run starts at once (unfinished.py). A
+#                second one in a row on the same commit is judged as any
+#                other run is: a new token did not help.
 #   skipped      the plan chose an agent, but its job did not run
 #   dispatched   the step was a full benchmark run (next_step.py's
 #                "dispatch"), and the coordinator started it
@@ -222,7 +227,7 @@ AGENTLESS_EVENTS = frozenset({"push"})
 # fire is that day's scheduled run again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "skipped", "quota-wait", "unverified", "fallback-unavailable",
-                     "fallback-stale"})
+                     "fallback-stale", "refused"})
 # A run that ended so started no Claude agent, so it left no transcript.
 NO_TRANSCRIPT = frozenset({"none", "decide-error", "dry-run", "quota-wait",
                            "skipped", "dispatched", "fallback-unavailable",
@@ -315,6 +320,21 @@ def report_schema(plan_):
     return REPORT_SCHEMA
 
 
+# In every agent's brief: a design run lost 83 minutes of work to a token
+# that had expired before it pushed (#250, 2026-12-25).
+TOKEN_RULE = """\
+- **Push and post within 50 minutes.** GitHub's token for this run expires
+  an hour after it starts, and you cannot get another. Read the time before
+  you begin. By minute 50 everything that is to stay has to be on GitHub, so
+  plan the work to fit, and leave measurements that do not."""
+SAVE_RULE = """\
+  What needs longer is the next run's: push what is complete in itself,
+  commit the rest, and report `done: false`.
+- **When GitHub refuses your token or your push** and one more try does not
+  help, stop trying, and look for no other credentials. Commit what you
+  have, write each post you could not make to a file in the checkout, and
+  report `done: false`. The workflow keeps the commits, those files and a
+  record of this run, and the next run goes on from them."""
 HARD_RULES = """\
 - The owner merges. Never push to main or touch a fork. Work only on
   the assigned target. Existing PRs must be on same-repository `auto/`
@@ -346,7 +366,7 @@ HARD_RULES = """\
   `.github/workflows/review-compare.yml`, `REVIEW.md`,
   `.github/workflows/hidden-check.yml`, `.github/workflows/hidden-write.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
-  `.github/workflows/benchmark.yml`,
+  `.github/workflows/resume.yml`, `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's
   `left_for_owner` instead. The coordinator hands any `auto/` pull request
   that touches them to the owner.
@@ -512,6 +532,15 @@ def scheduled_due(now, log):
                    for record in log)
 
 
+def turn_waits(log):
+    """Whether the last research turn still has to be done: it waited for
+    the quota, or ended in a way that is run again."""
+    last = next((row for row in reversed(log) if row.get("loop") == "research"
+                 and row.get("kind") == "scheduled" and
+                 not row.get("research_wait")), {})
+    return bool(last.get("quota_wait")) or last.get("outcome") in RETRIED
+
+
 def run_kind(now, event, requested, log, loop=None):
     """scheduled, hourly, event, or smoke. The owner may dispatch a
     scheduled or a smoke run. A fire of the schedule is the day's
@@ -523,7 +552,10 @@ def run_kind(now, event, requested, log, loop=None):
         return "hourly" if event == "schedule" else "event"
     if loop == "research":
         if event == "workflow_dispatch":
-            return "scheduled"
+            # restart.py goes on with a turn that waited, unless a fire of
+            # the schedule has taken it since.
+            return ("hourly" if requested == "resume" and
+                    not turn_waits(log) else "scheduled")
         return ("scheduled" if event == "schedule" and scheduled_due(now, log)
                 else "hourly")
     if requested in ("scheduled", "smoke"):
@@ -641,6 +673,15 @@ def limit_waits(log, now):
         return (f"a usage limit, until {tokyo(until):%Y-%m-%d %H:%M} "
                 "(Asia/Tokyo)")
     return None
+
+
+def quota_back(log, weekly, now):
+    """When Claude's agents may start again, in Unix seconds: a usage
+    limit's reset, else when the week's pace allows it. None for now."""
+    until, _ = usage_wait(log, now)
+    if until <= now:
+        until = model_quota.pace(weekly(), now)
+    return int(until.timestamp()) if until else None
 
 
 def pace_waits(weekly, now):
@@ -792,7 +833,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     # of an even pace, every agent waits, as after a usage limit, until the
     # pace reaches it. Codex spends none of it, and a pull request the
     # owner released is the owner's call.
-    if weekly and not codex and not (pr and retry == pr):
+    if (weekly and not codex and not (pr and retry == pr) and
+            not goes_on(log, action, pr)):
         reading = weekly()
         resume = model_quota.pace(reading, now)
         if reading:
@@ -835,12 +877,12 @@ def repairs_main(plan_):
 
 
 def unfinished(plan_, log):
-    """Where the work is that a usage limit cut short in the last run of
-    this step: (the run, its artifact's name), or None. It is the last run
-    of the same agent on the same pull request, or on the same kind of new
-    work, a repair of main on the same commit. The pull request's head may
-    have moved since, also by what that run had pushed: the brief says so
-    (unfinished.restore)."""
+    """Where the work is that the last run of this step left unfinished, at
+    a usage limit or as its line says (`saved`): (the run, its artifact's
+    name), or None. It is the last run of the same agent on the same pull
+    request, or on the same kind of new work, a repair of main on the same
+    commit. The pull request's head may have moved since, also by what that
+    run had pushed: the brief says so (unfinished.restore)."""
     if (plan_.get("agent") not in unfinished_work.AGENTS or
             plan_.get("provider") == "codex"):
         return None
@@ -858,7 +900,7 @@ def unfinished(plan_, log):
         if (row.get("agent") != plan_["agent"] or
                 row.get("outcome") in NO_TRANSCRIPT):
             continue
-        if (row.get("outcome") != "usage-limit" or
+        if (not (row.get("outcome") == "usage-limit" or row.get("saved")) or
                 row.get("provider") == "codex" or
                 any(row.get(key) != plan_.get(key) for key in same) or
                 # Its pull request is open, and the review loop's now.
@@ -867,6 +909,23 @@ def unfinished(plan_, log):
         return row["run"], ("unfinished-2" if row.get("slot") == 2 else
                             "unfinished")
     return None
+
+
+def goes_on(log, action, pr):
+    """Whether GitHub refused the token or push of the last agent on this
+    step: what is left is mostly sent already, so it does not wait for the
+    week's pace."""
+    last = next((row for row in reversed(log) if row.get("agent") and
+                 row.get("pr") == pr and row.get("action") == action), {})
+    return last.get("outcome") == "refused"
+
+
+def refused_before(plan_, log):
+    """Whether the last run of this very step, on the same commit, also
+    ended because GitHub refused its token or its push."""
+    last = next((row for row in reversed(log) if
+                 row.get("key") == plan_.get("key") and row.get("agent")), {})
+    return last.get("outcome") == "refused"
 
 
 def relay(plan_, event):
@@ -1029,6 +1088,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         f"- Repository: the current directory is a clone of `{repository}`"
         f", with `main` at {plan_['main']} and submodules checked out.",
         push,
+        TOKEN_RULE,
+        *([SAVE_RULE] if plan_["agent"] in unfinished_work.AGENTS else []),
         f"- Today in Asia/Tokyo: {tokyo(now):%Y-%m-%d %H:%M}. Read the time "
         "with `TZ=JST-9 date '+%F %H:%M'`.",
         "- The following decision from `autoloop/engine/"
@@ -1137,12 +1198,14 @@ def rejection_evidence(plan_, report):
 
 
 def classify(plan_, agent_result, usage_limit, after_key, ran=True,
-             report=None, dispatched=None):
+             report=None, dispatched=None, refused=False):
     """The run's outcome (see FAILED). `after_key` is the step due once the
     agent ended, or None when next_step.py could not say. `ran` is whether
     Claude started at all, and a smoke run passes only on a report that says
     every check did. `dispatched` is how starting a planned benchmark run
-    ended (the step's outcome: success, failure, or skipped)."""
+    ended (the step's outcome: success, failure, or skipped). `refused` is
+    whether GitHub refused the token or push of an agent that was not done,
+    even if part of its work had moved the step on."""
     if plan_.get("dispatch"):
         if plan_["mode"] != "live":
             return "dry-run"
@@ -1154,6 +1217,13 @@ def classify(plan_, agent_result, usage_limit, after_key, ran=True,
                 else "none")
     if plan_["mode"] == "dry-run" and plan_["agent"] != "smoke":
         return "dry-run"
+    # The agent's job passes then, and a review's posting job is skipped.
+    if usage_limit:
+        return "usage-limit"
+    if (refused and not plan_.get("refused_before") and
+            # Its new pull request is open, and the review loop's now.
+            not str(after_key).startswith("opened #")):
+        return "refused"
     if agent_result == "success":
         if not ran:
             return "skipped"
@@ -1168,8 +1238,6 @@ def classify(plan_, agent_result, usage_limit, after_key, ran=True,
             return "rejected"
         return "no-progress"
     if agent_result in ("failure", "cancelled"):
-        if usage_limit:
-            return "usage-limit"
         # The job failed, as it does when the agent ends without its
         # structured report, or ran out of time, but GitHub shows the step
         # moved on: what the agent did counts, so its step is not tried
@@ -1245,7 +1313,7 @@ def log_line(plan_, outcome, *, run, report, after):
     if plan_.get("retry"):
         line["retry"] = plan_["retry"]
     if plan_.get("unfinished"):
-        # The run that a usage limit stopped and whose work this one got.
+        # The run that was cut short and whose work this one got.
         line["unfinished"] = plan_["unfinished"]
     if plan_.get("judge"):
         # What Decide chose. Whether it started is GitHub's to say: the
@@ -1284,6 +1352,9 @@ def should_chain(plan_, outcome, after_decision):
     and the step now due is one a run other than a scheduled one takes.
     That run plans again with every limit, so this only saves the wait for
     the next fire. A step relayed (relay) always starts one."""
+    if outcome == "refused":
+        # The next run's token is new, and the work is waiting for it.
+        return plan_["mode"] == "live"
     if plan_.get("loop") == "research":
         return False
     if plan_.get("relayed"):
@@ -1291,6 +1362,18 @@ def should_chain(plan_, outcome, after_decision):
     return (plan_["mode"] == "live" and plan_.get("agent") != "smoke" and
             outcome == "success" and after_decision is not None and
             after_decision.get("action") in EVENT_ACTIONS)
+
+
+def wake_at(plan_, outcome, reset=None):
+    """When the loop has to be started again because Claude waits for its
+    quota, in Unix seconds, or None: the reset of the limit that stopped
+    this run's agent, or what Decide found."""
+    if plan_["mode"] != "live" or plan_.get("kind") == "smoke":
+        return None
+    if outcome == "usage-limit":
+        return int((reset or parse_time(plan_["time"]) +
+                    model_quota.FALLBACK).timestamp())
+    return plan_.get("quota_back")
 
 
 def told(record, key):
@@ -2206,6 +2289,9 @@ def command_decide(arguments, now=None):
     # week's pace, not the one beside it.
     if second and model_quota.pace(weekly(), now):
         second, result["paused"] = None, True
+    for plan_ in (result, second[0] if second else None):
+        if plan_ and refused_before(plan_, log):
+            plan_["refused_before"] = True
     relay(result, env["event"])
     if result.get("relayed"):
         # The run it dispatches honors the label, which stays on until then.
@@ -2215,13 +2301,20 @@ def command_decide(arguments, now=None):
         result["draft"] = decision["draft"]      # improve_evals.settled
     # Beside the run's step, the model judge may grade a pull request's
     # change to the agents (change_judge.py).
+    judge_back = None
     if beside:
         if evals_why:
             result["evals"], result["evals_why"] = evals, evals_why
         if os.environ.get("CHANGE_JUDGE", "") != "off":
-            result["judge"], result["judge_why"] = change_judge.pending(
-                Rest(), now, limit=limit_waits(log, now),
-                pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO)
+            result["judge"], result["judge_why"], judge_back = (
+                change_judge.pending(
+                    Rest(), now, limit=limit_waits(log, now),
+                    pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO))
+    # Record has the loop started again then (restart.py).
+    if result.get("paused") or result.get("quota_wait"):
+        result["quota_back"] = quota_back(log, weekly, now)
+    result["quota_back"] = max(filter(None, (
+        result.get("quota_back"), judge_back)), default=None)
     ledger = read_text(os.path.join(arguments.state, "ledger.md"))
     rejected = read_text(os.path.join(arguments.state,
                                       "tried-and-rejected.md"))
@@ -2346,7 +2439,8 @@ def command_record(arguments):
                        os.environ.get("USAGE_LIMIT") == "true", after_key,
                        ran=os.environ.get("AGENT_RAN", "true") != "false",
                        report=report,
-                       dispatched=os.environ.get("DISPATCHED"))
+                       dispatched=os.environ.get("DISPATCHED"),
+                       refused=os.environ.get("REFUSED") == "true")
     if (plan_.get("provider") == "codex" and
             os.environ.get("CODEX_STALE") == "true"):
         outcome = "fallback-stale"
@@ -2369,6 +2463,8 @@ def command_record(arguments):
     if (ran and plan_["agent"] != "smoke" and not report and
             os.environ.get("AGENT_RAN", "true") != "false"):
         line["no_report"] = True
+    if os.environ.get("SAVED") == "true":
+        line["saved"] = True
     write_text(os.path.join(arguments.out, "line.json"),
                json.dumps(line, ensure_ascii=False) + "\n")
     write_text(os.path.join(arguments.out, "ledger.txt"),
@@ -2411,10 +2507,13 @@ def command_record(arguments):
                    alert_body(streak, env["run_url"]))
     write_output("alert", raise_or_clear)
     # Record logs the release before the workflow takes the label off.
-    write_output("retry_label", str(plan_.get("retry_label") or ""))
+    # It stays on for the run that goes on after a refusal.
+    write_output("retry_label", "" if outcome == "refused" else
+                 str(plan_.get("retry_label") or ""))
     write_output("outcome", outcome)
     write_output("chain", "true" if should_chain(plan_, outcome,
                                                  after_decision) else "false")
+    write_output("quota_back", str(wake_at(plan_, outcome, reset) or ""))
     write_summary(summary_markdown(plan_, outcome, line))
     print(json.dumps(line, indent=1, ensure_ascii=False))
     return 0

@@ -223,13 +223,17 @@ jobs:
           echo "schema=$(python3 evaluator/autoloop/engine/eval_change.py schema)" >> "$GITHUB_OUTPUT"
           # The tasks' answers leave the disk before the model starts; the
           # change it grades is in .change/, read-only.
+          cp evaluator/autoloop/engine/model_quota.py "${RUNNER_TEMP}/"
           rm -rf evaluator
       # A run that ends without its structured answer fails this step: it
       # is graded once more, a read-only run being cheap, and the job fails
-      # only when that one also gives none. The retry does not help against
-      # the subscription's usage limit, which the action reports the same
-      # way ("did not return structured_output"): start the run again after
-      # the limit resets.
+      # only when that one also gives none. Against the subscription's usage
+      # limit, which the action reports the same way ("did not return
+      # structured_output"), a second try does not help: the run then ends
+      # without a failure and without a scorecard, and says when the limit
+      # resets (the artifact `usage-limit-…`). The review loop grades its
+      # version again after that (change_judge.limited); a run the owner
+      # started, the owner starts again.
       - name: Grade the change
         id: claude
         continue-on-error: true
@@ -251,6 +255,11 @@ jobs:
             --restricted
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
+      - name: Tell a usage limit from a failure
+        id: usage
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: python3 -I "${RUNNER_TEMP}/model_quota.py" >> "$GITHUB_OUTPUT"
       # No always(): continue-on-error keeps the job passing after a failed
       # first run, so this step runs then. It must not run after a cancel,
       # the job's timeout, or a failed setup step, which may have left the
@@ -258,7 +267,8 @@ jobs:
       # (eval_change_test.py compares them): change both together.
       - name: Grade again, since the first gave no answer
         id: again
-        if: steps.claude.outputs.structured_output == ''
+        if: steps.claude.outputs.structured_output == '' && steps.usage.outputs.limit != 'true'
+        continue-on-error: true
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -274,6 +284,12 @@ jobs:
             --restricted
             --strict-mcp-config
             --json-schema '${{ steps.brief.outputs.schema }}'
+      - name: Tell a usage limit from a failure again
+        id: usage_again
+        if: steps.again.outcome == 'failure'
+        env:
+          TRANSCRIPT: ${{ steps.again.outputs.execution_file }}
+        run: python3 -I "${RUNNER_TEMP}/model_quota.py" >> "$GITHUB_OUTPUT"
       - name: Keep the answer
         if: always()
         env:
@@ -300,12 +316,38 @@ jobs:
           name: transcript-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}-again
           path: ${{ steps.again.outputs.execution_file }}
           retention-days: 90
+      - name: Say when the usage limit resets
+        id: limit
+        if: steps.usage.outputs.limit == 'true' || steps.usage_again.outputs.limit == 'true'
+        env:
+          RESET: ${{ steps.usage.outputs.reset || steps.usage_again.outputs.reset }}
+        run: |
+          echo "${RESET}" > usage-limit.txt
+          echo "reset=${RESET}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Usage limit::Claude's quota is used up, so this run gave no answer."
+      - uses: actions/upload-artifact@v7
+        if: steps.limit.outputs.reset != ''
+        with:
+          name: usage-limit-${{ steps.limit.outputs.reset }}
+          path: usage-limit.txt
+          overwrite: true
+          retention-days: 90
+      - name: Fail without an answer, unless a usage limit was the reason
+        if: >-
+          steps.claude.outputs.structured_output == '' &&
+          steps.again.outputs.structured_output == '' &&
+          steps.limit.outputs.reset == ''
+        run: |
+          echo "::error::The model gave no answer in two runs"
+          exit 1
 
   score:
     needs: [plan, judge]
     if: always() && needs.plan.result == 'success' && needs.plan.outputs.grade == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    outputs:
+      limited: ${{ steps.limited.outputs.limited }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -326,6 +368,16 @@ jobs:
         with:
           pattern: transcript-*
           path: ${{ runner.temp }}/transcripts
+      - name: See whether a usage limit cost an answer
+        id: limited
+        run: |
+          mkdir -p "${RUNNER_TEMP}/transcripts"
+          while IFS= read -r -d '' file; do
+            if [[ "$(TRANSCRIPT="${file}" python3 -I autoloop/engine/model_quota.py)" == limit=true* ]]; then
+              echo "limited=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done < <(find "${RUNNER_TEMP}/transcripts" -name '*.json' -print0)
       - name: Score the answers
         # bash -eo pipefail, so a scorer that fails fails the step.
         shell: bash
@@ -334,6 +386,7 @@ jobs:
           ATTEMPTS: ${{ needs.plan.outputs.attempts }}
           SUBJECT: ${{ needs.plan.outputs.subject }}
           TASKS: ${{ inputs.tasks }}
+          LIMITED: ${{ steps.limited.outputs.limited }}
         run: |
           mkdir -p answers "${RUNNER_TEMP}/transcripts"
           # Each label's rubric, as the plan wrote it: a word that a run's
@@ -350,7 +403,8 @@ jobs:
           fi
           # shellcheck disable=SC2086
           python3 autoloop/engine/eval_change.py score --answers answers \
-            --labels ${LABELS} "${arguments[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            --labels ${LABELS} "${arguments[@]}" | tee -a "$GITHUB_STEP_SUMMARY" ||
+            [[ "${LIMITED}" == true ]]
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -369,6 +423,7 @@ jobs:
     needs: [plan, score]
     if: >-
       always() && inputs.pr != '' && needs.plan.outputs.grade == 'true' &&
+      (needs.score.outputs.limited != 'true' || inputs.key == '') &&
       (needs.score.result == 'success' || needs.score.result == 'failure')
     runs-on: ubuntu-26.04
     timeout-minutes: 5

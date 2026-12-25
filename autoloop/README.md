@@ -135,8 +135,12 @@ day: agents wait at a usage limit, and while the week's quota is used
 ahead of an even pace. Three failures pause agents for the day. Three
 failed attempts at a step hand it to the owner.
 
-A fix, design or research agent that a usage limit stops goes on from its
-own work in the next run ([unfinished.py](engine/unfinished.py)).
+After a usage limit, [resume.yml](../.github/workflows/resume.yml) sleeps
+until the reset and starts the loop again
+([restart.py](engine/restart.py)). A fix, design or research agent that
+stopped before it was done goes on from its own work
+([unfinished.py](engine/unfinished.py)). When GitHub had refused its token
+or its push, that next run starts at once.
 [Recovery and alerts](operations.md#recovery-and-alerts) explain the retry
 label, quotas, and how to inspect a held step.
 

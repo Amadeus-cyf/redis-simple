@@ -64,6 +64,27 @@ LEDGER = ("# Ledger\n\n- 2026-12-06 · improve · retries · added a test\n"
 
 
 class RunKindTest(unittest.TestCase):
+    def test_a_waiting_research_turn_goes_on_unless_it_was_taken(self):
+        def kind(*log):
+            return coordinator.run_kind(MONDAY_1500, "workflow_dispatch",
+                                        "resume", log, loop="research")
+
+        def turn(**fields):
+            return record(SUNDAY_0107, **dict({
+                "loop": "research", "kind": "scheduled"}, **fields))
+        waits = [turn(outcome="usage-limit"), turn(outcome="refused"),
+                 turn(outcome="quota-wait"),
+                 turn(outcome="none", quota_wait=True)]
+        for line in waits:
+            self.assertEqual(kind(turn(), line), "scheduled", line)
+            # A fire of the schedule took it, or the review loop ran since.
+            self.assertEqual(kind(line, turn()), "hourly", line)
+            self.assertEqual(kind(line, turn(
+                outcome="none", research_wait=True)), "scheduled", line)
+            self.assertEqual(kind(line, record(
+                MONDAY_1500, loop="review")), "scheduled", line)
+        self.assertEqual(kind(), "hourly")
+
     def test_a_fire_on_a_scheduled_day_from_one_is_the_scheduled_run(self):
         self.assertEqual(
             coordinator.run_kind(SUNDAY_0107, "schedule", "auto", []),
@@ -595,6 +616,47 @@ class ClassifyTest(unittest.TestCase):
                 coordinator.classify(self.plan, result, limited, after),
                 expected, (result, limited, after))
 
+    def test_a_usage_limit_leaves_the_agents_job_green(self):
+        # automation.yml fails the job for any other reason; the job that
+        # posts a review is skipped then.
+        for result in ("success", "skipped"):
+            self.assertEqual(coordinator.classify(
+                self.plan, result, True, self.plan["key"]), "usage-limit")
+
+    def test_a_refused_token_or_push_is_no_failed_attempt(self):
+        key = self.plan["key"]
+        # Also when part of its work had moved the step on.
+        for result, after in (("success", key), ("failure", None),
+                              ("success", "fix #175 x")):
+            self.assertEqual(coordinator.classify(
+                self.plan, result, False, after, refused=True), "refused")
+        self.assertNotIn("refused", coordinator.FAILED)
+        self.assertNotIn("refused", coordinator.STREAK_OUTCOMES)
+        self.assertEqual(coordinator.classify(
+            self.plan, "failure", True, key, refused=True), "usage-limit")
+        # The new pull request is the review loop's: no second one.
+        self.assertEqual(coordinator.classify(
+            self.plan, "success", False, "opened #300", refused=True),
+            "success")
+        # A second one in a row on the same commit counts.
+        again = dict(self.plan, refused_before=True)
+        self.assertEqual(coordinator.classify(
+            again, "success", False, key, refused=True), "no-progress")
+
+    def test_only_the_same_step_was_refused_before(self):
+        def line(outcome, **fields):
+            return record(MONDAY_1500, **dict({
+                "outcome": outcome, "key": self.plan["key"],
+                "agent": "auto-review"}, **fields))
+        for log, expected in (
+                ([], False), ([line("refused")], True),
+                ([line("refused"), line("success")], False),
+                # The next commit's step, and a run that only waited.
+                ([line("refused", key="review #175 other")], False),
+                ([line("refused"), line("quota-wait", agent=None)], True)):
+            self.assertIs(coordinator.refused_before(self.plan, log),
+                          expected, log)
+
     def test_a_failed_job_whose_step_moved_on_made_progress(self):
         # The agent did its step, then ended without its structured report
         # (the job fails) or ran out of time: GitHub shows the progress.
@@ -657,6 +719,30 @@ class ChainAndNoticeTest(unittest.TestCase):
         dry = make_plan(REVIEW, mode="dry-run")
         self.assertFalse(coordinator.should_chain(
             dry, "success", {"action": "fix"}))
+
+    def test_a_refused_run_starts_the_next_at_once(self):
+        for loop in ("review", "research"):
+            plan_ = dict(make_plan(REVIEW), loop=loop)
+            self.assertTrue(coordinator.should_chain(plan_, "refused", None))
+            self.assertFalse(coordinator.should_chain(
+                dict(plan_, mode="dry-run"), "refused", None))
+
+    def test_when_the_loop_is_started_again(self):
+        plan_ = make_plan(REVIEW)
+        reset = MONDAY_1500 + datetime.timedelta(hours=3)
+        self.assertIsNone(coordinator.wake_at(plan_, "success"))
+        self.assertEqual(coordinator.wake_at(plan_, "usage-limit", reset),
+                         int(reset.timestamp()))
+        # Claude did not say when.
+        self.assertEqual(
+            coordinator.wake_at(plan_, "usage-limit"), int((
+                MONDAY_1500 + coordinator.model_quota.FALLBACK).timestamp()))
+        waits = dict(plan_, quota_back=1798199400)
+        self.assertEqual(coordinator.wake_at(waits, "quota-wait"),
+                         1798199400)
+        for other in ({"mode": "dry-run"}, {"kind": "smoke"}):
+            self.assertIsNone(coordinator.wake_at(dict(waits, **other),
+                                                  "usage-limit", reset))
 
     def test_a_notice_that_did_not_arrive_is_sent_again(self):
         key = coordinator.step_key("fix", 179, "d" * 40)
@@ -753,6 +839,15 @@ class BriefTest(unittest.TestCase):
         self.assertIn("auto/smoke-42", text)
         # It checks that git kept no token of the checkout's.
         self.assertIn("http.https://github.com/.extraheader", text)
+
+    def test_a_brief_says_when_the_token_ends_and_what_is_kept(self):
+        for step, saved in ((REVIEW, False), (IMPLEMENT, True)):
+            plan_ = make_plan(step, kind="scheduled")
+            self.assertEqual(
+                plan_["agent"] in coordinator.unfinished_work.AGENTS, saved)
+            text = coordinator.brief(plan_, step, "You work.")
+            self.assertIn("Push and post within 50 minutes", text)
+            self.assertEqual("When GitHub refuses your token" in text, saved)
 
     def test_every_brief_ends_with_a_newline(self):
         # The workflow passes the brief as a step output between markers.
@@ -1459,7 +1554,7 @@ class CommandsTest(unittest.TestCase):
         # review loop's runs.
         judge = unittest.mock.patch.object(
             coordinator.change_judge, "pending",
-            return_value=(None, "no ungraded change to the agents"))
+            return_value=(None, "no ungraded change to the agents", None))
         self.judge = judge.start()
         self.addCleanup(judge.stop)
         evals = unittest.mock.patch.object(
@@ -1993,12 +2088,16 @@ class CommandsTest(unittest.TestCase):
         self.assertIsNone(plan_["agent"])
         self.assertIn("weekly quota pace: 30%", plan_["why"])
         self.assertTrue(plan_["paused"])
+        # 30% of the quota is an even pace after an eighth of the week.
+        back = int((opened + datetime.timedelta(days=7) / 8).timestamp())
+        self.assertEqual(plan_["quota_back"], back)
         self.assertIn("run=false\n", self.outputs())
         self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
         with open(self.summary, encoding="utf-8") as file:
             self.assertIn("| Week's quota | 30% used, resets 2026-12-21 "
                           "03:00 (Asia/Tokyo) |", file.read())
         line, _ = self.record(plan_, {})
+        self.assertIn(f"quota_back={back}\n", self.outputs())
         self.assertEqual(line["outcome"], "quota-wait")
         self.assertEqual(line["weekly"], {"used": 0.3, "reset": reset})
         self.assertEqual(coordinator.alert(plan_, "quota-wait")[0], "")
@@ -2006,12 +2105,35 @@ class CommandsTest(unittest.TestCase):
         self.weekly.return_value = (0.25, reset)
         plan_, out = self.decide(REVIEW)
         self.assertEqual(plan_["agent"], "auto-review")
+        self.assertIsNone(plan_["quota_back"])
         self.assertTrue(os.path.exists(os.path.join(out, "brief.md")))
         line, _ = self.record(
             plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
             AGENT_RESULT="success", REPORT=json.dumps({"done": True}))
         self.assertEqual(line["outcome"], "success")
         self.assertEqual(line["weekly"], {"used": 0.25, "reset": reset})
+
+    def test_a_step_that_was_refused_goes_on_ahead_of_the_pace(self):
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        self.weekly.return_value = (0.3, int((
+            opened + datetime.timedelta(days=7)).timestamp()))
+        os.makedirs(os.path.join(self.root, "state"))
+        refused = record(MONDAY_1500, action="review", pr=175,
+                         agent="auto-review", outcome="refused")
+        for line, agent in (
+                (refused, "auto-review"), (dict(refused, pr=179), None),
+                (dict(refused, action="fix"), None),
+                (dict(refused, outcome="success"), None)):
+            self.write("state/runs.jsonl", line)
+            self.assertEqual(self.decide(REVIEW)[0]["agent"], agent, line)
+
+    def test_the_label_stays_on_for_the_run_after_a_refusal(self):
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        plan_ = dict(self.decide(fix)[0], retry_label=175)
+        for refused, label in (("true", "\n"), ("", "175\n")):
+            self.record(plan_, fix, AGENT_RESULT="success", REFUSED=refused)
+            self.assertIn(f"retry_label={label}", self.outputs())
+            os.remove(self.output)
 
     def test_a_released_pull_request_starts_alone_ahead_of_the_pace(self):
         opened = MONDAY_1500 - datetime.timedelta(hours=12)
@@ -2078,7 +2200,8 @@ class CommandsTest(unittest.TestCase):
     def test_a_live_review_run_on_main_has_the_judge_grade_a_change(self):
         choice = {"pr": 226, "key": "0123456789ab", "head": "b" * 40,
                   "attempts": 2}
-        self.judge.return_value = (choice, "a version no run has graded")
+        self.judge.return_value = (choice, "a version no run has graded",
+                                   None)
         with unittest.mock.patch.dict(os.environ,
                                       {"AUTOMATION_LOOP": "review"}):
             plan_, _ = self.decide(REVIEW)
@@ -2099,6 +2222,34 @@ class CommandsTest(unittest.TestCase):
             plan_, {"action": "fix", "pr": 175, "reason": "round 1"},
             AGENT_RESULT="success", REPORT=json.dumps({"done": True}))
         self.assertEqual(line["judge"], {"pr": 226, "key": "0123456789ab"})
+
+    def test_a_grading_that_waits_for_a_limit_starts_the_loop_again(self):
+        self.judge.return_value = (None, "#9 is due, but Claude waits",
+                                   1798199400)
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide({"action": "none", "reason": "no step"})
+        self.assertEqual(plan_["quota_back"], 1798199400)
+        self.record(plan_, {})
+        self.assertIn("quota_back=1798199400\n", self.outputs())
+
+    def test_a_refused_run_is_logged_with_its_saved_work(self):
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        plan_, _ = self.decide(fix)
+        said = {"AGENT_RESULT": "success", "SAVED": "true",
+                "REFUSED": "true", "REPORT": json.dumps({"done": False})}
+        line, _ = self.record(plan_, fix, **said)
+        self.assertEqual((line["outcome"], line["saved"]), ("refused", True))
+        self.assertIn("chain=true\n", self.outputs())
+        self.write("state/runs.jsonl", line)
+        # The next run goes on from it, and the second one in a row counts.
+        os.remove(self.output)
+        plan_, _ = self.decide(fix)
+        self.assertEqual(plan_["unfinished"], line["run"])
+        self.assertTrue(plan_["refused_before"])
+        line, _ = self.record(plan_, fix, **said)
+        self.assertEqual(line["outcome"], "no-progress")
+        self.assertTrue(line["saved"])
 
     def test_the_judge_alone_reads_no_quota_until_it_has_a_change(self):
         opened = MONDAY_1500 - datetime.timedelta(hours=12)

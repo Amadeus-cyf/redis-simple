@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Tests of restart.py: how a loop is started again, at once or once
+Claude's quota is back.
+
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
+"""
+
+import datetime
+import json
+import os
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import coordinator  # noqa: E402
+from gh_rest import RestError  # noqa: E402
+import restart  # noqa: E402
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
+# 15:50 in Tokyo on 2026-12-25.
+BACK = int(datetime.datetime(2026, 12, 25, 6, 50,
+                             tzinfo=datetime.timezone.utc).timestamp())
+
+
+class FakeRest:
+    def __init__(self, runs=None):
+        self.runs = runs
+
+    def get(self, path):
+        if self.runs is None:
+            raise RestError("gh api: HTTP 502")
+        return {"workflow_runs": self.runs}
+
+
+def given(arguments):
+    """The inputs of a `gh workflow run`."""
+    return dict(arguments[number + 1].split("=", 1)
+                for number, one in enumerate(arguments) if one == "-f")
+
+
+def inputs(name):
+    """{input: its lines} of a workflow's dispatch."""
+    text = (WORKFLOWS / name).read_text()
+    block = text.split("  workflow_dispatch:\n    inputs:\n", 1)[1]
+    found, key = {}, None
+    for line in block.splitlines():
+        if line and not line.startswith("      "):
+            break
+        if line.startswith("      ") and line[6:7].strip():
+            key = line.strip().rstrip(":")
+            found[key] = []
+        elif key:
+            found[key].append(line.strip())
+    return found
+
+
+class StartTest(unittest.TestCase):
+    def test_each_loop_gets_only_inputs_it_has(self):
+        for loop, hint, expected in (
+                ("review", "", {"kind": "auto",
+                                "hint": "goes on after a wait"}),
+                ("review", "design:replication", None),
+                ("research", "", {"resume": "true"}),
+                ("research", "improve", {"resume": "true",
+                                         "improve": "true"}),
+                ("research", "design:pub/sub", {"resume": "true",
+                                                "design": "pub/sub"})):
+            arguments = restart.start(loop, hint)
+            name = restart.LOOPS[loop]
+            self.assertEqual(arguments[:5],
+                             ["workflow", "run", name, "--ref", "main"])
+            self.assertLessEqual(set(given(arguments)), set(inputs(name)))
+            if expected is not None:
+                self.assertEqual(given(arguments), expected)
+
+
+class LaterTest(unittest.TestCase):
+    def later(self, runs, loop="review"):
+        return restart.later(FakeRest(runs), "o/r", loop, "design:x", BACK)
+
+    def test_it_starts_one_wait_for_each_loop_and_time(self):
+        wanted = self.later([])
+        self.assertEqual(wanted[:5],
+                         ["workflow", "run", "resume.yml", "--ref", "main"])
+        self.assertEqual(given(wanted), {
+            "loop": "review", "until": str(BACK), "at": "2026-12-25 15:50",
+            "hint": "design:x"})
+        self.assertEqual(set(given(wanted)), set(inputs("resume.yml")))
+        same = {"display_title": "resume review at 2026-12-25 15:50"}
+        for status in ("queued", "in_progress", "pending"):
+            self.assertIsNone(self.later([dict(same, status=status)]))
+        for other in (dict(same, status="completed"),
+                      {"display_title": "resume review at 2026-12-25 20:50",
+                       "status": "in_progress"},
+                      {"display_title": "resume research at 2026-12-25 "
+                       "15:50", "status": "in_progress"}):
+            self.assertEqual(self.later([other]), wanted)
+        # GitHub cannot say: a second wait replaces the first.
+        self.assertEqual(self.later(None), wanted)
+
+    def test_the_workflow_names_its_runs_so(self):
+        text = (WORKFLOWS / "resume.yml").read_text()
+        self.assertIn("\nrun-name: " + restart.TITLE.format(
+            loop="${{ inputs.loop }}", at="${{ inputs.at }}") + "\n", text)
+        self.assertIn("group: resume-${{ inputs.loop }}\n"
+                      "  cancel-in-progress: true\n", text)
+        self.assertIn(f"options: [{', '.join(restart.LOOPS)}]", text)
+
+    def test_the_job_outlives_the_longest_sleep(self):
+        text = (WORKFLOWS / "resume.yml").read_text()
+        minutes = int(text.split("timeout-minutes: ")[1].split("\n")[0])
+        self.assertLess(restart.LONGEST / 60 + 10, minutes)
+        self.assertLess(minutes, 360)
+
+    def test_it_holds_no_secret_and_starts_no_model(self):
+        text = (WORKFLOWS / "resume.yml").read_text()
+        for absent in ("secrets.", "claude-code-action", "environment:"):
+            self.assertNotIn(absent, text)
+
+
+class CommandTest(unittest.TestCase):
+    def main(self, *arguments, plan=None):
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch.object(restart, "gh") as gh, \
+                unittest.mock.patch.object(restart, "Rest",
+                                           lambda: FakeRest([])), \
+                unittest.mock.patch.object(restart.time, "sleep") as sleep, \
+                unittest.mock.patch.object(restart.time, "time",
+                                           lambda: BACK - 3600), \
+                unittest.mock.patch("sys.stdout"):
+            if plan is not None:
+                path = Path(folder) / "plan.json"
+                path.write_text(json.dumps(plan))
+                arguments = (*arguments, "--plan", str(path))
+            self.assertEqual(restart.main(list(arguments)), 0)
+        started, = (call.args[0] for call in gh.call_args_list)
+        return started, [call.args[0] for call in sleep.call_args_list]
+
+    def test_the_plan_says_which_loop_and_what_was_asked(self):
+        plan = {"loop": "research", "hint": "design:pub/sub"}
+        self.assertEqual(self.main("now", plan=plan)[0],
+                         restart.start("research", "design:pub/sub"))
+        started, slept = self.main("later", "--until", str(BACK), plan=plan)
+        self.assertEqual(given(started)["loop"], "research")
+        self.assertEqual(slept, [])
+
+    def test_it_sleeps_until_the_reset_and_no_longer_than_a_job(self):
+        for until, pause in ((BACK, 3600 + restart.SPARE),
+                             (BACK - 7200, 0),
+                             (BACK + 7 * 86400, restart.LONGEST)):
+            started, slept = self.main("wait", "--until", str(until),
+                                       "--loop", "review")
+            self.assertEqual(slept, [pause])
+            self.assertEqual(started, restart.start("review"))
+
+
+class RecordTest(unittest.TestCase):
+    """automation.yml's Record job, which starts it."""
+
+    def test_record_starts_the_wait_and_a_refused_research_turn(self):
+        text = (WORKFLOWS / "automation.yml").read_text()
+        record = text.split("\n  record:\n")[1]
+        steps = {step.split("\n")[0]: step
+                 for step in record.split("\n      - name: ")}
+        wait = steps["Have the loop started again when the quota is back"]
+        for part in ("steps.record.outputs.quota_back != ''",
+                     "steps.record_2.outputs.quota_back != ''",
+                     "github.ref == 'refs/heads/main'",
+                     "continue-on-error: true", "restart.py later"):
+            self.assertIn(part, wait)
+        turn = steps["Go on with a research turn whose push GitHub refused"]
+        for part in ("inputs.loop == 'research'", "restart.py now",
+                     "steps.record.outputs.chain == 'true'"):
+            self.assertIn(part, turn)
+        # The run log has the run by then: the next one reads it.
+        names = list(steps)
+        self.assertLess(names.index("Append to the run log"),
+                        names.index(turn.split("\n")[0]))
+        self.assertIn("resume.yml", " ".join(coordinator.PROTECTED))
+
+    def test_a_resumed_research_turn_is_told_apart(self):
+        text = (WORKFLOWS / "auto-research.yml").read_text()
+        self.assertIn("kind: ${{ inputs.resume && 'resume' || ", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

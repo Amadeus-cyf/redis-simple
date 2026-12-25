@@ -110,6 +110,17 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   unknown reset causes a 30-minute wait. A confirmed reset at least an
   hour away triggers an alert. A due benchmark can run during the wait
   without using the scheduled turn.
+- While a step waits for the quota, one run of
+  [resume.yml](../.github/workflows/resume.yml) sleeps for each loop, named
+  for the time it waits for, and then starts the loop
+  ([restart.py](engine/restart.py)). A wait of more than five and a half
+  hours takes several, one after the other. Cancelling it is safe: the next
+  event or schedule goes on.
+- The outcome `refused` means that GitHub no longer took an agent's token
+  (it expires after an hour) or its push. The work is in the run's
+  `unfinished` artifact, and the next run starts at once. After a second
+  refusal in a row on the same commit, look at the run's transcript: a new
+  token did not help.
 - The week's quota is paced ([model_quota.py](engine/model_quota.py), `pace`):
   20% as the week's window opens, rising evenly to all of it at the
   reset. While the last reading runs ahead of that, every agent waits,
@@ -271,8 +282,8 @@ explains audits, missing evidence and cost estimates.
 - `runs.jsonl` on `auto-research-state` holds 90 days of outcomes.
   `ledger.md` and `tried-and-rejected.md` supply research notes.
   Plans and available Claude transcripts have 90-day artifact retention.
-  Codex patch artifacts use seven days, and what a usage limit kept an
-  agent from pushing (`unfinished`, `unfinished-2`) 14. Keep secrets out of
+  Codex patch artifacts use seven days, and what an agent had not pushed
+  when it stopped (`unfinished`, `unfinished-2`) 14. Keep secrets out of
   reports.
 
 ## Evaluating the automation
@@ -312,8 +323,8 @@ the diff, expected rows and controls where available.
   grades one against the [change rubric](redis/eval/change-rubric.md), by
   pull request number. Score a changed rubric on the
   [known changes](redis/eval/change-tasks/) with `rubric_ref` and `baseline`
-  before merging it. A run that ends without an answer fails its job:
-  start it again once the usage limit resets.
+  before merging it. A run that ends without an answer fails its job,
+  unless a usage limit was the reason: start it again after the reset.
 - **The loop's model judge:** a live review run on main starts
   `change-eval.yml` for one changed pull request ([change_judge.py](engine/change_judge.py)):
   two model runs, at most two gradings a day and three per pull request,
@@ -322,9 +333,11 @@ the diff, expected rows and controls where available.
   says in its **Model judge** row what it chose, or why nothing.
   `gh variable set CHANGE_JUDGE --body off --repo Amadeus-cyf/redis-simple`
   stops it, and deleting the variable starts it again.
-- **A grading that gave no answer** (a usage limit, a failed job, a push
-  that came first) still counts toward both caps, and the loop does not
-  start that version again.
+- **A grading that a usage limit stopped** posts no scorecard and counts
+  toward no cap. The loop starts that version again after the reset.
+- **A grading that gave no answer** otherwise (a failed job, a push that
+  came first) counts toward both caps, and the loop does not start that
+  version again.
   Start it by hand, which counts toward neither:
   `gh workflow run change-eval.yml -f pr=<number> -f attempts=2`.
 - **The loop's evaluations of an improve PR:** a live review run on main
