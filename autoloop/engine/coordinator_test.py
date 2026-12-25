@@ -689,7 +689,7 @@ class ClassifyTest(unittest.TestCase):
     def test_only_the_same_step_was_refused_before(self):
         def line(outcome, **fields):
             return record(MONDAY_1500, **dict({
-                "outcome": outcome, "key": self.plan["key"],
+                "outcome": outcome, "key": self.plan["key"], "pr": 175,
                 "agent": "auto-review"}, **fields))
         first = line("refused", refused=True)
         for log, expected in (
@@ -708,8 +708,26 @@ class ClassifyTest(unittest.TestCase):
             dict(self.plan, retry=175), [first]))
         self.assertFalse(coordinator.refused_before(self.plan, [
             first, line("quota-wait", agent=None, retry=175)]))
-        self.assertTrue(coordinator.refused_before(self.plan, [
-            line("refused", refused=True, retry=175)]))
+        # It leaves the label on after a refusal: that is one release still.
+        released = line("refused", refused=True, retry=175)
+        again = dict(self.plan, retry=175)
+        for plan_, log, expected in (
+                (self.plan, [released], True), (again, [released], True),
+                # Also when the next run with the label only waited, which
+                # takes it off.
+                (self.plan, [released, line("quota-wait", agent=None,
+                                            retry=175)], True),
+                # Or another pull request had an agent beside it, or this
+                # one a run without an agent.
+                (again, [released, line("success", pr=179, key="fix #179"),
+                         line("none", agent=None)], True),
+                # A new release, once an agent ran without the label.
+                (again, [released, line("no-progress", refused=True)],
+                 False),
+                (again, [released, line("no-progress", refused=True,
+                                        retry=175)], False)):
+            self.assertIs(coordinator.refused_before(plan_, log), expected,
+                          log)
 
     def test_a_failed_job_whose_step_moved_on_made_progress(self):
         # The agent did its step, then ended without its structured report
@@ -2396,6 +2414,32 @@ class CommandsTest(unittest.TestCase):
             plan_, _ = self.decide(fix)
             line, _ = self.record(plan_, fix, **said)
             self.assertEqual(line["outcome"], outcome)
+        self.assertTrue(plan_["needs_owner"])
+
+    def test_a_released_push_that_is_never_taken_reaches_the_owner(self):
+        # Record leaves the label on after a refusal, so the next run is
+        # told of a release again.
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        rows, self.labeled.return_value = [], 175
+        os.makedirs(os.path.join(self.root, "state"))
+        for number, (outcome, taken_off) in enumerate((
+                ("refused", ""), ("no-progress", "175"), ("no-progress", ""),
+                ("no-progress", ""), ("none", "")), 1):
+            self.write("state/runs.jsonl",
+                       "".join(json.dumps(row) + "\n" for row in rows))
+            plan_, _ = self.decide(fix)
+            os.remove(self.output)
+            line, _ = self.record(plan_, fix, AGENT_RESULT="success",
+                                  RUN_ID=str(number), REFUSED="true",
+                                  REPORT=json.dumps({"done": False}))
+            self.assertEqual(line["outcome"], outcome)
+            self.assertIn(f"retry_label={taken_off}\n", self.outputs())
+            if taken_off:
+                self.labeled.return_value = None
+            # On other days, so that no daily cap ends it.
+            line["time"] = (MONDAY_1500 -
+                            datetime.timedelta(days=9 - number)).isoformat()
+            rows.append(line)
         self.assertTrue(plan_["needs_owner"])
 
     def test_a_fix_that_is_never_done_reaches_the_owner(self):

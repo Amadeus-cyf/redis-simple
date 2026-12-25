@@ -486,15 +486,19 @@ def own_log(log, mode, ref):
 
 
 def since_retry(log, pr, retry=None):
-    """The log from the owner's last retry of pull request `pr` on, that
+    """The log from the owner's last release of pull request `pr` on, that
     run's own line included: what came before it no longer counts against
-    the pull request's step. Nothing when this run is that retry."""
-    if pr and retry == pr:
-        return []
-    start = 0
-    for index, record in enumerate(log):
+    the pull request's step. Nothing when this run is that release. A
+    refusal leaves the label on, so the next run with it is the same
+    release still, unless an agent ran on the pull request without it."""
+    start, label_left = 0, False
+    for index, record in enumerate([*log, {"retry": retry}]):
         if pr and record.get("retry") == pr:
-            start = index
+            if not label_left:
+                start = index
+            label_left = record.get("outcome") == "refused"
+        elif record.get("pr") == pr and record.get("agent"):
+            label_left = False
     return log[start:]
 
 

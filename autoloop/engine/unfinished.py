@@ -68,6 +68,12 @@ REFUSAL = re.compile(
     r"Bad credentials|Invalid username or token|\[remote rejected\]|"
     r"Authentication failed for|refusing to allow|"
     r"The requested URL returned error: 40[13]")
+# Text in a command: a heredoc's lines, and a quoted string, with the
+# `bash -c` that would run it. A comment or a `\'` opens no string.
+HEREDOC = re.compile(r"<<-?[ \t]*([\"']?)([A-Za-z_]\w*)\1([^\n]*)\n"
+                     r"(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", re.DOTALL)
+QUOTED = re.compile(r"""\\.|(?<!\S)#[^\n]*|(\b(?:ba)?sh\s+-\w*c\s+)?"""
+                    r"""('[^']*'|"(?:\\.|[^"\\])*")""", re.DOTALL)
 # A command that sends, not text that names one: nothing quoted comes before
 # it, and `push` is git's own subcommand.
 STARTS = r"(?:^|[;&|(])[^\n;&|(\"']*"
@@ -76,18 +82,40 @@ PUSHES = re.compile(STARTS + r"\bgit(?:\s+-(?:[Cc]\s+)?\S+)*\s+push\b",
 ASKS = re.compile(STARTS + r"\bgh\s+(?:api|pr|issue)\b", re.MULTILINE)
 
 
+def without_text(command):
+    """A shell command without the text in it, so that a message or a file
+    that names a push is not taken for one. What the shell runs inside a
+    string stays: a substitution, and what `bash -c` gets."""
+    def shown(found):
+        shell, text = found.groups()
+        if text is None:
+            return " "
+        if shell:
+            return f"({text[1:-1]})"
+        runs = text[0] == '"' and re.search(r"\$\(.*\)|\$\(.*", text,
+                                            re.DOTALL)
+        return runs[0] if runs else "_"
+    return QUOTED.sub(shown, HEREDOC.sub(r"\3", command))
+
+
+def parts(event):
+    """What a transcript's event says, calls and got back: nothing for one
+    whose message is only a text, such as a denied permission's."""
+    message = event.get("message") if isinstance(event, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return content if isinstance(content, list) else []
+
+
 def refused(events):
     """Whether GitHub had refused the agent when it stopped: a later push
     that went through got over any refusal, and an answer to `gh` only over
     one of `gh`, since a token that may read may still not push."""
     asked, last = {}, None      # last: what was refused, "push" or "ask"
     for event in events if isinstance(events, list) else []:
-        if not isinstance(event, dict):
-            continue
-        content = (event.get("message") or {}).get("content")
-        for part in content if isinstance(content, list) else []:
+        for part in parts(event):
             if part.get("type") == "tool_use" and part.get("name") == "Bash":
-                command = str((part.get("input") or {}).get("command"))
+                command = without_text(
+                    str((part.get("input") or {}).get("command")))
                 if PUSHES.search(command):
                     asked[part["id"]] = "push"
                 elif ASKS.search(command):
@@ -194,8 +222,7 @@ def record(events):
     for event in events if isinstance(events, list) else []:
         if not isinstance(event, dict) or event.get("parent_tool_use_id"):
             continue            # a subagent's own: its answer comes below
-        content = (event.get("message") or {}).get("content")
-        for part in content if isinstance(content, list) else []:
+        for part in parts(event):
             kind, given = part.get("type"), part.get("input") or {}
             if kind == "text" and event.get("type") == "assistant":
                 lines.append(part["text"])

@@ -48,6 +48,11 @@ def call(number, name, given, said):
                  "content": said}]}}]
 
 
+# Claude Code's own event when it denies a command. Its message is no dict.
+DENIED = {"type": "system", "subtype": "permission_denied",
+          "message": "Permission for this command was denied"}
+
+
 class SavedTest(unittest.TestCase):
     """Each run has a clone of its own, as each runner has."""
 
@@ -312,7 +317,7 @@ class SavedTest(unittest.TestCase):
                 (True, [], "saved=true\n", "A usage limit stopped"),
                 (True, refusal, "saved=true\nrefused=true\n",
                  "A usage limit stopped"),
-                (False, refusal, "saved=true\nrefused=true\n",
+                (False, [DENIED, *refusal], "saved=true\nrefused=true\n",
                  "GitHub refused the token or the push"),
                 (False, [], "saved=true\n", "stopped before it was done"))):
             into = f"saved-{number}"
@@ -409,6 +414,35 @@ class RefusedTest(unittest.TestCase):
             self.assertTrue(self.refused((command, self.WORKFLOW)), command)
         self.assertTrue(self.refused(("cd w\n" + self.READ, self.DENIED)))
 
+    def test_text_in_a_command_is_no_push(self):
+        text = "Keep the fix\n\nGitHub refused\ngit push origin x."
+        for command in (
+                f"git commit -qm '{text}'", f'git commit -qm "{text}"',
+                f"cat > answer.md <<'EOF'\nIt's {text}\nEOF",
+                f"cat > a.md <<EOF && cat a.md\n{text}\nEOF\nls",
+                f'git commit -m "$(cat <<\'EOF\'\n{text}\nEOF\n)"',
+                f'git commit -m "$(date) {text}"',
+                "cat > a.md <<E\nEnd\ngit push\nE", "echo '$(git push)'",
+                "ls  # then git push"):
+            self.assertTrue(self.refused((self.PUSH, self.WORKFLOW),
+                                         (command, "ok")), command)
+
+    def test_a_push_beside_text_is_one(self):
+        for command in (
+                'GIT_TRACE="" git push', 'git -c user.name="a b" push',
+                "git -C 'my folder' push", 'bash -c "git push"',
+                "timeout 60 sh -ec 'cd w; git push origin x'",
+                'said="$(git push "$remote" 2>&1)"',
+                "# The branch's own\ngit push\necho 'ok'",
+                "git show x#1; git push",
+                "echo it\\'s; git push; echo 'ok'", "git \\\n  push",
+                "cat > a.md <<'EOF' && git push\nIt's text\nEOF",
+                "cat > a.md <<EOF\nIt's text\nEOF\ngit push",
+                "cat <<< 'text'\ngit push", "x=$((1 << n))\ngit push"):
+            self.assertTrue(self.refused((command, self.WORKFLOW)), command)
+            self.assertFalse(self.refused((self.PUSH, self.WORKFLOW),
+                                          (command, "x -> x")), command)
+
     def test_what_is_no_refusal(self):
         for commands in (
                 [], [(self.PUSH, "To github.com\n   1..2  x -> x")],
@@ -421,7 +455,8 @@ class RefusedTest(unittest.TestCase):
                 # A file or a log that only names one.
                 [("cat autoloop/engine/unfinished.py", self.EXPIRED)]):
             self.assertFalse(self.refused(*commands), commands)
-        for events in (None, "odd", ["odd", {}]):
+        for events in (None, "odd", ["odd", {}, DENIED, {
+                "type": "user", "message": {"content": "git push"}}]):
             self.assertFalse(unfinished.refused(events))
 
 
