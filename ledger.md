@@ -576,3 +576,4 @@
 - 2026-12-26 · #264 · a refusal leaves the retry label on, and each run with it counted as a new release; since_retry now treats it as the same release · 12 agents before the owner got the step, now 4
 - 2026-12-26 · #264 · unfinished.py save crashed, and lost the agent's work, on a permission_denied event, whose message is plain text · 2 of 40 real transcripts have one
 - 2026-12-26 · #264 · text that names `git push` (heredocs, messages) was taken for a push and could hide a refusal · 8 of 1,935 real commands matched only on text, 1 of 40 transcripts changed its verdict
+- 2026-12-26 · #268 · round 1 answered by the owner in efc0264 and checked by the fix agent; one gap left in point 1.2 (an earlier task that is not UTF-8 still stopped a rewrite with results) fixed in f203c4f · 1,188 tests in 40 files pass; the review's 6 mutations and 8 others each fail a test
