@@ -299,6 +299,10 @@ Do what `reason` says, on the same pull request, then mark it ready when
     flag is wrong. `next_step.py` reads that first line, and gives the step
     again without it. Put nothing else there: the review agent judges
     without that comment.
+- On a `cases/` branch (evaluation tasks from real pull requests): correct
+  what `task.json` says, or remove the task when its answer is wrong or not
+  sure. Never edit `change.diff`, `base`, `truth` or `source`, never add a
+  task, and never make one easier to pass.
 - After answering a round (pushed, and replied in each thread), run
   `python3 autoloop/engine/review-fix/review_loop.py <n>`: it edits the pull
   request's review loop table in place. A failure (exit 1) blocks nothing:
