@@ -42,8 +42,8 @@ A run's rules (README.md, "Coordinator"):
   Otherwise the turn is research's.
 - Model judge: a live review run on main also picks at most one change to
   the agents for change-eval.yml to grade (change_judge.py), which the
-  worker's judge job starts. It waits while Claude waits, and its grade
-  decides nothing.
+  worker's judge job starts. It waits while Claude waits. The fix agent
+  answers what it flags.
 - Evaluations: such a run also starts an improve pull request's
   evaluations (improve_evals.py), through the worker's evals job: on its
   draft, before any review, the ones that prove its changes, and at the
@@ -93,7 +93,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
-loop_paths.include(loop_paths.RESEARCH)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
 import change_judge  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
@@ -102,6 +102,7 @@ import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
+import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(DIRECTORY))
@@ -2336,6 +2337,10 @@ def command_record(arguments):
                                          pr=plan_.get("pr"), loop=plan_.get("loop"))
         if not failed:
             after_decision = decision
+            if plan_["action"] in ("review", "final-check"):
+                # Flags that came during a review change the next step, but
+                # do not show that the review was posted.
+                decision = review_step.without_flags(decision)
             head = None
             if decision.get("pr"):
                 try:
