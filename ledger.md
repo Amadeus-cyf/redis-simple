@@ -487,3 +487,9 @@
 - 2026-12-25 · #252 · should-fix verified: .claude/automation/ is protected beside autoloop/, so a find cannot change it in an old snapshot · FindTest fails without it
 - 2026-12-25 · #252 · should-fix accepted as declined: the change rubric's line 5 keeps the old path until its own pull request, since main's change-eval.yml cannot score this branch's rubric · none
 - 2026-12-25 · #252 · both merges of main kept all of its changes (#251, #253, #255, #256, #259) · 520 constants compared, 1,062 tests pass
+- 2026-12-25 · #250 · must-fix: a graceful stop runs waiting publishers' pipelines after the final RDB save, so acknowledged writes are lost · SET with +OK gone after restart in 4 of 4 runs (1 and 4 threads), Redis kept it in 4 of 4
+- 2026-12-25 · #250 · must-fix: the design says nothing else names a freed client, but the list of waiting publishers does · use after free on the first publisher that resets (1 thread, ASan); 8 of 8 harmless with the prototype's extra removal
+- 2026-12-25 · #250 · must-fix: with 1 thread, commands already read are dropped when a waiting publisher goes away · INCR 227 of 1,000 and the last SET not run; Redis and 4 threads run all
+- 2026-12-25 · #250 · must-fix: one slow reader holds publishers at the pace, an unnamed fifth slower path · 36.5k against 50.0k publishes/s (1 thread), 38.4k against 48.4k (4 threads), 25.8k against 49k once it lags
+- 2026-12-25 · #250 · a pace of 100 ns a delivery and 0.5 ns a byte, one run each · 61k and 67k publishes/s past a slow reader, 0 of 100 closed with 1 MiB messages at 16 KiB a read; steady readers not tried
+- 2026-12-25 · #250 · 1.5 and 2.1 to 2.19 verified in c0413bc · 0 of 100 readers closed, 22 scenarios with 0 differences, a subscriber's own requests at 66 to 69% of Redis (target 55%)
