@@ -31,8 +31,8 @@ oldest first.
 A target waits, with the reason in the decision's "ci_waiting", while:
   - its run, or a rerun of it, is still going, or rerun.yml is about to
     rerun it: attempt 1 with no deterministic failure, or only jobs no
-    runner took before attempt MAX_ATTEMPTS, finished less than
-    RERUN_GRACE_MINUTES ago;
+    runner took or finished before attempt MAX_ATTEMPTS, finished less
+    than RERUN_GRACE_MINUTES ago;
   - the fix agent posted CI_FIX_POST after the run: on the pull
     request, or for main on its head commit;
   - it is main, and an auto/fix-ci- pull request is open, or the one for
@@ -153,9 +153,11 @@ def cancelled_at_step(job):
 def lost_runner(job):
     """Whether GitHub lost a job's runner: the job failed while its steps
     were still running or waiting, so none of them did. GitHub notices only
-    after about 45 minutes."""
+    after about 45 minutes. rerun_unacquired_jobs.sh has the same rule, and
+    like it leaves out the benchmark's Report job, which it never reruns."""
     steps = job.get("steps") or []
     return (job.get("conclusion") == "failure" and
+            job.get("name") != "Report" and
             any(step.get("conclusion") is None for step in steps) and
             all(step.get("conclusion") in (None, "success", "skipped")
                 for step in steps))
@@ -415,8 +417,9 @@ def scan_flakes(scan, repository, now):
                 repository):
             continue
         for attempt in range(1, run["run_attempt"]):
-            # The jobs no runner took, and the ones cancelled with their
-            # run, are not flakes; a job that ran out of time is.
+            # The jobs no runner took, or whose runner GitHub lost, and the
+            # ones cancelled with their run, are not flakes; a job that ran
+            # out of time is.
             for failure in scan.failed_jobs(run, attempt) or []:
                 if (failure["kind"] != "step" or
                         failure["step"] in GITHUB_STEPS):

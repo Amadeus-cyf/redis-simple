@@ -1,11 +1,15 @@
 name: auto-review-fix
 # What woke the loop, not what it does then: Decide chooses that from every
 # open pull request. Without a name GitHub shows the merged commit's title.
+# A run of a workflow with a run-name has that as its name: benchmark.yml's is
+# the pull request's title.
 run-name: >-
   Review loop:
   ${{ github.event_name == 'push' && 'main has a new commit'
   || github.event_name == 'workflow_run' && format('{0} ended on {1}',
-  github.event.workflow_run.name, github.event.workflow_run.head_branch)
+  github.event.workflow_run.event == 'pull_request' &&
+  github.event.workflow.name || github.event.workflow_run.name,
+  github.event.workflow_run.head_branch)
   || github.event_name == 'issue_comment' && format('a comment on #{0}',
   github.event.issue.number)
   || github.event_name == 'schedule' && 'the hourly check'

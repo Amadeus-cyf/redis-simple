@@ -15,13 +15,13 @@ Project management files are checked in:
 - `.github/workflows/ci.yml` for CI on push and pull request.
 - `.github/workflows/rerun.yml`, which reruns a `ci` or `benchmark` run whose
   only failures are jobs that no hosted runner took, or whose runner GitHub
-  lost, up to three times
-  (`scripts/rerun_unacquired_jobs.sh`; GitHub gives up on the first after
-  about 15 minutes and on the second after about 45; the benchmark's Report job and the "Benchmark verdict"
-  check it posts only judge the rest, so they do not count as failures of
-  their own), reruns a first attempt's other failed jobs once to tell
-  a flake (a job that ran out of time included, whose run ends
-  "cancelled"), unless a failed step is one a rerun cannot change, and starts
+  lost, up to three times (`scripts/rerun_unacquired_jobs.sh`; GitHub gives
+  up on the first after about 15 minutes and on the second after about 45;
+  the benchmark's Report job and the "Benchmark verdict" check it posts only
+  judge the rest, so they do not count as failures of their own), reruns a
+  first attempt's other failed jobs once to tell a flake (a job that ran out
+  of time included, whose run ends "cancelled"), unless a failed step is one
+  a rerun cannot change, and starts
   the auto-research routine for a failure that stays or for a pull request
   the automation drives that passed its gate (`autoloop/README.md`;
   only once the owner sets the `ROUTINE_FIRE_ENABLED` variable).

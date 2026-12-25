@@ -793,6 +793,10 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("workflow_dispatch", events)
             for event in set(events) - {"workflow_dispatch"}:
                 self.assertIn(f"github.event_name == '{event}'", name)
+            # A benchmark of a pull request is named after its title.
+            if "workflow_run" in events:
+                self.assertIn("workflow_run.event == 'pull_request' &&\n"
+                              "  github.event.workflow.name ||", name)
 
     def test_the_agents_checkouts_keep_no_token(self):
         # checkout@v7 leaves the workflow's token where git reads it before

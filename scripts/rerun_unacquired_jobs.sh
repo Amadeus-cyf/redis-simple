@@ -14,7 +14,6 @@ set -euo pipefail
 
 readonly MAX_ATTEMPTS=4
 readonly UNACQUIRED="was not acquired by Runner of type hosted"
-readonly LOST="runner lost communication with the server"
 
 run_id="$1"
 runs="repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}"
@@ -56,18 +55,24 @@ fi
 # run's own, or another run's on that commit. It is neutral when the verdict
 # is incomplete and has no annotation, so in that run it looked like a job
 # that failed by itself and stopped the rerun.
+#
+# A lost runner leaves a failed job with steps that never ended, and none that
+# failed: the rule of ci_failures.py's lost_runner, which has to agree, or a
+# job would wait for a rerun that does not come.
 jobs="$(gh api "${runs}/attempts/${attempt}/jobs" --paginate --jq '.jobs[] |
   select(.conclusion != "success" and .conclusion != "skipped" and
     .name != "Report" and .name != "Benchmark verdict") |
-  "\(.id)\t\(.name)"')"
+  ([.steps[]?.conclusion] | (any(. == null) and
+    all(. == null or . == "success" or . == "skipped"))) as $unfinished |
+  "\(.id)\t\(.conclusion == "failure" and $unfinished)\t\(.name)"')"
 unacquired=0
-while IFS=$'\t' read -r id name; do
+while IFS=$'\t' read -r id lost name; do
   [[ -n "${id}" ]] || continue
   messages="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${id}/annotations" \
     --jq '.[].message')"
   if [[ "${messages}" == *"${UNACQUIRED}"* ]]; then
     echo "${name}: no runner took it"
-  elif [[ "${messages}" == *"${LOST}"* ]]; then
+  elif [[ "${lost}" == true ]]; then
     echo "${name}: its runner was lost"
   else
     echo "${name} failed by itself; not rerunning"

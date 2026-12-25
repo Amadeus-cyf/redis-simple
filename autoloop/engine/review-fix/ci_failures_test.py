@@ -79,7 +79,7 @@ RERUN_SCRIPT = os.path.join(ROOT, "scripts", "rerun_unacquired_jobs.sh")
 # GitHub's annotation on a job it gave up finding a runner for.
 UNACQUIRED = ("The job was not acquired by Runner of type hosted even after "
               "multiple attempts")
-# Its annotation on one whose runner it lost, and that job's steps (run
+# Its annotation on one whose runner it lost, and the job's steps (run
 # 51790668131, attempts 1 and 2).
 LOST = ("The hosted runner lost communication with the server. Anything in "
         "your workflow that terminates the runner process, starves it for "
@@ -431,12 +431,13 @@ class RerunUnacquiredJobsTest(unittest.TestCase):
             self.BRANCH: {"object": {"sha": "a" * 40}}}
 
     def jobs(self, *jobs, attempt=1):
-        """Sets the attempt's jobs, each a name, a conclusion, and its
-        check run's annotation (None for none)."""
+        """Sets the attempt's jobs, each a name, a conclusion, its check
+        run's annotation (None for none), and its steps, if any."""
         listed = []
-        for number, (name, conclusion, note) in enumerate(jobs, 1):
+        for number, (name, conclusion, note, *steps) in enumerate(jobs, 1):
             listed.append({"id": number, "name": name,
-                           "conclusion": conclusion})
+                           "conclusion": conclusion,
+                           "steps": steps[0] if steps else []})
             self.responses[f"{BASE}/check-runs/{number}/annotations"] = (
                 [{"message": note}] if note else [])
         self.responses[f"{self.RUN}/attempts/{attempt}/jobs"] = {
@@ -472,7 +473,8 @@ class RerunUnacquiredJobsTest(unittest.TestCase):
             [f"{self.RUN}/rerun-failed-jobs"]))
 
     def test_a_job_whose_runner_was_lost_is_rerun(self):
-        lost = ("Build & Test / macos-26-intel", "failure", LOST)
+        name = "Build & Test / macos-26-intel"
+        lost = (name, "failure", LOST, LOST_STEPS)
         self.jobs(("Build & Test / ubuntu-26.04", "success", None), lost,
                   ("Sanitizers / macos-latest", "cancelled", UNACQUIRED))
         self.assertEqual(self.rerun(dry_run=False), (
@@ -481,6 +483,28 @@ class RerunUnacquiredJobsTest(unittest.TestCase):
         self.jobs(lost, ("Build & Test / OpenBSD 8.0", "failure",
                          "Process completed with exit code 8."))
         self.assertEqual(self.rerun(dry_run=False)[1], [])
+
+    def test_the_script_and_the_classifier_agree_on_a_lost_runner(self):
+        # Where they differ, a job waits for a rerun that does not come.
+        name = "Build & Test / macos-26-intel"
+        failed = [*LOST_STEPS[:2], dict(LOST_STEPS[2], conclusion="failure"),
+                  LOST_STEPS[3]]
+        for job, reruns in (
+                ((name, "failure", LOST, LOST_STEPS), True),
+                # GitHub has other words for it.
+                ((name, "failure", "The hosted runner encountered an error "
+                  "while running your job.", LOST_STEPS), True),
+                ((name, "failure", LOST, failed), False),
+                ((name, "failure", LOST, LOST_STEPS[:2]), False),
+                # The owner cancelled the run.
+                ((name, "cancelled", None, LOST_STEPS), False),
+                (("Report", "failure", LOST, LOST_STEPS), False)):
+            self.jobs(job)
+            self.assertEqual(bool(self.rerun(dry_run=False)[1]), reruns, job)
+            found = ci_failures.classify(
+                {"id": 1, "name": job[0], "conclusion": job[1],
+                 "steps": job[3]}, benchmark=job[0] == "Report") or {}
+            self.assertEqual(found.get("kind") == "runner", reruns, job)
 
     def test_the_benchmarks_report_and_its_verdict_check_do_not_count(self):
         # Run 50803078054's first two attempts: no runner took one Measure
