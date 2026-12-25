@@ -499,3 +499,9 @@
 - 2026-12-25 · #250 Design: Pub/sub · pace for publishers past a lagging reader cut from 256 ns + 1 ns/byte to 100 ns + 0.5 ns/byte · 100 bytes past a 1 MiB/s reader: 64.1k/s and 69.7k/s with 1 and 4 threads (Redis 57.0k), 0 of 100 readers closed at 20, 31 and 40 MiB/s
 - 2026-12-25 · #250 Design: Pub/sub · slow reader named as the fourth path below Redis · 1 MiB messages past a 15 MiB/s reader: 20.8/s with 1 and 4 threads (Redis 25.4 and 32.0)
 - 2026-12-25 · automation · next_step.py and review_loop.py must run from main, not from a pull request's branch · #250's branch has copies from before the design tags, which miscounted its rounds (1 of 3) until main's were run
+- 2026-12-25 · #250 · final check of the pub/sub design: LGTM at 5216beb, 3.1 to 3.3 verified · 0 must-fix, 1 should-fix and 4 nits accepted
+- 2026-12-25 · #250 · with appendfsync always and one thread, a subscriber with a full socket gets a message before the sync, through its write callback; Redis 8.12.2 does the same; phase 4 must handle it or say so · should-fix · about 0.7 s early with a sync slowed to 0.7 s, 3 of 3 runs on both servers
+- 2026-12-25 · #250 · running waiting publishers before the final save loses no acknowledged write · 313 stops at random moments, 81 under sanitizers, 0 lost, exit 0
+- 2026-12-25 · #250 · pace of 100 ns a delivery and 0.5 ns a byte past one slow reader, Xeon 8573C, 1 and 4 threads · 100 bytes: 66.0k and 70.2k messages/s (Redis 58.3k, 57.4k); 1 MiB: 21.0 and 21.0 (Redis 22.0, 27.0)
+- 2026-12-25 · #250 · after a client passes its output limit Redis stops its pipeline (processInputBuffer, CLIENT_CLOSE_ASAP); the prototype with 4 threads still runs what it has read · nit
+- 2026-12-25 · #250 · a test that needs a 51 KB pipeline in one read must send a 64 KiB request on that connection first · nit · without it 321 of 1,000 pairs ran, in Redis too
