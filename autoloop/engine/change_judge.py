@@ -15,7 +15,10 @@ a usage limit or the week's pace. A change that covers more than CLAUDE.md
 goes first: a server change often edits a sentence there. GitHub holds
 the state: each run the loop starts names the pull request and the key
 (change-eval.yml's run-name), so nothing is logged to count them. A run
-the owner starts by hand names no key and counts toward no cap. Flags give
+that a usage limit stopped has an artifact that says so and when the limit
+resets (LIMITED): it counts toward no cap, and its version is graded again
+after the reset. A run the owner starts by hand names no key and counts
+toward no cap either. Flags give
 the fix agent a step (review_step.open_flags), so these caps bound those
 steps too. No gate reads them.
 
@@ -34,6 +37,7 @@ import sys
 import eval_change
 from gh_rest import Rest, RestError
 import loop_paths
+import model_quota
 
 loop_paths.include(loop_paths.REVIEW, loop_paths.PROJECT)
 import review_step  # noqa: E402
@@ -43,6 +47,9 @@ WORKFLOW = "change-eval.yml"
 # A run the loop starts is called so (change-eval.yml's run-name).
 TITLE = "change-eval #{pr} {key}"
 _TITLE = re.compile(r"change-eval #([1-9][0-9]*) ([0-9a-f]{12})")
+# The artifact of each job that a usage limit stopped (change-eval.yml), with
+# the reset in Unix seconds, 0 when Claude did not say, and the job's number.
+LIMITED = re.compile(r"usage-limit-([0-9]{1,11})-[0-9]+")
 # Runs of the rubric for one grading: a judgment varies from run to run,
 # and two show whether a flag holds.
 ATTEMPTS = 2
@@ -79,8 +86,8 @@ def key(files):
 
 
 def started(runs):
-    """[(pull request, key, when)] for each grading the loop started: a
-    change-eval.yml run dispatched from main whose name carries a key."""
+    """[(pull request, key, when, run)] for each grading the loop started:
+    a change-eval.yml run dispatched from main whose name carries a key."""
     found = []
     for run in runs:
         match = _TITLE.fullmatch(run.get("display_title") or "")
@@ -88,21 +95,39 @@ def started(runs):
                 run.get("head_branch") == "main"):
             when = datetime.datetime.fromisoformat(
                 run["created_at"].replace("Z", "+00:00"))
-            found.append((int(match[1]), match[2], when))
+            found.append((int(match[1]), match[2], when, run))
     return found
 
 
-def choose(pulls, files_of, runs, now):
+def limited(rest, run, repository=REPOSITORY):
+    """When the usage limit resets that stopped this run: None for a run it
+    did not stop. A reset Claude did not say counts as FALLBACK after the
+    run's end."""
+    if run.get("status") != "completed":
+        return None
+    found = rest.get(f"repos/{repository}/actions/runs/{run['id']}"
+                     "/artifacts?per_page=100")
+    for artifact in found["artifacts"]:
+        match = LIMITED.fullmatch(artifact["name"])
+        if match:
+            ended = datetime.datetime.fromisoformat(
+                run["updated_at"].replace("Z", "+00:00"))
+            return (model_quota.reset_time(int(match[1]), ended) or
+                    ended + model_quota.FALLBACK)
+    return None
+
+
+def choose(pulls, files_of, runs, now, stopped=lambda run: None):
     """The grading to start, {"pr", "key", "head", "attempts"}, or None,
     and why. `pulls` are the pull requests the loop drives, in the order
     it handles them, which this keeps, but for one that changes only RULES
     of what the rubric covers: it waits until no other has a version to
     grade. `files_of(number)` lists one's changed files; `runs` are
-    change-eval.yml's latest runs."""
+    change-eval.yml's latest runs, of which `stopped` ones do not count."""
     graded = started(runs)
     day = now.astimezone(TOKYO).date()
-    today = sum(when.astimezone(TOKYO).date() == day
-                for _, _, when in graded)
+    today = sum(when.astimezone(TOKYO).date() == day and not stopped(run)
+                for _, _, when, run in graded)
     if today >= DAILY:
         return None, (f"{today} gradings started today, the most a day "
                       f"({DAILY})")
@@ -115,7 +140,8 @@ def choose(pulls, files_of, runs, now):
         version = key(files)
         if version is None:
             continue
-        keys = [name for pr, name, _ in graded if pr == number]
+        keys = [name for pr, name, _, run in graded
+                if pr == number and not stopped(run)]
         if version in keys:
             continue
         if len(keys) >= PER_PULL:
@@ -140,28 +166,45 @@ def changed_files(rest, number, repository=REPOSITORY):
 
 def pending(rest, now, limit=None, pace=None, repository=REPOSITORY,
             max_auto=1):
-    """choose() on what GitHub says now, and why; never while Claude
-    waits. `limit` says why a usage limit makes it wait, if one does:
-    GitHub is asked nothing then. `pace()` says why the week's pace does,
-    or None: reading the week's quota downloads a transcript, so it is
-    called only for a version to grade. None on any error: a grading never
-    fails a run."""
+    """choose() on what GitHub says now, why, and when a usage limit that
+    stopped a grading resets, in Unix seconds; never while Claude waits.
+    `limit` says why a usage limit makes it wait, if one does: GitHub is
+    asked nothing then. `pace()` says why the week's pace does, or None:
+    reading the week's quota downloads a transcript, so it is called only
+    for a version to grade. None on any error: a grading never fails a
+    run."""
     if limit:
-        return None, f"Claude waits: {limit}"
+        return None, f"Claude waits: {limit}", None
     try:
         pulls = rest.get_all(f"repos/{repository}/pulls?state=open")
         order, _ = review_step.handled(pulls, repository, max_auto)
         runs = rest.get(f"repos/{repository}/actions/workflows/{WORKFLOW}"
                         "/runs?event=workflow_dispatch&branch=main"
                         "&per_page=100")["workflow_runs"]
+        resets = {}
+
+        def stopped(run):
+            if run["id"] not in resets:
+                resets[run["id"]] = limited(rest, run, repository)
+            return resets[run["id"]]
+
         choice, why = choose(order, lambda number: changed_files(
-            rest, number, repository), runs, now)
+            rest, number, repository), runs, now, stopped)
     except (RestError, KeyError, TypeError, ValueError) as error:
-        return None, f"GitHub could not say: {error}"
-    ahead = pace() if choice and pace else None
+        return None, f"GitHub could not say: {error}", None
+    if not choice:
+        return None, why, None
+    due = f"#{choice['pr']} is due, but Claude waits: "
+    # The coordinator's log has no line for a grading's limit.
+    back = max(filter(None, resets.values()), default=now)
+    if back > now:
+        return None, due + ("a usage limit, until "
+                            f"{back.astimezone(TOKYO):%Y-%m-%d %H:%M} "
+                            "(Asia/Tokyo)"), int(back.timestamp())
+    ahead = pace() if pace else None
     if ahead:
-        return None, f"#{choice['pr']} is due, but Claude waits: {ahead}"
-    return choice, why
+        return None, due + ahead, None
+    return choice, why, None
 
 
 def main(argv=None):
@@ -176,7 +219,7 @@ def main(argv=None):
         print(key(changed_files(rest, arguments.pr)) or "")
         return 0
     now = datetime.datetime.now(datetime.timezone.utc)
-    choice, why = pending(rest, now, max_auto=2)
+    choice, why, _ = pending(rest, now, max_auto=2)
     print(json.dumps({"judge": choice, "why": why}, indent=1))
     return 0
 

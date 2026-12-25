@@ -141,6 +141,7 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              "autoloop/engine/improve_units.py",
              "autoloop/engine/loop_paths.py",
              "autoloop/engine/models.py",
+             "autoloop/engine/restart.py",
              loop_paths.PROJECT_PATH + "project.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.
@@ -154,8 +155,9 @@ GUARDED = "autoloop/engine/coordinator.py"
 # request and brief for the improve agent, compared by every statement
 # that defines or binds them (bindings()).
 GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
-          "STEP_ATTEMPTS", "DISPATCH_LIMIT", "MAX_AUTO", "ALERT_STREAK",
-          "capped", "protected_paths", "pull_facts", "improve_brief")
+          "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
+          "ALERT_STREAK", "keeps_turn", "capped", "protected_paths",
+          "pull_facts", "improve_brief")
 
 
 def clip(text, limit=TEXT):

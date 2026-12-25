@@ -6,6 +6,7 @@ Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """
 
 import datetime
+import itertools
 import os
 import sys
 import unittest
@@ -14,6 +15,7 @@ import unittest.mock
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import change_judge  # noqa: E402
+import model_quota  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
 UTC = datetime.timezone.utc
@@ -35,8 +37,16 @@ def pull(number, branch="feature", draft=False, labels=("auto-loop",)):
 
 def run(number, key, when=NOW, branch="main", event="workflow_dispatch"):
     return {"display_title": change_judge.TITLE.format(pr=number, key=key),
-            "head_branch": branch, "event": event,
-            "created_at": when.isoformat().replace("+00:00", "Z")}
+            "head_branch": branch, "event": event, "id": next(RUNS),
+            "status": "completed", "updated_at": github_time(when),
+            "created_at": github_time(when)}
+
+
+def github_time(when):
+    return when.isoformat().replace("+00:00", "Z")
+
+
+RUNS = itertools.count(1)
 
 
 class KeyTest(unittest.TestCase):
@@ -75,15 +85,25 @@ class StartedTest(unittest.TestCase):
                 {"display_title": "change-eval rubric main",
                  "head_branch": "main", "event": "workflow_dispatch",
                  "created_at": "2026-12-14T05:00:00Z"}]
-        self.assertEqual(change_judge.started(runs), [(226, "a" * 12, NOW)])
+        self.assertEqual(change_judge.started(runs),
+                         [(226, "a" * 12, NOW, runs[0])])
 
 
 class ChooseTest(unittest.TestCase):
-    def choose(self, pulls, runs=(), files=None, now=NOW):
+    def choose(self, pulls, runs=(), files=None, now=NOW, stopped=()):
         files = files or {}
         return change_judge.choose(
             pulls, lambda number: files.get(number, [AGENT]), list(runs),
-            now)
+            now, lambda one: one["id"] in stopped)
+
+    def test_a_run_that_a_limit_stopped_counts_for_nothing(self):
+        version = change_judge.key([AGENT])
+        runs = [run(9, version) for _ in range(max(change_judge.DAILY,
+                                                   change_judge.PER_PULL))]
+        self.assertIsNone(self.choose([pull(9)], runs)[0])
+        choice, _ = self.choose([pull(9)], runs,
+                                stopped={one["id"] for one in runs})
+        self.assertEqual((choice["pr"], choice["key"]), (9, version))
 
     def test_the_first_ready_pull_request_with_an_ungraded_version(self):
         version = change_judge.key([AGENT])
@@ -182,7 +202,33 @@ class PendingTest(unittest.TestCase):
                   {"workflow_runs": list(runs)}}
         for item in pulls:
             answer[f"{self.BASE}/pulls/{item['number']}/files"] = [AGENT]
+        for one in runs:
+            answer[f"{self.BASE}/actions/runs/{one['id']}/artifacts"] = {
+                "artifacts": [{"name": name} for name in
+                              ("transcript", *one.get("artifacts", ()))]}
         return answer
+
+    def test_a_grading_a_limit_stopped_is_repeated_after_the_reset(self):
+        version = change_judge.key([AGENT])
+        reset = NOW + datetime.timedelta(hours=2)
+        for name, back in (
+                (f"usage-limit-{int(reset.timestamp())}-1", reset),
+                # Claude did not say when: the usual wait after its end.
+                ("usage-limit-0-0", NOW + model_quota.FALLBACK)):
+            stopped = dict(run(9, version), artifacts=[name])
+            rest = FakeRest(self.responses([pull(9)], [stopped]))
+            choice, why, at = change_judge.pending(rest, NOW)
+            self.assertIsNone(choice)
+            self.assertIn("#9 is due, but Claude waits: a usage limit", why)
+            self.assertEqual(at, int(back.timestamp()))
+            choice, _, at = change_judge.pending(rest, back)
+            self.assertEqual((choice["pr"], choice["key"], at),
+                             (9, version, None))
+        # One that runs has not said yet, and is not started twice.
+        for one in (run(9, version), dict(stopped, status="in_progress")):
+            rest = FakeRest(self.responses([pull(9)], [one]))
+            self.assertEqual(change_judge.pending(rest, NOW), (
+                None, "no ungraded change to the agents", None))
 
     def test_it_takes_the_loops_order_and_asks_main_dispatches(self):
         # Fixes first, then opted-in pull requests, then the oldest auto/
@@ -192,18 +238,18 @@ class PendingTest(unittest.TestCase):
         pulls = [fork, pull(5, "auto/2026-12-14-implement-1", labels=()),
                  pull(6), pull(4, "auto/fix-ci-cb27a00", labels=())]
         rest = FakeRest(self.responses(pulls))
-        choice, _ = change_judge.pending(rest, NOW, max_auto=2)
+        choice, _, _ = change_judge.pending(rest, NOW, max_auto=2)
         self.assertEqual(choice["pr"], 4)
         self.assertIn(f"{self.BASE}/actions/workflows/change-eval.yml/runs"
                       "?event=workflow_dispatch&branch=main&per_page=100",
                       rest.paths)
         rest = FakeRest(self.responses(pulls, [run(4, choice["key"])]))
-        choice, _ = change_judge.pending(rest, NOW, max_auto=2)
+        choice, _, _ = change_judge.pending(rest, NOW, max_auto=2)
         self.assertEqual(choice["pr"], 6)
 
     def test_it_asks_github_nothing_during_a_usage_limit(self):
         rest = FakeRest(error=AssertionError("asked GitHub"))
-        choice, why = change_judge.pending(rest, NOW, limit="a usage limit")
+        choice, why, _ = change_judge.pending(rest, NOW, limit="a usage limit")
         self.assertIsNone(choice)
         self.assertEqual(why, "Claude waits: a usage limit")
         self.assertEqual(rest.paths, [])
@@ -214,23 +260,23 @@ class PendingTest(unittest.TestCase):
         for pulls, runs in (([], []), ([pull(9, draft=True)], []),
                             ([pull(9)], [run(9, version)])):
             pace = unittest.mock.Mock(return_value="the week's quota")
-            choice, why = change_judge.pending(
+            choice, why, _ = change_judge.pending(
                 FakeRest(self.responses(pulls, runs)), NOW, pace=pace)
             self.assertIsNone(choice)
             self.assertEqual(why, "no ungraded change to the agents")
             pace.assert_not_called()
         rest = FakeRest(self.responses([pull(9)]))
-        choice, why = change_judge.pending(rest, NOW, pace=pace)
+        choice, why, _ = change_judge.pending(rest, NOW, pace=pace)
         self.assertIsNone(choice)
         self.assertEqual(why, "#9 is due, but Claude waits: the week's "
                          "quota")
         pace.assert_called_once_with()
-        choice, _ = change_judge.pending(rest, NOW, pace=lambda: None)
+        choice, _, _ = change_judge.pending(rest, NOW, pace=lambda: None)
         self.assertEqual(choice["pr"], 9)
 
     def test_an_answer_github_cannot_give_starts_nothing(self):
         rest = FakeRest(error=RestError("gh api: HTTP 404"))
-        choice, why = change_judge.pending(rest, NOW)
+        choice, why, _ = change_judge.pending(rest, NOW)
         self.assertIsNone(choice)
         self.assertIn("GitHub could not say", why)
 

@@ -800,14 +800,32 @@ Before committing, run the relevant build and tests.
   (`autoloop/engine/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
   progress before it clears the coordinator alert.
-- A usage limit does not lose the work of the fix, design and research
-  agents (`unfinished.AGENTS`). The job keeps what they had not pushed,
-  committed or not, and a record of what they ran, as the artifact
-  `unfinished`. The next run of the same step gets it back with a note in
-  its brief (`coordinator.unfinished`), unless a review ran since or its
-  pull request is open. When that fails, it starts over. The review agents
-  always start over: a review judges the change as it is now. So does the
-  improve agent, whose weekly turn no limit has stopped yet.
+- GitHub's schedule is hours late, so a step that waits for the quota has
+  `restart.py` start `resume.yml`, which sleeps until the reset and starts
+  the loop again. It never calls Claude. A usage limit leaves the agent's
+  job green; any other failure must still fail it.
+- A fix, design or research agent (`unfinished.AGENTS`) that stops before
+  it is done loses no work. The job keeps what it had not pushed, committed
+  or not, and a record of what it ran, as the artifact `unfinished`. The
+  next run of the same step gets it back with a note in its brief
+  (`coordinator.unfinished`), unless a review ran since or its pull request
+  is open. When that fails, it starts over. The review agents always start
+  over: a review judges the change as it is now. So does the improve agent.
+- Such a run keeps its turn: the next research turn has the same focus,
+  phase or design. When the agent said so itself (`done: false`, outcome
+  `unfinished`), the next run starts at once and the day's failures do not
+  grow. The third stop in a row on the same work (`stops` in its log line)
+  is `no-progress` and ends the turn (`coordinator.STOPS`). An agent with
+  nothing to go on from reports `done: true`, or it is started again for
+  nothing. The owner's release of a pull request starts the count again.
+- An agent's GitHub token expires after an hour, so every brief tells it to
+  push and post within 50 minutes (`TOKEN_RULE`). When GitHub refuses the
+  token or the push of an agent whose work is saved (outcome `refused`), the
+  next run starts at once, ahead of the week's pace and of the steps that
+  wait for it, and it is no failed attempt. Every further one in a row on
+  the same commit is, also under the `auto-research-retry` label, which a
+  refusal leaves on (`since_retry`). The priority ends once another agent
+  has worked on the pull request.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
   limit, except on a pull request the owner released (`retry`). Decide

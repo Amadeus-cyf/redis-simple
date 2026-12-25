@@ -1230,7 +1230,35 @@ class WorkflowTest(unittest.TestCase):
         conditions = [line.strip() for line in again.splitlines()
                       if line.strip().startswith("if:")]
         self.assertEqual(
-            conditions, ["if: steps.claude.outputs.structured_output == ''"])
+            conditions, ["if: steps.claude.outputs.structured_output == '' "
+                         "&& steps.usage.outputs.limit != 'true'"])
+
+    def test_a_usage_limit_is_no_failure_and_no_scorecard(self):
+        judge, score = self.jobs["judge"], self.jobs["score"]
+        order = [judge.index(f"name: {name}\n") for name in (
+            "Grade the change", "Tell a usage limit from a failure",
+            "Grade again, since the first gave no answer",
+            "Tell a usage limit from a failure again",
+            "Say when the usage limit resets",
+            "Fail without an answer, unless a usage limit was the reason")]
+        self.assertEqual(order, sorted(order))
+        # The script is copied before the evaluator leaves the disk.
+        self.assertLess(judge.index('model_quota.py "${RUNNER_TEMP}/"'),
+                        judge.index("rm -rf evaluator"))
+        # change_judge.py finds the run by this artifact.
+        name = ("usage-limit-${{ steps.limit.outputs.reset }}-"
+                "${{ strategy.job-index }}")
+        self.assertIn(f"          name: {name}\n", judge)
+        for reset in ("0", "1798199400"):
+            self.assertEqual(change_judge.LIMITED.fullmatch(name.replace(
+                "${{ steps.limit.outputs.reset }}", reset).replace(
+                    "${{ strategy.job-index }}", "3"))[1], reset)
+        failing = self.step("Fail without an answer, unless a usage limit "
+                            "was the reason")
+        self.assertIn("steps.limit.outputs.reset == ''", failing)
+        self.assertIn('[[ "${LIMITED}" == true ]]', score)
+        self.assertIn("needs.score.outputs.limited != 'true' || "
+                      "inputs.key == ''", self.jobs["publish"])
 
     def test_the_commands_it_runs_are_the_scripts(self):
         for command in ("eval_change.py subject", "eval_change.py matrix",

@@ -247,6 +247,8 @@ jobs:
       report: ${{ steps.claude.outputs.structured_output }}
       usage_limit: ${{ steps.usage.outputs.limit }}
       usage_reset: ${{ steps.usage.outputs.reset }}
+      saved: ${{ steps.unfinished.outputs.saved }}
+      refused: ${{ steps.unfinished.outputs.refused }}
       # claude-code-action ends successfully without starting Claude when
       # it skips a run, as it does for a workflow file that differs from
       # main's, so Record tells a run from a skip by the transcript.
@@ -284,7 +286,7 @@ jobs:
         with:
           name: plan
           path: ${{ runner.temp }}/plan
-      # What a usage limit kept an earlier run of this step from pushing
+      # What an earlier run of this step had not pushed when it stopped
       # (unfinished.py). Without it, or when a step here fails, the agent
       # starts over.
       - name: Take the work of an earlier run
@@ -317,6 +319,8 @@ jobs:
       # next scheduled run.
       - name: Run the agent
         id: claude
+        # The job's last step fails it, unless a usage limit was the reason.
+        continue-on-error: true
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         env:
           CLAUDE_BRANCH: ${{ needs.decide.outputs.branch }}
@@ -360,10 +364,13 @@ jobs:
       # copy of the script, as above: the agent may have changed this one.
       - name: Keep the work that is not pushed
         id: unfinished
-        if: always() && steps.usage.outputs.limit == 'true'
+        if: >-
+          always() && steps.claude.outputs.execution_file != '' &&
+          fromJSON(steps.claude.outputs.structured_output || '{}').done != true
         continue-on-error: true
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+          LIMIT: ${{ steps.usage.outputs.limit }}
         run: |
           git show "${GITHUB_SHA}:autoloop/engine/unfinished.py" | python3 -I - save \
             --plan "${RUNNER_TEMP}/plan/plan.json" --transcript "${TRANSCRIPT}" \
@@ -376,6 +383,19 @@ jobs:
           path: ${{ runner.temp }}/unfinished/
           retention-days: 14
           overwrite: true
+      # A usage limit is no failure: Record has the loop started again once
+      # the quota is back (restart.py).
+      - name: Fail unless a usage limit stopped the agent
+        if: always() && steps.claude.outcome == 'failure'
+        env:
+          LIMIT: ${{ steps.usage.outputs.limit }}
+        run: |
+          if [[ "${LIMIT}" == true ]]; then
+            echo "::notice title=Usage limit::Claude's quota is used up. The step goes on after the reset."
+          else
+            echo "::error::The agent's run failed: see its step above"
+            exit 1
+          fi
 
   # The other agent's step, beside the first on another pull request
   # (coordinator.plan_second): the review agent reviews one while the
@@ -404,6 +424,8 @@ jobs:
       report: ${{ steps.claude.outputs.structured_output }}
       usage_limit: ${{ steps.usage.outputs.limit }}
       usage_reset: ${{ steps.usage.outputs.reset }}
+      saved: ${{ steps.unfinished.outputs.saved }}
+      refused: ${{ steps.unfinished.outputs.refused }}
       # claude-code-action ends successfully without starting Claude when
       # it skips a run, as it does for a workflow file that differs from
       # main's, so Record tells a run from a skip by the transcript.
@@ -466,6 +488,8 @@ jobs:
       # next scheduled run.
       - name: Run the agent
         id: claude
+        # The job's last step fails it, unless a usage limit was the reason.
+        continue-on-error: true
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         env:
           CLAUDE_BRANCH: ${{ needs.decide.outputs.branch_2 }}
@@ -509,10 +533,13 @@ jobs:
       # copy of the script, as above: the agent may have changed this one.
       - name: Keep the work that is not pushed
         id: unfinished
-        if: always() && steps.usage.outputs.limit == 'true'
+        if: >-
+          always() && steps.claude.outputs.execution_file != '' &&
+          fromJSON(steps.claude.outputs.structured_output || '{}').done != true
         continue-on-error: true
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+          LIMIT: ${{ steps.usage.outputs.limit }}
         run: |
           git show "${GITHUB_SHA}:autoloop/engine/unfinished.py" | python3 -I - save \
             --plan "${RUNNER_TEMP}/plan/plan-2.json" --transcript "${TRANSCRIPT}" \
@@ -525,6 +552,19 @@ jobs:
           path: ${{ runner.temp }}/unfinished/
           retention-days: 14
           overwrite: true
+      # A usage limit is no failure: Record has the loop started again once
+      # the quota is back (restart.py).
+      - name: Fail unless a usage limit stopped the agent
+        if: always() && steps.claude.outcome == 'failure'
+        env:
+          LIMIT: ${{ steps.usage.outputs.limit }}
+        run: |
+          if [[ "${LIMIT}" == true ]]; then
+            echo "::notice title=Usage limit::Claude's quota is used up. The step goes on after the reset."
+          else
+            echo "::error::The agent's run failed: see its step above"
+            exit 1
+          fi
 
   # Exactly one review slot, even when a fixer works in parallel.
   review_input:
@@ -602,6 +642,8 @@ jobs:
         run: python3 autoloop/engine/review-fix/claude_review.py prompt
       - name: Inspect the change without publication access
         id: claude
+        # The job's last step fails it, unless a usage limit was the reason.
+        continue-on-error: true
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           github_token: ${{ github.token }}
@@ -629,12 +671,26 @@ jobs:
         env:
           TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
         run: python3 -I autoloop/engine/model_quota.py >> "$GITHUB_OUTPUT"
+      # A usage limit is no failure: Record has the loop started again once
+      # the quota is back (restart.py).
+      - name: Fail unless a usage limit stopped the review
+        if: always() && steps.claude.outcome == 'failure'
+        env:
+          LIMIT: ${{ steps.usage.outputs.limit }}
+        run: |
+          if [[ "${LIMIT}" == true ]]; then
+            echo "::notice title=Usage limit::Claude's quota is used up. The step goes on after the reset."
+          else
+            echo "::error::The review failed: see its step above"
+            exit 1
+          fi
 
   review_post:
     name: Publish checked Claude review
     needs: [decide, review_input, reviewer]
     if: >-
       needs.reviewer.outputs.ran == 'true' &&
+      needs.reviewer.outputs.usage_limit != 'true' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1
     environment:
       name: agents
@@ -847,6 +903,8 @@ jobs:
             ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.ran || 'false') ||
                needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' &&
                needs.codex.outputs.stale != 'true' && 'true' || needs.agent.outputs.ran }}
+          SAVED: ${{ needs.agent.outputs.saved }}
+          REFUSED: ${{ needs.agent.outputs.refused }}
           CODEX_STALE: ${{ needs.codex.outputs.stale }}
           DISPATCHED: ${{ steps.dispatch.outcome }}
           REPORT: >-
@@ -892,6 +950,8 @@ jobs:
           AGENT_RAN: >-
             ${{ needs.decide.outputs.review_slot == '2' && (needs.reviewer.outputs.ran || 'false') ||
                needs.agent_2.outputs.ran }}
+          SAVED: ${{ needs.agent_2.outputs.saved }}
+          REFUSED: ${{ needs.agent_2.outputs.refused }}
           DISPATCHED: ''
           REPORT: >-
             ${{ needs.decide.outputs.review_slot == '2' && (needs.review_post.outputs.report) ||
@@ -1027,6 +1087,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run auto-review-fix.yml --ref main -f kind=auto -f "hint=after run ${GITHUB_RUN_ID}"
+      - name: Go on with a research turn whose push GitHub refused
+        if: inputs.loop == 'research' && steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 autoloop/engine/restart.py now --plan "${RUNNER_TEMP}/plan/plan.json"
+      # GitHub's schedule alone would find the reset hours late.
+      - name: Have the loop started again when the quota is back
+        if: (steps.record.outputs.quota_back != '' || steps.record_2.outputs.quota_back != '') && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACK_1: ${{ steps.record.outputs.quota_back }}
+          BACK_2: ${{ steps.record_2.outputs.quota_back }}
+        run: |
+          until="${BACK_1:-0}"
+          if [[ "${BACK_2:-0}" -gt "${until}" ]]; then until="${BACK_2}"; fi
+          python3 autoloop/engine/restart.py later --plan "${RUNNER_TEMP}/plan/plan.json" --until "${until}"
       - name: Fail when the owner could not be told
         if: steps.notice.outcome == 'failure' || steps.notice_2.outcome == 'failure'
         run: |

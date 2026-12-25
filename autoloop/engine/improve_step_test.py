@@ -172,6 +172,12 @@ class ForbiddenTest(unittest.TestCase):
         self.assertNotEqual(raised, COORDINATOR)
         self.assertEqual(improve_step.forbidden(files, raised, COORDINATOR),
                          ["coordinator.DAILY_AGENT_CAP"])
+        # So does a cap that is not a number of its own.
+        longer = COORDINATOR.replace("STOPS = STEP_ATTEMPTS - 1",
+                                     "STOPS = 50")
+        self.assertNotEqual(longer, COORDINATOR)
+        self.assertEqual(improve_step.forbidden(files, longer, COORDINATOR),
+                         ["coordinator.STOPS"])
         # A value that is no longer a literal counts as changed too.
         computed = COORDINATOR.replace(CAP, "DAILY_AGENT_CAP = 6 * 2\n")
         self.assertEqual(improve_step.forbidden(files, computed, COORDINATOR),
@@ -205,7 +211,7 @@ class ForbiddenTest(unittest.TestCase):
             files, COORDINATOR + "\nfrom x import *\n", COORDINATOR),
             sorted(f"coordinator.{name}" for name in improve_step.GUARDS))
         # The function that applies a limit counts as the limit does.
-        for name in ("protected_paths", "capped"):
+        for name in ("protected_paths", "capped", "keeps_turn"):
             body = COORDINATOR.split(f"\ndef {name}(", 1)[1].split(
                 "\n\n\n", 1)[0]
             off = COORDINATOR.replace(body, body.split(":\n", 1)[0] +

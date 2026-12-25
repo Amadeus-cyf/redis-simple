@@ -28,6 +28,10 @@ on:
         description: 'A large Redis feature to design, such as "replication", or an approved design to go on with'
         type: string
         default: ''
+      resume:
+        description: 'Go on with the last turn if it still has to be done (restart.py starts this)'
+        type: boolean
+        default: false
 
 # One research run at a time; a newer fire replaces one waiting, and each
 # plans again from GitHub. The review loop runs beside it (automation.yml).
@@ -60,5 +64,5 @@ jobs:
     with:
       loop: research
       mode: ${{ vars.AUTO_RESEARCH_MODE }}
-      kind: ${{ github.event_name == 'workflow_dispatch' && 'scheduled' || 'auto' }}
+      kind: ${{ inputs.resume && 'resume' || github.event_name == 'workflow_dispatch' && 'scheduled' || 'auto' }}
       hint: ${{ inputs.design && format('design:{0}', inputs.design) || inputs.improve && 'improve' || '' }}

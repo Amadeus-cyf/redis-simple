@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""Keeps the work of an agent that a usage limit stopped, for the next run
-of the same step to go on from.
+"""Keeps the work of an agent that was not done when it stopped, for the
+next run of the same step to go on from.
 
-An agent's runner is gone once its job ends, and with it what the agent had
-not pushed. So automation.yml runs this around the agents in AGENTS:
+An agent stops early at a usage limit, when GitHub refuses its token (which
+expires after an hour) or its push, or when the time for pushing is over.
+Its runner is gone once its job ends, and with it what it had not pushed.
+So automation.yml runs this around the agents in AGENTS:
 
-  save     after a usage limit: a branch `unfinished/<n>` for each worktree
-           and each other local branch with something that main and the
-           pushed branches lack, a worktree's last commit holding what was
-           not committed, and a record of what the agent said, ran and saw.
-           They are one artifact, `unfinished`.
+  save     after an agent that did not report `done`: a branch
+           `unfinished/<n>` for each worktree and each other local branch
+           with something that main and the pushed branches lack, a
+           worktree's last commit holding what was not committed, and a
+           record of what the agent said, ran and saw. They are one
+           artifact, `unfinished`. It also says whether GitHub
+           had refused the last thing the agent sent (refused): then
+           the next run starts at once, with a new token.
   restore  before the agent, when coordinator.unfinished finds such a run
            of its step: brings the branches back and adds to the brief how
            to go on. When that fails, the agent starts over.
 
-What an earlier save held is kept beside the new, so a second limit loses
+What an earlier save held is kept beside the new, so a second stop loses
 nothing either, apart from a branch that the agent has since pushed or
 deleted. The review agents are not here: a review is read and posted in one
 go, and it has to judge the change as it is now. Nor is auto-improve, which
@@ -57,6 +62,82 @@ def git(folder, *arguments, index=None):
         capture_output=True, text=True).stdout.strip("\n")
 
 
+# What git and gh say when GitHub does not take the token or the push. A push
+# that is only behind (a "[rejected]" one) is the agent's to solve.
+REFUSAL = re.compile(
+    r"Bad credentials|Invalid username or token|\[remote rejected\]|"
+    r"Authentication failed for|refusing to allow|"
+    r"The requested URL returned error: 40[13]")
+# Text in a command: a heredoc's lines, and a quoted string, with the
+# `bash -c` that would run it. A comment or a `\'` opens no string.
+HEREDOC = re.compile(r"<<-?[ \t]*([\"']?)([A-Za-z_]\w*)\1([^\n]*)\n"
+                     r"(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", re.DOTALL)
+QUOTED = re.compile(r"""\\.|(?<!\S)#[^\n]*|(\b(?:ba)?sh\s+-\w*c\s+)?"""
+                    r"""('[^']*'|"(?:\\.|[^"\\])*")""", re.DOTALL)
+# A command that sends, not text that names one: nothing quoted comes before
+# it, and `push` is git's own subcommand.
+STARTS = r"(?:^|[;&|(])[^\n;&|(\"']*"
+PUSHES = re.compile(STARTS + r"\bgit(?:\s+-(?:[Cc]\s+)?\S+)*\s+push\b",
+                    re.MULTILINE)
+ASKS = re.compile(STARTS + r"\bgh\s+(?:api|pr|issue)\b", re.MULTILINE)
+
+
+def without_text(command):
+    """A shell command without the text in it, so that a message or a file
+    that names a push is not taken for one. What the shell runs inside a
+    string stays: a substitution, and what `bash -c` gets."""
+    def shown(found):
+        shell, text = found.groups()
+        if text is None:
+            return " "
+        if shell:
+            return f"({text[1:-1]})"
+        runs = text[0] == '"' and re.search(r"\$\(.*\)|\$\(.*", text,
+                                            re.DOTALL)
+        return runs[0] if runs else "_"
+    return QUOTED.sub(shown, HEREDOC.sub(r"\3", command))
+
+
+def parts(event):
+    """What a transcript's event says, calls and got back: nothing for one
+    whose message is only a text, such as a denied permission's."""
+    message = event.get("message") if isinstance(event, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return content if isinstance(content, list) else []
+
+
+def refused(events):
+    """Whether GitHub had refused the agent when it stopped: a later push
+    that went through got over any refusal, and an answer to `gh` only over
+    one of `gh`, since a token that may read may still not push."""
+    asked, last = {}, None      # last: what was refused, "push" or "ask"
+    for event in events if isinstance(events, list) else []:
+        for part in parts(event):
+            if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                command = without_text(
+                    str((part.get("input") or {}).get("command")))
+                if PUSHES.search(command):
+                    asked[part["id"]] = "push"
+                elif ASKS.search(command):
+                    asked[part["id"]] = "ask"
+            elif (part.get("type") == "tool_result" and
+                  part.get("tool_use_id") in asked):
+                kind = asked[part["tool_use_id"]]
+                if REFUSAL.search(result_text(part)):
+                    last = "push" if "push" in (kind, last) else "ask"
+                elif kind == "push" or last == "ask":
+                    last = None
+    return last is not None
+
+
+def result_text(part):
+    """A tool result's text."""
+    text = part.get("content")
+    if isinstance(text, list):
+        return "\n".join(str(one.get("text", "")) for one in text)
+    return str(text or "")
+
+
 def worktrees(repo):
     """[(folder, its branch or "")] of a repository, itself included."""
     found = []
@@ -85,8 +166,10 @@ def snapshot(folder, others=()):
             left_out.append(name)
     with tempfile.TemporaryDirectory() as temporary:
         index = Path(temporary) / "index"
-        shutil.copyfile(folder / git(folder, "rev-parse", "--git-path",
-                                     "index"), index)
+        # With its time: git takes an edit of the same size, made in the
+        # second of the last checkout, for none when the index is newer.
+        shutil.copy2(folder / git(folder, "rev-parse", "--git-path",
+                                  "index"), index)
         git(folder, "add", "--all", "--", ".",
             *(f":(exclude,top,literal){name}" for name in left_out + inside),
             index=index)
@@ -139,8 +222,7 @@ def record(events):
     for event in events if isinstance(events, list) else []:
         if not isinstance(event, dict) or event.get("parent_tool_use_id"):
             continue            # a subagent's own: its answer comes below
-        content = (event.get("message") or {}).get("content")
-        for part in content if isinstance(content, list) else []:
+        for part in parts(event):
             kind, given = part.get("type"), part.get("input") or {}
             if kind == "text" and event.get("type") == "assistant":
                 lines.append(part["text"])
@@ -148,6 +230,9 @@ def record(events):
                 name = asked[part["id"]] = part["name"]
                 if name == "Bash":
                     lines.append("$ " + cut(str(given.get("command")), 4000))
+                elif name == "StructuredOutput":
+                    lines.append("[its report] " + cut(json.dumps(
+                        given, ensure_ascii=False, indent=1), 20000))
                 elif name == "Write":
                     lines.append(f"[wrote {given.get('file_path')}]\n" +
                                  cut(str(given.get("content")), 20000))
@@ -155,12 +240,10 @@ def record(events):
                     lines.append(f"[{name}] " + cut(json.dumps(
                         given, ensure_ascii=False), 400))
             elif kind == "tool_result":
-                said = part.get("content")
-                if isinstance(said, list):
-                    said = "\n".join(str(one.get("text", "")) for one in said)
+                text = result_text(part)
                 name = asked.get(part.get("tool_use_id"))
-                if name in ("Bash", "Agent", "Task") and said:
-                    lines.append("> " + cut(str(said), 1500, 1500).replace(
+                if name in ("Bash", "Agent", "Task") and text:
+                    lines.append("> " + cut(text, 1500, 1500).replace(
                         "\n", "\n> "))
     return "\n\n".join(lines)[-RECORD:]
 
@@ -231,19 +314,29 @@ def save(arguments):
     else:
         bundle.unlink(missing_ok=True)      # an earlier save's
     events = json.loads(Path(arguments.transcript).read_text())
+    limit, no_entry = os.environ.get("LIMIT") == "true", refused(events)
     (into / f"{number}.md").write_text(record(events) + "\n")
     work["runs"].append({key: plan.get(key) for key in (
         "time", "action", "pr", "head", "branch")} | {
-            "record": f"{number}.md", "run": os.environ.get("GITHUB_RUN_ID")})
+            "record": f"{number}.md", "run": os.environ.get("GITHUB_RUN_ID"),
+            "why": "limit" if limit else "refused" if no_entry else ""})
     listed.write_text(json.dumps(work, indent=1) + "\n")
     print("saved=true")
+    if no_entry:
+        print("refused=true")
+
+
+STOPPED = {
+    "limit": "A usage limit stopped an earlier run of this step.",
+    "refused": "GitHub refused the token or the push of an earlier run of "
+               "this step before it was done. Your token is new.",
+    "": "An earlier run of this step stopped before it was done."}
 
 
 GO_ON = """
 ## Go on from an earlier run
 
-A usage limit stopped an earlier run of this step. Its work is here. Go on
-from it instead of starting over:
+{why} Its work is here. Go on from it instead of starting over:
 
 {work}
 
@@ -252,6 +345,9 @@ from it instead of starting over:
 - **What it pushed, posted or opened is still there.** Look at `{branch}`
   and at GitHub before you do any of it again. When it had opened the pull
   request of this step, do not open a second one: report that one.
+- **Send first what was only waiting to be sent:** finished commits, and
+  posts that the earlier run wrote but could not make. Its record ends with
+  its report.
 - **This is a new runner.** Builds, other files outside the repository and
   running programs are gone. Two numbers that are compared have to come from
   one machine, so measure both again when you need a new one.
@@ -296,8 +392,9 @@ def restore(arguments):
              f"and is {(plan.get('head') or '')[:12]} now: put the work on "
              "the new head. ")
     with open(arguments.brief, "a", encoding="utf-8") as file:
-        file.write(GO_ON.format(work="\n".join(lines), moved=moved,
-                                branch=last["branch"]))
+        file.write(GO_ON.format(
+            why=STOPPED[last.get("why") or ""], work="\n".join(lines),
+            moved=moved, branch=last["branch"]))
 
 
 def main(argv=None):
