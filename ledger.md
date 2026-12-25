@@ -538,3 +538,12 @@
 - 2026-12-26 · #265 · cause found: ci.yml's `xargs -n1 git fetch --depth=1` races with git's background maintenance ("shallow file has changed since we read it") once there are many commits · 5 commits 6/6 pass, 17 commits 0/6, 27 commits 0/6, one fetch of 27 6/6; needs the owner's edit of ci.yml line 214
 - 2026-12-26 · #265 · rehearsal of the first weekly cases run on this repository · 15 candidates (7 missed, 3 caught, 5 clean) at 403 requests, 12 kept, all 40 test files pass with them
 - 2026-12-26 · #265 · evidence for corrected pull requests holds only the hunks at the change's lines · the five corrected by #152: 272,252 characters of patch to 6,858-23,825 of evidence, under the 60,000 limit
+- 2026-12-26 · #264 · round 1's points 1.1 to 1.7 verified in 6610e54 and 86036cd · 7 of 7, 1,177 unit tests pass, 19 of 20 broken conditions caught
+- 2026-12-26 · #264 · `done: false` starts the same step again at once, and no brief says so: a turn with nothing left to do runs three times in simulation · should-fix
+- 2026-12-26 · #264 · the new cap `STOPS` is missing from `improve_step.GUARDS`: `forbidden()` reports nothing for `STOPS = 50` · should-fix
+- 2026-12-26 · #264 · the owner's release keeps `stops` at 3, so two more stops the same day reach the cap of 3 failures that holds every agent · nit
+- 2026-12-26 · #264 · a refused fix still skips the week's pace after a later review of the same pull request · nit
+- 2026-12-26 · #264 · a `fix-flake` run that ends `refused` or `unfinished` goes on only the next day · nit
+- 2026-12-26 · #264 · a commit message that contains the word push clears a refused push in `unfinished.refused` · nit
+- 2026-12-26 · #264 · no test covers `action not in RESEARCH_ACTIONS` in `plan()`: 184 coordinator tests pass without it · nit
+- 2026-12-26 · #264 · the description does not mention the outcome `unfinished` · nit
