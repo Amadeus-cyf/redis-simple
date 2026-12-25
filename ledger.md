@@ -560,3 +560,5 @@
 - 2026-12-26 · #265 · eval_cases.py waits: GitHub re-runs a run for 30 days only, so `due` fails at every fire once an unsuccessful last run is older · nit
 - 2026-12-26 · #265 · eval_cases.py make_way: no test covers its call in brief, and the doubt job lacks it · nit, 17 of 18 seeded mistakes caught
 - 2026-12-26 · #265 · the description counts 18 new tests where eval_cases_test.py has 27 · nit
+- 2026-12-26 · #267 · round 1 answered: the owner's a29461c fixes all four points, checked with no further push, marked ready for round 2 · 4 of 4 fixed; 1,178 tests pass merged with main 9ce98e9; 3 of 3 recorded lost jobs read as runner by both the script and the classifier
+- 2026-12-26 · #267 · cause found: main's classifier takes a lost macOS Intel runner for a failed step named None, so next_step.py picks fix-flake for it until #267 merges · 2 runs in 7 days (eval-model-input, quota-restart); the quota-restart one, 51790668131, confirmed as a lost runner
