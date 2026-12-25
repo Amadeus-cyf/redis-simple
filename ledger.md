@@ -518,3 +518,13 @@
 - 2026-12-26 · #264 · a refusal that never goes away alternates refused and no-progress before the step is held · nit · 6 agent runs instead of 3
 - 2026-12-26 · #264 · a successful gh read after a rejected push hides the refusal · nit · simulated
 - 2026-12-26 · #264 · a Sunday improve turn that resumes on Monday becomes a research turn · nit · restart.py passes improve only for the owner's hint
+- 2026-12-26 · #265 · eval_review_test.py still counts all review tasks, so any cases/ pull request fails CI (14 or 36 != 12) · must-fix
+- 2026-12-26 · #265 · a weekly run ignores a cases/ pull request that is still open; merging both exceeds MOST (11 bug, 5 clean against 8 and 4) and turns main red · must-fix
+- 2026-12-26 · #265 · real-cases.yml is missing from coordinator.PROTECTED, HARD_RULES and routine-prompt.md · must-fix
+- 2026-12-26 · #265 · ModelTest names its workflows by hand, so a new one's model and action build go unchecked · should-fix
+- 2026-12-26 · #265 · no check that REVIEW_PUBLISH_TOKEN is set before two agent runs of up to 5 h each · should-fix
+- 2026-12-26 · #265 · no test compares a real task's change.diff with the real change, and a read-only review cannot · should-fix
+- 2026-12-26 · #265 · a clean real task stays clean after main corrects its change · should-fix
+- 2026-12-26 · #265 · vet and keep let a writer's extra files into the pull request · should-fix
+- 2026-12-26 · #265 · operations.md and autoloop/README.md do not mention real-cases.yml or REAL_CASES · should-fix
+- 2026-12-26 · #265 · the finder's first run makes 502 GitHub requests in 3 minutes with no limit, of 1,000 an hour for the repository · nit
