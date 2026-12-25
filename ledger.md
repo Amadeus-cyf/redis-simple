@@ -573,3 +573,6 @@
 - 2026-12-26 · #264 · Round 2's seven inline points verified in df0e1fa, and merge 1994a88 is right · 23 of 23 broken conditions caught, 1,216 unit tests pass
 - 2026-12-26 · #267 · LGTM at a29461c: the rerun script and ci_failures.py share one lost-runner rule, and the loops' runs are named for what woke them · 4 of 4 round 1 points verified, 7 of 7 mutations caught, 1,178 tests pass merged with main
 - 2026-12-26 · #267 · a workflow_run event's workflow_run.name is the run's own name when that workflow sets run-name (benchmark.yml: the pull request's title); github.event.workflow.name is the workflow's · should-fix, fixed
+- 2026-12-26 · #264 · a refusal leaves the retry label on, and each run with it counted as a new release; since_retry now treats it as the same release · 12 agents before the owner got the step, now 4
+- 2026-12-26 · #264 · unfinished.py save crashed, and lost the agent's work, on a permission_denied event, whose message is plain text · 2 of 40 real transcripts have one
+- 2026-12-26 · #264 · text that names `git push` (heredocs, messages) was taken for a push and could hide a refusal · 8 of 1,935 real commands matched only on text, 1 of 40 transcripts changed its verdict
