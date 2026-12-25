@@ -45,7 +45,8 @@ class ThreadTest(unittest.TestCase):
     def test_no_clean_verdict_with_incomplete_open_or_forged_replies(self):
         for answers in ([], [CHECK, CHECK], [dict(CHECK, id=7)], [dict(CHECK, status="open")],
                         [dict(CHECK, status="invalid")], [dict(CHECK, evidence=" ")],
-                        [dict(CHECK, evidence="<!--marker-->")], [dict(CHECK, url="x")]):
+                        [dict(CHECK, evidence="<!--marker-->")], [dict(CHECK, url="x")],
+                        [dict(CHECK, evidence="🔍 x")], [dict(CHECK, evidence="🧭 x")]):
             with self.assertRaises(ValueError):
                 api.checked(CONTEXT, dict(CLEAN, threads=answers))
         _, replies = api.checked(CONTEXT, dict(CLEAN, verdict="changes",

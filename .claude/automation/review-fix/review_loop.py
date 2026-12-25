@@ -17,7 +17,8 @@ round. It reads only the posts the agents in .claude/agents/ tag:
   pulls/<n>/comments   an inline comment whose first line is
                        `🔍 **Review agent** · **<severity>**` is a point of
                        its review; replies in its thread say how it was
-                       answered (`🛠️ **Implementation agent**`) and checked
+                       answered (`🛠️ **Implementation agent**`, or on a
+                       design `📐 **Design agent**`) and checked
                        (`🔍 **Review agent** · verified in` / `accepted:` /
                        `left for the owner`)
   issues/<n>/comments  the fix agent's answer to a round, the LGTM
@@ -100,9 +101,9 @@ VERSIONS = "<!-- auto-research:review-loop-versions "
 TITLE = "🔍 **Review loop**"
 STAMP = ("<sub>Edited in place by `.claude/automation/review-fix/review_loop.py` from "
          "this pull request's tagged reviews and replies, {time} UTC.</sub>")
-REVIEW_PREFIXES = ("🔍", "[review agent]", "Automated review")
-IMPLEMENTATION_PREFIXES = ("🛠", "[implementation agent]")
-LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+REVIEW_PREFIXES = ("🔍", "🧭", "[review agent]", "Automated review")
+IMPLEMENTATION_PREFIXES = ("🛠", "📐", "[implementation agent]")
+LGTM_COMMENTS = review_step.LGTM_COMMENTS
 # The review agent posts as the pull request's author, so GitHub lets it
 # comment but never approve: the table marks its LGTM unmistakably.
 LGTM_VERDICT = "✅ **LGTM**"
@@ -112,16 +113,17 @@ LGTM_VERDICT = "✅ **LGTM**"
 ANSWERS = ("fixed", "declined", "answered", "no reply")
 WRITE_TIMEOUT_SECONDS = 120
 
+_BY = "^" + review_step.REVIEWER_TAG
 # The review agent's tags (.claude/agents/auto-review.md). next_step.py reads
 # the first three too; review_loop_test.py checks both accept the same lines.
-_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
+_ROUND = re.compile(_BY + r" · round (\d+) of (\d+)"
                     r" · head ([0-9a-f]{7,40})")
-_FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
+_FINAL = re.compile(_BY + r" · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
-_LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
-_POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit)"
+_LGTM = re.compile(_BY + r" · LGTM · head ([0-9a-f]{7,40})")
+_POINT = re.compile(_BY + r" · \*\*(must-fix|should-fix|nit)"
                     r"\*\*", re.IGNORECASE)
-_CHECKED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
+_CHECKED = re.compile(_BY + r" · (verified in|accepted"
                       r"|left for the owner)")
 # How the fix agent's answer to a point begins.
 _FIXED = re.compile(r"\b(?:fixed|done|dropped|removed)\b", re.IGNORECASE)
@@ -755,7 +757,7 @@ class Loop:
             if not current:
                 return (f"commits after the LGTM on {short}: waiting for the "
                         "final check" + owners)
-            finished = any((c.get("body") or "").startswith(LGTM_COMMENT)
+            finished = any((c.get("body") or "").startswith(LGTM_COMMENTS)
                            and self.head in c["body"]
                            for c in self.issue_comments)
             if not finished:

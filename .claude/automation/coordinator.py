@@ -44,8 +44,8 @@ A run's rules (README.md, "Coordinator"):
   Otherwise the turn is research's.
 - Model judge: a live review run on main also picks at most one change to
   the agents for change-eval.yml to grade (change_judge.py), which the
-  worker's judge job starts. It waits while Claude waits, and its grade
-  decides nothing.
+  worker's judge job starts. It waits while Claude waits. The fix agent
+  answers what it flags.
 - Evaluations: such a run also starts an improve pull request's
   evaluations (improve_evals.py), through the worker's evals job: on its
   draft, before any review, the ones that prove its changes, and at the
@@ -95,7 +95,7 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
-loop_paths.include(loop_paths.RESEARCH)
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW)
 import change_judge  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
@@ -104,6 +104,7 @@ import eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
+import review_step  # noqa: E402
 import unfinished as unfinished_work  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
@@ -405,6 +406,18 @@ command family). Do not look for another idea.
 2. Do what the phase's `Adds` says, by your definition's rules for a Redis
    feature, and make each of its `Checks` a test that runs in CI. Compare
    with the latest Redis wherever both can answer.
+   Then measure its `Speed` as it says and put the numbers, the command and
+   the commit you measured in the body. When `Speed` says `no hot path`,
+   there is nothing to measure: say in the body why that still holds for
+   what you built.
+   If it misses the target, find why, make it faster and measure again, at
+   most twice. If it still misses, stop: open step 4's pull request in place
+   of this one, without your code. It corrects the design to a way that
+   meets the target, or to a lower target and why it has to be lower. The
+   evidence is each try's numbers and where the cost goes. Post your code as
+   a patch, so that others can measure it, in comments that start with
+   `🛠️ **Implementation agent**`. Step 3 may lower a target only when the
+   design's own numbers for it were wrong, never because you missed it.
 3. In the same pull request, set the phase's `Status` line to `built`. Put
    `Design-Phase: {design}/{number}` on a line of its own in the body. If a
    detail of the design turned out wrong, correct it there too, and say so
@@ -420,10 +433,20 @@ PHASE_REVIEW = """\
 This pull request builds a phase of a design that the owner approved:
 `Design-Phase:` in its body names it, and the design is in `docs/designs/`.
 Read the design first. Beside your usual checks, each of these is a must-fix
-when it does not hold: it does what the phase's `Adds` says and nothing of a
-later phase, each of the phase's `Checks` is a test that runs in CI, the
-phase's `Status` line is `built`, and `## Design changes` gives evidence for
-every other change to the design."""
+when it does not hold:
+
+- It does what the phase's `Adds` says and nothing of a later phase.
+- Each of the phase's `Checks` is a test that runs in CI.
+- The body's numbers meet the phase's `Speed`, measured as it says. They name
+  the commit they were measured at, and it is the last one that changed code
+  that is built. A merge of main counts only when it had conflicts in such
+  code. So a fix that changes such code measures again and updates the body.
+- When `Speed` says `no hot path`, no numbers are due. Its reason holds for
+  what the change does.
+- The phase's `Status` line is `built`, and `## Design changes` gives
+  evidence for every other change to the design. For a lower `Speed` target
+  that is evidence that the design's own numbers were wrong. That the change
+  misses the old target is none."""
 DESIGN_BRIEF = """\
 ## This run's work: the design of a large Redis feature
 
@@ -2371,6 +2394,10 @@ def command_record(arguments):
                                          pr=plan_.get("pr"), loop=plan_.get("loop"))
         if not failed:
             after_decision = decision
+            if plan_["action"] in ("review", "final-check"):
+                # Flags that came during a review change the next step, but
+                # do not show that the review was posted.
+                decision = review_step.without_flags(decision)
             head = None
             if decision.get("pr"):
                 try:

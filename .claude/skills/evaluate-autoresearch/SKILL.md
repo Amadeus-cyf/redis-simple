@@ -104,9 +104,10 @@ The review loop already grades each new version of an open pull
 request's covered files. Read its comment (`<!-- change-eval -->`)
 before starting another run for the same change.
 
-Read each flag's reason and quotes. A flag points the owner at something
-and decides nothing. Report runs without a valid answer separately, and
-never count a flag whose quote was not found in the change.
+Read each flag's reason and quotes. A flag is a pointer, not a verdict: on
+a pull request the review loop drives, the fix agent answers it. Report
+runs without a valid answer separately, and never count a flag whose quote
+was not found in the change.
 
 ## Check runner noise before changing the benchmark
 

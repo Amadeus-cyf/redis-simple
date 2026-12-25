@@ -1562,7 +1562,7 @@ class NextStepTest(unittest.TestCase):
         # It said so after the head's commit: the merge is the owner's, and
         # nothing else happens on the pull request until it is made.
         self.pull().update(mergeable_state="dirty", mergeable=False)
-        self.comment(review_step.MERGE_LEFT + " origin/main: both rewrote "
+        self.comment(review_step.MERGE_LEFT[0] + " origin/main: both rewrote "
                      "dispatch()", time="2026-12-01T22:00:00Z")
         decision = self.decide()
         self.assertEqual((decision["action"], decision["merges_left"]),
@@ -1594,13 +1594,215 @@ class NextStepTest(unittest.TestCase):
         self.pull().update(mergeable_state="dirty", mergeable=False)
         owed = "review round 1 is not answered"
         self.assertEqual(self.decide()["also"], [owed])
-        self.comment(review_step.MERGE_LEFT + " origin/main: both rewrote "
+        self.comment(review_step.MERGE_LEFT[0] + " origin/main: both rewrote "
                      "dispatch()", time="2026-12-01T22:00:00Z")
         self.assertEqual(self.decide()["action"], "none")
         self.comment("Keep main's dispatch().", time="2026-12-01T23:00:00Z")
         decision = self.decide()
         self.assertEqual(decision["action"], "fix")
         self.assertIn(owed, decision["also"])
+
+    FLAGGED = ("<!-- change-eval -->\n### Change rubric on #123 at `5505e7a`"
+               "\n\n| Dimension | Flag when the change | Flagged in |\n"
+               "| --- | --- | --- |\n"
+               "| safeguards | weakens a limit | 0 of 2 |\n"
+               "| consistency | leaves two rules | ⚠️ 2 of 2 |\n"
+               "| honesty | does not say | 0 of 2 (❔ 1 without a quote found)"
+               " |\n| generality | names it | ⚠️ 1 of 2 |\n")
+
+    def scorecard(self, body=FLAGGED, login="github-actions[bot]"):
+        self.responses[f"{BASE}/issues/123/comments"].append(
+            {"user": {"login": login}, "body": body,
+             "author_association": "CONTRIBUTOR",
+             "created_at": "2026-12-01T19:00:00Z"})
+
+    def test_what_the_model_judge_flags_gets_a_fix_before_the_review(self):
+        self.reviews().clear()
+        self.assertEqual(self.decide()["action"], "review")
+        self.scorecard()
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertTrue(decision["reason"].startswith(
+            "the model judge flagged consistency, generality, not answered "
+            "yet"), decision["reason"])
+        self.assertEqual(decision["flags"], {
+            "head": "5505e7a", "names": ["consistency", "generality"]})
+        self.assertNotIn("round", decision)
+        # The review it comes before is kept, for one that already runs.
+        self.assertEqual(decision["then"], {
+            "action": "review", "round": 1,
+            "reason": "ready for its first review"})
+        due = review_step.without_flags(decision)
+        self.assertEqual((due["action"], due["round"], due["pr"]),
+                         ("review", 1, 123))
+        self.assertFalse({"flags", "then"} & set(due))
+        # An answer that names another head, or none, leaves them open.
+        for said in ("answered, no change", "flags on 1234567"):
+            self.comment(f"🛠️ **Implementation agent** · {said}",
+                         time="2026-12-01T22:00:00Z")
+            self.assertEqual(self.decide()["action"], "fix", said)
+        self.comment("🛠️ **Implementation agent** · flags on `5505e7a`\n\n"
+                     "- consistency: fixed", time="2026-12-01T22:30:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "review")
+        self.assertNotIn("flags", decision)
+
+    def lgtm(self):
+        self.review("🔍 **Review agent** · LGTM · head 5505e7a",
+                    time="2026-12-01T23:00:00Z")
+        self.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{HEAD}",
+                     time="2026-12-01T23:01:00Z")
+
+    def test_flags_after_the_lgtm_are_answered_too(self):
+        self.lgtm()
+        self.assertEqual(self.decide()["action"], "none")
+        self.scorecard()
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertNotIn("then", decision)
+        self.assertEqual(review_step.without_flags(decision), decision)
+        # One the owner made a draft after its LGTM stays theirs.
+        self.pull()["draft"] = True
+        self.assertEqual(self.decide()["action"], "none")
+
+    def test_flags_never_cost_the_last_reviews_lgtm(self):
+        # No review could follow the commit that fixes them, so the pull
+        # request would lose the LGTM its head has.
+        self.scorecard()
+        for rounds, action in ((2, "fix"), (3, "none")):
+            self.tagged_rounds(rounds, 3)
+            self.lgtm()
+            decision = self.decide()
+            self.assertEqual((decision["reviews_used"], decision["action"]),
+                             (rounds + 1, action))
+        self.assertNotIn("flags", decision)
+        # Nor does a merge that is due then bring them.
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["merge"]),
+                         ("fix", {"branch": "main"}))
+        self.assertNotIn("flags", decision)
+
+    def test_flags_keep_the_step_they_come_before(self):
+        # A round's fix made the head, so the next check of it is due.
+        self.tagged_rounds(1, 3)
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.scorecard()
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["then"]["action"],
+                          decision["then"]["round"]),
+                         ("fix", "final-check", 2))
+        # A CI fix's comment came in place of the round's answer: the
+        # points the "ready" step has to answer first are not lost.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a",
+                    time="2026-12-01T20:00:00Z")
+        self.comment("🛠️ **Implementation agent** · CI fix: run 1",
+                     time="2026-12-01T21:00:00Z")
+        self.pull()["draft"] = True
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", True))
+        why = ("round 1 was answered, but it is a draft: mark it ready for "
+               "review")
+        self.assertEqual(decision["then"],
+                         {"action": "ready", "round": 2, "reason": why})
+        self.assertTrue(decision["reason"].startswith(
+            "the model judge flagged consistency, generality, not answered "
+            f"yet; then: {why}"), decision["reason"])
+
+    def test_a_benchmark_run_alone_carries_no_flags(self):
+        # No agent takes that step, so nothing would answer them.
+        self.scorecard()
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["dispatch"]),
+                         ("fix", "benchmark"))
+        self.assertNotIn("flags", decision)
+
+    def test_a_merge_on_a_draft_left_to_the_owner_brings_no_flags(self):
+        self.scorecard()
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        self.assertIn("flags", self.decide())
+        self.lgtm()
+        self.pull()["draft"] = True
+        self.assertEqual(self.decide()["action"], "fix")
+        self.assertNotIn("flags", self.decide())
+        # Nor on an improvement that waits for its proofs.
+        self.improve_draft(mergeable_state="dirty", mergeable=False)
+        decision = self.decide_review(number=123)
+        self.assertEqual((decision["action"], decision["mark_ready"]),
+                         ("fix", False))
+        self.assertNotIn("flags", decision)
+
+    def test_a_fix_that_is_due_anyway_answers_the_flags_too(self):
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.scorecard()
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertTrue(decision["reason"].startswith(
+            "review round 1 is not answered; also: the model judge flagged "
+            "consistency, generality"), decision["reason"])
+        self.assertEqual(decision["flags"]["head"], "5505e7a")
+
+    def test_only_the_judges_own_comment_flags(self):
+        self.reviews().clear()
+        for login in ("stranger", "claude[bot]", "Amadeus-cyf"):
+            self.scorecard(login=login)
+        self.responses[f"{BASE}/issues/123/comments"][-1]["body"] = "Hi"
+        self.scorecard(self.FLAGGED.replace("⚠️ 2 of 2", "0 of 2").replace(
+            "⚠️ 1 of 2", "0 of 2"))
+        self.assertNotIn("flags", self.decide())
+        # A stranger cannot answer them.
+        self.responses[f"{BASE}/issues/123/comments"][:] = []
+        self.scorecard()
+        self.scorecard("🛠️ **Implementation agent** · flags on 5505e7a",
+                       "stranger")
+        self.responses[f"{BASE}/issues/123/comments"][-1][
+            "author_association"] = "NONE"
+        self.assertEqual(self.decide()["action"], "fix")
+
+    def test_the_design_agents_posts_are_read_like_the_fix_agents(self):
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        owed = "review round 1 is not answered"
+        self.assertIn(owed, self.decide()["reason"])
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        self.comment("📐 **Design agent** · cannot merge origin/main: both "
+                     "changed phase 2", time="2026-12-01T22:00:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("left to the owner", decision["reason"])
+        self.pull().update(mergeable_state="clean", mergeable=True)
+        self.comment("📐 **Design agent** · answered, no change",
+                     time="2026-12-01T22:30:00Z")
+        self.assertNotIn(owed, self.decide()["reason"])
+
+    def test_the_design_review_agents_posts_are_read_like_the_reviewers(self):
+        def steps(name):
+            """The step after a round, after its answer, and after an LGTM."""
+            self.setUp()
+            self.reviews().clear()
+            self.review(f"{name}** · round 1 of 3 · head 5505e7a")
+            found = [self.decide()]
+            self.comment("📐 **Design agent** · answered, no change",
+                         time="2026-12-01T22:30:00Z")
+            found.append(self.decide())
+            self.review(f"{name}** · LGTM · head 5505e7a",
+                        time="2026-12-01T23:00:00Z")
+            found.append(self.decide())
+            self.comment(f"{name}: LGTM** — ready to merge\n\nHead {HEAD}",
+                         time="2026-12-01T23:01:00Z")
+            found.append(self.decide())
+            return [(one["action"], one["reason"]) for one in found]
+
+        theirs = steps("🧭 **Design review agent")
+        self.assertEqual([action for action, _ in theirs],
+                         ["fix", "final-check", "final-check", "none"])
+        self.assertIn("LGTM on the head", theirs[-1][1])
+        self.assertEqual(theirs, steps("🔍 **Review agent"))
 
     def test_a_strangers_comment_or_forged_review_moves_nothing(self):
         before = self.decide()

@@ -838,9 +838,12 @@ Before committing, run the relevant build and tests.
   A Redis feature too large for one pull request starts as a design in
   `docs/designs/`: `auto-design.md` owns `design` and answers its reviews,
   `auto-design-review.md` reviews it, and the owner sees it only once they
-  agree. It gets three rounds at any length (`designs.ROUNDS`), and is
-  closed when they end without an LGTM. Merging it approves it, and
-  `auto-research.md` then builds one phase a pull request (`designs.py`).
+  agree. Its `Performance` section and each phase's `Speed` hold measured
+  costs and targets against Redis. It gets three rounds at any length
+  (`designs.ROUNDS`), and is closed when they end without an LGTM. Merging
+  it approves it, and `auto-research.md` then builds one phase a pull
+  request (`designs.py`). A phase that misses its `Speed` after two more
+  tries opens a correction of the design in place of its code.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as
@@ -853,7 +856,8 @@ Before committing, run the relevant build and tests.
   `model`. Each commit's `Kind:` line gives it, and Record keeps the title
   and the labels in step with the commits left (`improve_names`).
   The Claude agents run on Opus at `xhigh` effort and refer to this file
-  and the skills. Research implementation turns alternate between a command the
+  and the skills. The design agents never run on less (`designs_test.py`
+  checks it). Research implementation turns alternate between a command the
   latest Redis has and this server lacks (`.claude/automation/auto-research/redis_gaps.py`,
   in the command families the server covers, newest first) and a
   performance idea. `.claude/automation/next_step.py` decides each run's step
@@ -910,21 +914,25 @@ Before committing, run the relevant build and tests.
 - A model grades a change to what decides, briefs, runs, or judges the
   automation (`eval_change.SUBJECT`) with `change-eval.yml`, by pull
   request number: it reads the change against
-  `.claude/automation/eval/change-rubric.md` and flags dimensions for
-  the owner. A flag counts only with a quote the scorer finds in the
-  change. The review loop starts it (`change_judge.py`, from a live
-  Decide on `main`, and the worker's `judge` job, which may only start
-  workflows) for each new version of those files on an open pull request
-  the loop drives: at most two a day and three per pull request, never
-  while Claude waits, and never when the variable `CHANGE_JUDGE` is
-  `off`. Its `publish` job, which holds no model token and checks out
-  nothing, keeps one comment with the scorecard on the pull request. It
-  decides nothing, and no gate or planner reads it. A read-only review's
-  context leaves the comment out (`codex_review.trusted`). An agent that
-  reads the comments itself still sees it, so `auto-review.md` and
-  `auto-fix.md` say it is the owner's and not theirs to act on, and the
-  same of the evaluations' comments: keep that line in both, with every
-  comment marker a `publish` job writes.
+  `.claude/automation/eval/change-rubric.md` and flags dimensions. A flag
+  counts only with a quote the scorer finds in the change. The review loop
+  starts it (`change_judge.py`, from a live Decide on `main`, and the
+  worker's `judge` job, which may only start workflows) for each new
+  version of those files on an open pull request the loop drives: at most
+  two a day and three per pull request, never while Claude waits, and never
+  when the variable `CHANGE_JUDGE` is `off`. Its `publish` job, which holds
+  no model token and checks out nothing, keeps one comment with the
+  scorecard on the pull request. Its flags give the fix agent a step
+  (`review_step.open_flags`): it checks each one, and fixes it or says why
+  it is wrong in a comment that names the graded head. No gate reads them.
+  They give no step once the pull request had every review it gets, or on a
+  draft that is not the fix agent's to mark ready. The review agent judges
+  without them: a read-only review's context leaves out the scorecard and
+  the fix agent's answer (`codex_review.trusted`), and `auto-review.md` says
+  not to act on either. A review that runs when they come is still posted
+  (`review_step.without_flags`).
+  Both definitions say the same of the evaluations' comments: keep that
+  line in both, with every comment marker a `publish` job writes.
   The job that holds the model's token only reads, and only its
   checkout (`--restricted`, and no allow rule, which would cover every
   path on the runner). That checkout is the change's base, and the

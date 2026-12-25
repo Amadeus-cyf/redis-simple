@@ -11,7 +11,7 @@ research. Only the owner merges.
 | --- | --- | --- |
 | [auto-review](../../agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
 | [auto-fix](../../agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
-| [auto-design-review](../../agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with three independent reviewers. |
+| [auto-design-review](../../agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with independent reviewers, for speed too, look for a clearly better way, and name what is unclear or not settled. |
 | [auto-design](../../agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |
 
 ## Pull requests it drives
@@ -87,7 +87,10 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 - An LGTM leaves the PR ready. A final check that cannot clear it leaves
   the decision to the owner. A draft made by the owner after an LGTM
   or a round with no points remains theirs.
-- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment, for the owner. No round counts it, and neither agent acts on it.
+- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment. The fix agent checks each flag, and fixes it or says why it is wrong. No round counts that.
+- It does so with whatever fix is due anyway, or else before the next review or after an LGTM. A grading often ends while a review runs: that review is still posted.
+- The review agent judges without the scorecard and without that answer.
+- Flags stay the owner's on a draft that waits for the owner or for its proofs, and once the PR had every review it gets, since no one would review their fix.
 - An improve PR starts as a draft until [its proofs](../README.md#proving-an-improvement) are in. `settle` has the fix agent revert what they did not prove and mark it ready. After the LGTM the same step reverts what made a task worse. No round counts either.
 - [review_loop.py](review_loop.py) maintains one **Review loop** comment
   with each round, what happens next and the remaining allowance.
@@ -119,8 +122,10 @@ and give evidence. The Codex fallback waits for inline threads to close.
 
 Fixes still use `claude[bot]`. Reviews are comments. Retain the
 original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
-existing threads. Only `OWNER`, `MEMBER` and `COLLABORATOR` posts can
-speak for the owner. A stranger's tag conveys no authority.
+existing threads. On a design the answers are the design agent's, tagged
+`📐 **Design agent**`, and the reviews are the design review agent's, tagged
+`🧭 **Design review agent**`. Only `OWNER`, `MEMBER` and `COLLABORATOR` posts
+can speak for the owner. A stranger's tag conveys no authority.
 
 ## Merges, CI fixes, and the benchmark
 

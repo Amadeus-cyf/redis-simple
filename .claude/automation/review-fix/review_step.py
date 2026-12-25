@@ -52,6 +52,9 @@ BENCHMARK_MARKER = "<!-- benchmark-workflow -->"
 DISPATCH_TITLE = "Benchmark pull request #{}"
 DISPATCH_BRANCH = "main"
 LGTM_COMMENT = "🔍 **Review agent: LGTM**"
+# On a design the reviewer is the design review agent (designs.REVIEWER).
+LGTM_COMMENTS = (LGTM_COMMENT, "🧭 **Design review agent: LGTM**")
+REVIEWER_TAG = r"(?:🔍 \*\*Review agent|🧭 \*\*Design review agent)\*\*"
 # improve_step.BRANCH_PREFIX: the week's improvement to the agents, whose
 # evaluations check for harm after the LGTM (improve_evals.py).
 IMPROVE_PREFIX = "improve/"
@@ -73,23 +76,39 @@ MAIN = "main"
 # The issue event GitHub records when it moves a pull request to another
 # base itself, after deleting its base branch.
 RETARGETED = "automatic_base_change_succeeded"
-# How the fix agent's comment starts when it cannot make a merge
-# keeping both sides' intent: the merge is then the owner's.
-MERGE_LEFT = "🛠️ **Implementation agent** · cannot merge"
+# How the fix agent's comment, or on a design the design agent's, starts when
+# it cannot make a merge keeping both sides' intent: the merge is then the
+# owner's.
+MERGE_LEFT = ("🛠️ **Implementation agent** · cannot merge",
+              "📐 **Design agent** · cannot merge")
 # How the fix agent's comment starts when it drops (or, on a
 # labeled pull request, reverts) the commit that lost an earlier head's
 # gain: it spends that head's pass (passed_before).
 LOST_GAIN = ("🛠️ **Implementation agent** · dropped ",
              "🛠️ **Implementation agent** · reverted ")
+# The comment change-eval.yml keeps with the model judge's scorecard
+# (eval_change.pull_scorecard): the head it graded, and a row for each
+# dimension, "⚠️" where a run flagged it. The fix agent answers the flags on
+# a head once, in a comment that starts so (answers_flags).
+JUDGE_BOT = "github-actions[bot]"
+JUDGE_COMMENT = "<!-- change-eval -->"
+_GRADED = re.compile(r"^### Change rubric on #\d+ at `([0-9a-f]{7,40})`$",
+                     re.MULTILINE)
+_FLAGGED = re.compile(r"^\| ([a-z]+) \|.*\| ⚠️ \d+ of \d+\b", re.MULTILINE)
+_FLAGS_ANSWERED = re.compile(r"^🛠️ \*\*Implementation agent\*\* · "
+                             r"flags on `?([0-9a-f]{7,40})\b")
+WAITS_FOR_MERGE = "LGTM on the head: waits for the owner to merge"
+
 FAILED = {"failure", "timed_out", "cancelled", "action_required",
           "startup_failure", "stale"}
 RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
 
-_ROUND = re.compile(r"^🔍 \*\*Review agent\*\* · round (\d+) of (\d+)"
+_ROUND = re.compile("^" + REVIEWER_TAG + r" · round (\d+) of (\d+)"
                     r" · head ([0-9a-f]{7,40})(.*)")
-_FINAL = re.compile(r"^🔍 \*\*Review agent\*\* · final check"
+_FINAL = re.compile("^" + REVIEWER_TAG + r" · final check"
                     r" · head ([0-9a-f]{7,40})(.*)")
-_LGTM = re.compile(r"^🔍 \*\*Review agent\*\* · LGTM · head ([0-9a-f]{7,40})")
+_LGTM = re.compile("^" + REVIEWER_TAG +
+                   r" · LGTM · head ([0-9a-f]{7,40})")
 # What follows a round tag's head when the round raised no points.
 _NO_POINTS = re.compile(r"^ · no points\b")
 # How a round posted before that suffix existed said it, in the paragraph
@@ -102,17 +121,17 @@ _DONE = ("verified", "accepted", "left for the owner")
 # The first line of the review agent's inline comment that raises a point,
 # any severity, as review_loop.py's _POINT reads it: to number a review's
 # points as its table labels them (review_points()).
-_POINT = re.compile(r"^🔍 \*\*Review agent\*\* · \*\*(must-fix|should-fix|nit)"
+_POINT = re.compile("^" + REVIEWER_TAG + r" · \*\*(must-fix|should-fix|nit)"
                     r"\*\*", re.IGNORECASE)
 # The first line of the review agent's inline comment that raises a point
 # worth a round (auto-review.md; review_loop.py's _POINT reads the same),
 # or of one posted before 2026-12-02 (`[review agent] should-fix: ...`). A
 # nit's thread never holds a round: the final check lists it.
-_BLOCKING_THREAD = re.compile(r"^(?:🔍 \*\*Review agent\*\* · \*\*"
+_BLOCKING_THREAD = re.compile("^(?:" + REVIEWER_TAG + r" · \*\*"
                               r"|\[review agent\] )(must-fix|should-fix)\b",
                               re.IGNORECASE)
 # The review agent's reply that closes one of its inline threads.
-_CLOSED = re.compile(r"^🔍 \*\*Review agent\*\* · (verified in|accepted"
+_CLOSED = re.compile("^" + REVIEWER_TAG + r" · (verified in|accepted"
                      r"|left for the owner)")
 _VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
 # The head a benchmark job's report names (benchmark.yml's "Write the
@@ -148,8 +167,10 @@ def started_at(run):
 # posts as the Claude GitHub App. Its tagged posts are the agents'; any other
 # bot's post, and an untagged one of its, is a bot's.
 AGENT_BOT = "claude[bot]"
-REVIEW_TAGS = ("🔍", "[review agent]", "Automated review")
-IMPLEMENTATION_TAGS = ("🛠", "[implementation agent]")
+REVIEW_TAGS = ("🔍", "🧭", "[review agent]", "Automated review")
+# The fix agent's posts, and on a design the design agent's (📐). The
+# reviews above are the design review agent's there (🧭).
+IMPLEMENTATION_TAGS = ("🛠", "📐", "[implementation agent]")
 
 
 # Who may speak for the owner on this public repository: GitHub's
@@ -342,7 +363,7 @@ def lgtm(pull, reviews, review_comments, issue_comments):
             not same_commit(events[-1]["head"], head)):
         return False
     return any((entry.get("body") or "").startswith(
-        LGTM_COMMENT) and head in entry["body"]
+        LGTM_COMMENTS) and head in entry["body"]
         for entry in issue_comments)
 
 
@@ -389,6 +410,37 @@ def ci_state(runs, check_runs):
                     check.get("conclusion") in FAILED)
     return {**state, "state": "failure", "conclusion": run["conclusion"],
             "failed": failed}
+
+
+def answers_flags(body):
+    """The short id of the graded head whose flags the comment `body`
+    answers, or None. A review's context leaves such a comment out with the
+    scorecard (codex_review.trusted): it repeats the flags."""
+    said = _FLAGS_ANSWERED.match(body or "")
+    return said and said[1]
+
+
+def open_flags(issue_comments):
+    """What the model judge flagged and the fix agent has not answered:
+    {"head": the graded head's short id, "names": the dimensions}, or None.
+    An answer names that head, so one written while a newer grading ran
+    does not count for it."""
+    for comment in issue_comments:
+        body = (comment.get("body") or "").replace("\r", "")
+        if (comment["user"]["login"] != JUDGE_BOT or
+                not body.startswith(JUDGE_COMMENT)):
+            continue
+        graded, names = _GRADED.search(body), _FLAGGED.findall(body)
+        if not graded or not names:
+            return None
+        for answer in issue_comments:
+            said = answers_flags(answer.get("body"))
+            if said and same_commit(said, graded[1]) and poster(
+                    answer["body"], answer["user"]["login"],
+                    answer.get("author_association")) == "implementation":
+                return None
+        return {"head": graded[1], "names": names}
+    return None
 
 
 def benchmark_comment(issue_comments):
@@ -753,7 +805,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
                         (pull.get("body") or "").replace("\r", ""),
                         re.MULTILINE)
     lgtm_comments = [c for c in issue_comments
-                     if (c.get("body") or "").startswith(LGTM_COMMENT)]
+                     if (c.get("body") or "").startswith(LGTM_COMMENTS)]
     commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
     branch = pull["head"]["ref"]
     line = targets[1].strip() if targets else ""
@@ -794,6 +846,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         # Its commits that its base lacks, for merge_only.
         "commits": commits,
         "posts": posts(reviews, issue_comments, review_comments),
+        "flags": open_flags(issue_comments),
         "open_threads": open_threads(review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
@@ -1180,7 +1233,49 @@ def no_gain(pr, benchmark, extra):
 
 
 def decide_pr(pr, now):
-    """The action for the open pull request, and why."""
+    """The action for the open pull request, and why. What the model judge
+    flagged (open_flags) comes before a review, and after an LGTM: the fix
+    agent checks each flag, and fixes it or says why it is wrong. The step
+    it comes before is kept in "then" (without_flags). A fix that is due
+    anyway answers the flags too. They wait for CI and the benchmark as a
+    review does.
+
+    They stay the owner's on a draft that is not the fix agent's to mark
+    ready (the owner's, or an improvement's that waits for its proofs), and
+    once the pull request had every review it gets: no one would review the
+    commit that fixes them, and an LGTM would no longer be on the head."""
+    action, reason, extra = due_step(pr, now)
+    flags = pr["flags"]
+    if (not flags or extra.get("dispatch") or
+            extra["reviews_used"] >= extra["max_reviews"] or
+            (pr["draft"] and not extra["mark_ready"])):
+        return action, reason, extra
+    said = f"the model judge flagged {', '.join(flags['names'])}"
+    if action == "fix":
+        return action, f"{reason}; also: {said}", {**extra, "flags": flags}
+    said += ", not answered yet"
+    if reason == WAITS_FOR_MERGE:
+        return "fix", said, {**extra, "flags": flags}
+    if action not in ("review", "final-check", "ready"):
+        return action, reason, extra
+    extra = dict(extra)
+    then = {"action": action, "round": extra.pop("round"), "reason": reason}
+    return ("fix", f"{said}; then: {reason}",
+            {**extra, "flags": flags, "then": then})
+
+
+def without_flags(decision):
+    """The decision as it was before the model judge's flags came first
+    (decide_pr's "then"). A grading often ends while a review runs, and that
+    review is still due."""
+    if not decision.get("then"):
+        return decision
+    return {**{key: value for key, value in decision.items()
+               if key not in ("flags", "then")}, **decision["then"]}
+
+
+def due_step(pr, now):
+    """decide_pr() without the model judge's flags."""
     ci, benchmark = pr["ci"], pr["benchmark"]
     approvable = not pr["judge_changed"] and benchmark["status"] != (
         "judge-changed")
@@ -1319,8 +1414,7 @@ def decide_pr(pr, now):
             "raised no points and the gate is known")
         if last["kind"] == "lgtm":
             if current and pr["lgtm_comment"]:
-                return ("none", "LGTM on the head: waits for the owner to "
-                        "merge", extra)
+                return "none", WAITS_FOR_MERGE, extra
             due = ("final-check", "the LGTM on the head is not finished (its "
                    "comment)" if current else "new commits since the LGTM",
                    "final")

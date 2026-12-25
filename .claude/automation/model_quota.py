@@ -160,6 +160,8 @@ def eligible(step, head, branch, main):
         return False
     if step.get("phase") or (branch or "").startswith(designs.BRANCHES):
         return False
+    if step.get("flags"):       # Codex's context leaves the scorecard out.
+        return False
     if pr is None:
         if action == "fix-ci":
             failure = step.get("failure", {})

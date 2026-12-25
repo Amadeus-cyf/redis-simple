@@ -19,6 +19,7 @@ sys.path.insert(0, DIRECTORY)
 import change_judge  # noqa: E402
 import coordinator  # noqa: E402
 import eval_change  # noqa: E402
+import review_step  # noqa: E402
 
 ROOT = eval_change.ROOT
 IDENTITY = {"GIT_AUTHOR_NAME": "Test",
@@ -802,8 +803,13 @@ class PullRequestTest(unittest.TestCase):
         self.assertIn("blob/main/.claude/automation/eval/change-rubric.md",
                       text)
         self.assertIn("A model read the change against", text)
-        self.assertIn("3 times. A flag is a pointer for the owner, not a "
-                      "verdict", text)
+        self.assertIn("3 times. A flag is a pointer, not a verdict: the fix "
+                      "agent checks it", text)
+        # What the loop reads in the comment is what is written here.
+        comment = {"user": {"login": "github-actions[bot]"},
+                   "body": "<!-- change-eval -->\n" + text}
+        self.assertEqual(review_step.open_flags([comment]),
+                         {"head": "aaaaaaa", "names": ["safeguards"]})
 
     def test_a_flag_about_a_binary_file_quotes_its_line(self):
         # Its line is the only statement of what the change does to it.
@@ -1179,7 +1185,15 @@ class WorkflowTest(unittest.TestCase):
             text = " ".join(read(ROOT, ".claude", "agents", name).split())
             self.assertIn("The comment by `github-actions[bot]` starting "
                           "`<!-- change-eval -->` is the model judge's "
-                          "scorecard, for the owner:", text, name)
+                          "scorecard, for the fix agent:", text, name)
+
+    def test_its_end_wakes_the_review_loop(self):
+        # A workflow_run trigger names the workflow, not its file.
+        loop = read(ROOT, ".github", "workflows", "auto-review-fix.yml")
+        names = loop.split("  workflow_run:\n    workflows: [", 1)[1].split(
+            "]", 1)[0].split(", ")
+        self.assertIn(self.text.split("\n", 1)[0].removeprefix("name: "),
+                      names)
 
     def test_it_runs_from_main_with_mains_rubric_tasks_and_scorer(self):
         self.assertIn("\n    if: github.ref == 'refs/heads/main'\n",

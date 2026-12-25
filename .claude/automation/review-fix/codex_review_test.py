@@ -53,8 +53,12 @@ class FallbackTest(unittest.TestCase):
         for change in (dict(draft=True), dict(open_threads=1), dict(base="other"),
                        dict(ci={"state": "pending"}), dict(approvable=False),
                        dict(benchmark={"status": "unclear"}), dict(action="fix", merge=True),
-                       dict(action="upgrade"), dict(action="implement")):
+                       dict(action="upgrade"), dict(action="implement"),
+                       # Its context leaves out the scorecard to answer.
+                       dict(action="fix", flags={"head": HEAD[:7],
+                                                 "names": ["honesty"]})):
             self.assertIsNone(plan(dict(STEP, **change), kind="scheduled")["agent"])
+        self.assertEqual(plan(dict(STEP, action="fix"))["provider"], "codex")
         self.assertEqual(plan(dict(STEP, action="final-check", round="final"))[
             "provider"], "codex")
         self.assertEqual(plan(dict(STEP, action="fix", dispatch="benchmark"))[
@@ -237,6 +241,42 @@ class PublicationTest(unittest.TestCase):
         after = review.snapshot(self.rest, self.pull, STEP)
         self.assertEqual(after, before)
 
+    def test_the_answer_to_its_flags_stays_out_of_the_context(self):
+        # It repeats the flags, and the review judges without them.
+        def comment(text):
+            return dict(id=62, user=dict(login="claude[bot]"),
+                        author_association="NONE",
+                        body="🛠️ **Implementation agent** · " + text)
+        rows = [comment("flags on `bbbbbbb`\n\n- honesty: fixed in 1234567")]
+        before = review.snapshot(self.rest, self.pull, STEP)
+        self.rest.get_all.side_effect = lambda p: (
+            rows if "/issues/" in p else [])
+        self.assertEqual(review.snapshot(self.rest, self.pull, STEP), before)
+        # Its other comments stay in.
+        rows.append(comment("fixed in 1234567"))
+        context = json.loads(review.snapshot(self.rest, self.pull, STEP))
+        self.assertEqual([row["body"] for row in context["issues/{}/comments"]],
+                         [rows[1]["body"]])
+
+    def test_a_scorecard_that_comes_during_the_review_does_not_discard_it(self):
+        # The same run starts the grading and the review, and the grading
+        # ends first: its flags then come before the review that is posting.
+        due = {key: STEP[key] for key in ("action", "round", "reason")}
+        flagged = {key: value for key, value in STEP.items() if key != "round"}
+        flagged.update(action="fix", then=due,
+                       reason="the model judge flagged honesty",
+                       flags={"head": HEAD[:7], "names": ["honesty"]})
+        self.assertTrue(self.post(self.clean, flagged)["done"])
+        self.writer.send.reset_mock()
+        # Only the flags may differ: a fix that is due anyway, or another
+        # step behind them, is one this review does not fit.
+        for change in (dict(then=None), dict(then=dict(due, round=2)),
+                       dict(then=dict(due, action="ready")),
+                       dict(head="c" * 40)):
+            with self.assertRaises(review.Stale):
+                self.post(self.clean, dict(flagged, **change))
+        self.writer.send.assert_not_called()
+
     def test_a_clean_review_waits_for_mergeability(self):
         reads = []
 
@@ -291,7 +331,8 @@ class PublicationTest(unittest.TestCase):
         self.writer.send.assert_not_called()
 
     def test_no_forged_tags_or_untested_clean_verdict(self):
-        for change in (dict(body=""), dict(body="🔍 LGTM"), dict(body="<!--tag-->"),
+        for change in (dict(body=""), dict(body="🔍 LGTM"), dict(body="🧭 LGTM"),
+                       dict(body="<!--tag-->"),
                        dict(verdict="blocked"), dict(verdict="changes"), dict(pr=7),
                        dict(body="- **must-fix** broken"), dict(body=None)):
             with self.assertRaises(ValueError):

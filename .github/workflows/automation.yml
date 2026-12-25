@@ -152,8 +152,8 @@ jobs:
 
   # The model judge grades a pull request's change to the agents beside
   # the run's step (change_judge.py). This job only starts change-eval.yml,
-  # whose own jobs hold the model's token; its flags are for the owner and
-  # decide nothing.
+  # whose own jobs hold the model's token; the fix agent answers its flags
+  # (review_step.open_flags), and no gate reads them.
   judge:
     name: Start the model judge
     needs: decide
