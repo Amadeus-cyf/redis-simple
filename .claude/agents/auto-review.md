@@ -150,8 +150,8 @@ that measure you: real changes of this repository, each with its answer
 
 | Check | How | Else |
 | --- | --- | --- |
-| Nothing else changed | Only `review-fix/eval/review-tasks/real-*/`, and a removed task is named as replaced | must-fix |
-| The change is the real one | `git diff <base> <source.head>`, both in `task.json`, is `change.diff` | must-fix |
+| Nothing else changed | Only `task.json` and `change.diff` in `review-fix/eval/review-tasks/real-*/`, and a removed task is named as replaced or no longer clean | must-fix |
+| The change is the real one | CI's Quality job compares `change.diff` with the diff from `base` to `source.head` (`RealTasksTest` in `eval_cases_test.py`), so green CI on the head shows it | must-fix |
 | The answer is right | Read the change before `about`, as in any review. A bug goes wrong as `about` says, at `locations`, and is worth a must-fix. A clean one has no must-fix point, and a bug no second one | must-fix |
 | Nothing gives it away | The name, title and body do not tell of the defect, its fix or a review | must-fix |
 | The signs tell | A right explanation in your own words uses one of `signs`. A point on something else in that file uses none. `same` is this bug, and `other` is not | should-fix |

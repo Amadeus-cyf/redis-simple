@@ -7,6 +7,7 @@ Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,12 +45,19 @@ def git(folder, *arguments):
                           env=dict(os.environ, **eval_review.EVALUATOR)).stdout
 
 
-class TasksTest(unittest.TestCase):
+class PlantedTest(unittest.TestCase):
+    @staticmethod
+    def planted(tasks):
+        """Only these are counted. The real ones come and go
+        (eval_cases_test.py)."""
+        return [task for task in tasks if not task.get("source")]
+
+
+class TasksTest(PlantedTest):
     def test_every_task_holds_together(self):
         tasks = eval_review.load_tasks()
         self.assertEqual(eval_review.check_tasks(tasks), [])
-        # The planted ones. The real ones come and go (eval_cases_test.py).
-        planted = [t for t in tasks if not t.get("source")]
+        planted = self.planted(tasks)
         self.assertEqual(len(planted), 6)
         self.assertEqual(sum(t["truth"] == "clean" for t in planted), 2)
 
@@ -83,11 +91,14 @@ class TasksTest(unittest.TestCase):
             problems = eval_review.check_tasks([
                 {"name": "lost", "base": "x", "title": "t", "body": "b",
                  "about": "a", "truth": "bug",
-                 "locations": [{"path": "a.cpp", "lines": [5, 2]}]},
+                 "locations": [{"path": "a.cpp", "lines": [5, 2]}],
+                 "source": {"head": "--upload-pack=x"}},
                 {"name": "bare", "truth": "clean", "base": "0" * 40,
                  "locations": [{"path": "a.cpp", "lines": [1, 1]}]}],
                 folder)
         self.assertIn("lost: base must be a 40-digit commit id", problems)
+        self.assertIn("lost: source.head must be a 40-digit commit id",
+                      problems)
         self.assertIn("lost: lines must be [first, last]", problems)
         self.assertIn("lost: change.diff does not change a.cpp", problems)
         self.assertIn("bare: no title", problems)
@@ -528,15 +539,18 @@ class ResultsTest(unittest.TestCase):
                              [False, False])
 
 
-class MainTest(unittest.TestCase):
+class MainTest(PlantedTest):
     def test_matrix_and_a_missing_report(self):
-        self.assertEqual(len(eval_review.matrix(eval_review.load_tasks(),
+        tasks = eval_review.load_tasks()
+        self.assertEqual(len(eval_review.matrix(self.planted(tasks),
                                                 baseline=True)), 12)
         with unittest.mock.patch("sys.stdout") as stdout:
             self.assertEqual(eval_review.main(["bases"]), 0)
         printed = "".join(c.args[0] for c in stdout.write.call_args_list)
-        self.assertEqual(printed.split(),
-                         ["66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b"])
+        self.assertEqual(printed.split(), sorted({
+            "66ed0416f76fb94e9c6e9fa8b2873435cb2d5c7b", *(
+                commit for task in tasks if task.get("source")
+                for commit in (task["base"], task["source"]["head"]))}))
         with tempfile.TemporaryDirectory() as folder, \
                 unittest.mock.patch("sys.stdout"), \
                 unittest.mock.patch("sys.stderr"):
@@ -545,6 +559,28 @@ class MainTest(unittest.TestCase):
                 1)
             self.assertEqual(eval_review.main(["matrix", "--tasks", "nope"]),
                              1)
+
+    def test_a_real_task_breaks_no_count(self):
+        # real-cases.yml adds and removes them, and its pull requests have
+        # to pass these tests.
+        load, check = eval_review.load_tasks, eval_review.check_tasks
+        with tempfile.TemporaryDirectory() as folder:
+            tasks = os.path.join(folder, "tasks")
+            shutil.copytree(eval_review.TASKS, tasks)
+            planted = next(task for task in load() if not task.get("source"))
+            real = os.path.join(tasks, "real-0")
+            shutil.copytree(os.path.join(tasks, planted["name"]), real)
+            with open(os.path.join(real, "task.json"), "w",
+                      encoding="utf-8") as file:
+                json.dump(dict(planted, base="a" * 40, source={
+                    "pr": 0, "kind": "caught", "head": "b" * 40}), file)
+            with unittest.mock.patch.multiple(
+                    eval_review, load_tasks=lambda: load(tasks),
+                    check_tasks=lambda found: check(found, tasks)):
+                self.assertEqual(len(eval_review.load_tasks()),
+                                 len(load()) + 1)
+                TasksTest("test_every_task_holds_together").debug()
+                MainTest("test_matrix_and_a_missing_report").debug()
 
     def test_with_every_task_refused_it_still_scores(self):
         with tempfile.TemporaryDirectory() as folder, \

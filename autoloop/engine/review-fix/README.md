@@ -182,8 +182,11 @@ flowchart LR
   R --> O["Owner looks and merges"]
 ```
 
-Start one by hand with `gh workflow run real-cases.yml`. Stop the schedule
-with `gh variable set REAL_CASES --body off`.
+- Start one by hand with `gh workflow run real-cases.yml`. Nothing starts
+  while an earlier `cases/` pull request is open.
+- A clean case goes, with the next pull request, once `main` has corrected
+  its change.
+- Costs, and how to stop it: [Evaluating the automation](../../operations.md#evaluating-the-automation).
 
 [review-eval.yml](../../../.github/workflows/review-eval.yml) uses
 [known changes](../../redis/review-fix/eval/review-tasks/): six planted ones based on `66ed041`,

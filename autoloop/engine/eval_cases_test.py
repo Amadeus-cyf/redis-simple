@@ -108,15 +108,21 @@ class FindTest(Folder):
                              list(files))
 
     def test_a_defect_that_reached_main(self):
-        first = self.commit("Add b (#5)", b="one\ntwo\nthree\n")
+        far = "".join(f"{n}\n" for n in range(30))
+        self.commit("Start b", b=far)
+        first = self.commit("Add b (#5)", b="one\ntwo\nthree\n" + far)
         self.commit("Docs (#6)", c="x\n")
-        second = self.commit("Fix b (#7)", b="one\n2\nthree\n")
+        second = self.commit("Fix b (#7)", b="one\n2\nthree\n" + far.replace(
+            "29", "other line"), a="other file\n")
         self.assertEqual(cases.corrections(SINCE), {5: [second]})
         case, evidence = cases.missed({"merge_commit_sha": first}, [second])
         self.assertEqual((case["kind"], case["head"]), ("missed", first))
         self.assertEqual(case["base"], self.git("rev-parse", f"{first}^"))
-        self.assertIn("Fix b (#7)", evidence)
-        self.assertIn("+2", evidence)
+        for part in ("Fix b (#7)", "\n-two\n+2\n", "git show"):
+            self.assertIn(part, evidence)
+        # The rest of a long patch would push the lines that count out.
+        for part in ("other line", "other file"):
+            self.assertNotIn(part, evidence)
 
     def loop(self, *severities, status="fixed", last="lgtm", comment=1):
         points = [{"severity": severity, "comment": comment, "label": "1.1"}
@@ -154,7 +160,22 @@ class FindTest(Folder):
         for loop in (self.loop("must-fix"), self.loop(last="final")):
             self.assertIsNone(cases.clean(pull, loop))
 
-    def choose(self, pulls, later=(), rounds=None):
+    def test_a_real_tasks_change_is_compared_with_its_pull_requests(self):
+        start = self.git("rev-parse", "HEAD")
+        head = self.commit("Add b", b="x\n" * 30)
+        kept = task("missed", 5, base=start)
+        kept["source"]["head"] = head
+        for diff, wanted in ((cases.diff_of(start, head), True),
+                             (cases.diff_of(start, head).replace(
+                                 "+x\n", "+y\n", 1), False)):
+            self.put(self.tasks, "real-5", kept, diff=diff)
+            self.assertEqual(cases.unchanged(cases.real_tasks()["real-5"]),
+                             wanted)
+            cases.shutil.rmtree(self.tasks / "real-5")
+        self.assertRegex(cases.diff_of(start, head),
+                         r"\nindex 0{40}\.\.[0-9a-f]{40}\n")
+
+    def choose(self, pulls, later=(), rounds=None, requests=0):
         """{pull request: kind} of what a run takes. `later` are the ones
         corrected since the last run."""
         rows = [{"number": number, "merged_at": ago(days), "title": "T",
@@ -179,7 +200,8 @@ class FindTest(Folder):
                              side_effect=lambda *_: case("clean")), \
                 patch.object(cases, "change", return_value="diff"):
             return {pull["number"]: found["kind"] for pull, found, _ in
-                    cases.candidates(None, SINCE, NOW)}
+                    cases.candidates(SimpleNamespace(requests=requests),
+                                     SINCE, NOW)}
 
     def test_each_case_is_taken_in_one_week_only(self):
         self.assertEqual(self.choose(
@@ -209,6 +231,20 @@ class FindTest(Folder):
         self.assertEqual(sorted(kinds.values()),
                          ["caught"] * 6 + ["clean"] * 2)
 
+    def test_a_clean_task_that_main_corrected_may_come_back_as_missed(self):
+        for number in (3, 4, 5, 6):
+            self.put(self.tasks, f"real-{number}", task("clean", number))
+        self.assertEqual(self.choose({3: 8, 4: 8, 6: 8, 7: 8, 8: 8},
+                                     later=(3,)),
+                         {3: "missed", 7: "clean", 8: "clean"})
+
+    def test_the_review_loop_keeps_most_of_the_hourly_requests(self):
+        pulls = {1: 1, 2: 8, 6: 40}
+        self.assertEqual(self.choose(pulls, later=(6,), requests=399),
+                         {6: "missed", 1: "caught", 2: "clean"})
+        self.assertEqual(self.choose(pulls, later=(6,), requests=400),
+                         {6: "missed"})     # git alone finds it
+
     def test_the_candidates_are_written_also_when_there_are_none(self):
         pull = {"number": 5, "title": "Add b", "body": None}
         case = {"kind": "missed", "base": "a" * 40, "head": "b" * 40}
@@ -233,11 +269,12 @@ class FindTest(Folder):
 
 
 class DueTest(unittest.TestCase):
-    def waits(self, claude="", **run):
+    def waits(self, claude="", earlier="", **run):
         run = {"id": 7, "status": "completed", "conclusion": "success",
                "created_at": ago(2), "run_attempt": 1, **run}
         with patch.object(cases.subprocess, "run") as started:
-            why = cases.waits(run if run["id"] else None, NOW, lambda: claude)
+            why = cases.waits(run if run["id"] else None, NOW, earlier,
+                              lambda: claude)
         return why, started.call_count
 
     def test_one_run_a_week_goes_on_until_it_ends(self):
@@ -260,6 +297,45 @@ class DueTest(unittest.TestCase):
             self.assertEqual(self.waits("a usage limit", **run),
                              ("a usage limit", 0))
 
+    def test_no_new_run_while_a_pull_request_is_open(self):
+        for run, wanted in (
+                ({"id": None}, ("#9 is open", 0)),
+                ({"created_at": ago(9)}, ("#9 is open", 0)),
+                # Its own, which still lacks the label.
+                ({"conclusion": "failure"},
+                 ("run 7 had not ended, and goes on", 1))):
+            self.assertEqual(self.waits(earlier="#9 is open", **run), wanted)
+
+    def due(self, event, *pulls):
+        """The outputs of `due`, with these open (branch, repository)s."""
+        rest = SimpleNamespace(
+            get=lambda path: {"artifacts": []},
+            get_all=lambda path: [
+                {"number": number, "head": {"ref": branch, "repo": home and {
+                    "full_name": home}}}
+                for number, (branch, home) in enumerate(pulls, 9)])
+        found = {}
+        with patch.object(cases, "Rest", return_value=rest), \
+                patch.object(cases, "held", return_value=""), \
+                patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}), \
+                patch.object(cases.hidden, "summary"), \
+                patch.object(cases.hidden, "output", side_effect=(
+                    lambda name, value: found.update({name: value}))):
+            cases.main(["due", "--state", "runs.jsonl"])
+        return found["go"]
+
+    def test_also_not_by_hand_but_a_forks_branch_stops_nothing(self):
+        for event in ("schedule", "workflow_dispatch"):
+            self.assertEqual(self.due(event), "true")
+            self.assertEqual(self.due(event, ("feature", cases.REPOSITORY),
+                                      ("cases/x", "other/fork"),
+                                      ("cases/x", None)), "true")
+            self.assertEqual(self.due(event, ("cases/x", cases.REPOSITORY)),
+                             "")
+        # The branch that real-cases.yml pushes is one of those.
+        flow = (ROOT / ".github/workflows/real-cases.yml").read_text()
+        self.assertIn(f'branch="{cases.BRANCH}', flow)
+
 
 class AnswersTest(Folder):
     def candidate(self, name, kind, number):
@@ -279,6 +355,11 @@ class AnswersTest(Folder):
         self.put(new / "review", "real-2", task("caught", 2))   # turned round
         self.put(new / "review", "real-9", task("caught", 9))   # made up
         (new / "review" / "real-3").mkdir()                     # unfinished
+        (new / "review" / "real-1" / "notes.md").write_text("Mine\n")
+        self.put(new / "review/real-1", "more", {})
+        # A clean task of its name goes from the checkout: it is replaced.
+        self.put(self.tasks, "real-1", task("clean", 1))
+        self.put(self.tasks, "real-8", task("clean", 8))
         with patch.object(write, "vet") as form:
             cases.main(["vet", "--from", str(self.root / "candidates"),
                         "--new", str(new)])
@@ -290,17 +371,24 @@ class AnswersTest(Folder):
                          ("a" * 40, 1, "Mine"))
         self.assertEqual((new / "review/real-1/change.diff").read_text(),
                          "the real change\n")
+        self.assertEqual(sorted(path.name for path in
+                                (new / "review/real-1").iterdir()),
+                         ["change.diff", "task.json"])
+        self.assertEqual([path.name for path in self.tasks.iterdir()],
+                         ["real-8"])
         self.assertEqual(self.outputs()["left"], "true")
 
-    def keep(self, *kinds, right=True):
-        """The outcome with a proven case of each kind, numbered from 201."""
+    def keep(self, *kinds, right=True, later=None):
+        """The outcome with a proven case of each kind, numbered from 201.
+        `later` is what corrections() finds."""
         written = self.root / "written"
         names = [f"real-{number}" for number in range(201, 201 + len(kinds))]
         for name, kind in zip(names, kinds):
             self.put(written / "review", name, task(kind, int(name[5:]),
                                                     found="2026-12-28"))
         with patch.object(write, "believed",
-                          return_value=names if right else []) as asked:
+                          return_value=names if right else []) as asked, \
+                patch.object(cases, "corrections", return_value=later or {}):
             cases.main(["keep", "--written", str(written), "--answers",
                         str(self.root / "doubt"), "--body",
                         str(self.root / "body.md")])
@@ -331,11 +419,30 @@ class AnswersTest(Folder):
         self.assertEqual([found.count(kind) for kind in cases.TRUTH],
                          [4, 4, 4])
 
+    def test_a_clean_one_that_main_corrected_goes(self):
+        for number in (1, 2, 3, 201):
+            self.put(self.tasks, f"real-{number}", task("clean", number))
+        self.put(self.tasks, "real-4", task("missed", 4))
+        self.keep("missed", "clean", "clean", later={
+            2: ["c" * 40, "d" * 40], 4: ["c" * 40], 201: ["e" * 40]})
+        found = {name: one["source"]["kind"]
+                 for name, one in cases.real_tasks().items()}
+        # Both that went made room, so none was replaced.
+        self.assertEqual(found, {
+            "real-1": "clean", "real-3": "clean", "real-4": "missed",
+            "real-201": "missed", "real-202": "clean", "real-203": "clean"})
+        text = (self.root / "body.md").read_text()
+        self.assertIn("since main has corrected the change: `real-2` (by "
+                      "ccccccc, ddddddd), `real-201` (by eeeeeee).", text)
+        self.assertNotIn("**Replaced**", text)
+
     def test_nothing_proven_opens_nothing(self):
-        self.keep("caught", right=False)
+        self.put(self.tasks, "real-1", task("clean", 1))
+        self.keep("caught", right=False, later={1: ["c" * 40]})
         self.assertEqual(self.outputs()["count"], "")
         self.assertFalse((self.root / "body.md").exists())
-        self.assertEqual(list(self.tasks.iterdir()), [])
+        self.assertEqual([path.name for path in self.tasks.iterdir()],
+                         ["real-1"])
 
     def test_the_brief_is_whole(self):
         self.candidate("real-1", "caught", 1)
@@ -350,7 +457,7 @@ class AnswersTest(Folder):
 
 class RealTasksTest(unittest.TestCase):
     def test_what_the_repository_holds(self):
-        """Each is the real change, with an answer of its kind."""
+        """Each has an answer of its kind."""
         found = cases.real_tasks()
         for truth, most in cases.MOST.items():
             self.assertLessEqual(sum(one["truth"] == truth
@@ -359,6 +466,20 @@ class RealTasksTest(unittest.TestCase):
         for name, one in found.items():
             self.assertEqual(name, f"real-{one['source']['pr']}")
             self.assertEqual(one["truth"], cases.TRUTH[one["source"]["kind"]])
+
+    def test_each_holds_the_real_change(self):
+        """The review agent cannot run git: it relies on this in CI."""
+        for name, one in cases.real_tasks().items():
+            with self.subTest(name):
+                there = [subprocess.run(
+                    ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
+                    cwd=ROOT, capture_output=True, check=False).returncode
+                    for commit in (one["base"], one["source"]["head"])]
+                if any(there) and os.environ.get("CI") != "true":
+                    self.skipTest("a commit is not in this clone")
+                self.assertEqual(there, [0, 0], "CI fetches both commits")
+                self.assertTrue(cases.unchanged(one),
+                                "change.diff is not the real change")
 
 
 class RulesTest(unittest.TestCase):

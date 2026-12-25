@@ -7,8 +7,9 @@ merge, with the defect that somebody found, or with none. real-cases.yml
 runs the steps each week and opens one pull request (branch `cases/...`),
 which the review loop checks and only the owner merges:
 
-  due    whether a run is due: not within a week of the last one, and not
-         while Claude waits. One that a usage limit stopped is started again
+  due    whether a run is due: not within a week of the last one, not while
+         a pull request of an earlier one is open (`opened`), and not while
+         Claude waits. One that a usage limit stopped is started again
          where it stopped (its failed jobs, unfinished work included)
   find   scripts choose the pull requests, without a model:
            missed  its change reached main with a defect that a later one
@@ -24,7 +25,11 @@ which the review loop checks and only the owner merges:
          (eval_hidden_write.py doubt). It is not the review agent, which
          checks the pull request by its own rules for cases
   keep   the proven ones go into review-fix/eval/review-tasks/, at most MOST
-         real ones there. Then a new one replaces the oldest of its kind
+         real ones there. Then a new one replaces the oldest of its kind. A
+         clean one there goes too once main has corrected its change
+
+eval_cases_test.py compares each real task's change with its pull request's
+in CI, whose Quality job fetches the commits (eval_review.py bases).
 
 Usage:
   eval_cases.py due --state FILE
@@ -40,6 +45,7 @@ import datetime
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -79,7 +85,11 @@ SETTLED = datetime.timedelta(days=7)
 FIRST = datetime.timedelta(weeks=8)         # how far back the first run looks
 EVERY = datetime.timedelta(days=6)
 TRIES = 5                                   # of one run, limits included
+# GitHub gives a workflow's token 1,000 an hour for the whole repository,
+# which the review loop's runs share. The newest pull requests come first.
+REQUESTS = 400
 EVIDENCE = 60_000                           # characters of a later correction
+BRANCH = "cases/"                           # as real-cases.yml names them
 FOUND = "candidates"                        # the artifact of a run that began
 
 
@@ -105,11 +115,18 @@ def merged(rest, since):
         page += 1
 
 
+def diff_of(base, head):
+    """The diff between two commits. Its `index` lines name whole objects: a
+    short name's length depends on the clone."""
+    return git("diff", "--no-color", "--no-ext-diff", "--full-index", base,
+               head)
+
+
 def change(base, head):
-    """The diff between two commits, or None when it cannot be a task's: it
-    is too small or large, not all text, or changes an evaluation's own
-    files, which hold answers and which no reviewer gets."""
-    diff = git("diff", "--no-color", "--no-ext-diff", base, head)
+    """diff_of() two commits, or None when it cannot be a task's: it is too
+    small or large, not all text, or changes an evaluation's own files,
+    which hold answers and which no reviewer gets."""
+    diff = diff_of(base, head)
     lines = sum(line[:1] in "+-" and line[:4] not in ("+++ ", "--- ")
                 for line in diff.split("\n") if line)
     names = git("diff", "--name-only", "-z", base, head).split("\0")
@@ -130,17 +147,43 @@ def reviewed(rest, pull, now):
     return (loop, data) if loop.events else None
 
 
+def touching(commit, later):
+    """The hunks of a `later` commit that change lines which `commit` had
+    added. A whole patch can be far longer than EVIDENCE."""
+    found = []
+    for name, ranges in eval_trend.removed(str(ROOT), later).items():
+        spans = [part for first, last in ranges
+                 for part in ("-L", f"{first},{last}")]
+        # A line's entry starts with its commit, its number there and its
+        # number in the file that is blamed.
+        lines = [int(entry.split()[2]) for entry in git(
+            "blame", "--line-porcelain", *spans, f"{later}^", "--",
+            name).split("\n") if entry.startswith(f"{commit} ")]
+        start, *hunks = re.split(r"^(?=@@ )", git(
+            "diff", "--no-color", "--no-ext-diff", "--no-renames",
+            f"{later}^", later, "--", name), flags=re.MULTILINE)
+        kept = []
+        for hunk in hunks:
+            first, count = eval_trend.HUNK.match(hunk).groups()
+            if any(0 <= line - int(first) < int(count or 1)
+                   for line in lines):
+                kept.append(hunk)
+        found += [start, *kept] if kept else []
+    return "".join(found)
+
+
 def missed(pull, later):
     """A case whose defect reached main: what main got, and the commits
     that corrected it."""
     commit = pull["merge_commit_sha"]
-    said = "\n".join(git("show", "--stat", "--patch", "--no-color", one)
-                     for one in later)
+    said = "\n".join(git("show", "--stat", "--no-color", one) + "\n" +
+                     touching(commit, one) for one in later)
     return {"kind": "missed", "base": git("rev-parse", f"{commit}^").strip(),
             "head": commit}, (
         "It was merged. Later, these commits corrected lines it had added. "
         "One of them may correct something that was no defect of this "
-        f"change:\n\n{said[:EVIDENCE]}")
+        "change. Of each patch, only the hunks at those lines are here "
+        f"(`git show` has the rest):\n\n{said[:EVIDENCE]}")
 
 
 def caught(loop, data):
@@ -200,10 +243,34 @@ def real_tasks():
             if task.get("source")}
 
 
-def wanted():
-    """How many new cases of each answer a run may add."""
-    have = collections.Counter(task["truth"]
-                               for task in real_tasks().values())
+def unchanged(task):
+    """Whether a real task's change.diff is still its pull request's."""
+    return (TASKS / task["name"] / "change.diff").read_bytes() == diff_of(
+        task["base"], task["source"]["head"]).encode()
+
+
+def standing(later):
+    """The real tasks whose answer stands, by name, and {the others: the
+    commits that corrected their change}, from corrections(). Those are
+    clean ones: a defect may have shown in them after all."""
+    tasks = real_tasks()
+    gone = {name: later[task["source"]["pr"]] for name, task in tasks.items()
+            if task["truth"] == "clean" and task["source"]["pr"] in later}
+    return {name: task for name, task in tasks.items()
+            if name not in gone}, gone
+
+
+def make_way(folder):
+    """Takes the tasks that candidates replace out of this checkout. Only a
+    clean one that no longer stands has a candidate of its name, and the
+    new one would be refused as its copy (eval_hidden_write.fault)."""
+    for path in Path(folder).glob("*/candidate.json"):
+        shutil.rmtree(TASKS / path.parent.name, ignore_errors=True)
+
+
+def wanted(tasks):
+    """How many new cases of each answer a run may add to these."""
+    have = collections.Counter(task["truth"] for task in tasks.values())
     return {truth: max(most - have[truth], RENEWED[truth])
             for truth, most in MOST.items()}
 
@@ -212,13 +279,15 @@ def candidates(rest, since, now):
     """[(pull request, case, evidence)], the newest first, and a missed one
     and a caught one in turn: the missed are worth more, and the caught are
     surer. A case is taken once: what an earlier run looked at is older than
-    `since`."""
-    room = {truth: count + SPARE[truth] for truth, count in wanted().items()}
+    `since`. A clean task that main has corrected may come back as missed."""
+    everything = corrections(now - 3 * FIRST)
+    tasks, _ = standing(everything)
+    room = {truth: count + SPARE[truth]
+            for truth, count in wanted(tasks).items()}
     found = {kind: [] for kind in TRUTH}
-    used = {task["source"]["pr"] for task in real_tasks().values()}
+    used = {task["source"]["pr"] for task in tasks.values()}
     pulls = {pull["number"]: pull for pull in merged(rest, now - 3 * FIRST)
              if pull["number"] not in used}
-    everything = corrections(now - 3 * FIRST)
     for number in sorted(corrections(since), reverse=True):
         if number in pulls:
             found["missed"].append((pulls[number], *missed(
@@ -227,6 +296,11 @@ def candidates(rest, since, now):
         at = review_step.parse_time(pull["merged_at"])
         if number in everything or at < since - SETTLED:
             continue
+        if rest.requests >= REQUESTS:
+            hidden.summary(f"Stopped after {rest.requests} requests: the "
+                           f"reviews of #{number} and older ones are not "
+                           "read.")
+            break
         rounds = reviewed(rest, pull, now)
         if not rounds:
             continue
@@ -317,6 +391,7 @@ can stop you at any time, and only finished tasks count then.
 
 
 def brief(arguments):
+    make_way(arguments.candidates)
     count = len(list(Path(arguments.candidates).glob("*/candidate.json")))
     hidden.output("text", write.string.Template(BRIEF).substitute(
         count=count, candidates=arguments.candidates,
@@ -327,7 +402,9 @@ def brief(arguments):
 
 
 def vet(arguments):
-    """Only the answer is the agent's: the rest is the candidate's."""
+    """Only the answer is the agent's: the rest is the candidate's, and
+    whatever else it left beside them goes."""
+    make_way(arguments.candidates)
     folder, strange = Path(arguments.new) / AGENT, 0
     for path in sorted(folder.iterdir()) if folder.is_dir() else ():
         candidate = hidden.read(Path(arguments.candidates) / path.name /
@@ -338,6 +415,8 @@ def vet(arguments):
             write.drop(path)
             strange += 1
             continue
+        for other in list(path.iterdir()):
+            write.drop(other)
         task.update(base=candidate["base"], source=candidate["source"])
         (path / "task.json").write_text(json.dumps(
             task, indent=1, ensure_ascii=False) + "\n")
@@ -356,16 +435,20 @@ KINDS = {"missed": "a defect that reached main",
          "clean": "no serious defect"}
 
 
-def body(names, gone, tasks):
+def body(names, replaced, corrected, tasks):
     """The pull request's text. A model wrote the sentences."""
     rows = "\n".join(
         f"| `{name}` | #{tasks[name]['source']['pr']} | "
         f"{KINDS[tasks[name]['source']['kind']]} | "
         f"{eval_change.plain(tasks[name]['about']).replace('|', '/')} |"
         for name in names)
-    dropped = "" if not gone else (
+    dropped = "" if not replaced else (
         "\n\n**Replaced**, as the oldest of their kind: " + ", ".join(
-            f"`{name}`" for name in gone) + ".")
+            f"`{name}`" for name in replaced) + ".")
+    dropped += "" if not corrected else (
+        "\n\n**No longer clean**, since main has corrected the change: " +
+        ", ".join(f"`{name}` (by {', '.join(one[:7] for one in later)})"
+                  for name, later in corrected.items()) + ".")
     return f"""\
 {len(names)} new tasks for the review agent's evaluation, from this \
 repository's own pull requests (`eval_cases.py`). An agent wrote the \
@@ -387,7 +470,9 @@ def keep(arguments):
     root = Path(arguments.written)
     tasks = hidden.tasks_of(AGENT, root)
     proven = write.believed(Path(arguments.answers), tasks)
-    have, gone, names, room = real_tasks(), [], [], wanted()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    have, corrected = standing(corrections(now - 3 * FIRST))
+    replaced, names, room = [], [], wanted(have)
     for truth, most in MOST.items():
         new = sorted((name for name in proven
                       if tasks[name]["truth"] == truth),
@@ -396,16 +481,29 @@ def keep(arguments):
         names += new
         old = sorted((name for name in have if have[name]["truth"] == truth),
                      key=lambda name: (have[name]["source"]["found"], name))
-        gone += old[:max(0, len(old) + len(new) - most)]
-    for name in gone:
+        replaced += old[:max(0, len(old) + len(new) - most)]
+    hidden.summary(f"{len(tasks)} held, {len(proven)} proven, "
+                   f"{len(names)} taken, {len(replaced)} replaced, "
+                   f"{len(corrected)} no longer clean.")
+    hidden.output("count", str(len(names)) if names else "")
+    if not names:       # no pull request, so what is there waits for the next
+        return
+    for name in (*replaced, *corrected):
         shutil.rmtree(TASKS / name)
     for name in names:
         shutil.copytree(root / AGENT / name, TASKS / name)
-    hidden.summary(f"{len(tasks)} held, {len(proven)} proven, "
-                   f"{len(names)} taken, {len(gone)} replaced.")
-    hidden.output("count", str(len(names)) if names else "")
-    if names:
-        Path(arguments.body).write_text(body(names, gone, tasks))
+    Path(arguments.body).write_text(body(names, replaced, corrected, tasks))
+
+
+def opened(rest):
+    """The pull request of an earlier run that is still open, or None. Its
+    tasks are not on main yet, so a new run would count without them and
+    could propose them again. Anyone may name a fork's branch so."""
+    return next((pull["number"] for pull in rest.get_all(
+        f"repos/{REPOSITORY}/pulls?state=open")
+                 if pull["head"]["ref"].startswith(BRANCH) and
+                 (pull["head"]["repo"] or {}).get("full_name") ==
+                 REPOSITORY), None)
 
 
 def due(arguments):
@@ -424,17 +522,21 @@ def due(arguments):
             if run["conclusion"] == "success":
                 since = run["created_at"]
                 break
-    why = "" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" \
-        else waits(runs[0] if runs else None, now,
-                   lambda: held(rest, arguments.state, now))
+    number = opened(rest)
+    why = f"#{number} of an earlier run is still open" if number else ""
+    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        why = waits(runs[0] if runs else None, now, why,
+                    lambda: held(rest, arguments.state, now))
     hidden.output("go", "" if why else "true")
     hidden.output("since", since)
     hidden.summary(f"Not due: {why}." if why else "A run is due.")
 
 
-def waits(last, now, claude):
-    """Why no run starts now, or "". `claude()` says why Claude waits. A run
-    that did not end goes on where it stopped."""
+def waits(last, now, earlier, claude):
+    """Why no run starts now, or "". `earlier` names an open pull request,
+    and `claude()` says why Claude waits. A run that did not end goes on
+    where it stopped, also when that pull request is its own: only a step
+    after opening it is left then."""
     if last and last["status"] != "completed":
         return f"run {last['id']} is under way"
     new = not last or now - review_step.parse_time(
@@ -445,6 +547,8 @@ def waits(last, now, claude):
         last["run_attempt"] < TRIES)
     if not new and not again:
         return f"run {last['id']} did not end in {TRIES} tries"
+    if earlier and not again:
+        return earlier
     why = claude()
     if again and not why:
         subprocess.run(["gh", "api", "-X", "POST", f"repos/{REPOSITORY}/"
