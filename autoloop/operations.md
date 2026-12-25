@@ -353,7 +353,8 @@ the diff, expected rows and controls where available.
 - **A rewrite of those tasks** keeps up to five for each agent: the ones on
   which a definition that failed the check was wrong at least half more
   often than main's. The writer makes that many fewer, so a check costs the
-  same. A task that has become like a public one goes all the same.
+  same. A task that has become like a public one goes all the same. After a
+  leak, start it with `fresh`: then none stays.
 - **Who can read those tasks:** the owner's machine blocks Claude sessions
   from the repository, so only the owner reads its results, in a browser. Do
   not paste them into a session. Leave the repository out of every GitHub

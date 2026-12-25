@@ -19,6 +19,10 @@ on:
         description: 'Whether to replace the tasks: false only tries the way there'
         type: boolean
         default: true
+      fresh:
+        description: 'Whether to replace every task, after a leak: none stays'
+        type: boolean
+        default: false
       ref:
         description: 'The branch of redis-simple with these scripts'
         type: string
@@ -62,7 +66,8 @@ jobs:
         id: stay
         env:
           HIDDEN_HOME: ${{ github.workspace }}/home
-        run: python3 public/autoloop/engine/eval_hidden_write.py staying --results results
+          RESULTS: ${{ !inputs.fresh && 'results' || '' }}
+        run: python3 public/autoloop/engine/eval_hidden_write.py staying --results "${RESULTS}"
 
   write:
     name: Write (${{ matrix.agent }})
@@ -117,7 +122,7 @@ jobs:
         env:
           AGENT: ${{ matrix.agent }}
           COUNT: ${{ inputs.count }}
-          KEPT: ${{ fromJSON(needs.stay.outputs.kept)[matrix.agent] }}
+          KEPT: ${{ toJSON(fromJSON(needs.stay.outputs.kept)[matrix.agent]) }}
         run: >-
           python3 autoloop/engine/eval_hidden_write.py brief
           --agent "${AGENT}" --count "${COUNT}" --kept "${KEPT}" --new new-tasks
@@ -359,6 +364,7 @@ jobs:
         env:
           HIDDEN_HOME: ${{ github.workspace }}/home
           LEAST: ${{ inputs.least }}
+          RESULTS: ${{ !inputs.fresh && 'results' || '' }}
         run: |
           mkdir -p written answers
           for agent in review fix research; do
@@ -366,7 +372,7 @@ jobs:
             mv "found/doubt-${agent}" "answers/${agent}"
           done
           python3 public/autoloop/engine/eval_hidden_write.py keep \
-            --written written --answers answers --results results --least "${LEAST}"
+            --written written --answers answers --results "${RESULTS}" --least "${LEAST}"
           python3 public/autoloop/engine/eval_hidden.py check > /dev/null
       - name: Replace the earlier ones
         if: inputs.keep

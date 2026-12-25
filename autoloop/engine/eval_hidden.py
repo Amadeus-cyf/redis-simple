@@ -669,6 +669,18 @@ ANSWERS = {"type": "object", "additionalProperties": False,
                        "same": {"enum": ["yes", "no", "unsure"]}}}}}}
 
 
+def note_against(decision, results):
+    """Notes in each changed definition's results which of main's it is
+    judged against, and on which tasks (catches). At every round, main's too:
+    main's definition may have changed since the last of the change's own."""
+    for agent, keys in decision["keys"].items():
+        path = Path(results) / f"{keys['candidate']}.json"
+        if decision["found"]["due"] and path.is_file():
+            path.write_text(json.dumps(dict(
+                json.loads(path.read_text()), against=keys["main"],
+                cases=cases_of(agent)), indent=1, sort_keys=True) + "\n")
+
+
 def record(arguments):
     """Adds a round's results to what is kept."""
     decision, graded = read(arguments.plan), read(
@@ -681,9 +693,6 @@ def record(arguments):
         kept, tasks = load(arguments.results, row["key"]), tasks_of(
             row["agent"])
         kept.update(agent=row["agent"], model=decision["model"])
-        if row["label"] == "candidate":
-            kept.update(against=decision["keys"][row["agent"]]["main"],
-                        cases=cases_of(row["agent"]))
         kept["rounds"] += 1
         added = 0
         for name in row["tasks"]:
@@ -705,6 +714,7 @@ def record(arguments):
         summary(f"{row['agent']} ({row['label']}): {added} of "
                 f"{len(row['tasks'])} tasks gave a result.\n\n" +
                 scorecard(row["agent"], tasks, kept))
+    note_against(decision, arguments.results)
 
 
 def scorecard(agent, tasks, kept):
