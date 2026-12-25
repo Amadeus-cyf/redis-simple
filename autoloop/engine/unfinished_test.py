@@ -388,6 +388,27 @@ class RefusedTest(unittest.TestCase):
                                      (self.PUSH, self.WORKFLOW),
                                      (self.READ, "open")))
 
+    def test_only_a_push_that_went_through_gets_over_a_refused_one(self):
+        # The brief has the agent commit after a refusal, and say why.
+        for command in ('git commit -qm "Keep the fix whose push GitHub '
+                        'refused"', "git stash push -u",
+                        "git commit -m 'Keep what git push did not take'",
+                        "git log --oneline --grep push"):
+            self.assertTrue(self.refused((self.PUSH, self.WORKFLOW),
+                                         (command, "ok")), command)
+        self.assertTrue(self.refused(
+            (self.READ, self.DENIED),
+            ('git commit -m "Keep what gh pr create did not take"', "ok")))
+        for command in ("git push", "git add -A && git push -q origin x",
+                        "git -C w -c a.b=c --no-pager push origin x",
+                        "if ! git push; then echo no; fi",
+                        "cd w\ntimeout 60 git push",
+                        'said="$(git push 2>&1)"; echo "$said"'):
+            self.assertFalse(self.refused((self.PUSH, self.WORKFLOW),
+                                          (command, "x -> x")), command)
+            self.assertTrue(self.refused((command, self.WORKFLOW)), command)
+        self.assertTrue(self.refused(("cd w\n" + self.READ, self.DENIED)))
+
     def test_what_is_no_refusal(self):
         for commands in (
                 [], [(self.PUSH, "To github.com\n   1..2  x -> x")],

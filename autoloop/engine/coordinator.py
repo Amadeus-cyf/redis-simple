@@ -339,6 +339,9 @@ TOKEN_RULE = """\
 SAVE_RULE = """\
   What needs longer is the next run's: push what is complete in itself,
   commit the rest, and report `done: false`.
+- **`done: false` starts this step again at once**, to go on from your work.
+  When there is nothing to go on from, as when no candidate qualifies or a
+  release is not out yet, report `done: true` and say why.
 - **When GitHub refuses your token or your push** and one more try does not
   help, stop trying, and look for no other credentials. Commit what you
   have, write each post you could not make to a file in the checkout, and
@@ -480,10 +483,12 @@ def own_log(log, mode, ref):
             (record.get("ref") or "main") == ref]
 
 
-def since_retry(log, pr):
+def since_retry(log, pr, retry=None):
     """The log from the owner's last retry of pull request `pr` on, that
     run's own line included: what came before it no longer counts against
-    the pull request's step."""
+    the pull request's step. Nothing when this run is that retry."""
+    if pr and retry == pr:
+        return []
     start = 0
     for index, record in enumerate(log):
         if pr and record.get("retry") == pr:
@@ -781,7 +786,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold(f"#{pr} changes {what} ({', '.join(protected)}), so the "
                     "owner reviews it before any agent takes another step",
                     needs_owner=True)
-    history = [] if pr and retry == pr else since_retry(log, pr)
+    history = since_retry(log, pr, retry)
     tries = 0
     for record in reversed(history):
         if record.get("key") != result["key"]:
@@ -831,7 +836,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     # takes it on any run, so it gets one attempt a day, not one an hour.
     if action == "fix-flake" and any(
             record.get("action") == "fix-flake" and record.get("agent") and
-            record.get("outcome") not in UNSPENT for record in today):
+            record.get("outcome") not in UNSPENT | GOES_ON
+            for record in today):
         return hold("a flaky-test fix already ran today: the next waits for "
                     "tomorrow (Asia/Tokyo)")
     # Re-plan from GitHub on a later trigger. A missing report, a stale
@@ -932,15 +938,20 @@ def unfinished(plan_, log):
 def refused_steps(log):
     """The steps, as (action, pull request), of which GitHub refused the
     last agent's token or push: what is left is mostly sent already, so
-    they do not wait for the week's pace."""
-    last = {(row.get("action"), row.get("pr")): row.get("outcome")
+    they do not wait for the week's pace. A later agent on the same pull
+    request, such as its reviewer, ends that: the step was over. Both loops
+    work on main, each for itself."""
+    last = {(row.get("pr"), row.get("loop")): row
             for row in log if row.get("agent")}
-    return {step for step, outcome in last.items() if outcome == "refused"}
+    return {(row.get("action"), row.get("pr")) for row in last.values()
+            if row.get("outcome") == "refused"}
 
 
 def refused_before(plan_, log):
     """Whether GitHub also refused the token or push of the last run of
-    this very step, on the same commit, whatever that run's outcome."""
+    this very step, on the same commit, whatever that run's outcome. The
+    owner's release starts it again, as it does the step's tries."""
+    log = since_retry(log, plan_.get("pr"), plan_.get("retry"))
     last = next((row for row in reversed(log) if
                  row.get("key") == plan_.get("key") and row.get("agent")), {})
     return bool(last.get("refused"))
@@ -1169,7 +1180,9 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         "## Report",
         "",
         "Return the structured report. Set `done` only if you finished "
-        "the step. Include the evidence requested by your definition in "
+        "the step" + (" or have nothing to go on from" if plan_["agent"] in
+                      unfinished_work.AGENTS else "") +
+        ". Include the evidence requested by your definition in "
         "`summary`, with any reason you stopped. Give `pr` and `head` or "
         "null, `left_for_owner` or an empty string, and `ledger` lines in "
         "the form `<date> · <PR or idea> · <what> · <numbers>`.",
@@ -2385,7 +2398,11 @@ def command_decide(arguments, now=None):
         source = ""
         if earlier:
             plan_["unfinished"] = earlier["run"]
-            plan_["stops"] = earlier.get("stops", 0)
+            # The owner's release starts the count again, as it does the
+            # step's tries.
+            plan_["stops"] = (earlier.get("stops", 0) if earlier in
+                              since_retry(log, plan_["pr"], plan_["retry"])
+                              else 0)
             source = ("unfinished-2" if earlier.get("slot") == 2 else
                       "unfinished")
         output = suffix.replace("-", "_")

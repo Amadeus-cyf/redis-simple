@@ -68,8 +68,12 @@ REFUSAL = re.compile(
     r"Bad credentials|Invalid username or token|\[remote rejected\]|"
     r"Authentication failed for|refusing to allow|"
     r"The requested URL returned error: 40[13]")
-PUSHES = re.compile(r"\bgit\b[^\n;|&]*\bpush\b")
-ASKS = re.compile(r"\bgh\s+(?:api|pr|issue)\b")
+# A command that sends, not text that names one: nothing quoted comes before
+# it, and `push` is git's own subcommand.
+STARTS = r"(?:^|[;&|(])[^\n;&|(\"']*"
+PUSHES = re.compile(STARTS + r"\bgit(?:\s+-(?:[Cc]\s+)?\S+)*\s+push\b",
+                    re.MULTILINE)
+ASKS = re.compile(STARTS + r"\bgh\s+(?:api|pr|issue)\b", re.MULTILINE)
 
 
 def refused(events):

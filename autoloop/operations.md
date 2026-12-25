@@ -125,7 +125,8 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   mostly because its time for pushing was over. Its work is in the same
   artifact, its turn is not over, and the next run starts at once. `stops`
   in the log line counts such runs in a row on the same work. The third is
-  `no-progress`: the work may be too large for one step.
+  `no-progress`: the work may be too large for one step. The label
+  `auto-research-retry` starts the count again.
 - The week's quota is paced ([model_quota.py](engine/model_quota.py), `pace`):
   20% as the week's window opens, rising evenly to all of it at the
   reset. While the last reading runs ahead of that, every agent waits,

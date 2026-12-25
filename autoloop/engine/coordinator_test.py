@@ -229,14 +229,35 @@ class PlanTest(unittest.TestCase):
         held = make_plan(step, log=[tried])
         self.assertIsNone(held["agent"])
         self.assertIn("already ran today", held["why"])
-        # A run the usage limit stopped spent nothing, and tomorrow is new.
-        stopped = dict(tried, outcome="usage-limit")
-        self.assertEqual(make_plan(step, log=[stopped],
-                                   now=MONDAY_1500 + datetime.timedelta(
-                                       hours=1))["agent"], "auto-fix")
+        # A run the usage limit stopped spent nothing, one that goes on is
+        # the same attempt still, and tomorrow is new.
+        for outcome in ("usage-limit", *coordinator.GOES_ON):
+            stopped = dict(tried, outcome=outcome)
+            self.assertEqual(make_plan(step, log=[stopped],
+                                       now=MONDAY_1500 + datetime.timedelta(
+                                           hours=1))["agent"], "auto-fix",
+                             outcome)
         self.assertEqual(make_plan(step, log=[tried], now=MONDAY_1500 +
                                    datetime.timedelta(days=1))["agent"],
                          "auto-fix")
+
+    def test_a_turn_that_was_never_done_does_not_hold_the_next(self):
+        # Both turns start from one commit of main, so they share a key.
+        key = coordinator.step_key("implement", None, MAIN)
+        log = [record(MONDAY_1500, action="implement", focus="feature",
+                      agent="auto-research", key=key, stops=stops,
+                      outcome=outcome) for stops, outcome in (
+                          (1, "unfinished"), (2, "unfinished"),
+                          (3, "no-progress"))]
+        plan_ = make_plan(IMPLEMENT, kind="scheduled", log=log)
+        self.assertEqual((plan_["key"], plan_["agent"], plan_["focus"]),
+                         (key, "auto-research", "performance"))
+        # On a pull request the same three hand the step to the owner.
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        log = [dict(line, action="fix", pr=175, key="fix #175 " + "b" * 12)
+               for line in log]
+        self.assertTrue(make_plan(fix, head="b" * 40, log=log)[
+            "needs_owner"])
 
     def test_a_benchmark_run_step_is_started_by_the_coordinator(self):
         step = {"action": "fix", "pr": 179, "dispatch": "benchmark",
@@ -682,6 +703,13 @@ class ClassifyTest(unittest.TestCase):
                 ([first, line("quota-wait", agent=None)], True)):
             self.assertIs(coordinator.refused_before(self.plan, log),
                           expected, log)
+        # The owner's release starts that count again too.
+        self.assertFalse(coordinator.refused_before(
+            dict(self.plan, retry=175), [first]))
+        self.assertFalse(coordinator.refused_before(self.plan, [
+            first, line("quota-wait", agent=None, retry=175)]))
+        self.assertTrue(coordinator.refused_before(self.plan, [
+            line("refused", refused=True, retry=175)]))
 
     def test_a_failed_job_whose_step_moved_on_made_progress(self):
         # The agent did its step, then ended without its structured report
@@ -876,6 +904,11 @@ class BriefTest(unittest.TestCase):
             text = coordinator.brief(plan_, step, "You work.")
             self.assertIn("Push and post within 50 minutes", text)
             self.assertEqual("When GitHub refuses your token" in text, saved)
+            # `done: false` starts such an agent again: not for nothing.
+            for rule in ("`done: false` starts this step again at once",
+                         "nothing to go on from, as when no candidate",
+                         "finished the step or have nothing to go on from."):
+                self.assertEqual(rule in text, saved, rule)
 
     def test_every_brief_ends_with_a_newline(self):
         # The workflow passes the brief as a step output between markers.
@@ -2164,6 +2197,26 @@ class CommandsTest(unittest.TestCase):
             json.dumps(line) + "\n" for line in (refused, waited)))
         self.assertEqual(self.decide(REVIEW)[0]["agent"], "auto-review")
 
+    def test_a_later_agent_on_the_pull_request_ends_a_refusal(self):
+        fix = record(MONDAY_1500, action="fix", pr=179, agent="auto-fix",
+                     outcome="refused", loop="review")
+        review = dict(fix, action="review", agent="auto-review",
+                      outcome="success")
+        idea = dict(fix, action="implement", pr=None, agent="auto-research",
+                    loop="research")
+        for later, goes_on in (
+                ([], True), ([dict(review, pr=175)], True), ([idea], True),
+                ([dict(fix, agent=None, outcome="none")], True),
+                ([review], False), ([dict(review, outcome="failure")], False),
+                ([dict(fix, action="ready", outcome="success")], False),
+                ([review, fix], True)):
+            self.assertEqual(("fix", 179) in coordinator.refused_steps(
+                [fix, *later]), goes_on, later)
+        # The review loop's repair of main is not the research loop's turn.
+        repair = dict(fix, action="fix-ci", pr=None, outcome="success")
+        self.assertEqual(coordinator.refused_steps([idea, repair]),
+                         {("implement", None)})
+
     def test_a_refused_step_goes_before_those_that_wait_for_the_pace(self):
         opened = MONDAY_1500 - datetime.timedelta(hours=12)
         reset = int((opened + datetime.timedelta(days=7)).timestamp())
@@ -2352,6 +2405,26 @@ class CommandsTest(unittest.TestCase):
             self.assertEqual(line["outcome"], outcome)
             rows.append(line)
         self.assertTrue(plan_["needs_owner"])
+        # The owner's release starts the count again, also when the run that
+        # honors it only waits, and the run after it goes on from that.
+        released = {"RETRY": "175"}
+        waits = dict(rows[-1], retry=175, outcome="quota-wait",
+                     needs_owner=False)
+        for log, environment in ((rows, released), (rows + [waits], {})):
+            log = list(log)
+            for stops, outcome in ((1, "unfinished"), (2, "unfinished"),
+                                   (3, "no-progress")):
+                self.write("state/runs.jsonl",
+                           "".join(json.dumps(row) + "\n" for row in log))
+                with unittest.mock.patch.dict(os.environ, environment):
+                    plan_, _ = self.decide(fix)
+                environment = {}
+                line, _ = self.record(plan_, fix, AGENT_RESULT="success",
+                                      SAVED="true",
+                                      REPORT=json.dumps({"done": False}))
+                self.assertEqual((line["outcome"], line["stops"]),
+                                 (outcome, stops))
+                log.append(line)
         # What it had pushed moved the step on: the count starts again.
         self.write("state/runs.jsonl", json.dumps(rows[1]) + "\n")
         plan_, _ = self.decide(fix)
