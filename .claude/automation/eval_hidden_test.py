@@ -914,7 +914,10 @@ class TranscriptTest(unittest.TestCase):
                 {"type": "tool_result", "tool_use_id": number,
                  "content": content}]}}
         self.assertEqual(eval_transcript.commands([
-            {"type": "system"}, call(1), call(2, "Read"), call(3),
+            {"type": "system"}, call(1), call(2, "Read"), call(3), None,
+            {"type": "system", "subtype": "permission_denied",
+             "message": "not allowed"},
+            {"type": "user", "message": {"content": ["y", None]}},
             result(3, [{"type": "text", "text": "b"}]), result(2, "no"),
             result(1, "a"), {"type": "user", "message": {"content": "y"}},
             {"type": "result"}]), [("run 3", "b"), ("run 1", "a")])
