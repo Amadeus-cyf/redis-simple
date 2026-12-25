@@ -112,7 +112,7 @@ flowchart LR
   R -->|points| A["auto-design answers"]
   A --> R
   R -->|agreed| O["Owner merges: approved"]
-  R -->|not agreed after 3 rounds| C["Closed"]
+  R -->|not agreed when the rounds end| C["Closed"]
   O --> P["auto-research builds the next phase and measures its Speed"]
   F -->|approved design has phases left| P
   P --> V["Usual review, CI, benchmark"]

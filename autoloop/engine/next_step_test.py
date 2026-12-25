@@ -181,7 +181,8 @@ class NextStepTest(unittest.TestCase):
 
     def review(self, line, commit=HEAD, time="2026-12-01T20:00:00Z",
                body="Summary."):
-        self.reviews().append({"user": {"login": "Amadeus-cyf"},
+        self.reviews().append({"id": len(self.reviews()) + 1,
+                               "user": {"login": "Amadeus-cyf"},
                                "body": line + "\n\n" + body,
                                "commit_id": commit, "submitted_at": time})
 
@@ -217,9 +218,10 @@ class NextStepTest(unittest.TestCase):
         return decision["reason"].partition("; the CI scan could not")[0]
 
     def comment(self, body, time="2026-12-01T21:00:00Z"):
-        self.responses[f"{BASE}/issues/123/comments"].append(
-            {"user": {"login": "Amadeus-cyf"}, "body": body,
-             "created_at": time})
+        comments = self.responses[f"{BASE}/issues/123/comments"]
+        comments.append({"id": len(comments) + 1, "body": body,
+                         "user": {"login": "Amadeus-cyf"},
+                         "created_at": time})
 
     def rest(self, verdict_md=None, changing=None):
         files = ({"verdict_md": verdict_md} if verdict_md else
@@ -488,6 +490,7 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual((decision["action"], decision["round"]),
                          ("final-check", "final"))
+        self.must_fix(1, "2026-12-01T23:30:00Z")
         self.review("🔍 **Review agent** · final check · head 5505e7a · not "
                     "ready after 1 rounds", time="2026-12-01T23:30:00Z")
         self.pull()["draft"] = True
@@ -497,6 +500,135 @@ class NextStepTest(unittest.TestCase):
         # Their next comment gives the design agent another fix.
         self.comment("Drop that part then.", time="2026-12-01T23:40:00Z")
         self.assertEqual(self.decide()["action"], "fix")
+
+    def must_fix(self, count, time):
+        """Opens so many threads of the review agent; gives their ids."""
+        comments = self.responses[f"{BASE}/pulls/123/comments"]
+        first = max(c["id"] for c in comments) + 1
+        comments += [{"id": first + number, "user": {"login": "Amadeus-cyf"},
+                      "body": "🧭 **Design review agent** · **must-fix**\n\nX",
+                      "created_at": time} for number in range(count)]
+        return range(first, first + count)
+
+    CHECK = ("🧭 **Design review agent** · final check · head 5505e7a · not "
+             "ready after 3 rounds")
+
+    def checked_design(self, left, time="2026-12-02T14:00:00Z",
+                       check=CHECK, body="Summary."):
+        """A design whose final check left so many must-fix threads, one of
+        them open since round 3."""
+        self.design()
+        self.tagged_rounds(3, 3)
+        self.close_threads("2026-12-01T10:10:00Z")
+        old = self.must_fix(2, "2026-12-01T12:00:00Z")
+        for thread in old[:1 if left else 2]:
+            self.reply(thread, "🧭 **Design review agent** · verified in "
+                       "46ca30a", "2026-12-01T13:59:00Z")
+        self.must_fix(left - 1, time)
+        self.pull()["draft"] = True
+        self.review(check, time=time, body=body)
+        return old[1]
+
+    def now_line(self):
+        """What the review table says the loop waits for."""
+        table = review_loop.render(review_loop.gather(
+            self.rest(), REPOSITORY, 123), REPOSITORY, NOW)
+        return re.search(r"^Now: (.*)$", table, re.MULTILINE)[1]
+
+    def test_a_final_check_that_leaves_little_gives_one_more_round(self):
+        for left in (1, 2):
+            self.setUp()
+            thread = self.checked_design(left)
+            decision = self.decide()
+            self.assertEqual(
+                (decision["action"], decision["max_rounds"],
+                 decision["mark_ready"], self.own_reason(decision)),
+                ("fix", 4, True, "the final check left a must-fix"))
+            table = review_loop.render(review_loop.gather(
+                self.rest(), REPOSITORY, 123), REPOSITORY, NOW)
+            self.assertIn("what the final check left: one more round", table)
+            self.assertIn("Caps: 3 of 4 rounds used; 4 of 5 reviews, 3 of 4 "
+                          "fixes", table)
+            # The answer brings one more final check.
+            self.comment("📐 **Design agent** · fixed in 5505e7a",
+                         time="2026-12-02T15:00:00Z")
+            self.assertEqual(self.decide()["action"], "ready")
+            self.assertEqual(self.now_line(), "waiting for the fix agent to "
+                             "mark it ready for the final check")
+            self.pull()["draft"] = False
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["round"]),
+                             ("final-check", "final"))
+            self.assertEqual(self.now_line(), "waiting for the final check")
+            # Whatever it closes and raises then, the round was given, and
+            # there is no second one.
+            self.reply(thread, "🧭 **Design review agent** · verified in "
+                       "46ca30a", "2026-12-02T15:59:00Z")
+            self.must_fix(3 - left, "2026-12-02T16:00:00Z")
+            self.must_fix(1, "2026-12-02T16:00:00Z")
+            self.review(self.CHECK, time="2026-12-02T16:00:00Z")
+            self.pull()["draft"] = True
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["max_rounds"]),
+                             ("close", 4))
+            table = review_loop.render(review_loop.gather(
+                self.rest(), REPOSITORY, 123), REPOSITORY, NOW)
+            self.assertIn("waiting for the design agent to close it", table)
+
+    def test_a_design_that_agrees_in_the_extra_round_reaches_the_owner(self):
+        self.checked_design(2)
+        self.comment("📐 **Design agent** · fixed in 5505e7a",
+                     time="2026-12-02T15:00:00Z")
+        self.pull()["draft"] = False
+        self.review("🧭 **Design review agent** · LGTM · head 5505e7a",
+                    time="2026-12-02T16:00:00Z")
+        self.comment(f"🧭 **Design review agent: LGTM** — ready to merge\n\n"
+                     f"{HEAD}", time="2026-12-02T16:01:00Z")
+        decision = self.decide()
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("waits for the owner to merge", decision["reason"])
+
+    def test_a_final_check_that_leaves_more_closes_the_design(self):
+        self.checked_design(3)
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["max_rounds"]),
+                         ("close", 3))
+
+    def test_a_push_without_an_answer_keeps_the_extra_round(self):
+        # The design agent pushed its fix and posted no tagged answer, so
+        # only the next final check bounds what the first one left.
+        self.checked_design(1, check=self.CHECK.replace("5505e7a",
+                                                        "46ca30a"))
+        self.pull()["draft"] = False
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("final-check", "final"))
+        self.must_fix(2, "2026-12-02T16:00:00Z")
+        self.review(self.CHECK, time="2026-12-02T16:00:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["max_rounds"]),
+                         ("close", 4))
+
+    def test_a_must_fix_only_the_final_checks_body_lists_counts(self):
+        for threads, listed, action, rounds in (
+                (0, 1, "fix", 4), (0, 2, "fix", 4), (0, 3, "close", 3),
+                (2, 2, "fix", 4), (2, 4, "close", 3)):
+            with self.subTest(threads=threads, listed=listed):
+                self.setUp()
+                self.checked_design(threads, body="### must-fix\n" + "".join(
+                    f"- Point {number}.\n" for number in range(listed)))
+                decision = self.decide()
+                self.assertEqual((decision["action"], decision["max_rounds"]),
+                                 (action, rounds))
+
+    def test_only_a_design_gets_the_extra_round(self):
+        self.checked_design(2)
+        self.files().append({"filename": "README.md"})
+        for lines, action, rounds in ((200, "none", 3), (600, "ready", 5)):
+            self.pull().update(additions=lines, deletions=0)
+            decision = self.decide()
+            self.assertEqual((decision["action"], decision["max_rounds"]),
+                             (action, rounds))
 
     def test_a_design_that_used_up_its_reviews_is_closed(self):
         self.design()
