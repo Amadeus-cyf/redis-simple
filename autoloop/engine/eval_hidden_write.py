@@ -4,9 +4,12 @@ owner's can see them.
 
 Whoever writes the agents' definitions must not know the hidden tasks, and
 that may be a session on the owner's machine. So nobody writes them by hand:
-hidden-write.yml runs in the private repository that keeps them, and every
-earlier task there is replaced.
+hidden-write.yml runs in the private repository that keeps them, and
+replaces the earlier tasks there. For each agent up to MOST_STAY stay: the
+ones that caught a bad change (eval_hidden.catches), most catches first.
 
+  staying how many stay for each agent. The writer is asked for that many
+          fewer, and learns nothing else of them
   brief   what the writer is asked for one agent, in eval_sandbox.sh
   vet     scripts drop a task that does not hold together, is like a public
           one on whatever commit, or whose checks do not fail on the broken
@@ -17,19 +20,22 @@ earlier task there is replaced.
           answer, and for each task whether it repeats a public one. Each
           answer is kept as it comes, so that an attempt that a usage limit
           stopped is gone on from
-  keep    takes the tasks that are left, or fails when they are too few, and
-          notes where they were written (eval_hidden.exposed)
+  keep    takes the tasks that are left, without one like a task that stays,
+          or fails when all are too few, and notes where they were written
+          (eval_hidden.exposed)
 
 What this prints names no task: a log is easier to come by than a file. So
 `vet` prints only the kind of each fault, and `keep` reads the second
 agent's report from its transcript, since GitHub prints a step's `env:`.
 
 Usage (HIDDEN_HOME and this file as in eval_hidden.py):
-  eval_hidden_write.py brief --agent A [--count N] [--new DIR]
+  eval_hidden_write.py staying --results DIR
+  eval_hidden_write.py brief --agent A [--count N] [--kept N] [--new DIR]
   eval_hidden_write.py check --agent A --new DIR
   eval_hidden_write.py vet --agent A --new DIR --source DIR
   eval_hidden_write.py doubt --agent A --new DIR [--run DIR [--earlier DIR]]
-  eval_hidden_write.py keep --written DIR --answers DIR [--least N]
+  eval_hidden_write.py keep --written DIR --answers DIR [--results DIR]
+                            [--least N]
 """
 
 import argparse
@@ -41,6 +47,7 @@ import shutil
 import string
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import eval_hidden as hidden
@@ -52,6 +59,8 @@ import models
 from project import eval_briefs
 
 COUNTS = {"review": 24, "fix": 12, "research": 8}
+# How many of each agent's stay in a rewrite, since they caught something.
+MOST_STAY = 5
 # With fewer left, the old tasks stay. Reviews have a number for each
 # answer: without clean changes nothing would show a false alarm.
 LEAST = {"review": {"bug": 10, "clean": 5}, "fix": {"task": 7},
@@ -307,7 +316,8 @@ def begun(agent, new):
 def brief(arguments):
     agent = arguments.agent
     hidden.output("text", filled(
-        BRIEF, agent, count=str(arguments.count or COUNTS[agent]),
+        BRIEF, agent, count=str(arguments.count or
+                                COUNTS[agent] - arguments.kept),
         base=head()) + begun(agent, arguments.new))
     hidden.output("schema", json.dumps(WRITTEN, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
@@ -355,24 +365,11 @@ def vet(arguments):
         hidden.summary(f"- {count} dropped: {kind}")
 
 
-def digests(agent, new):
-    """{each task there: what tells it from another of its name}"""
-    found = {}
-    for path in sorted((Path(new) / agent).glob("*")):
-        files = [path] if path.is_file() else sorted(
-            file for file in path.rglob("*") if file.is_file())
-        found[path.name if path.is_dir() else path.stem] = hidden.digest(
-            *(part for file in files for part in (
-                file.relative_to(path).as_posix(),
-                file.read_bytes().hex())))
-    return found
-
-
 def answered(agent, new, earlier, run):
     """Puts the answers of an earlier attempt that still hold, and its
     transcripts, which prove them, where this attempt goes on. Returns how
     many answers that are."""
-    tasks, count = digests(agent, new), 0
+    tasks, count = hidden.cases_of(agent, new), 0
     run.mkdir(parents=True, exist_ok=True)
     (run / DIGESTS).write_text(json.dumps(tasks) + "\n")
     Path(VERDICTS).mkdir(exist_ok=True)
@@ -426,19 +423,60 @@ def believed(folder, names):
             eval_transcript.ran(said[name], calls)]
 
 
+def stays(agent, results):
+    """The names of the hidden tasks that stay in a rewrite: at most
+    MOST_STAY that caught a bad change and still hold. Those that caught the
+    most go first, then those that showed it most clearly."""
+    if not results:
+        return []
+    caught = hidden.catches(results, agent, hidden.cases_of(agent))
+    wrong = {Path(name).stem if agent != "review" else name
+             for name, said in (faults(agent, hidden.TASKS).items()
+                                if caught else ()) if said}
+    return sorted(set(caught) - wrong, reverse=True, key=lambda name: (
+        len(caught[name]), max(caught[name]), name))[:MOST_STAY]
+
+
+def staying(arguments):
+    """Outputs how many stay, by agent, and no name."""
+    counts = {agent: len(stays(agent, arguments.results))
+              for agent in hidden.AGENTS}
+    hidden.output("kept", json.dumps(counts))
+    hidden.summary("Stay, since they caught a bad change: " + ", ".join(
+        f"{count} {agent}" for agent, count in counts.items()) + ".")
+
+
+def compared(agent, root):
+    """{name: task} as alike() needs them."""
+    return {name: with_lines(task, folder_of(root, agent, name))
+            if agent == "review" else task
+            for name, task in hidden.tasks_of(agent, root).items()}
+
+
 def keep(arguments):
     kept, few = {}, []
     for agent in hidden.AGENTS:
         root = Path(arguments.written) / agent
         tasks = hidden.tasks_of(agent, root)
         names = believed(Path(arguments.answers) / agent, tasks)
-        kept[agent] = root, names
+        chosen = stays(agent, arguments.results)
+        earlier = {name: task for name, task in compared(
+            agent, hidden.TASKS).items() if name in chosen}
+        if earlier:
+            new = compared(agent, root)
+            names = [name for name in names if name not in earlier and
+                     not any(alike(agent, new[name], task)
+                             for task in earlier.values())]
+        kept[agent] = root, names, list(earlier)
         counts = collections.Counter(
-            tasks[name].get("truth", "task") for name in names)
+            task.get("truth", "task") for task in (
+                *(tasks[name] for name in names), *earlier.values()))
         wanted = LEAST[agent]
         if arguments.least:                    # a trial: of whatever kind
-            counts, wanted = {"task": len(names)}, {"task": arguments.least}
-        hidden.summary("; ".join([f"{agent}: {len(tasks)} held"] + [
+            counts, wanted = {"task": sum(counts.values())}, {
+                "task": arguments.least}
+        hidden.summary("; ".join([
+            f"{agent}: {len(tasks)} held, {len(earlier)} earlier stay"] + [
             f"{kind}: {counts.get(kind, 0)} proven, {least} needed"
             for kind, least in wanted.items()]))
         if any(counts.get(kind, 0) < least for kind, least in wanted.items()):
@@ -446,12 +484,16 @@ def keep(arguments):
     if few:
         raise SystemExit(f"Too few tasks for {', '.join(few)}: "
                          "the earlier ones stay.")
-    shutil.rmtree(hidden.TASKS, ignore_errors=True)
-    for agent, (root, names) in kept.items():
-        (hidden.TASKS / agent).mkdir(parents=True)
-        for name in names:
-            shutil.move(str(folder_of(root, agent, name)),
-                        str(folder_of(hidden.TASKS, agent, name)))
+    with tempfile.TemporaryDirectory() as folder:
+        aside = Path(folder) / "tasks"
+        if hidden.TASKS.is_dir():
+            shutil.move(str(hidden.TASKS), str(aside))
+        for agent, (root, names, earlier) in kept.items():
+            (hidden.TASKS / agent).mkdir(parents=True)
+            for source, some in ((root, names), (aside, earlier)):
+                for name in some:
+                    shutil.move(str(folder_of(source, agent, name)),
+                                str(folder_of(hidden.TASKS, agent, name)))
     (hidden.TASKS / "written.json").write_text(json.dumps(hidden.written(
         os.environ["GITHUB_REPOSITORY"]), indent=1) + "\n")
 
@@ -459,26 +501,30 @@ def keep(arguments):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, wanted in (("brief", ()), ("check", ("new",)),
+    for name, wanted in (("staying", ("results",)), ("brief", ()),
+                         ("check", ("new",)),
                          ("vet", ("new", "source")), ("doubt", ("new",)),
                          ("keep", ("written", "answers"))):
         command = commands.add_parser(name)
-        if name != "keep":
+        if name not in ("keep", "staying"):
             command.add_argument("--agent", required=True,
                                  choices=tuple(hidden.AGENTS))
         for option in wanted:
             command.add_argument(f"--{option}", required=True)
         if name == "brief":
             command.add_argument("--count", type=int, default=0)
+            command.add_argument("--kept", type=int, default=0)
             command.add_argument("--new", default="")
         if name == "keep":
             command.add_argument("--least", type=int, default=0)
+            command.add_argument("--results", default="")
         if name == "doubt":
             command.add_argument("--earlier", default="")
             command.add_argument("--run", default="")
     arguments = parser.parse_args(argv)
     return {"brief": brief, "check": check, "vet": vet, "doubt": doubt,
-            "keep": keep}[arguments.command](arguments) or 0
+            "keep": keep, "staying": staying}[arguments.command](
+                arguments) or 0
 
 
 if __name__ == "__main__":

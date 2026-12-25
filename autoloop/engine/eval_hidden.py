@@ -24,6 +24,9 @@ this script and hidden-check.yml run there, called by its own check.yml.
   verdict  a one-sided Fisher test at 5% for each count. Worse on one is
            "fail". Anything else is "no clear harm found", or "better"
   posted   on the head, by the token project.STATUS_TOKEN names, only when POST is on
+  caught   the results also say on which task a definition that failed did
+           worse than main's (catches), so that the monthly rewrite keeps
+           the tasks that proved themselves (eval_hidden_write.py)
 
 Usage (HIDDEN_HOME is a checkout of the private repository, and this file is
 in one of the public repository's main with its history):
@@ -37,6 +40,7 @@ in one of the public repository's main with its history):
 """
 
 import argparse
+import collections
 import datetime
 import hashlib
 import json
@@ -76,6 +80,9 @@ ROUNDS, BASE_ROUNDS = 3, 6
 MOST_ROUNDS = 10      # of one definition: a dead token must not go on
 UNIT_SECONDS = 300    # for one unit test
 LEVEL = 0.05
+# A task caught a bad change when the changed definition got it wrong this
+# much more often than main's: fewer, in three attempts, is often luck.
+CLEAR = 0.5
 CONTEXT = "hidden-check"
 BOT = "github-actions[bot]"
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){1,5}")
@@ -110,6 +117,18 @@ def tasks_digest(agent, root=None):
     return digest([[str(path.relative_to(root)), path.read_text()]
                    for path in sorted((root / agent).rglob("*"))
                    if path.is_file()])
+
+
+def cases_of(agent, root=None):
+    """{each task: what tells it from another of its name}"""
+    found = {}
+    for path in sorted((Path(root or TASKS) / agent).glob("*")):
+        files = [path] if path.is_file() else sorted(
+            file for file in path.rglob("*") if file.is_file())
+        found[path.name if path.is_dir() else path.stem] = digest(
+            *(part for file in files for part in (
+                file.relative_to(path).as_posix(), file.read_bytes().hex())))
+    return found
 
 
 def problems(agent, root=None):
@@ -412,22 +431,62 @@ def compare(ours, theirs, more_is_worse):
             "better" if better <= LEVEL else "same")
 
 
-def judge_agent(agent, tasks, ours, theirs):
-    """"fail", "better", "no clear harm found", or None while a result is
+def values(kept, tasks, count, first):
+    """What the first attempts of these tasks say of one count."""
+    return [row[count] for name in tasks
+            for row in kept["attempts"][name][:first] if count in row]
+
+
+def judge_counts(agent, tasks, ours, theirs):
+    """{count: "worse", "better" or "same"}, or None while a result is
     missing."""
     if (short(tasks, dict(ours, rounds=0), ROUNDS) or
             short(tasks, dict(theirs, rounds=0), BASE_ROUNDS)):
         return None
-    said = []
+    said = {}
     for count, more_is_worse in COUNTS[agent].items():
-        def values(kept, first):
-            return [row[count] for name in tasks
-                    for row in kept["attempts"][name][:first] if count in row]
-        mine, mains = values(ours, ROUNDS), values(theirs, BASE_ROUNDS)
+        mine = values(ours, tasks, count, ROUNDS)
+        mains = values(theirs, tasks, count, BASE_ROUNDS)
         if mine and mains:
-            said.append(compare(mine, mains, more_is_worse))
-    return ("fail" if "worse" in said else
-            "better" if "better" in said else "no clear harm found")
+            said[count] = compare(mine, mains, more_is_worse)
+    return said
+
+
+def judge_agent(agent, tasks, ours, theirs):
+    """"fail", "better", "no clear harm found", or None while a result is
+    missing."""
+    said = judge_counts(agent, tasks, ours, theirs)
+    if said is None:
+        return None
+    return ("fail" if "worse" in said.values() else
+            "better" if "better" in said.values() else "no clear harm found")
+
+
+def catches(results, agent, cases):
+    """{task: [(how much worse, when)]}: for each definition that failed, the
+    tasks that show it (CLEAR), in a count that was worse. Only the tasks in
+    `cases` (cases_of) as they are now: another one may have had the name."""
+    found = collections.defaultdict(list)
+    for path in sorted(Path(results).glob(f"{agent}-*.json")):
+        ours = json.loads(path.read_text())
+        if "against" not in ours:                   # main's own, or an old one
+            continue
+        theirs, then = load(results, ours["against"]), ours["cases"]
+        said = judge_counts(agent, then, ours, theirs) or {}
+        for name in then:
+            if cases.get(name) != then[name]:
+                continue
+            gaps = [0]
+            for count, answer in said.items():
+                mine = values(ours, [name], count, ROUNDS)
+                mains = values(theirs, [name], count, BASE_ROUNDS)
+                if answer == "worse" and mine and mains:
+                    gap = sum(mine) / len(mine) - sum(mains) / len(mains)
+                    gaps.append(gap if COUNTS[agent][count] else -gap)
+            if max(gaps) >= CLEAR:
+                found[name].append((
+                    max(gaps), ours["attempts"][name][-1]["time"]))
+    return dict(found)
 
 
 def status(verdicts):
@@ -622,6 +681,9 @@ def record(arguments):
         kept, tasks = load(arguments.results, row["key"]), tasks_of(
             row["agent"])
         kept.update(agent=row["agent"], model=decision["model"])
+        if row["label"] == "candidate":
+            kept.update(against=decision["keys"][row["agent"]]["main"],
+                        cases=cases_of(row["agent"]))
         kept["rounds"] += 1
         added = 0
         for name in row["tasks"]:

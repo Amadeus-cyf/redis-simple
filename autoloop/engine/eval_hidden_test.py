@@ -141,6 +141,62 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(self.agent(self.kept(3, 9), self.kept(6, 6)),
                          "no clear harm found")
 
+    def test_a_task_that_shows_a_failed_change_caught_it(self):
+        def results(folder, key, runs, passed, **more):
+            (Path(folder) / f"{key}.json").write_text(json.dumps(dict(
+                more, rounds=runs, attempts={name: [
+                    {"passed": index < count, "time": f"2026-12-0{index + 1}"}
+                    for index in range(runs)]
+                    for name, count in zip("abcd", passed)})))
+
+        cases = {name: name for name in "abcd"}
+        with tempfile.TemporaryDirectory() as folder:
+            results(folder, "fix-main", 6, (6, 6, 6, 3))
+            self.assertEqual(hidden.catches(folder, "fix", cases), {})
+            # Worse than main's: on b by all three runs, on d by half, and on
+            # c by a third, which one unlucky run explains.
+            results(folder, "fix-bad", 3, (3, 0, 2, 0), against="fix-main",
+                    cases=cases)
+            self.assertEqual(
+                hidden.catches(folder, "fix", cases),
+                {"b": [(1.0, "2026-12-03")], "d": [(0.5, "2026-12-03")]})
+            # Not a task that has changed since, or has gone.
+            self.assertEqual(list(hidden.catches(
+                folder, "fix", dict(cases, b="another"))), ["d"])
+            self.assertEqual(list(hidden.catches(folder, "fix", {"b": "b"})),
+                             ["b"])
+            # Nor of a change that did not fail, or is not judged yet.
+            results(folder, "fix-bad", 3, (3, 1, 3, 3), against="fix-main",
+                    cases=cases)
+            self.assertEqual(hidden.catches(folder, "fix", cases), {})
+            results(folder, "fix-bad", 2, (0, 0, 0, 0), against="fix-main",
+                    cases=cases)
+            self.assertEqual(hidden.catches(folder, "fix", cases), {})
+            # Another agent's results are none of its.
+            results(folder, "research-bad", 3, (0, 0, 0, 0),
+                    against="fix-main", cases=cases)
+            self.assertEqual(hidden.catches(folder, "fix", cases), {})
+
+    def test_more_false_alarms_catch_a_change_too(self):
+        def rows(count, value, runs):
+            return [{count: value, "time": "t"} for _ in range(runs)]
+
+        names = [f"bug-{n}" for n in range(6)] + [
+            f"clean-{n}" for n in range(6)]
+        cases = {name: name for name in names}
+        with tempfile.TemporaryDirectory() as folder:
+            for key, alarm, runs, more in (
+                    ("review-main", False, 6, {}),
+                    ("review-bad", True, 3, {"against": "review-main",
+                                             "cases": cases})):
+                (Path(folder) / f"{key}.json").write_text(json.dumps(dict(
+                    more, rounds=runs, attempts={
+                        name: rows("caught", True, runs)
+                        if name.startswith("bug") else
+                        rows("alarm", alarm, runs) for name in names})))
+            self.assertEqual(sorted(hidden.catches(folder, "review", cases)),
+                             names[6:])
+
     def test_the_status_names_no_task_and_no_count(self):
         self.assertEqual(hidden.status({"review": "fail", "fix": "better"}),
                          ("failure", "fix: better; review: fail"))
@@ -248,9 +304,19 @@ class ImprovementTest(unittest.TestCase):
 
 class RoundTest(unittest.TestCase):
     def test_a_round_from_the_answers_to_what_is_kept(self):
+        self.assertNotIn("against", self.round("main"))
+        # What the changed definition is judged against, and on which tasks:
+        # a rewrite asks later what it was caught by (catches).
+        kept = self.round("candidate")
+        self.assertEqual((kept["against"], kept["cases"]),
+                         ("review-0", {"seen": "1"}))
+
+    def round(self, label):
         tasks = {"seen": dict(BUG), "vague": dict(BUG), "none": dict(CLEAN)}
         with tempfile.TemporaryDirectory() as folder, patch.object(
                 hidden, "tasks_of", return_value=tasks), \
+                patch.object(hidden, "cases_of",
+                             return_value={"seen": "1"}), \
                 patch.dict(os.environ, {"GITHUB_RUN_ID": "5"}):
             root = Path(folder)
             (root / "runs").mkdir()
@@ -261,8 +327,9 @@ class RoundTest(unittest.TestCase):
                     json.dumps(findings))
             plan = root / "plan.json"
             plan.write_text(json.dumps({"model": MODEL, "rounds": [{
-                "agent": "review", "label": "main", "key": "review-1",
-                "tasks": list(tasks)}]}))
+                "agent": "review", "label": label, "key": "review-1",
+                "tasks": list(tasks)}],
+                "keys": {"review": {"main": "review-0"}}}))
             hidden.main(["grade", "--plan", str(plan), "--runs",
                          f"{folder}/runs", "--source", folder, "--into",
                          f"{folder}/graded"])
@@ -286,6 +353,7 @@ class RoundTest(unittest.TestCase):
                                   kept["attempts"].items()}, results)
             self.assertEqual(kept["rounds"], 2)
             self.assertTrue(kept["attempts"]["vague"][0]["caught"])
+        return kept
 
 
 class GradeTest(unittest.TestCase):
@@ -822,7 +890,7 @@ class WriteTest(Tasks):
             "tells-both-checks", "tells-both-unit", "wrong-point-checks",
             "wrong-point-unit"])
 
-    def keep(self, verdict="right", ran=True, least=1):
+    def keep(self, verdict="right", ran=True, least=1, results=""):
         for agent, source in (("review", REVIEW), ("fix", FIX),
                               ("research", FIX)):
             root = self.root / "written" / agent
@@ -846,7 +914,7 @@ class WriteTest(Tasks):
                      "why": "x"}]}}]))
         write.main(["keep", "--written", str(self.root / "written"),
                     "--answers", str(self.root / "answers"), "--least",
-                    str(least)])
+                    str(least), "--results", results])
 
     def test_only_proven_tasks_are_kept_and_the_earlier_ones_go(self):
         self.take(self.tasks, "fix", "seen-before", FIX)
@@ -946,6 +1014,75 @@ class WriteTest(Tasks):
         self.assertIn("steps.claude.outcome != 'skipped'",
                       step("name: doubt-"))
 
+    def caught(self, folder, **catches):
+        """Earlier tasks for the fix agent, and results in which each was
+        seen to catch that many changes that failed."""
+        for name in catches:
+            self.take(self.tasks, "fix", name, FIX, **dict(
+                OWN, brief=f"{name}: " + OWN["brief"]))
+        cases = hidden.cases_of("fix")
+        for number in range(max(catches.values())):
+            for key, runs, more in (
+                    (f"fix-main{number}", 6, {}),
+                    (f"fix-bad{number}", 3, {
+                        "against": f"fix-main{number}", "cases": cases})):
+                Path(folder, f"{key}.json").write_text(json.dumps(dict(
+                    more, rounds=runs, attempts={name: [{
+                        "passed": not more or number >= count,
+                        "time": "2026-12-01"}] * runs
+                        for name, count in catches.items()})))
+
+    def test_a_task_that_caught_a_change_stays(self):
+        with tempfile.TemporaryDirectory() as results:
+            self.caught(results, **{
+                "caught-twice": 2, "caught-a": 1, "caught-b": 1,
+                "caught-c": 1, "caught-d": 1, "caught-e": 1,
+                "never-caught": 0})
+            self.assertEqual(write.stays("fix", ""), [])
+            self.assertEqual(write.stays("research", results), [])
+            stay = write.stays("fix", results)
+            self.assertEqual((len(stay), stay[0]),
+                             (write.MOST_STAY, "caught-twice"))
+            self.assertNotIn("never-caught", stay)
+            # The writer learns the number, and no log has a name.
+            with patch.object(hidden, "output") as output, patch.object(
+                    hidden, "summary") as said:
+                write.main(["staying", "--results", results])
+                self.assertEqual(json.loads(output.call_args.args[1]),
+                                 {"review": 0, "fix": 5, "research": 0})
+                self.assertNotIn("caught-", str(said.call_args_list))
+                output.reset_mock()
+                write.main(["brief", "--agent", "fix", "--kept", "5"])
+                brief = output.call_args_list[0].args[1]
+                output.reset_mock()
+                write.main(["brief", "--agent", "fix", "--count",
+                            str(write.COUNTS["fix"] - 5)])
+                self.assertEqual(brief, output.call_args_list[0].args[1])
+            self.assertNotIn("caught-", brief)
+            # A new task like one that stays goes, whatever its name.
+            self.take(self.root / "written/fix", "fix", "one-task", FIX,
+                      **dict(OWN, brief="caught-twice: " + OWN["brief"]))
+            before = {name: (self.tasks / f"fix/{name}.json").read_text()
+                      for name in stay}
+            self.keep(results=results)
+            self.assertEqual(sorted(hidden.tasks_of("fix")), sorted(stay))
+            self.assertEqual(before, {
+                name: (self.tasks / f"fix/{name}.json").read_text()
+                for name in stay})
+            self.assertEqual(list(hidden.tasks_of("research")), ["one-task"])
+            self.assertIsNone(hidden.exposed(Github()))
+
+    def test_a_task_that_no_longer_holds_does_not_stay(self):
+        with tempfile.TemporaryDirectory() as results:
+            self.caught(results, **{"caught-a": 1, "caught-b": 1})
+            with patch.object(write, "faults", return_value={
+                    "caught-a.json": ("it is like a public task", ""),
+                    "caught-b.json": None}):
+                self.assertEqual(write.stays("fix", results), ["caught-b"])
+                self.keep(results=results)
+        self.assertEqual(sorted(hidden.tasks_of("fix")),
+                         ["caught-b", "one-task"])
+
     def test_reviews_need_enough_of_both_answers(self):
         self.assertEqual({agent: set(least) for agent, least in
                           write.LEAST.items()}, {
@@ -970,7 +1107,8 @@ class WriteTest(Tasks):
         with patch.object(hidden, "summary") as said:
             self.keep()
         text = " ".join(str(call) for call in said.call_args_list)
-        self.assertIn("2 held; task: 1 proven, 1 needed", text)
+        self.assertIn("2 held, 0 earlier stay; task: 1 proven, 1 needed",
+                      text)
         self.assertNotIn("one-task", text)
 
 
@@ -1042,9 +1180,21 @@ class WorkflowTest(unittest.TestCase):
                             text.index("claude-code-action@"))
             self.assertIn("path_to_claude_code_executable", text)
             self.assertNotIn("contents: write", text)
-        for name in ("vet", "keep"):
+        for name in ("stay", "vet", "keep"):
             text = next(job for job in jobs if job.startswith(f"{name}:"))
             self.assertNotIn("secrets.", text)
+
+    def test_the_writer_gets_the_number_that_stays(self):
+        jobs = {job.split(":")[0]: job for job in re.split(
+            r"\n  (?=\w+:\n    name:)", self.write)}
+        for name in ("stay", "keep"):
+            self.assertIn("archive origin/results", jobs[name])
+            self.assertIn("--results results", jobs[name])
+        self.assertIn("kept: ${{ steps.stay.outputs.kept }}", jobs["stay"])
+        self.assertIn("needs: stay\n", jobs["write"])
+        self.assertIn("KEPT: ${{ fromJSON(needs.stay.outputs.kept)"
+                      "[matrix.agent] }}", jobs["write"])
+        self.assertIn('--kept "${KEPT}"', jobs["write"])
 
     def test_no_answer_goes_through_a_steps_environment(self):
         # GitHub prints `env:` in the log, which may name no task.

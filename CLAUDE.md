@@ -1000,7 +1000,8 @@ Before committing, run the relevant build and tests.
     task did worse, the changed definitions also run on tasks in the
     owner's private repository (`eval_hidden.py`). An agent writes them
     there (`eval_hidden_write.py`), and no session may see them, or a
-    change could be fitted to them. Its answer is the commit status
+    change could be fitted to them. A rewrite keeps up to five for each
+    agent that caught a bad change (`stays`). Its answer is the commit status
     `hidden-check` by the owner's account, one verdict for each agent and
     no counts. "fail" counts as worse, and after 72 hours without an
     answer a comment tells the owner. A pull request that only switches
