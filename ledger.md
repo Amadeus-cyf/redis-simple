@@ -571,3 +571,5 @@
 - 2026-12-26 · #264 · On a released pull request every refused push counts as the first, because the retry label stays on after `refused` and `since_retry` then returns an empty log: 12 agents over two days, 4 at the round 2 head · should-fix
 - 2026-12-26 · #264 · `refused()` still takes a heredoc or a later line of a commit message for a push, and misses `GIT_TRACE="" git push`, `git -c user.name="a b" push` and `bash -c "git push"` · nit
 - 2026-12-26 · #264 · Round 2's seven inline points verified in df0e1fa, and merge 1994a88 is right · 23 of 23 broken conditions caught, 1,216 unit tests pass
+- 2026-12-26 · #267 · LGTM at a29461c: the rerun script and ci_failures.py share one lost-runner rule, and the loops' runs are named for what woke them · 4 of 4 round 1 points verified, 7 of 7 mutations caught, 1,178 tests pass merged with main
+- 2026-12-26 · #267 · a workflow_run event's workflow_run.name is the run's own name when that workflow sets run-name (benchmark.yml: the pull request's title); github.event.workflow.name is the workflow's · should-fix, fixed
