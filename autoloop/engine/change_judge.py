@@ -47,9 +47,9 @@ WORKFLOW = "change-eval.yml"
 # A run the loop starts is called so (change-eval.yml's run-name).
 TITLE = "change-eval #{pr} {key}"
 _TITLE = re.compile(r"change-eval #([1-9][0-9]*) ([0-9a-f]{12})")
-# The artifact of a run that a usage limit stopped (change-eval.yml), with
-# the reset in Unix seconds, 0 when Claude did not say.
-LIMITED = re.compile(r"usage-limit-([0-9]{1,11})")
+# The artifact of each job that a usage limit stopped (change-eval.yml), with
+# the reset in Unix seconds, 0 when Claude did not say, and the job's number.
+LIMITED = re.compile(r"usage-limit-([0-9]{1,11})-[0-9]+")
 # Runs of the rubric for one grading: a judgment varies from run to run,
 # and two show whether a flag holds.
 ATTEMPTS = 2

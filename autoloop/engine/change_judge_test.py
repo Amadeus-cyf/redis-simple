@@ -212,9 +212,9 @@ class PendingTest(unittest.TestCase):
         version = change_judge.key([AGENT])
         reset = NOW + datetime.timedelta(hours=2)
         for name, back in (
-                (f"usage-limit-{int(reset.timestamp())}", reset),
+                (f"usage-limit-{int(reset.timestamp())}-1", reset),
                 # Claude did not say when: the usual wait after its end.
-                ("usage-limit-0", NOW + model_quota.FALLBACK)):
+                ("usage-limit-0-0", NOW + model_quota.FALLBACK)):
             stopped = dict(run(9, version), artifacts=[name])
             rest = FakeRest(self.responses([pull(9)], [stopped]))
             choice, why, at = change_judge.pending(rest, NOW)

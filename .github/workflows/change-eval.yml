@@ -325,10 +325,11 @@ jobs:
           echo "${RESET}" > usage-limit.txt
           echo "reset=${RESET}" >> "$GITHUB_OUTPUT"
           echo "::notice title=Usage limit::Claude's quota is used up, so this run gave no answer."
+      # Each job its own: two that upload one name at once can fail.
       - uses: actions/upload-artifact@v7
         if: steps.limit.outputs.reset != ''
         with:
-          name: usage-limit-${{ steps.limit.outputs.reset }}
+          name: usage-limit-${{ steps.limit.outputs.reset }}-${{ strategy.job-index }}
           path: usage-limit.txt
           overwrite: true
           retention-days: 90

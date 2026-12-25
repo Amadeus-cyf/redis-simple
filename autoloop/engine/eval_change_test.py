@@ -1246,11 +1246,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(judge.index('model_quota.py "${RUNNER_TEMP}/"'),
                         judge.index("rm -rf evaluator"))
         # change_judge.py finds the run by this artifact.
-        name = "usage-limit-${{ steps.limit.outputs.reset }}"
+        name = ("usage-limit-${{ steps.limit.outputs.reset }}-"
+                "${{ strategy.job-index }}")
         self.assertIn(f"          name: {name}\n", judge)
         for reset in ("0", "1798199400"):
             self.assertEqual(change_judge.LIMITED.fullmatch(name.replace(
-                "${{ steps.limit.outputs.reset }}", reset))[1], reset)
+                "${{ steps.limit.outputs.reset }}", reset).replace(
+                    "${{ strategy.job-index }}", "3"))[1], reset)
         failing = self.step("Fail without an answer, unless a usage limit "
                             "was the reason")
         self.assertIn("steps.limit.outputs.reset == ''", failing)
