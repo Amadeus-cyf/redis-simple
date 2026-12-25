@@ -528,3 +528,6 @@
 - 2026-12-26 · #265 · vet and keep let a writer's extra files into the pull request · should-fix
 - 2026-12-26 · #265 · operations.md and autoloop/README.md do not mention real-cases.yml or REAL_CASES · should-fix
 - 2026-12-26 · #265 · the finder's first run makes 502 GitHub requests in 3 minutes with no limit, of 1,000 an hour for the repository · nit
+- 2026-12-26 · #263 · LGTM at 44c8ba5 in round 2 of 5: all 5 inline points of round 1 verified · 988 engine tests pass, 18 of 18 mutations caught
+- 2026-12-26 · #263 · review_loop.py raised KeyError or IndexError once a final check's tag was edited away; fixed in 44c8ba5 · must-fix, 4 of 4 variants read as on main
+- 2026-12-26 · #263 · a must-fix that only round 3's body lists, marked still open by the final check, does not count toward a design's extra round · nit, left for the owner
