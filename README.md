@@ -1,5 +1,7 @@
 # EruKV
 
+*A curious little key-value database.*
+
 EruKV is a compact Redis-compatible server in modern C++23: a TCP server and
 event loop, Redis' data structures and encodings, AOF and RDB persistence
 that Redis itself can load, optional threaded I/O, and a simple CLI client.
@@ -150,12 +152,12 @@ The code follows Google C++ style without exceptions.
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
 
-[Auto-research](autoloop/engine/auto-research/README.md) opens PRs for
-optimizations, Redis features and upgrades. A separate [review and fix
-loop](autoloop/engine/review-fix/README.md) handles reviews, CI repairs
+[Eru Research](autoloop/engine/auto-research/README.md), the research agent,
+opens PRs for optimizations, Redis features and upgrades. A separate [review
+and fix loop](autoloop/engine/review-fix/README.md) handles reviews, CI repairs
 and benchmark follow-up. Only the owner merges.
 
-[Evaluate auto-research](autoloop/README.md#agent-evaluation)
+[Evaluate Eru Research](autoloop/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use. Compare agent
 definitions with [known fixes, Redis features and upgrades](autoloop/README.md#evaluating-edits).
 The [optional Codex fallback](autoloop/README.md#codex-fallback)
