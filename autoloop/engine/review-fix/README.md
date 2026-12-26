@@ -1,6 +1,6 @@
 # PR review and fixes
 
-[Automation overview](../../README.md) · [Research](../../redis/README.md) · [Operator guide](../../operations.md)
+[Automation overview](../../README.md) · [Research](../auto-research/README.md) · [Operator guide](../../operations.md)
 
 [auto-review-fix.yml](../../../.github/workflows/auto-review-fix.yml)
 handles existing PRs and CI failures. It can assign a review and a repair
@@ -11,7 +11,7 @@ research. Only the owner merges.
 | --- | --- | --- |
 | [auto-review](../../../.claude/agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
 | [auto-fix](../../../.claude/agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
-| [auto-design-review](../../../.claude/agents/auto-design-review.md) | `review`, `final-check` on a [design](../../redis/README.md#large-features) | Check the design with independent reviewers, for speed too, look for a clearly better way, and name what is unclear or not settled. |
+| [auto-design-review](../../../.claude/agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with independent reviewers, for speed too, look for a clearly better way, and name what is unclear or not settled. |
 | [auto-design](../../../.claude/agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |
 
 ## Pull requests it drives
@@ -26,7 +26,7 @@ research. Only the owner merges.
 - On a labeled PR, the fixer keeps the author's title, body and branch.
   It can merge the base into the branch, but never force-push, rebase or
   replace it. Closure requires a confirmed `no-gain` verdict.
-- A [weekly improvement](../../redis/README.md#weekly-improvement)
+- A [weekly improvement](../auto-research/README.md#weekly-improvement)
   PR is labeled like others, once its proofs mark it ready. Before that the
   loop only merges its base into it. One that changes what it may not goes
   to the owner before any agent's next step.

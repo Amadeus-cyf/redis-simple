@@ -44,4 +44,4 @@ python3 autoloop/engine/designs.py check
 To change an approved design by hand, open a pull request as usual. To stop
 one, delete its file or close the open phase without merging: no other phase
 of it starts until the owner asks for it
-([how](../../autoloop/redis/README.md#large-features)).
+([how](../../autoloop/engine/auto-research/README.md#large-features)).

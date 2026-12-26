@@ -916,7 +916,7 @@ Before committing, run the relevant build and tests.
   only when the bootstrap changes. Keep the file in step with
   `next_step.py`'s actions and how it reports a failure, the agents' names,
   model, effort and schedule. Keep `autoloop/README.md` a short
-  overview with links to `redis/README.md` for new experiments,
+  overview with links to `engine/auto-research/README.md` for new experiments,
   `engine/review-fix/README.md` for PR follow-up and `operations.md` for setup,
   shared limits, recovery and the optional cloud routine. Keep detailed
   rules with the scripts, agents and prompt.
