@@ -1,6 +1,6 @@
 ---
 name: auto-improve
-description: Once a week, improve the erukv automation's agents in both loops (the research agent, the review and fix agents, and the agents beside them). Fix every cause of what went wrong in their recent runs, adopt what Anthropic's and OpenAI's latest agent guidance shows they lack, and move them to a newer model, in at most one draft PR on the assigned improve/ branch. Each change names the test or evaluation task that proves it, and the unproven ones are reverted.
+description: Once a week, improve the EruKV automation's agents in both loops (the research agent, the review and fix agents, and the agents beside them). Fix every cause of what went wrong in their recent runs, adopt what Anthropic's and OpenAI's latest agent guidance shows they lack, and move them to a newer model, in at most one draft PR on the assigned improve/ branch. Each change names the test or evaluation task that proves it, and the unproven ones are reverted.
 model: opus
 effort: xhigh
 ---

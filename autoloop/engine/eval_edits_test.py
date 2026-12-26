@@ -296,6 +296,24 @@ class EditEvaluation(unittest.TestCase):
             self.assertEqual(out.buffer.getvalue(), written)
             self.assertEqual(run.call_count, 2)
 
+    def test_the_builder_takes_the_servers_name_from_the_source(self):
+        (self.folder / "CMakeLists.txt").write_text(
+            "project(before_it LANGUAGES C CXX)\n")
+
+        def cmake(command, **_):
+            if "--build" in command:
+                (self.folder / "before_it").write_bytes(b"\x7fELF")
+
+        out = io.TextIOWrapper(io.BytesIO())
+        with patch.object(commands.subprocess, "run",
+                          side_effect=cmake) as run, \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(commands.build(self.folder, self.folder), 0)
+        self.assertEqual(out.buffer.getvalue(), b"\x7fELF")
+        configure, build = (call.args[0] for call in run.call_args_list)
+        self.assertIn("-DBEFORE_IT_USE_MIMALLOC=OFF", configure)
+        self.assertEqual(build[build.index("--target") + 1], "before_it")
+
     def test_a_container_builds_or_checks_as_its_action_says(self):
         with patch.object(commands, "build", return_value=7) as build:
             self.assertEqual(commands.main("build"), 7)

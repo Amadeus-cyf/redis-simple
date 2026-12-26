@@ -108,7 +108,7 @@ TEST(RespParserTest, ParseArray) {
 TEST(RespParserTest, ParseMap) {
   std::vector<std::string> reply;
   constexpr std::string_view kResponse =
-      "%2\r\n$6\r\nserver\r\n$12\r\nerukv\r\n$5\r\nproto\r\n:3\r\n";
+      "%2\r\n$6\r\nserver\r\n$5\r\nerukv\r\n$5\r\nproto\r\n:3\r\n";
 
   ASSERT_EQ(ParseBytes(kResponse, reply), kResponse.size());
   EXPECT_EQ(reply,

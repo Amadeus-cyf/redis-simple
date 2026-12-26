@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Counts the instructions a erukv server executes for fixed workloads,
+# Counts the instructions an erukv server executes for fixed workloads,
 # using callgrind, and compares two builds when a baseline is given.
 #
 # Instruction counts barely vary between runs, so they show differences of a

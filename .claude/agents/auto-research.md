@@ -1,6 +1,6 @@
 ---
 name: auto-research
-description: Find and validate one optimization, missing Redis feature or version upgrade for erukv. Open at most one new PR and hand it off once ready for review.
+description: Find and validate one optimization, missing Redis feature or version upgrade for EruKV. Open at most one new PR and hand it off once ready for review.
 model: opus
 effort: xhigh
 ---

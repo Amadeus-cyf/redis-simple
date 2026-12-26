@@ -1,6 +1,6 @@
 ---
 name: auto-design
-description: Design one large Redis feature for erukv before any code, in phases that each fit one PR. Open the design as a PR, and answer its reviews with changes or evidence. Never implement it.
+description: Design one large Redis feature for EruKV before any code, in phases that each fit one PR. Open the design as a PR, and answer its reviews with changes or evidence. Never implement it.
 model: opus
 effort: xhigh
 ---

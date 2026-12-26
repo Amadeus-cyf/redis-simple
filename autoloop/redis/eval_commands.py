@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -23,6 +24,17 @@ FAILED = 42
 UNCONFIGURED = 43
 PORT = 6379
 MAX_SERVER = 1 << 28  # bytes
+
+
+def name(source):
+    """The server's target and binary in a checkout: its CMake project's
+    name. Tasks on commits from before the rename say redis_simple."""
+    try:
+        text = Path(source, "CMakeLists.txt").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    found = re.search(r"^project\((\w+)", text, re.MULTILINE)
+    return found[1] if found else "erukv"
 
 
 @contextmanager
@@ -108,22 +120,23 @@ def reach(address, tries=200):
     raise ValueError("server did not start")
 
 
-def build(folder=Path("/tmp/build")):
-    """Builds /source in `folder` and writes the server to stdout. One over
+def build(folder=Path("/tmp/build"), source="/source"):
+    """Builds `source` in `folder` and writes the server to stdout. One over
     MAX_SERVER is the code's failure."""
+    target = name(source)
     try:
-        subprocess.run(["cmake", "-S", "/source", "-B", folder,
+        subprocess.run(["cmake", "-S", source, "-B", folder,
                         "-DCMAKE_BUILD_TYPE=Debug",
                         "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0",
-                        "-DERUKV_USE_MIMALLOC=OFF"],
+                        f"-D{target.upper()}_USE_MIMALLOC=OFF"],
                        check=True, timeout=120, stdout=subprocess.DEVNULL)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return UNCONFIGURED
     try:
         subprocess.run(["cmake", "--build", folder, "--target",
-                        "erukv", "-j", "3"], check=True, timeout=900,
+                        target, "-j", "3"], check=True, timeout=900,
                        stdout=subprocess.DEVNULL)
-        with open(folder / "erukv", "rb") as file:
+        with open(folder / target, "rb") as file:
             if os.fstat(file.fileno()).st_size > MAX_SERVER:
                 return FAILED
             shutil.copyfileobj(file, sys.stdout.buffer)

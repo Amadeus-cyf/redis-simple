@@ -1,9 +1,12 @@
-# erukv
+# EruKV
 
-`erukv` is a compact Redis-compatible server in modern C++23: a TCP
-server and event loop, Redis' data structures and encodings, AOF and RDB
-persistence that Redis itself can load, optional threaded I/O, and a simple
-CLI client. The executable is `erukv`.
+EruKV is a compact Redis-compatible server in modern C++23: a TCP server and
+event loop, Redis' data structures and encodings, AOF and RDB persistence
+that Redis itself can load, optional threaded I/O, and a simple CLI client.
+The executable is `erukv`.
+
+*Eru* (得る) is Japanese for "to get", and KV stands for key-value. Until
+December 2026 the project was called `redis-simple`.
 
 ## Requirements
 
@@ -31,7 +34,7 @@ allocator, and `-DERUKV_USE_MIMALLOC=OFF` selects the system one.
 ## Run
 
 ```sh
-./build/debug/erukv                      # 127.0.0.1:8080
+./build/debug/erukv                             # 127.0.0.1:8080
 ./build/debug/erukv --bind 0.0.0.0 --port 6380 --requirepass s3cret
 ./build/debug/erukv --appendonly yes --appendfsync everysec
 ./build/debug/erukv --dir /var/lib/erukv --save "900 1 300 10"

@@ -1,6 +1,6 @@
 ---
 name: auto-fix
-description: Repair the assigned erukv PR or CI failure, answer review findings, handle benchmark follow-up, mark a draft ready or close a verified no-gain PR. Only main CI and flaky test repairs may open a new PR.
+description: Repair the assigned EruKV PR or CI failure, answer review findings, handle benchmark follow-up, mark a draft ready or close a verified no-gain PR. Only main CI and flaky test repairs may open a new PR.
 model: opus
 effort: xhigh
 ---

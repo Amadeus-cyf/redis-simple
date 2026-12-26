@@ -1,6 +1,6 @@
 ---
 name: auto-review
-description: Independently review one ready erukv PR in the review and fix workflow. Check the full change in round one, then the fixes or merge resolution. Post a tagged review and return actionable findings to the fix agent. Only the owner merges.
+description: Independently review one ready EruKV PR in the review and fix workflow. Check the full change in round one, then the fixes or merge resolution. Post a tagged review and return actionable findings to the fix agent. Only the owner merges.
 model: opus
 effort: xhigh
 ---

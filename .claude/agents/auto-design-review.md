@@ -1,6 +1,6 @@
 ---
 name: auto-design-review
-description: Review one erukv design PR before any code is written, through independent reviewers, in at most three rounds and a final check, repeated once when it leaves one or two must-fix points. Post one tagged review. Only the owner approves, by merging.
+description: Review one EruKV design PR before any code is written, through independent reviewers, in at most three rounds and a final check, repeated once when it leaves one or two must-fix points. Post one tagged review. Only the owner approves, by merging.
 model: opus
 effort: xhigh
 ---

@@ -1,6 +1,6 @@
 ---
 name: evaluate-autoresearch
-description: Screen erukv optimization ideas before coding or evaluate the auto-research agent across runs. Use for idea quality, implementation correctness, review precision and recall, optimization yield, or token and CI costs. For the speed of one change use benchmark-against-baseline.
+description: Screen EruKV optimization ideas before coding or evaluate the auto-research agent across runs. Use for idea quality, implementation correctness, review precision and recall, optimization yield, or token and CI costs. For the speed of one change use benchmark-against-baseline.
 ---
 
 # Evaluate auto-research
