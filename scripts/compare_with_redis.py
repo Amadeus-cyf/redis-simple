@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares redis_simple's replies with a reference redis-server.
+"""Compares erukv's replies with a reference redis-server.
 
 Starts both servers, sends each the same commands, and lists every command
 whose replies differ. The commands are fixed edge cases for every supported
@@ -12,7 +12,7 @@ Set, hash, and SMEMBERS-style replies are compared as sets. When the
 reference is older than Redis 8, non-integer numbers are compared by value,
 since Redis 7 prints them with %.17g and Redis 8 in shortest form.
 
-Usage: scripts/compare_with_redis.py REDIS_SIMPLE_BINARY [options]
+Usage: scripts/compare_with_redis.py ERUKV_BINARY [options]
 """
 
 import argparse
@@ -835,7 +835,7 @@ def main():
         epilog="Known differences, such as SELECT 1 with one database, are "
         "listed in the redis-differential-check skill.",
     )
-    parser.add_argument("binary", help="the redis_simple binary")
+    parser.add_argument("binary", help="the erukv binary")
     parser.add_argument("--redis-server", default="redis-server")
     parser.add_argument(
         "--port",

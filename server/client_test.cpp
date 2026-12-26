@@ -23,7 +23,7 @@
 #include "server/reply.h"
 #include "tcp/tcp.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 class ScopedFd {
  public:
@@ -716,7 +716,7 @@ TEST(ClientTest, SetOverwritesStringsInPlaceAndReplacesOtherTypes) {
   client->Db()->DeleteKey("overwrite-list");
 }
 TEST(ClientTest, RejectsWritesWithMisconfWhileTheAofCannotWrite) {
-  std::string path = "/tmp/redis_simple_client_aof.XXXXXX";
+  std::string path = "/tmp/erukv_client_aof.XXXXXX";
   ASSERT_NE(mkdtemp(path.data()), nullptr);
   auto file_ops = std::make_shared<FailableFileOps>();
   auto db = db::RedisDb::Create();
@@ -776,7 +776,7 @@ TEST(ClientTest, RejectsWritesWithMisconfWhileTheAofCannotWrite) {
 }
 
 TEST(ClientTest, ExecRejectsQueuedWritesWhenTheAofFailsAfterQueueing) {
-  std::string path = "/tmp/redis_simple_client_aof.XXXXXX";
+  std::string path = "/tmp/erukv_client_aof.XXXXXX";
   ASSERT_NE(mkdtemp(path.data()), nullptr);
   auto file_ops = std::make_shared<FailableFileOps>();
   auto db = db::RedisDb::Create();
@@ -929,4 +929,4 @@ TEST(ClientTest, IdleSweepKeepsAPartialRequestAndAnUnsentReply) {
   client->ReleaseIdleBuffers();
   EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), "$5\r\nhello\r\n");
 }
-}  // namespace redis_simple
+}  // namespace erukv

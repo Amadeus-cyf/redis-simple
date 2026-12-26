@@ -1,6 +1,6 @@
 # Design
 
-How redis-simple is put together, for readers changing it. The README
+How erukv is put together, for readers changing it. The README
 describes what the server does; `CLAUDE.md` lists the rules a change must
 keep. Where a part follows a Redis function, its name is given so the two can
 be compared.

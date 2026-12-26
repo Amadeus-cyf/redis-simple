@@ -11,7 +11,7 @@
 #include <string_view>
 #include <utility>
 
-namespace redis_simple::db {
+namespace erukv::db {
 TEST(RedisObjectTest, StringObjectExposesStringValue) {
   const auto object = RedisObject::CreateWithString("value");
 
@@ -55,7 +55,7 @@ TEST(RedisObjectTest, ShortStringsAreEmbeddedAndLongerOnesRaw) {
       text.front() = 'a';
       text.back() = 'z';
     }
-    const redis_simple::db::RedisObject::Encoding expected =
+    const erukv::db::RedisObject::Encoding expected =
         length <= EmbeddedString::kCapacity ? RedisObject::Encoding::kEmbedded
                                             : RedisObject::Encoding::kRaw;
     const auto created = RedisObject::CreateWithString(text);
@@ -369,4 +369,4 @@ TEST(RedisObjectTest, TypeNamesRoundTrip) {
   EXPECT_EQ(TypeFromName("none"), std::nullopt);
   EXPECT_EQ(TypeFromName("stream"), std::nullopt);
 }
-}  // namespace redis_simple::db
+}  // namespace erukv::db

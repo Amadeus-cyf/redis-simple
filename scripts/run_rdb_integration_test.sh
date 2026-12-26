@@ -5,7 +5,7 @@ set -u
 server="$1"
 client="$2"
 . "$(dirname "$0")/wait_for_server.sh"
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/redis_simple_rdb.XXXXXX")"
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/erukv_rdb.XXXXXX")"
 rdb_name="snapshot.rdb"
 server_pid=""
 # Each phase runs the server in a directory of its own.
@@ -20,14 +20,14 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# REDIS_SIMPLE_SERVER_ARGS adds server flags, such as "--io-threads 4"; it is
+# ERUKV_SERVER_ARGS adds server flags, such as "--io-threads 4"; it is
 # split on spaces on purpose.
 start_server() {
   # Exits, rather than returns: a test below expects start_server to fail.
   require_free_port 18082 || exit $?
   # shellcheck disable=SC2086
   "$server" --bind 127.0.0.1 --port 18082 --dir "$server_dir" \
-    --dbfilename "$rdb_name" ${REDIS_SIMPLE_SERVER_ARGS:-} "$@" &
+    --dbfilename "$rdb_name" ${ERUKV_SERVER_ARGS:-} "$@" &
   server_pid=$!
   wait_for_server "$server_pid" 18082
   status=$?

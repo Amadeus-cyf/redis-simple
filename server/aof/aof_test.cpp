@@ -32,13 +32,13 @@
 #include "utils/check.h"
 #include "utils/time.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 // A temporary directory holding an AOF directory, removed afterwards.
 class TemporaryAof {
  public:
   TemporaryAof() {
-    constexpr std::string_view kTemplate = "/tmp/redis_simple_aof_XXXXXX";
+    constexpr std::string_view kTemplate = "/tmp/erukv_aof_XXXXXX";
     std::array<char, kTemplate.size() + 1> path{};
     std::ranges::copy(kTemplate, path.begin());
     RS_CHECK(mkdtemp(path.data()) != nullptr);
@@ -1824,4 +1824,4 @@ TEST(AofTest, RefusesADamagedRdbBase) {
   auto restored = db::RedisDb::Create();
   EXPECT_EQ(OpenSingleFile(file, preamble, restored.get()), nullptr);
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

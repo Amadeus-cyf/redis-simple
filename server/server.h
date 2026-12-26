@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_SERVER_H_
-#define REDIS_SIMPLE_SERVER_SERVER_H_
+#ifndef ERUKV_SERVER_SERVER_H_
+#define ERUKV_SERVER_SERVER_H_
 
 #include <sys/types.h>
 
@@ -23,7 +23,7 @@
 #include "server/server_context.h"
 #include "server/server_options.h"
 
-namespace redis_simple {
+namespace erukv {
 // The server: the main thread's event loop, the database and its
 // persistence, the listening socket, and every client. Commands run on the
 // thread that calls Run().
@@ -168,6 +168,6 @@ class Server {
   // The held clients being replied to, reused between iterations.
   std::vector<Client*> releasing_clients_;
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_SERVER_H_
+#endif  // ERUKV_SERVER_SERVER_H_

@@ -57,7 +57,7 @@ IMPROVE = {"action": "improve", "pr": None,
                          "text": "failure", "times": 2,
                          "time": "2026-12-12T10:00:00+00:00",
                          "run": "https://github.com/Amadeus-cyf/"
-                                "redis-simple/actions/runs/1"}],
+                                "erukv/actions/runs/1"}],
            "earlier": []}
 LEDGER = ("# Ledger\n\n- 2026-12-06 · improve · retries · added a test\n"
           "- 2026-12-07 · #175 · a finding · should-fix\n")

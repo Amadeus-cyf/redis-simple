@@ -13,7 +13,7 @@
 
 // Request decoding benchmarks: the parse and dispatch work every command pays
 // before its handler runs.
-namespace redis_simple {
+namespace erukv {
 namespace {
 std::string EncodeRequest(const std::vector<std::string_view>& parts) {
   std::string request = reply::FromArrayHeader(parts.size());
@@ -86,4 +86,4 @@ BENCHMARK(ParseCompleteRequest)->Arg(2)->Arg(3)->Arg(21);
 BENCHMARK(ParseSplitRequest);
 BENCHMARK(FindCommand);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

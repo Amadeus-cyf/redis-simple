@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_REPLY_H_
-#define REDIS_SIMPLE_SERVER_REPLY_H_
+#ifndef ERUKV_SERVER_REPLY_H_
+#define ERUKV_SERVER_REPLY_H_
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 
 #include "utils/inlining.h"
 
-namespace redis_simple::reply {
+namespace erukv::reply {
 enum class ProtocolVersion {
   kResp2 = 2,
   kResp3 = 3,
@@ -176,6 +176,6 @@ std::string Null(ProtocolVersion protocol);
 // they become array headers there, the map's counting keys and values.
 std::string FromMapHeader(size_t size, ProtocolVersion protocol);
 std::string FromSetHeader(size_t size, ProtocolVersion protocol);
-}  // namespace redis_simple::reply
+}  // namespace erukv::reply
 
-#endif  // REDIS_SIMPLE_SERVER_REPLY_H_
+#endif  // ERUKV_SERVER_REPLY_H_

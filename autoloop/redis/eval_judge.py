@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scores the benchmark judge on recorded runs whose answer is known.
 
-The automation evaluates redis-simple: the benchmark judge
+The automation evaluates erukv: the benchmark judge
 (scripts/measure/judge_benchmark.py) decides whether a change may go ahead.
 This evaluates the judge itself. eval/corpus.json lists benchmark runs
 whose right verdict is known, and eval/runs/<name>/ keeps each run's

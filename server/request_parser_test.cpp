@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::request_parser {
+namespace erukv::request_parser {
 TEST(RequestParserTest, ParsesRespBulkStringArrayWithoutCopying) {
   constexpr std::string_view kRequest =
       "*3\r\n$3\r\nSET\r\n$3\r\nkey\r\n$11\r\nhello world\r\n";
@@ -323,4 +323,4 @@ TEST(RequestParserTest, SplitsInlineRequestsLikeRedis) {
   }
   state.ReleaseUnescaped();
 }
-}  // namespace redis_simple::request_parser
+}  // namespace erukv::request_parser

@@ -7,7 +7,7 @@
 #include "integration/client_helpers.h"
 #include "logging/logger.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 using integration::Case;
 using integration::ExpectReply;
@@ -128,11 +128,11 @@ int Run() {
   return ExpectLines(&cli, "LRANGE missing_list 0 -1\r\n", {}) ? EXIT_SUCCESS
                                                                : EXIT_FAILURE;
 }
-}  // namespace redis_simple
+}  // namespace erukv
 
 int main() {
   try {
-    return redis_simple::Run();
+    return erukv::Run();
   } catch (...) {
     return EXIT_FAILURE;
   }

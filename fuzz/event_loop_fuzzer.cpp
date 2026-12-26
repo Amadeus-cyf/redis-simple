@@ -8,7 +8,7 @@
 #include "event_loop/time_event.h"
 #include "fuzz/fuzz_input.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 struct CallbackCounts {
   size_t deferred{};
@@ -128,10 +128,10 @@ void RunOperations(FuzzInput* input) {
   Require(counts.finalized == timer_count);
 }
 }  // namespace
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  redis_simple::fuzz::FuzzInput input(data, size);
-  redis_simple::fuzz::RunOperations(&input);
+  erukv::fuzz::FuzzInput input(data, size);
+  erukv::fuzz::RunOperations(&input);
   return 0;
 }

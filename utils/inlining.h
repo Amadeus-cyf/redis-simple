@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_UTILS_INLINING_H_
-#define REDIS_SIMPLE_UTILS_INLINING_H_
+#ifndef ERUKV_UTILS_INLINING_H_
+#define ERUKV_UTILS_INLINING_H_
 
 #include <version>
 
@@ -27,4 +27,4 @@
 #define RS_INLINE_LIBSTDCXX_CALLS
 #endif
 
-#endif  // REDIS_SIMPLE_UTILS_INLINING_H_
+#endif  // ERUKV_UTILS_INLINING_H_

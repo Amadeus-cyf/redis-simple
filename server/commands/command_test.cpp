@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::commands {
+namespace erukv::commands {
 TEST(CommandTableTest, FindsCommandsCaseInsensitively) {
   const Command* get = Find("get");
   ASSERT_NE(get, nullptr);
@@ -151,4 +151,4 @@ TEST(CommandTableTest, OnlyTransactionControlRunsImmediatelyInMulti) {
     EXPECT_TRUE(command->queued_in_multi) << name;
   }
 }
-}  // namespace redis_simple::commands
+}  // namespace erukv::commands

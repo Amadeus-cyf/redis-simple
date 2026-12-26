@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_UTILS_CHECK_H_
-#define REDIS_SIMPLE_UTILS_CHECK_H_
+#ifndef ERUKV_UTILS_CHECK_H_
+#define ERUKV_UTILS_CHECK_H_
 
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +10,7 @@
 // error: report it and abort. Unlike assert(), checks always run, including in
 // release builds.
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 [[noreturn]] inline void CheckFailed(const char* condition,
                                      const std::source_location& location) {
   std::fprintf(stderr, "%s:%u: Check failed: %s\n", location.file_name(),
@@ -32,11 +32,11 @@ inline void Check(
     const std::source_location& location = std::source_location::current()) {
   CheckFailed("unreachable", location);
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
 // std::source_location supplies the caller's file and line; only turning the
 // condition into text still needs the preprocessor.
 #define RS_CHECK(condition) \
-  ::redis_simple::utils::Check(static_cast<bool>(condition), #condition)
+  ::erukv::utils::Check(static_cast<bool>(condition), #condition)
 
-#endif  // REDIS_SIMPLE_UTILS_CHECK_H_
+#endif  // ERUKV_UTILS_CHECK_H_

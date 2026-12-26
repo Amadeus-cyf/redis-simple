@@ -115,15 +115,15 @@ def build(folder=Path("/tmp/build")):
         subprocess.run(["cmake", "-S", "/source", "-B", folder,
                         "-DCMAKE_BUILD_TYPE=Debug",
                         "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0",
-                        "-DREDIS_SIMPLE_USE_MIMALLOC=OFF"],
+                        "-DERUKV_USE_MIMALLOC=OFF"],
                        check=True, timeout=120, stdout=subprocess.DEVNULL)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return UNCONFIGURED
     try:
         subprocess.run(["cmake", "--build", folder, "--target",
-                        "redis_simple", "-j", "3"], check=True, timeout=900,
+                        "erukv", "-j", "3"], check=True, timeout=900,
                        stdout=subprocess.DEVNULL)
-        with open(folder / "redis_simple", "rb") as file:
+        with open(folder / "erukv", "rb") as file:
             if os.fstat(file.fileno()).st_size > MAX_SERVER:
                 return FAILED
             shutil.copyfileobj(file, sys.stdout.buffer)

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Checks that redis_simple and redis-server each load the other's RDB file.
+"""Checks that erukv and redis-server each load the other's RDB file.
 
 Each direction fills one server with every type in each of its encodings
 (including edge cases such as entries at listpack size limits, binary
 strings, and infinite scores), saves with SAVE, starts the other server on
 the file, and compares every key: type, value, and TTL. Directions:
 
-  redis_simple -> redis-server
-  redis-server -> redis_simple (compressed and checksummed, Redis' default)
-  redis-server -> redis_simple (rdbcompression no, rdbchecksum no)
-  redis_simple -> redis_simple
+  erukv -> redis-server
+  redis-server -> erukv (compressed and checksummed, Redis' default)
+  redis-server -> erukv (rdbcompression no, rdbchecksum no)
+  erukv -> erukv
 
-Usage: scripts/check_rdb_interop.py REDIS_SIMPLE_BINARY
+Usage: scripts/check_rdb_interop.py ERUKV_BINARY
            [--redis-server PATH] [--port PORT] [--keep]
 
 Requires a redis-server that loads RDB version 11 (Redis 7.2 or later).
@@ -239,18 +239,18 @@ def main():
     if redis_server is None:
         sys.exit(f"{args.redis_server} not found")
     binaries = {"simple": os.path.abspath(args.binary), "redis": redis_server}
-    root = tempfile.mkdtemp(prefix="redis_simple_rdb_interop.")
+    root = tempfile.mkdtemp(prefix="erukv_rdb_interop.")
     ok = True
     try:
-        ok &= run_direction("redis_simple -> redis-server", "simple", "redis",
+        ok &= run_direction("erukv -> redis-server", "simple", "redis",
                             binaries, args.port, root)
-        ok &= run_direction("redis-server -> redis_simple", "redis", "simple",
+        ok &= run_direction("redis-server -> erukv", "redis", "simple",
                             binaries, args.port, root)
         ok &= run_direction(
-            "redis-server (no compression or checksum) -> redis_simple",
+            "redis-server (no compression or checksum) -> erukv",
             "redis", "simple", binaries, args.port, root,
             configure=[("rdbcompression", "no"), ("rdbchecksum", "no")])
-        ok &= run_direction("redis_simple -> redis_simple", "simple", "simple",
+        ok &= run_direction("erukv -> erukv", "simple", "simple",
                             binaries, args.port, root)
     finally:
         if args.keep:

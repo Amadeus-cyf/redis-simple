@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Counts the instructions a redis_simple server executes for fixed workloads,
+# Counts the instructions a erukv server executes for fixed workloads,
 # using callgrind, and compares two builds when a baseline is given.
 #
 # Instruction counts barely vary between runs, so they show differences of a
@@ -55,7 +55,7 @@ for binary in "${binaries[@]}"; do
   fi
 done
 
-output_dir="${PROFILE_OUTPUT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/redis_simple_profile.XXXXXX")}"
+output_dir="${PROFILE_OUTPUT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/erukv_profile.XXXXXX")}"
 mkdir -p "${output_dir}"
 port="${PROFILE_PORT:-8200}"
 server_pid=""

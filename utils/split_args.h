@@ -1,11 +1,11 @@
-#ifndef REDIS_SIMPLE_UTILS_SPLIT_ARGS_H_
-#define REDIS_SIMPLE_UTILS_SPLIT_ARGS_H_
+#ifndef ERUKV_UTILS_SPLIT_ARGS_H_
+#define ERUKV_UTILS_SPLIT_ARGS_H_
 
 #include <cstddef>
 #include <string>
 #include <string_view>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace split_args_internal {
 constexpr bool IsSpace(char c) {
   return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' ||
@@ -125,6 +125,6 @@ bool SplitArgs(std::string_view line, OnArgument&& on_argument) {
     on_argument(std::string_view(unescaped), true);
   }
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_SPLIT_ARGS_H_
+#endif  // ERUKV_UTILS_SPLIT_ARGS_H_

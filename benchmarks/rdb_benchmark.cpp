@@ -22,7 +22,7 @@
 
 // RDB benchmarks: loading and saving a database of sets of integers, which
 // an RDB file stores as intsets.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // The integers a database holds, whatever the size of its sets.
 constexpr int64_t kIntegerCount = 65'536;
@@ -143,4 +143,4 @@ void RdbSaveIntsets(benchmark::State& state) {
 BENCHMARK(RdbLoadIntsets)->Arg(16)->Arg(512)->Unit(benchmark::kMicrosecond);
 BENCHMARK(RdbSaveIntsets)->Arg(16)->Arg(512)->Unit(benchmark::kMicrosecond);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

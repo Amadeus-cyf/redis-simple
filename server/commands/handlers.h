@@ -1,11 +1,11 @@
-#ifndef REDIS_SIMPLE_SERVER_COMMANDS_HANDLERS_H_
-#define REDIS_SIMPLE_SERVER_COMMANDS_HANDLERS_H_
+#ifndef ERUKV_SERVER_COMMANDS_HANDLERS_H_
+#define ERUKV_SERVER_COMMANDS_HANDLERS_H_
 
-namespace redis_simple {
+namespace erukv {
 class Client;
-}  // namespace redis_simple
+}  // namespace erukv
 
-namespace redis_simple::commands::key {
+namespace erukv::commands::key {
 void HandleDbSize(Client* client);
 void HandleDel(Client* client);
 void HandleExpire(Client* client);
@@ -21,9 +21,9 @@ void HandleScan(Client* client);
 void HandleTtl(Client* client);
 void HandleType(Client* client);
 void HandleUnlink(Client* client);
-}  // namespace redis_simple::commands::key
+}  // namespace erukv::commands::key
 
-namespace redis_simple::commands::connection {
+namespace erukv::commands::connection {
 void HandleAuth(Client* client);
 void HandleEcho(Client* client);
 void HandleHello(Client* client);
@@ -31,28 +31,28 @@ void HandleClient(Client* client);
 void HandleSelect(Client* client);
 void HandlePing(Client* client);
 void HandleQuit(Client* client);
-}  // namespace redis_simple::commands::connection
+}  // namespace erukv::commands::connection
 
-namespace redis_simple::commands::transaction {
+namespace erukv::commands::transaction {
 void HandleDiscard(Client* client);
 void HandleExec(Client* client);
 void HandleMulti(Client* client);
 void HandleUnwatch(Client* client);
 void HandleWatch(Client* client);
-}  // namespace redis_simple::commands::transaction
+}  // namespace erukv::commands::transaction
 
-namespace redis_simple::commands::persistence {
+namespace erukv::commands::persistence {
 void HandleBgRewriteAof(Client* client);
 void HandleLastSave(Client* client);
 void HandleSave(Client* client);
 void HandleBgSave(Client* client);
-}  // namespace redis_simple::commands::persistence
+}  // namespace erukv::commands::persistence
 
-namespace redis_simple::commands::info {
+namespace erukv::commands::info {
 void HandleInfo(Client* client);
-}  // namespace redis_simple::commands::info
+}  // namespace erukv::commands::info
 
-namespace redis_simple::commands::string {
+namespace erukv::commands::string {
 void HandleAppend(Client* client);
 void HandleDecr(Client* client);
 void HandleDecrBy(Client* client);
@@ -63,9 +63,9 @@ void HandleMGet(Client* client);
 void HandleMSet(Client* client);
 void HandleSet(Client* client);
 void HandleStrLen(Client* client);
-}  // namespace redis_simple::commands::string
+}  // namespace erukv::commands::string
 
-namespace redis_simple::commands::list {
+namespace erukv::commands::list {
 void HandleLPush(Client* client);
 void HandleRPush(Client* client);
 void HandleLPop(Client* client);
@@ -76,9 +76,9 @@ void HandleLIndex(Client* client);
 void HandleLSet(Client* client);
 void HandleLRem(Client* client);
 void HandleLTrim(Client* client);
-}  // namespace redis_simple::commands::list
+}  // namespace erukv::commands::list
 
-namespace redis_simple::commands::set {
+namespace erukv::commands::set {
 void HandleSAdd(Client* client);
 void HandleSCard(Client* client);
 void HandleSDiff(Client* client);
@@ -88,9 +88,9 @@ void HandleSMembers(Client* client);
 void HandleSRem(Client* client);
 void HandleSScan(Client* client);
 void HandleSUnion(Client* client);
-}  // namespace redis_simple::commands::set
+}  // namespace erukv::commands::set
 
-namespace redis_simple::commands::zset {
+namespace erukv::commands::zset {
 void HandleZAdd(Client* client);
 void HandleZCard(Client* client);
 void HandleZCount(Client* client);
@@ -106,9 +106,9 @@ void HandleZRevRange(Client* client);
 void HandleZRem(Client* client);
 void HandleZScan(Client* client);
 void HandleZScore(Client* client);
-}  // namespace redis_simple::commands::zset
+}  // namespace erukv::commands::zset
 
-namespace redis_simple::commands::hash {
+namespace erukv::commands::hash {
 void HandleHDel(Client* client);
 void HandleHExists(Client* client);
 void HandleHGet(Client* client);
@@ -121,6 +121,6 @@ void HandleHSet(Client* client);
 void HandleHMSet(Client* client);
 void HandleHScan(Client* client);
 void HandleHVals(Client* client);
-}  // namespace redis_simple::commands::hash
+}  // namespace erukv::commands::hash
 
-#endif  // REDIS_SIMPLE_SERVER_COMMANDS_HANDLERS_H_
+#endif  // ERUKV_SERVER_COMMANDS_HANDLERS_H_

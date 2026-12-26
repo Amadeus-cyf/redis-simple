@@ -11,7 +11,7 @@ differences below in mind instead of "fixing" them.
 
 ```sh
 redis-server --version
-cmake --preset debug && cmake --build --preset debug --target redis_simple
+cmake --preset debug && cmake --build --preset debug --target erukv
 ```
 
 Always compare with the latest stable Redis release, not whichever version
@@ -35,7 +35,7 @@ server, but does not start one, and starts this server on its default port
 
 ```sh
 redis-server --port 6379 --save '' --appendonly no --daemonize yes
-scripts/run_redis_compatibility_check.sh build/debug/redis_simple
+scripts/run_redis_compatibility_check.sh build/debug/erukv
 redis-cli -p 6379 shutdown nosave
 ```
 
@@ -65,8 +65,8 @@ random operations whose collections grow past their compact encodings, in
 RESP2 and RESP3:
 
 ```sh
-scripts/compare_with_redis.py build/debug/redis_simple
-scripts/compare_with_redis.py build/debug/redis_simple --io-threads 3 --seeds 1
+scripts/compare_with_redis.py build/debug/erukv
+scripts/compare_with_redis.py build/debug/erukv --io-threads 3 --seeds 1
 ```
 
 It exits nonzero and prints each differing command when replies differ. Add
@@ -84,7 +84,7 @@ server has no `FLUSHALL`, and do not compare `SCAN`, `SMEMBERS`, or
 After any AOF change, check that each server loads the other's AOF directory:
 
 ```sh
-scripts/check_aof_interop.sh build/debug/redis_simple
+scripts/check_aof_interop.sh build/debug/erukv
 ```
 
 It runs every write command this server supports, with its options, with a
@@ -105,7 +105,7 @@ Replies do not show everything a command does. After changing a write
 command, compare its side effects too:
 
 ```sh
-scripts/compare_side_effects.py build/debug/redis_simple
+scripts/compare_side_effects.py build/debug/erukv
 ```
 
 For each case it compares the replies, the change count (`INFO`'s
@@ -127,7 +127,7 @@ After any change to `server/rdb/`, or to the byte format of `Listpack` or
 the other's RDB file:
 
 ```sh
-scripts/check_rdb_interop.py build/debug/redis_simple
+scripts/check_rdb_interop.py build/debug/erukv
 ```
 
 It fills one server with every type in each encoding, with edge cases such
@@ -147,7 +147,7 @@ this server's, but each ends long before the earliest one (60 seconds), so no
 save point starts a background save during a comparison.
 `compare_with_redis.py` starts one with `BGSAVE` in each protocol's pass and
 compares only that reply. `BGSAVE`'s in-progress replies, save points, and
-`MISCONF` depend on timing, so `redis_simple_integration_rdb` covers them. To
+`MISCONF` depend on timing, so `erukv_integration_rdb` covers them. To
 compare them by hand, start both servers with `--save "1 1"` in directories
 of their own, delete the directories, write a key, and after two seconds
 compare `SET`, `PING`, `INFO persistence`, and what `SIGTERM` does (both

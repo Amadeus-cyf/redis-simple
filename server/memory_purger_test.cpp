@@ -7,7 +7,7 @@
 #include <thread>
 #include <vector>
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 // PurgeFunction is a plain function pointer, so the count it updates has
 // static storage. It is atomic for the test that ticks from several threads.
@@ -120,4 +120,4 @@ TEST_F(MemoryPurgerTest, DoesNothingWithoutAFunction) {
   EXPECT_EQ(Purges(), 0);
 }
 }  // namespace
-}  // namespace redis_simple
+}  // namespace erukv

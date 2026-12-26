@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_REPLY_BUFFER_H_
-#define REDIS_SIMPLE_CONTAINERS_REPLY_BUFFER_H_
+#ifndef ERUKV_CONTAINERS_REPLY_BUFFER_H_
+#define ERUKV_CONTAINERS_REPLY_BUFFER_H_
 
 #include <sys/uio.h>
 
@@ -10,7 +10,7 @@
 
 #include "containers/reply_chunk.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // A client's unsent replies: one fixed main buffer, then a list of
 // ReplyChunks for what does not fit, like the `buf` and `reply` list of
 // Redis' client.
@@ -104,6 +104,6 @@ class ReplyBuffer {
   // reply.
   bool head_follows_owned_reply_{};
 };
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_REPLY_BUFFER_H_
+#endif  // ERUKV_CONTAINERS_REPLY_BUFFER_H_

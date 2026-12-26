@@ -16,10 +16,10 @@
 #include "server/reply.h"
 #include "utils/strings.h"
 
-namespace redis_simple::commands::list {
+namespace erukv::commands::list {
 namespace {
-using ::redis_simple::containers::ListEnd;
-using ::redis_simple::data_types::List;
+using ::erukv::containers::ListEnd;
+using ::erukv::data_types::List;
 constexpr auto kList = db::RedisObject::ObjectType::kList;
 
 // Looks up the list at `key`, replying WRONGTYPE when another type is there.
@@ -368,4 +368,4 @@ void HandleLTrim(Client* const client) {
   }
   client->AddReply(reply::kOk);
 }
-}  // namespace redis_simple::commands::list
+}  // namespace erukv::commands::list

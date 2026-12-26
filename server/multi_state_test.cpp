@@ -10,7 +10,7 @@
 
 #include "server/commands/command.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 using QueuedArgs = std::vector<std::string>;
 
@@ -174,4 +174,4 @@ TEST(MultiStateTest, HasWriteCommandReportsQueuedWrites) {
   EXPECT_TRUE(multi.HasWriteCommand());
 }
 }  // namespace
-}  // namespace redis_simple
+}  // namespace erukv

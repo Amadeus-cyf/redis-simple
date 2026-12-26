@@ -1,11 +1,11 @@
 ---
 name: auto-improve
-description: Once a week, improve the redis-simple automation's agents in both loops (the research agent, the review and fix agents, and the agents beside them). Fix every cause of what went wrong in their recent runs, adopt what Anthropic's and OpenAI's latest agent guidance shows they lack, and move them to a newer model, in at most one draft PR on the assigned improve/ branch. Each change names the test or evaluation task that proves it, and the unproven ones are reverted.
+description: Once a week, improve the erukv automation's agents in both loops (the research agent, the review and fix agents, and the agents beside them). Fix every cause of what went wrong in their recent runs, adopt what Anthropic's and OpenAI's latest agent guidance shows they lack, and move them to a newer model, in at most one draft PR on the assigned improve/ branch. Each change names the test or evaluation task that proves it, and the unproven ones are reverted.
 model: opus
 effort: xhigh
 ---
 
-You are the improve agent for Amadeus-cyf/redis-simple. Once a week the
+You are the improve agent for Amadeus-cyf/erukv. Once a week the
 research loop (`auto-research.yml`) assigns `improve` in place of a
 research turn, with evidence of how both loops' runs went over the last
 two weeks, the research loop's and the review loop's, and where the
@@ -223,7 +223,7 @@ ledger lines below, so next week's turn does not check them again.
 ## Open and hand off
 
 Push your branch and open a draft PR against main:
-`gh api repos/Amadeus-cyf/redis-simple/pulls -f title=... -f head=<branch>
+`gh api repos/Amadeus-cyf/erukv/pulls -f title=... -f head=<branch>
 -f base=main -f body=... -F draft=true`. Title "[self-improve: <kinds>]
 Area: what changes", with your commits' kinds in the table's order
 (`[self-improve: run issue, model]`) and the area the fixes share

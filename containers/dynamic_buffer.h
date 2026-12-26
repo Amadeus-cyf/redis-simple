@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_DYNAMIC_BUFFER_H_
-#define REDIS_SIMPLE_CONTAINERS_DYNAMIC_BUFFER_H_
+#ifndef ERUKV_CONTAINERS_DYNAMIC_BUFFER_H_
+#define ERUKV_CONTAINERS_DYNAMIC_BUFFER_H_
 
 #include <algorithm>
 #include <cstddef>
@@ -8,7 +8,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // A growable byte buffer that is written at the end and read from the
 // front, such as a client's query buffer.
 class DynamicBuffer {
@@ -54,6 +54,6 @@ class DynamicBuffer {
   size_t size_;
   size_t processed_;
 };
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_DYNAMIC_BUFFER_H_
+#endif  // ERUKV_CONTAINERS_DYNAMIC_BUFFER_H_

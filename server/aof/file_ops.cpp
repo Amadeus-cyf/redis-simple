@@ -13,7 +13,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 int FileOps::Close(int fd) { return close(fd); }
 
 int FileOps::Unlink(const char* path) { return unlink(path); }
@@ -235,4 +235,4 @@ ssize_t WriteAll(FileOps* const file_ops, int fd, std::string_view data) {
   }
   return static_cast<ssize_t>(written);
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

@@ -16,7 +16,7 @@
 #include "server/db/db.h"
 #include "tcp/tcp.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr std::string_view kPing = "*1\r\n$4\r\nPING\r\n";
 
@@ -160,4 +160,4 @@ TEST(IdleClientSweeperTest, RemovedClientsAreNotVisited) {
   sweeper->Sweep();
 }
 }  // namespace
-}  // namespace redis_simple
+}  // namespace erukv

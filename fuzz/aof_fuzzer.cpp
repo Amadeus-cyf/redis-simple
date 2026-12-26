@@ -19,7 +19,7 @@
 #include "server/db/db.h"
 #include "server/rdb/rdb_writer.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 constexpr std::string_view kValidCommand =
     "*3\r\n$3\r\nSET\r\n$3\r\nkey\r\n$5\r\nvalue\r\n";
@@ -150,9 +150,9 @@ void FuzzAof(const uint8_t* data, size_t size) {
     ReplayAfter(RdbPreamble(), data, size);
   }
 }
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  redis_simple::fuzz::FuzzAof(data, size);
+  erukv::fuzz::FuzzAof(data, size);
   return 0;
 }

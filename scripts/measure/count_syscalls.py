@@ -11,20 +11,20 @@ prints how many of each system call the server made per operation:
                the numbers are per connection: accept, setup, and close
   unpipelined  SET and GET, one request per round trip
   pipelined    SET and GET, 16 requests per round trip
-  io-threads   unpipelined, with --io-threads 4 (redis_simple and Redis
+  io-threads   unpipelined, with --io-threads 4 (erukv and Redis
                both take that option)
 
 Pass any number of binaries, including redis-server, to compare them:
 
-  scripts/measure/count_syscalls.py build/release/redis_simple \\
-      path/to/baseline/redis_simple redis-server
+  scripts/measure/count_syscalls.py build/release/erukv \\
+      path/to/baseline/erukv redis-server
 
 The counts are per operation, but not all are the request path's own:
 
   * `connect` runs 10 clients (-c 10). How many connections the server
     finds waiting at once, and so its accept count, depends on that number.
   * With I/O threads, read and write include the calls that wake a thread
-    (on a pipe in redis_simple, an eventfd in Redis), not only socket I/O.
+    (on a pipe in erukv, an eventfd in Redis), not only socket I/O.
   * strace slows the server, which changes counts that depend on timing,
     such as epoll_wait and futex. Compare binaries, not absolute numbers.
 

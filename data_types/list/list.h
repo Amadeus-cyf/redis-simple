@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_LIST_LIST_H_
-#define REDIS_SIMPLE_DATA_TYPES_LIST_LIST_H_
+#ifndef ERUKV_DATA_TYPES_LIST_LIST_H_
+#define ERUKV_DATA_TYPES_LIST_LIST_H_
 
 #include <cstddef>
 #include <memory>
@@ -12,7 +12,7 @@
 #include "containers/quicklist.h"
 #include "utils/check.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // A Redis list: one listpack while it fits in `list_max_listpack_bytes`,
 // and a quicklist (a linked list of listpacks) once it does not. It
 // converts back when one node holds at most half that limit.
@@ -126,6 +126,6 @@ bool List::ForEachReverse(size_t start, size_t stop, Visitor&& visitor) const {
              ? listpack_.ForEachReverse(start, stop, visitor)
              : quicklist_->ForEachReverse(start, stop, visitor);
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_LIST_LIST_H_
+#endif  // ERUKV_DATA_TYPES_LIST_LIST_H_

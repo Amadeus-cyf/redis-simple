@@ -17,7 +17,7 @@
 #include "event_loop/loop.h"
 #include "logging/logger.h"
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 namespace {
 int UpdateFilter(int kqueue_fd, int fd, int16_t filter, uint16_t flags) {
   struct kevent event{};
@@ -165,4 +165,4 @@ const std::vector<ReadyEvent>& KqueuePoller::Poll(
 }
 
 KqueuePoller::~KqueuePoller() { close(kqueue_fd_); }
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop

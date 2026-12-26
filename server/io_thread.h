@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_IO_THREAD_H_
-#define REDIS_SIMPLE_SERVER_IO_THREAD_H_
+#ifndef ERUKV_SERVER_IO_THREAD_H_
+#define ERUKV_SERVER_IO_THREAD_H_
 
 #include <atomic>
 #include <condition_variable>
@@ -18,7 +18,7 @@
 #include "server/memory_purger.h"
 #include "utils/cache_line.h"
 
-namespace redis_simple {
+namespace erukv {
 class Client;
 
 // A pipe that wakes an event loop; signalling it is safe from any thread.
@@ -238,6 +238,6 @@ class IoThread {
   RunningFlag running_;
   const RunningFlag* main_running_;
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_IO_THREAD_H_
+#endif  // ERUKV_SERVER_IO_THREAD_H_

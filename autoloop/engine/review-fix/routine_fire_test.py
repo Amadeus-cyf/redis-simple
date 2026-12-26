@@ -119,7 +119,7 @@ class DecideTest(ScanCase):
                          "the branch has moved on")
         self.red_main(attempt=2)
         run = self.recorded(MAIN_RUN)
-        run["head_repository"] = {"full_name": "someone/redis-simple"}
+        run["head_repository"] = {"full_name": "someone/erukv"}
         self.assertEqual(self.decide(MAIN_RUN)["why"], "a fork's run")
         run["head_repository"] = {"full_name": REPOSITORY}
         run.update(status="in_progress", conclusion=None)
@@ -349,7 +349,7 @@ class DecideTest(ScanCase):
             "do": "fire", "why": "#141 passes its gate",
             "text": f"gate-passed run {passed['id']} attempt 1 workflow ci "
             f"head {other['head']['sha']} branch feature"})
-        other["head"]["repo"] = {"full_name": "someone/redis-simple"}
+        other["head"]["repo"] = {"full_name": "someone/erukv"}
         self.responses[listed] = [other]
         self.assertEqual(self.decide(passed["id"])["why"],
                          "a fork's pull request")
@@ -699,7 +699,7 @@ class PostTest(CiCase):
         self.assertEqual(self.decide(posted)["text"],
                          self.fires.format("comment").replace(
                              self.BRANCH, "feature"))
-        self.open["head"]["repo"] = {"full_name": "someone/redis-simple"}
+        self.open["head"]["repo"] = {"full_name": "someone/erukv"}
         self.assertEqual(self.decide(posted)["why"], "a fork's pull request")
         self.assertEqual(self.slept, [routine_fire.POST_WAIT_SECONDS])
         self.assertEqual(self.decide(name="push", event={})["why"],
@@ -949,7 +949,7 @@ class MainMovedTest(CiCase):
 
     def test_pull_requests_it_does_not_drive(self):
         self.conflict(141)
-        self.pulls[139]["head"]["repo"] = {"full_name": "someone/redis-simple"}
+        self.pulls[139]["head"]["repo"] = {"full_name": "someone/erukv"}
         self.conflict(139)
         self.assertEqual(self.decide()["do"], "nothing")
         # Only the oldest auto/ pull request is handled.

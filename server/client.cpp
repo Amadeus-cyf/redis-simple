@@ -17,7 +17,7 @@
 #include "server/request_parser.h"
 #include "utils/check.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 // The least room a read asks the query buffer for.
 constexpr size_t kMinReadRoom = size_t{16} * 1024;
@@ -590,4 +590,4 @@ bool Client::ExecuteForReplay(const commands::Command* const command,
   args_.swap(*args);
   return !reply_error_;
 }
-}  // namespace redis_simple
+}  // namespace erukv

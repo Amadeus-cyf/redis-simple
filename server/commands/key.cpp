@@ -16,7 +16,7 @@
 #include "utils/strings.h"
 #include "utils/time.h"
 
-namespace redis_simple::commands::key {
+namespace erukv::commands::key {
 namespace {
 using DeleteOperation = db::DbStatus (db::RedisDb::*)(std::string_view);
 
@@ -285,4 +285,4 @@ void HandleType(Client* const client) {
   client->AddReply(reply::FromString(
       object == nullptr ? "none" : db::TypeName(object->Type())));
 }
-}  // namespace redis_simple::commands::key
+}  // namespace erukv::commands::key

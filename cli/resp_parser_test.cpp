@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::cli::resp_parser {
+namespace erukv::cli::resp_parser {
 namespace {
 std::ptrdiff_t ParseBytes(std::string_view response,
                           std::vector<std::string>& reply) {
@@ -108,11 +108,11 @@ TEST(RespParserTest, ParseArray) {
 TEST(RespParserTest, ParseMap) {
   std::vector<std::string> reply;
   constexpr std::string_view kResponse =
-      "%2\r\n$6\r\nserver\r\n$12\r\nredis_simple\r\n$5\r\nproto\r\n:3\r\n";
+      "%2\r\n$6\r\nserver\r\n$12\r\nerukv\r\n$5\r\nproto\r\n:3\r\n";
 
   ASSERT_EQ(ParseBytes(kResponse, reply), kResponse.size());
-  EXPECT_EQ(reply, std::vector<std::string>(
-                       {"server", "redis_simple", "proto", "3", "\n"}));
+  EXPECT_EQ(reply,
+            std::vector<std::string>({"server", "erukv", "proto", "3", "\n"}));
 }
 
 TEST(RespParserTest, ParseSet) {
@@ -199,4 +199,4 @@ TEST(RespParserTest, ParseFloat) {
   ASSERT_EQ(ParseBytes(",123.2abc34\r\n", reply), -1);
   ASSERT_EQ(ParseBytes(",e123.34\r\n", reply), -1);
 }
-}  // namespace redis_simple::cli::resp_parser
+}  // namespace erukv::cli::resp_parser

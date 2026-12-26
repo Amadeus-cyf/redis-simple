@@ -10,7 +10,7 @@
 #include "utils/check.h"
 #include "utils/strings.h"
 
-namespace redis_simple::db {
+namespace erukv::db {
 StringValue::StringValue(int64_t value) {
   const int length = utils::Int64ToString(buffer_, value);
   size_ = static_cast<size_t>(length);
@@ -246,4 +246,4 @@ bool RedisObject::ClearSome(size_t max_elements) {
   // so even a long list has few to free.
   return true;
 }
-}  // namespace redis_simple::db
+}  // namespace erukv::db

@@ -16,7 +16,7 @@
 #include "logging/logger.h"
 #include "utils/strings.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 using integration::Case;
 using integration::ExpectReply;
@@ -259,11 +259,11 @@ int Run() {
   }
   return EXIT_SUCCESS;
 }
-}  // namespace redis_simple
+}  // namespace erukv
 
 int main() {
   try {
-    return redis_simple::Run();
+    return erukv::Run();
   } catch (...) {
     return EXIT_FAILURE;
   }

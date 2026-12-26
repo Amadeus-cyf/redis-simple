@@ -1,10 +1,10 @@
-#ifndef REDIS_SIMPLE_UTILS_TIME_H_
-#define REDIS_SIMPLE_UTILS_TIME_H_
+#ifndef ERUKV_UTILS_TIME_H_
+#define ERUKV_UTILS_TIME_H_
 
 #include <chrono>
 #include <cstdint>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 inline constexpr int64_t kMillisecondsPerSecond = 1000;
 inline constexpr int64_t kNanosecondsPerMillisecond = 1'000'000;
 
@@ -27,6 +27,6 @@ inline int64_t MonotonicMicroseconds() {
              std::chrono::steady_clock::now().time_since_epoch())
       .count();
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_TIME_H_
+#endif  // ERUKV_UTILS_TIME_H_

@@ -281,7 +281,7 @@ class EditEvaluation(unittest.TestCase):
             # Its output would end up in the server.
             self.assertEqual(options["stdout"], subprocess.DEVNULL, command)
             if "--build" in command:
-                (self.folder / "redis_simple").write_bytes(server)
+                (self.folder / "erukv").write_bytes(server)
 
         for limit, status, written in (
                 (len(server), 0, server),

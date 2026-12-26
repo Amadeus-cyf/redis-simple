@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_DB_DB_H_
-#define REDIS_SIMPLE_SERVER_DB_DB_H_
+#ifndef ERUKV_SERVER_DB_DB_H_
+#define ERUKV_SERVER_DB_DB_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -15,20 +15,20 @@
 #include "server/db/key_watcher.h"
 #include "server/db/redis_object.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 class Aof;
 }
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 }
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 struct LoadOptions;
 struct LoadStats;
 bool LoadRdb(int fd, db::RedisDb* db, const LoadOptions& options,
              LoadStats* stats);
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb
 
-namespace redis_simple::db {
+namespace erukv::db {
 // kError means nothing was changed: the key is missing, or the operation's
 // condition was not met.
 enum class DbStatus {
@@ -322,6 +322,6 @@ size_t RedisDb::ScanKeys(size_t cursor, size_t count, Visitor&& visitor) {
         }
       });
 }
-}  // namespace redis_simple::db
+}  // namespace erukv::db
 
-#endif  // REDIS_SIMPLE_SERVER_DB_DB_H_
+#endif  // ERUKV_SERVER_DB_DB_H_

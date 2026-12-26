@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_CONNECTION_CONNECTION_CALLBACK_H_
-#define REDIS_SIMPLE_CONNECTION_CONNECTION_CALLBACK_H_
+#ifndef ERUKV_CONNECTION_CONNECTION_CALLBACK_H_
+#define ERUKV_CONNECTION_CONNECTION_CALLBACK_H_
 
 #include <functional>
 
-namespace redis_simple::connection {
+namespace erukv::connection {
 class Connection;
 
 using ConnectionCallback = std::function<void(Connection*)>;
-}  // namespace redis_simple::connection
+}  // namespace erukv::connection
 
-#endif  // REDIS_SIMPLE_CONNECTION_CONNECTION_CALLBACK_H_
+#endif  // ERUKV_CONNECTION_CONNECTION_CALLBACK_H_

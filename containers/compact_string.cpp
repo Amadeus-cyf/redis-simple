@@ -8,7 +8,7 @@
 
 #include "utils/check.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 void CompactString::Assign(std::string_view value) {
   RS_CHECK(value.size() <= std::numeric_limits<uint32_t>::max());
   if (value.size() <= kInlineCapacity) {
@@ -35,4 +35,4 @@ void CompactString::Assign(std::string_view value) {
   FreeHeap();
   SetHeap(data, static_cast<uint32_t>(value.size()));
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

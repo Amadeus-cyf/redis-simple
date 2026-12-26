@@ -3,7 +3,7 @@ set -u
 
 server="$1"
 client="$2"
-port_file=$(mktemp "${TMPDIR:-/tmp}/redis_simple_tcp_port.XXXXXX")
+port_file=$(mktemp "${TMPDIR:-/tmp}/erukv_tcp_port.XXXXXX")
 
 "$server" "$port_file" &
 server_pid=$!

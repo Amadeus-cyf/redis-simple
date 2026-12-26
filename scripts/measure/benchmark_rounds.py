@@ -120,9 +120,9 @@ class Comparison:
                 return
             # Base, head, and base again share each round's seeds, so hash
             # placement and redis-benchmark's keys are the same for all
-            # three. A build without REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT
+            # three. A build without ERUKV_HASH_SEED_FROM_ENVIRONMENT
             # ignores the first.
-            os.environ["REDIS_SIMPLE_HASH_SEED"] = str(number)
+            os.environ["ERUKV_HASH_SEED"] = str(number)
             os.environ["MEASURE_SEED"] = str(number)
             yield number
 

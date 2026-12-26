@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_MULTI_STATE_H_
-#define REDIS_SIMPLE_SERVER_MULTI_STATE_H_
+#ifndef ERUKV_SERVER_MULTI_STATE_H_
+#define ERUKV_SERVER_MULTI_STATE_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +8,7 @@
 
 #include "server/commands/command.h"
 
-namespace redis_simple {
+namespace erukv {
 // A client's open MULTI transaction: the commands queued for EXEC (Redis'
 // multiState). Queued arguments view the query buffer, which is reused after
 // each read, so the queue copies them into one contiguous buffer.
@@ -72,6 +72,6 @@ class MultiState {
   std::vector<ArgEnd> arg_ends_;
   std::string args_;
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_MULTI_STATE_H_
+#endif  // ERUKV_SERVER_MULTI_STATE_H_

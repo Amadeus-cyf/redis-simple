@@ -1,14 +1,14 @@
-#ifndef REDIS_SIMPLE_SERVER_RDB_RDB_LOADER_H_
-#define REDIS_SIMPLE_SERVER_RDB_RDB_LOADER_H_
+#ifndef ERUKV_SERVER_RDB_RDB_LOADER_H_
+#define ERUKV_SERVER_RDB_RDB_LOADER_H_
 
 #include <cstddef>
 #include <cstdint>
 
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 }
 
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 struct LoadOptions {
   // The time keys expire against, in Unix milliseconds.
   int64_t now_ms{};
@@ -42,6 +42,6 @@ struct LoadStats {
 // `db` may hold keys loaded before; a key the data repeats is an error.
 bool LoadRdb(int fd, db::RedisDb* db, const LoadOptions& options,
              LoadStats* stats);
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb
 
-#endif  // REDIS_SIMPLE_SERVER_RDB_RDB_LOADER_H_
+#endif  // ERUKV_SERVER_RDB_RDB_LOADER_H_

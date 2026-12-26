@@ -12,7 +12,7 @@
 #include "utils/check.h"
 #include "utils/split_args.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 constexpr std::string_view kBaseSuffix = ".base";
 constexpr std::string_view kAofFormatSuffix = ".aof";
@@ -310,4 +310,4 @@ std::optional<Manifest> Manifest::Parse(std::string_view text) {
   }
   return manifest;
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

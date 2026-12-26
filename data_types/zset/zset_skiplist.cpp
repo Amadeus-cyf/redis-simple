@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 ZSetSkiplist::ZSetSkiplist(size_t capacity)
     : dict_(zset_skiplist_internal::MemberDict::Create(capacity)),
       skiplist_(std::make_unique<SkiplistType>()) {}
@@ -161,4 +161,4 @@ std::optional<ZSetSkiplist::SkiplistType::Limit> ZSetSkiplist::ToLimit(
   }
   return SkiplistType::Limit{.offset = limit->offset, .count = limit->count};
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

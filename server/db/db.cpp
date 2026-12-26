@@ -14,7 +14,7 @@
 #include "utils/check.h"
 #include "utils/time.h"
 
-namespace redis_simple::db {
+namespace erukv::db {
 using containers::HashedKey;
 
 std::unique_ptr<RedisDb> RedisDb::Create() {
@@ -504,4 +504,4 @@ int64_t RedisDb::ReadClock() const {
   }
   return now;
 }
-}  // namespace redis_simple::db
+}  // namespace erukv::db

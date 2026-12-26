@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 TEST(ZSetTest, ClearsALargeSortedSetInSteps) {
   auto zset = ZSet::Create();
   for (int i = 0; i < 1000; ++i) {
@@ -155,4 +155,4 @@ TEST(ZSetEncodingTest, ScanSkiplistVisitsEveryMemberOnce) {
   ASSERT_EQ(seen.size(), 300);
   EXPECT_EQ(seen["member7"], 3.5);
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

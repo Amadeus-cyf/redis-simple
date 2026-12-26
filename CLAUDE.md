@@ -25,7 +25,7 @@ Guidance for AI coding agents working in this repository.
   `fd`, `it`) and Redis or POSIX terms (`backlen`, `iov_len`) are fine. In
   listpack code, `offset` is a byte position in the buffer, and `index` or
   `position` is an element's place in the list.
-- Use `#define` header guards named `REDIS_SIMPLE_<PATH>_<FILE>_H_`, not
+- Use `#define` header guards named `ERUKV_<PATH>_<FILE>_H_`, not
   `#pragma once`.
 - Do not use exceptions. Report recoverable failures through return values
   (`bool`, `std::optional`, status enums, or `nullptr`), and guard
@@ -507,11 +507,11 @@ it:
 
 ```sh
 PATH="$(scripts/build_latest_redis.sh build/reference-redis):${PATH}"
-scripts/run_redis_compatibility_check.sh build/debug/redis_simple
-scripts/compare_with_redis.py build/debug/redis_simple
-scripts/compare_side_effects.py build/debug/redis_simple
-scripts/check_aof_interop.sh build/debug/redis_simple
-scripts/check_rdb_interop.py build/debug/redis_simple
+scripts/run_redis_compatibility_check.sh build/debug/erukv
+scripts/compare_with_redis.py build/debug/erukv
+scripts/compare_side_effects.py build/debug/erukv
+scripts/check_aof_interop.sh build/debug/erukv
+scripts/check_rdb_interop.py build/debug/erukv
 ```
 
 `compare_with_redis.py` compares every supported command's replies, edge
@@ -560,7 +560,7 @@ or event-loop behavior:
 
 ```sh
 cmake --preset fuzz
-cmake --build --preset fuzz --target redis_simple_fuzzers
+cmake --build --preset fuzz --target erukv_fuzzers
 ctest --preset fuzz -L fuzz --output-on-failure
 ```
 
@@ -599,7 +599,7 @@ Before committing, run the relevant build and tests.
 
 - Unit tests stay colocated with implementation files as `*_test.cpp`.
 - Register unit tests in CTest by GoogleTest suite through
-  `redis_simple_add_gtest_suite`, so failures identify the affected suite while
+  `erukv_add_gtest_suite`, so failures identify the affected suite while
   preserving same-suite fixture behavior. ctest and CI skip a suite that is
   not registered; the `pre-pr-check` skill has a command that lists them.
 - Every CTest entry times out after 300 s unless it sets its own `TIMEOUT`
@@ -1152,17 +1152,17 @@ Before committing, run the relevant build and tests.
   same peer still holds in `TIME_WAIT`, and `connect()` fails with
   `EADDRINUSE`, which made the integration clients fail on OpenBSD now and
   then.
-- The `redis_simple` executable links the bundled mimalloc submodule and
+- The `erukv` executable links the bundled mimalloc submodule and
   replaces global `operator new`/`delete` through `mimalloc-new-delete.h`. Its
   only include sites are `server/main.cpp` and
-  `benchmarks/mimalloc_new_delete.cpp`, which `redis_simple_benchmarks` builds
-  only with `REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC`. Each executable includes it
+  `benchmarks/mimalloc_new_delete.cpp`, which `erukv_benchmarks` builds
+  only with `ERUKV_BENCHMARK_WITH_MIMALLOC`. Each executable includes it
   at most once. On macOS, such an executable calls
-  `redis_simple_export_new_and_delete` in `CMakeLists.txt`: with LTO, Apple's
+  `erukv_export_new_and_delete` in `CMakeLists.txt`: with LTO, Apple's
   linker may inline and drop a replacement `operator delete`, and libc++ then
   frees mimalloc's memory with the system `free`, as with mimalloc 3.7.1
   before that. Keep libc `malloc` unoverridden, keep sanitizer builds on the
-  default allocator, and keep `REDIS_SIMPLE_USE_MIMALLOC=OFF` building. Allocate
+  default allocator, and keep `ERUKV_USE_MIMALLOC=OFF` building. Allocate
   with `new` (containers, `std::make_unique`), never `malloc`, so allocations go
   through mimalloc.
   `CMakeLists.txt` sets two of mimalloc 3's page-header layout definitions
@@ -1215,7 +1215,7 @@ Before committing, run the relevant build and tests.
   `scripts/measure/measure_server_memory.sh` (RSS per key), passing the previous build
   as the baseline, as the `benchmark-against-baseline` skill describes;
   `scripts/measure/compare_callgrind.py` shows which functions a regression comes from.
-  Use `redis_simple_benchmarks` for changes to one component. Report instruction
+  Use `erukv_benchmarks` for changes to one component. Report instruction
   counts, not `redis-benchmark` throughput from a small or shared machine, which
   varies more than the effects being measured. Those counts miss work outside
   the request path, so also measure, against the baseline and `redis-server`:
@@ -1266,7 +1266,7 @@ Before committing, run the relevant build and tests.
   (`routine_fire.py`'s `GATE_VERDICTS`) still waits for a full run. Keep
   the scripts that measure and judge checked out from `main` in that
   workflow, so no pull request is judged by its own version of them, and
-  keep `REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT` off in every build that is
+  keep `ERUKV_HASH_SEED_FROM_ENVIRONMENT` off in every build that is
   not a measurement.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project

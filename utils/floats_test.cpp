@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 TEST(FloatsTest, FormatsCommonValuesConcise) {
   EXPECT_EQ(FloatToString(0.0001), "0.0001");
   EXPECT_EQ(FloatToString(1.5), "1.5");
@@ -454,4 +454,4 @@ TEST(FloatsTest, FormatsWith17DigitsLikeRedisLd2string) {
   EXPECT_EQ(format(-std::numeric_limits<double>::infinity()), "-inf");
   EXPECT_EQ(format(std::numeric_limits<double>::quiet_NaN()), "nan");
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

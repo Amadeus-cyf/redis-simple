@@ -36,7 +36,7 @@
 #include "utils/lzf.h"
 #include "utils/strings.h"
 
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 namespace {
 // The largest string this server holds, its proto-max-bulk-len. It bounds
 // what an LZF-compressed string may claim to expand to.
@@ -1151,4 +1151,4 @@ bool LoadRdb(int fd, db::RedisDb* const db, const LoadOptions& options,
   db->SetLoading(false);
   return loaded;
 }
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb

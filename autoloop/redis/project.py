@@ -14,7 +14,7 @@ import eval_build        # noqa: F401
 import eval_commands     # noqa: F401
 import eval_idea         # noqa: F401
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = "Amadeus-cyf/erukv"
 # The owner's line under every commit an agent makes.
 OWNER_TRAILER = ("Co-Authored-By: 久遠寺有珠 "
                  "<43771138+Amadeus-cyf@users.noreply.github.com>")

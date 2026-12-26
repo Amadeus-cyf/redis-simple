@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 TEST(ListTest, Push) {
   auto list = List::Create();
   ASSERT_TRUE(list->LPush("12345"));
@@ -293,4 +293,4 @@ TEST(ListEncodingTest, PopPassesTheElementToTheVisitorInEitherEncoding) {
   EXPECT_EQ(popped.size(), 4);
   EXPECT_EQ(list->Size(), 0);
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

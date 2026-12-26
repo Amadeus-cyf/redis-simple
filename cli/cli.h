@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CLI_CLI_H_
-#define REDIS_SIMPLE_CLI_CLI_H_
+#ifndef ERUKV_CLI_CLI_H_
+#define ERUKV_CLI_CLI_H_
 
 #include <future>
 #include <memory>
@@ -13,7 +13,7 @@
 #include "connection/connection.h"
 #include "containers/dynamic_buffer.h"
 
-namespace redis_simple::cli {
+namespace erukv::cli {
 enum class CliStatus {
   kOk = 1,
   kError = -1,
@@ -55,6 +55,6 @@ class RedisCli {
   containers::DynamicBuffer reply_buffer_;
   std::mutex lock_;
 };
-}  // namespace redis_simple::cli
+}  // namespace erukv::cli
 
-#endif  // REDIS_SIMPLE_CLI_CLI_H_
+#endif  // ERUKV_CLI_CLI_H_

@@ -18,7 +18,7 @@
 // Sorted-set benchmarks. Sizes of 10,000 and more are well above the listpack
 // limit, so those sets use the skiplist encoding; a size of 100 stays in a
 // listpack. Random sequences use fixed seeds so runs compare.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // Fixed seeds keep runs comparable, which is the point of these benchmarks.
 std::mt19937 SeededRng(uint32_t offset) {
@@ -304,4 +304,4 @@ BENCHMARK(ZSetCount)->Arg(10'000)->Arg(100'000);
 BENCHMARK(ZSetRangeByLex)->Arg(10'000)->Arg(100'000);
 BENCHMARK(ZSetLexCount)->Arg(10'000)->Arg(100'000);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

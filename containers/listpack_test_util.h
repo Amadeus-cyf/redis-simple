@@ -1,11 +1,11 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_LISTPACK_TEST_UTIL_H_
-#define REDIS_SIMPLE_CONTAINERS_LISTPACK_TEST_UTIL_H_
+#ifndef ERUKV_CONTAINERS_LISTPACK_TEST_UTIL_H_
+#define ERUKV_CONTAINERS_LISTPACK_TEST_UTIL_H_
 
 #include <cstddef>
 #include <string>
 #include <string_view>
 
-namespace redis_simple::containers::listpack_test {
+namespace erukv::containers::listpack_test {
 // The bytes of a hash listpack holding the field "f" and a value of `length`
 // bytes of `fill`, laid out as Redis does for HSET h f <value> with a raised
 // hash-max-listpack-value. The value is a string with a 32-bit length, so
@@ -32,6 +32,6 @@ inline std::string HashListpack(size_t length, char fill,
   listpack.append("\x02\x00", 2);
   return listpack + body + '\xff';
 }
-}  // namespace redis_simple::containers::listpack_test
+}  // namespace erukv::containers::listpack_test
 
-#endif  // REDIS_SIMPLE_CONTAINERS_LISTPACK_TEST_UTIL_H_
+#endif  // ERUKV_CONTAINERS_LISTPACK_TEST_UTIL_H_

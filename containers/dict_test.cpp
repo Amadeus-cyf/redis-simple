@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 TEST(DictStringTest, Basics) {
   auto string_dict = Dict<std::string, std::string>::Create();
   ASSERT_TRUE(string_dict);
@@ -1013,4 +1013,4 @@ TEST(DictRehashStepTest, RandomOperationsMatchAModel) {
   // ones from the 128 buckets that each drain shrinks it to.
   EXPECT_GE(rehashes, 12);
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

@@ -9,7 +9,7 @@
 #include <set>
 #include <vector>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 struct Item {
   size_t hash;
@@ -234,4 +234,4 @@ TEST(HandleSetTest, ReusesDeletedSlotsUnderChurn) {
   }
   EXPECT_LE(positions, 1024);
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

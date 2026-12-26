@@ -13,7 +13,7 @@
 #include "data_types/zset/zset_range_spec.h"
 #include "data_types/zset/zset_storage_test_util.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 using zset_storage_test::MemberScorePair;
 using zset_storage_test::ToMemberScorePairs;
 
@@ -299,4 +299,4 @@ TEST(ZSetSkiplistStandaloneTest, DeleteRemovesTheMemberFromLookupsAndRanges) {
   EXPECT_EQ(zset.Size(), 0);
   EXPECT_TRUE(zset.RangeByRank(&all).empty());
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

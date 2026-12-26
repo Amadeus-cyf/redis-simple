@@ -13,7 +13,7 @@
 #include "utils/split_args.h"
 #include "utils/strings.h"
 
-namespace redis_simple::request_parser {
+namespace erukv::request_parser {
 namespace {
 // Redis' PROTO_INLINE_MAX_SIZE: the longest inline request or RESP header
 // line without its line ending.
@@ -429,4 +429,4 @@ ParseResult Parse(std::string_view input, ParseState* const state,
   state->Reset();
   return result;
 }
-}  // namespace redis_simple::request_parser
+}  // namespace erukv::request_parser

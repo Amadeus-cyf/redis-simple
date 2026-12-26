@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures a redis_simple server's resident memory per key after loading
+# Measures a erukv server's resident memory per key after loading
 # random string keys, for several value sizes, and compares two builds when
 # a baseline is given.
 #

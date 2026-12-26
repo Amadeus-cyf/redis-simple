@@ -11,7 +11,7 @@
 
 // Index and range benchmarks are sized well above the listpack limit, so the
 // list uses the quicklist encoding with hundreds of nodes.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // The list item at `index`: "item:<index>" followed by 0 to 7 'x' characters,
 // the count picked by a hash of the index, so that neighbouring items differ
@@ -180,4 +180,4 @@ BENCHMARK(ListRemoveMissing)->Arg(100)->Arg(10'000)->ArgName("size");
 BENCHMARK(ListRemoveFirst)->Arg(10'000)->Arg(300'000)->ArgName("size");
 BENCHMARK(ListConvertToQuicklist);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

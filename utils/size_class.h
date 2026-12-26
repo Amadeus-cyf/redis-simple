@@ -1,10 +1,10 @@
-#ifndef REDIS_SIMPLE_UTILS_SIZE_CLASS_H_
-#define REDIS_SIMPLE_UTILS_SIZE_CLASS_H_
+#ifndef ERUKV_UTILS_SIZE_CLASS_H_
+#define ERUKV_UTILS_SIZE_CLASS_H_
 
 #include <bit>
 #include <cstddef>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 // The largest request AllocationSizeClass rounds up.
 inline constexpr size_t kMaxAllocationSizeClassBytes = size_t{64} * 1024;
 
@@ -34,6 +34,6 @@ constexpr size_t AllocationSizeClass(size_t bytes) {
   // `step` is a power of two.
   return (bytes + step - 1) & ~(step - 1);
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_SIZE_CLASS_H_
+#endif  // ERUKV_UTILS_SIZE_CLASS_H_

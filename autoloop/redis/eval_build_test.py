@@ -21,10 +21,10 @@ class ReadingTest(unittest.TestCase):
         ctest = ("90% tests passed, 2 tests failed out of 20\n"
                  "The following tests FAILED:\n"
                  "\t  4 - ListpackTest (Failed)\n"
-                 "\t 17 - redis_simple_integration_key (Timeout)\n")
+                 "\t 17 - erukv_integration_key (Timeout)\n")
         self.assertEqual(eval_build.ctest_failures(ctest),
                          ["ListpackTest (Failed)",
-                          "redis_simple_integration_key (Timeout)"])
+                          "erukv_integration_key (Timeout)"])
 
 
 class BuildTest(unittest.TestCase):
@@ -48,7 +48,7 @@ class BuildTest(unittest.TestCase):
             os.path.join("main", "scripts", "measure", "profile_server.sh"),
             "-w", "collections,aof-writes",
             os.path.join("tree", "build", "release", eval_build.SERVER)])
-        self.assertEqual(env["REDIS_SIMPLE_HASH_SEED"], "1")
+        self.assertEqual(env["ERUKV_HASH_SEED"], "1")
 
     def test_what_does_not_build_or_run_counts_nothing(self):
         run, ran = self.run_as("--build")

@@ -6,7 +6,7 @@ import re
 import subprocess
 
 # The container that builds and runs the server of an edit task.
-IMAGE = "redis-simple-edit-check"
+IMAGE = "erukv-edit-check"
 DOCKERFILE = """\
 FROM ubuntu:26.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
@@ -16,7 +16,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
 WORKLOADS = ("small-mix", "pipelined-get", "unpipelined", "large-values",
              "mid-values", "collections", "aof-writes", "key-expiry",
              "rdb-save-load", "aof-load", "list-edits", "held-out")
-SERVER = "redis_simple"          # the target, and its binary's name
+SERVER = "erukv"          # the target, and its binary's name
 
 
 def jobs():
@@ -26,7 +26,7 @@ def jobs():
 def release(run, tree, log):
     """Builds the server as it is measured, and whether it did."""
     return (run(["cmake", "--preset", "release",
-                 "-DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON"],
+                 "-DERUKV_HASH_SEED_FROM_ENVIRONMENT=ON"],
                 tree, log)[0] and
             run(["cmake", "--build", "--preset", "release", "--target",
                  SERVER, "--parallel", jobs()], tree, log)[0])
@@ -39,7 +39,7 @@ def count(run, scripts, tree, log, workloads):
         [os.path.join(scripts, "scripts", "measure", "profile_server.sh"),
          "-w", ",".join(workloads),
          os.path.join(tree, "build", "release", SERVER)], tree, log,
-        env=dict(os.environ, REDIS_SIMPLE_HASH_SEED="1", MEASURE_SEED="1",
+        env=dict(os.environ, ERUKV_HASH_SEED="1", MEASURE_SEED="1",
                  HELD_OUT_SEED="1"))
     return parse_profile(output) if done else {}
 

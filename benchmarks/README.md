@@ -1,13 +1,13 @@
 # Benchmarks
 
-Benchmarks use Google Benchmark and build into one `redis_simple_benchmarks`
+Benchmarks use Google Benchmark and build into one `erukv_benchmarks`
 executable. Build it with the release preset, since debug timings are not
 representative:
 
 ```sh
 cmake --preset release
-cmake --build --preset release --target redis_simple_benchmarks
-./build/release/redis_simple_benchmarks
+cmake --build --preset release --target erukv_benchmarks
+./build/release/erukv_benchmarks
 ```
 
 Run one group with `--benchmark_filter`, for example
@@ -69,13 +69,13 @@ Benchmarks that take a 0 or 1 argument compare two ways of doing the same
 work in one run. They are not part of CTest or CI, because timings vary
 between machines. Google Benchmark's own tests are disabled in this project.
 
-`redis_simple_benchmarks` uses the system allocator by default. To compare it
+`erukv_benchmarks` uses the system allocator by default. To compare it
 with mimalloc, which the server uses, build a second copy with
-`REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC` and run the same filter in both:
+`ERUKV_BENCHMARK_WITH_MIMALLOC` and run the same filter in both:
 
 ```sh
 cmake -S . -B build/benchmark-mimalloc -DCMAKE_BUILD_TYPE=Release \
-  -DREDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC=ON
-cmake --build build/benchmark-mimalloc --target redis_simple_benchmarks
-./build/benchmark-mimalloc/redis_simple_benchmarks --benchmark_filter=DbSetString
+  -DERUKV_BENCHMARK_WITH_MIMALLOC=ON
+cmake --build build/benchmark-mimalloc --target erukv_benchmarks
+./build/benchmark-mimalloc/erukv_benchmarks --benchmark_filter=DbSetString
 ```

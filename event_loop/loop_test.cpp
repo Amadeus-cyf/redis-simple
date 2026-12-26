@@ -16,7 +16,7 @@
 
 #include "utils/time.h"
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 namespace {
 class ScopedFd {
  public:
@@ -447,4 +447,4 @@ TEST(LoopTest, EmptyBeforeSleepRemovesTheCallback) {
 
   EXPECT_EQ(before_sleep_count, 0);
 }
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop

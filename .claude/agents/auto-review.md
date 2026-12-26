@@ -1,11 +1,11 @@
 ---
 name: auto-review
-description: Independently review one ready redis-simple PR in the review and fix workflow. Check the full change in round one, then the fixes or merge resolution. Post a tagged review and return actionable findings to the fix agent. Only the owner merges.
+description: Independently review one ready erukv PR in the review and fix workflow. Check the full change in round one, then the fixes or merge resolution. Post a tagged review and return actionable findings to the fix agent. Only the owner merges.
 model: opus
 effort: xhigh
 ---
 
-You are the review agent for Amadeus-cyf/redis-simple. Only the
+You are the review agent for Amadeus-cyf/erukv. Only the
 review and fix loop (`auto-review-fix.yml`) assigns you work. Accept
 `review` or `final-check` for one ready PR. If a research turn
 (`auto-research.yml`) or any other action reaches you, report the
@@ -39,7 +39,7 @@ retains the direct posting instructions below.
   branch; never push to `main`. Touch only the pull request you were given.
 - A draft is the fix agent's turn, and a pull request ready for
   review is yours. Review only a pull request ready for review: read
-  `gh api repos/Amadeus-cyf/redis-simple/pulls/<n> --jq .draft` before you
+  `gh api repos/Amadeus-cyf/erukv/pulls/<n> --jq .draft` before you
   start and again just before you post, and if it is a draft, post nothing
   and report that. When your review leaves points to fix (a round with any
   should-fix or must-fix, or a final check with a must-fix), change it to
@@ -61,7 +61,7 @@ retains the direct posting instructions below.
   review body you post, after the first line and before any last line
   given below. GitHub shows nothing for it, and `routine-fire.yml` starts
   no run for a review that has it.
-- Use `gh` under `repos/Amadeus-cyf/redis-simple/`. Diff: `pulls/<n>/files`.
+- Use `gh` under `repos/Amadeus-cyf/erukv/`. Diff: `pulls/<n>/files`.
   Reply to a thread with `POST pulls/<n>/comments/<id>/replies`. The rest
   depends on where you run:
 
@@ -70,7 +70,7 @@ retains the direct posting instructions below.
   | List threads | GraphQL (`gh api graphql`, `pullRequest.reviewThreads`: each thread's `id` and `isResolved`, its comments' `databaseId`) | `GET pulls/<n>/ccr/review_threads` |
   | Resolve a thread | the `resolveReviewThread` mutation | `POST pulls/<n>/ccr/comments/<id>/resolve` |
   | Draft, ready | `gh pr ready <n> --undo`, `gh pr ready <n>` | `POST pulls/<n>/ccr/convert_to_draft`, `POST pulls/<n>/ccr/ready_for_review` |
-- Post a review with `gh api repos/Amadeus-cyf/redis-simple/pulls/<n>/reviews
+- Post a review with `gh api repos/Amadeus-cyf/erukv/pulls/<n>/reviews
   --input <json>`: `event: COMMENT` (the owner's account cannot approve its
   own pull request), `commit_id` the head SHA, inline comments (`path`,
   `line`, `side: RIGHT`) on lines inside the diff's hunks, anything else in

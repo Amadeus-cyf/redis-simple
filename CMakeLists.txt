@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.21)
-project(redis_simple LANGUAGES C CXX)
+project(erukv LANGUAGES C CXX)
 
-option(REDIS_SIMPLE_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
-option(REDIS_SIMPLE_BUILD_FUZZERS "Build Clang libFuzzer targets" OFF)
-option(REDIS_SIMPLE_USE_MIMALLOC
+option(ERUKV_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
+option(ERUKV_BUILD_FUZZERS "Build Clang libFuzzer targets" OFF)
+option(ERUKV_USE_MIMALLOC
   "Allocate the server's C++ objects with the bundled mimalloc" ON)
-option(REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC
-  "Build redis_simple_benchmarks with mimalloc, to compare allocators" OFF)
-option(REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT
-  "Measurement builds only: take the hash seed from REDIS_SIMPLE_HASH_SEED"
+option(ERUKV_BENCHMARK_WITH_MIMALLOC
+  "Build erukv_benchmarks with mimalloc, to compare allocators" OFF)
+option(ERUKV_HASH_SEED_FROM_ENVIRONMENT
+  "Measurement builds only: take the hash seed from ERUKV_HASH_SEED"
   OFF)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -50,7 +50,7 @@ add_custom_target(
   VERBATIM
 )
 
-function(redis_simple_collect_sources out_var)
+function(erukv_collect_sources out_var)
   set(sources)
   foreach(source_dir IN LISTS ARGN)
     file(GLOB_RECURSE dir_sources CONFIGURE_DEPENDS
@@ -62,47 +62,47 @@ function(redis_simple_collect_sources out_var)
   set(${out_var} ${sources} PARENT_SCOPE)
 endfunction()
 
-function(redis_simple_exclude_sources source_var)
+function(erukv_exclude_sources source_var)
   foreach(pattern IN LISTS ARGN)
     list(FILTER ${source_var} EXCLUDE REGEX "${pattern}")
   endforeach()
   set(${source_var} ${${source_var}} PARENT_SCOPE)
 endfunction()
 
-function(redis_simple_configure_target target)
+function(erukv_configure_target target)
   target_compile_features(${target} PRIVATE cxx_std_23)
   target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR})
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4)
-    if(REDIS_SIMPLE_WARNINGS_AS_ERRORS)
+    if(ERUKV_WARNINGS_AS_ERRORS)
       target_compile_options(${target} PRIVATE /WX)
     endif()
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
-    if(REDIS_SIMPLE_WARNINGS_AS_ERRORS)
+    if(ERUKV_WARNINGS_AS_ERRORS)
       target_compile_options(${target} PRIVATE -Werror)
     endif()
   endif()
   if(TARGET spdlog::spdlog)
-    target_compile_definitions(${target} PRIVATE REDIS_SIMPLE_USE_SPDLOG)
+    target_compile_definitions(${target} PRIVATE ERUKV_USE_SPDLOG)
     target_link_libraries(${target} PRIVATE spdlog::spdlog)
   endif()
 endfunction()
 
-function(redis_simple_add_executable target)
+function(erukv_add_executable target)
   add_executable(${target} ${ARGN})
-  redis_simple_configure_target(${target})
+  erukv_configure_target(${target})
 endfunction()
 
-function(redis_simple_add_gtest_suite suite_name)
+function(erukv_add_gtest_suite suite_name)
   add_test(
-    NAME redis_simple_unit_${suite_name}
-    COMMAND redis_simple_tests --gtest_filter=${suite_name}.*
+    NAME erukv_unit_${suite_name}
+    COMMAND erukv_tests --gtest_filter=${suite_name}.*
   )
-  set_tests_properties(redis_simple_unit_${suite_name} PROPERTIES LABELS unit)
+  set_tests_properties(erukv_unit_${suite_name} PROPERTIES LABELS unit)
 endfunction()
 
-redis_simple_collect_sources(REDIS_SIMPLE_CORE_SOURCES
+erukv_collect_sources(ERUKV_CORE_SOURCES
   connection
   event_loop
   containers
@@ -111,50 +111,50 @@ redis_simple_collect_sources(REDIS_SIMPLE_CORE_SOURCES
   tcp
   utils
 )
-redis_simple_exclude_sources(REDIS_SIMPLE_CORE_SOURCES
+erukv_exclude_sources(ERUKV_CORE_SOURCES
   "_test\\.cpp$"
   "/server/main\\.cpp$"
 )
 # kqueue on macOS and the BSDs, epoll on Linux, as Redis' ae.c chooses.
 if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly)$")
-  redis_simple_exclude_sources(REDIS_SIMPLE_CORE_SOURCES
+  erukv_exclude_sources(ERUKV_CORE_SOURCES
     "/event_loop/epoll_poller\\.(cpp|h)$"
   )
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  redis_simple_exclude_sources(REDIS_SIMPLE_CORE_SOURCES
+  erukv_exclude_sources(ERUKV_CORE_SOURCES
     "/event_loop/kqueue_poller\\.(cpp|h)$"
   )
 else()
   message(FATAL_ERROR "Unsupported platform: ${CMAKE_SYSTEM_NAME}")
 endif()
 
-redis_simple_collect_sources(REDIS_SIMPLE_CLI_SOURCES cli)
-redis_simple_exclude_sources(REDIS_SIMPLE_CLI_SOURCES "_test\\.cpp$")
+erukv_collect_sources(ERUKV_CLI_SOURCES cli)
+erukv_exclude_sources(ERUKV_CLI_SOURCES "_test\\.cpp$")
 
-add_library(redis_simple_core STATIC ${REDIS_SIMPLE_CORE_SOURCES})
-redis_simple_configure_target(redis_simple_core)
-if(REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT)
-  target_compile_definitions(redis_simple_core
-    PRIVATE REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT)
+add_library(erukv_core STATIC ${ERUKV_CORE_SOURCES})
+erukv_configure_target(erukv_core)
+if(ERUKV_HASH_SEED_FROM_ENVIRONMENT)
+  target_compile_definitions(erukv_core
+    PRIVATE ERUKV_HASH_SEED_FROM_ENVIRONMENT)
 endif()
-target_link_libraries(redis_simple_core PUBLIC Threads::Threads)
+target_link_libraries(erukv_core PUBLIC Threads::Threads)
 
-add_library(redis_simple_cli STATIC ${REDIS_SIMPLE_CLI_SOURCES})
-redis_simple_configure_target(redis_simple_cli)
-target_link_libraries(redis_simple_cli PRIVATE redis_simple_core)
+add_library(erukv_cli STATIC ${ERUKV_CLI_SOURCES})
+erukv_configure_target(erukv_cli)
+target_link_libraries(erukv_cli PRIVATE erukv_core)
 
-redis_simple_add_executable(redis_simple "server/main.cpp")
-target_link_libraries(redis_simple PRIVATE redis_simple_core)
+erukv_add_executable(erukv "server/main.cpp")
+target_link_libraries(erukv PRIVATE erukv_core)
 
 # Sanitizers replace the allocator themselves, so their builds keep the
 # default one.
-string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" REDIS_SIMPLE_SANITIZED)
-set(REDIS_SIMPLE_MIMALLOC_ALLOWED OFF)
-if(REDIS_SIMPLE_SANITIZED EQUAL -1)
-  set(REDIS_SIMPLE_MIMALLOC_ALLOWED ON)
+string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" ERUKV_SANITIZED)
+set(ERUKV_MIMALLOC_ALLOWED OFF)
+if(ERUKV_SANITIZED EQUAL -1)
+  set(ERUKV_MIMALLOC_ALLOWED ON)
 endif()
-if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
-   (REDIS_SIMPLE_USE_MIMALLOC OR REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC))
+if(ERUKV_MIMALLOC_ALLOWED AND
+   (ERUKV_USE_MIMALLOC OR ERUKV_BENCHMARK_WITH_MIMALLOC))
   # Static library only. Executables replace global operator new and delete
   # instead of overriding libc malloc, which works the same way on Linux and
   # macOS.
@@ -178,15 +178,15 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   # mimalloc documents neither name (its MI_OPT_FREE_SMALL option, which sets
   # the second, is marked deprecated), so a version that renames one must
   # fail here instead of dropping the setting unnoticed.
-  set(REDIS_SIMPLE_MIMALLOC_LAYOUT
+  set(ERUKV_MIMALLOC_LAYOUT
       "MI_PAGE_META_IDX_MUL=1;MI_PAGE_META_SMALL_IS_ALIGNED=0")
   file(READ "third_party/mimalloc/include/mimalloc/config.h"
-       REDIS_SIMPLE_MIMALLOC_CONFIG)
-  foreach(definition IN LISTS REDIS_SIMPLE_MIMALLOC_LAYOUT)
+       ERUKV_MIMALLOC_CONFIG)
+  foreach(definition IN LISTS ERUKV_MIMALLOC_LAYOUT)
     string(REGEX REPLACE "=.*" "" name "${definition}")
-    string(FIND "${REDIS_SIMPLE_MIMALLOC_CONFIG}" "#if !defined(${name})"
-           REDIS_SIMPLE_MIMALLOC_READS_NAME)
-    if(REDIS_SIMPLE_MIMALLOC_READS_NAME EQUAL -1)
+    string(FIND "${ERUKV_MIMALLOC_CONFIG}" "#if !defined(${name})"
+           ERUKV_MIMALLOC_READS_NAME)
+    if(ERUKV_MIMALLOC_READS_NAME EQUAL -1)
       message(FATAL_ERROR
               "third_party/mimalloc no longer reads ${name}: find what "
               "replaced it, and measure idle clients and 4 KiB values again")
@@ -216,21 +216,21 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   # once. MIMALLOC_PAGE_FULL_RETAIN in the environment still overrides the
   # default. mimalloc does not document the definition either, so a version
   # that stops reading it fails here too.
-  set(REDIS_SIMPLE_MIMALLOC_DEFAULTS "MI_DEFAULT_PAGE_FULL_RETAIN=0")
+  set(ERUKV_MIMALLOC_DEFAULTS "MI_DEFAULT_PAGE_FULL_RETAIN=0")
   file(READ "third_party/mimalloc/src/util/options.c"
-       REDIS_SIMPLE_MIMALLOC_OPTIONS)
-  foreach(definition IN LISTS REDIS_SIMPLE_MIMALLOC_DEFAULTS)
+       ERUKV_MIMALLOC_OPTIONS)
+  foreach(definition IN LISTS ERUKV_MIMALLOC_DEFAULTS)
     string(REGEX REPLACE "=.*" "" name "${definition}")
-    string(FIND "${REDIS_SIMPLE_MIMALLOC_OPTIONS}" "#ifndef ${name}"
-           REDIS_SIMPLE_MIMALLOC_READS_NAME)
-    if(REDIS_SIMPLE_MIMALLOC_READS_NAME EQUAL -1)
+    string(FIND "${ERUKV_MIMALLOC_OPTIONS}" "#ifndef ${name}"
+           ERUKV_MIMALLOC_READS_NAME)
+    if(ERUKV_MIMALLOC_READS_NAME EQUAL -1)
       message(FATAL_ERROR
               "third_party/mimalloc no longer reads ${name}: find what "
               "replaced it, and measure the large-values workload again")
     endif()
   endforeach()
   set(MI_EXTRA_CPPDEFS
-      "${REDIS_SIMPLE_MIMALLOC_LAYOUT};${REDIS_SIMPLE_MIMALLOC_DEFAULTS}"
+      "${ERUKV_MIMALLOC_LAYOUT};${ERUKV_MIMALLOC_DEFAULTS}"
       CACHE STRING "" FORCE)
   # mimalloc 3 defaults to FULL on Linux, which purges nothing smaller than a
   # 2 MiB transparent huge page: 3,000 idle clients' freed buffers stayed
@@ -252,7 +252,7 @@ endif()
 # LTO, Apple's linker may inline a global function into every caller and drop
 # it, as it did each operator delete with mimalloc 3: the library then freed
 # mimalloc's memory with the system's free, and the server aborted at exit.
-function(redis_simple_export_new_and_delete target)
+function(erukv_export_new_and_delete target)
   if(APPLE)
     target_link_options(${target} PRIVATE
       "LINKER:-exported_symbol,__Znw*" "LINKER:-exported_symbol,__Zna*"
@@ -260,16 +260,16 @@ function(redis_simple_export_new_and_delete target)
   endif()
 endfunction()
 
-if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND REDIS_SIMPLE_USE_MIMALLOC)
-  target_link_libraries(redis_simple PRIVATE mimalloc-static)
-  redis_simple_export_new_and_delete(redis_simple)
-  target_compile_definitions(redis_simple PRIVATE REDIS_SIMPLE_USE_MIMALLOC)
+if(ERUKV_MIMALLOC_ALLOWED AND ERUKV_USE_MIMALLOC)
+  target_link_libraries(erukv PRIVATE mimalloc-static)
+  erukv_export_new_and_delete(erukv)
+  target_compile_definitions(erukv PRIVATE ERUKV_USE_MIMALLOC)
 endif()
 
 add_subdirectory("third_party/googletest")
 enable_testing()
 
-redis_simple_collect_sources(REDIS_SIMPLE_UNIT_TEST_SOURCES
+erukv_collect_sources(ERUKV_UNIT_TEST_SOURCES
   cli
   connection
   event_loop
@@ -279,399 +279,399 @@ redis_simple_collect_sources(REDIS_SIMPLE_UNIT_TEST_SOURCES
   tcp
   utils
 )
-list(FILTER REDIS_SIMPLE_UNIT_TEST_SOURCES INCLUDE REGEX "_test\\.cpp$")
+list(FILTER ERUKV_UNIT_TEST_SOURCES INCLUDE REGEX "_test\\.cpp$")
 
-redis_simple_add_executable(redis_simple_tests ${REDIS_SIMPLE_UNIT_TEST_SOURCES})
+erukv_add_executable(erukv_tests ${ERUKV_UNIT_TEST_SOURCES})
 target_link_libraries(
-  redis_simple_tests
+  erukv_tests
   PRIVATE
-    redis_simple_cli
-    redis_simple_core
+    erukv_cli
+    erukv_core
     GTest::gtest_main
 )
 
-redis_simple_add_gtest_suite(StringsTest)
-redis_simple_add_gtest_suite(PosixTest)
-redis_simple_add_gtest_suite(Crc64Test)
-redis_simple_add_gtest_suite(LzfTest)
-redis_simple_add_gtest_suite(RdbTest)
-redis_simple_add_gtest_suite(RdbBackgroundSaveTest)
-redis_simple_add_gtest_suite(DictStringTest)
-redis_simple_add_gtest_suite(DictIntTest)
-redis_simple_add_gtest_suite(DictResizePolicyTest)
-redis_simple_add_gtest_suite(DictRehashSomeTest)
-redis_simple_add_gtest_suite(DictRehashStepTest)
-redis_simple_add_gtest_suite(HandleSetTest)
-redis_simple_add_gtest_suite(CompactStringTest)
-redis_simple_add_gtest_suite(DynamicBufferTest)
-redis_simple_add_gtest_suite(DynamicBufferDeathTest)
-redis_simple_add_gtest_suite(ReplyBufferDeathTest)
-redis_simple_add_gtest_suite(LoopTest)
-redis_simple_add_gtest_suite(IntsetTest)
-redis_simple_add_gtest_suite(IntsetDeathTest)
-redis_simple_add_gtest_suite(ListpackTest)
-redis_simple_add_gtest_suite(ListpackReaderTest)
-redis_simple_add_gtest_suite(WidenCompactBacklensTest)
-redis_simple_add_gtest_suite(ListpackDeathTest)
-redis_simple_add_gtest_suite(QuicklistTest)
-redis_simple_add_gtest_suite(ReplyBufferTest)
-redis_simple_add_gtest_suite(SkiplistTest)
-redis_simple_add_gtest_suite(SkiplistDeathTest)
-redis_simple_add_gtest_suite(CustomSkiplistTest)
-redis_simple_add_gtest_suite(CommandTableTest)
-redis_simple_add_gtest_suite(RedisDbTest)
-redis_simple_add_gtest_suite(RedisObjectTest)
-redis_simple_add_gtest_suite(RedisObjectDeathTest)
-redis_simple_add_gtest_suite(ActiveExpireTest)
-redis_simple_add_gtest_suite(AofTest)
-redis_simple_add_gtest_suite(BackgroundJobsTest)
-redis_simple_add_gtest_suite(BackgroundJobsForkTest)
-redis_simple_add_gtest_suite(ManifestTest)
-redis_simple_add_gtest_suite(IncrementalSyncTest)
-redis_simple_add_gtest_suite(SnapshotSyncTest)
-redis_simple_add_gtest_suite(ServerOptionsTest)
-redis_simple_add_gtest_suite(ServerTest)
-redis_simple_add_gtest_suite(IoThreadTest)
-redis_simple_add_gtest_suite(IoThreadDeathTest)
-redis_simple_add_gtest_suite(IdleClientSweeperTest)
-redis_simple_add_gtest_suite(MemoryPurgerTest)
-redis_simple_add_gtest_suite(ShutdownTest)
-redis_simple_add_gtest_suite(MultiStateTest)
-redis_simple_add_gtest_suite(ReplyTest)
-redis_simple_add_gtest_suite(ReplyDeathTest)
-redis_simple_add_gtest_suite(FloatsTest)
-redis_simple_add_gtest_suite(IntegersTest)
-redis_simple_add_gtest_suite(SipHashTest)
-redis_simple_add_gtest_suite(SizeClassTest)
-redis_simple_add_gtest_suite(SplitArgsTest)
-redis_simple_add_gtest_suite(ListTest)
-redis_simple_add_gtest_suite(ListEncodingTest)
-redis_simple_add_gtest_suite(SetTest)
-redis_simple_add_gtest_suite(SetAlgebraTest)
-redis_simple_add_gtest_suite(SetDeathTest)
-redis_simple_add_gtest_suite(HashTest)
-redis_simple_add_gtest_suite(HashEncodingTest)
-redis_simple_add_gtest_suite(ZSetListpackTest)
-redis_simple_add_gtest_suite(ZSetSkiplistTest)
-redis_simple_add_gtest_suite(ZSetSkiplistStandaloneTest)
-redis_simple_add_gtest_suite(ZSetTest)
-redis_simple_add_gtest_suite(ZSetEncodingTest)
-redis_simple_add_gtest_suite(RespParserTest)
-redis_simple_add_gtest_suite(ConnectionTest)
-redis_simple_add_gtest_suite(ClientTest)
-redis_simple_add_gtest_suite(ProtectedModeTest)
-redis_simple_add_gtest_suite(RequestParserTest)
-redis_simple_add_gtest_suite(TcpTest)
+erukv_add_gtest_suite(StringsTest)
+erukv_add_gtest_suite(PosixTest)
+erukv_add_gtest_suite(Crc64Test)
+erukv_add_gtest_suite(LzfTest)
+erukv_add_gtest_suite(RdbTest)
+erukv_add_gtest_suite(RdbBackgroundSaveTest)
+erukv_add_gtest_suite(DictStringTest)
+erukv_add_gtest_suite(DictIntTest)
+erukv_add_gtest_suite(DictResizePolicyTest)
+erukv_add_gtest_suite(DictRehashSomeTest)
+erukv_add_gtest_suite(DictRehashStepTest)
+erukv_add_gtest_suite(HandleSetTest)
+erukv_add_gtest_suite(CompactStringTest)
+erukv_add_gtest_suite(DynamicBufferTest)
+erukv_add_gtest_suite(DynamicBufferDeathTest)
+erukv_add_gtest_suite(ReplyBufferDeathTest)
+erukv_add_gtest_suite(LoopTest)
+erukv_add_gtest_suite(IntsetTest)
+erukv_add_gtest_suite(IntsetDeathTest)
+erukv_add_gtest_suite(ListpackTest)
+erukv_add_gtest_suite(ListpackReaderTest)
+erukv_add_gtest_suite(WidenCompactBacklensTest)
+erukv_add_gtest_suite(ListpackDeathTest)
+erukv_add_gtest_suite(QuicklistTest)
+erukv_add_gtest_suite(ReplyBufferTest)
+erukv_add_gtest_suite(SkiplistTest)
+erukv_add_gtest_suite(SkiplistDeathTest)
+erukv_add_gtest_suite(CustomSkiplistTest)
+erukv_add_gtest_suite(CommandTableTest)
+erukv_add_gtest_suite(RedisDbTest)
+erukv_add_gtest_suite(RedisObjectTest)
+erukv_add_gtest_suite(RedisObjectDeathTest)
+erukv_add_gtest_suite(ActiveExpireTest)
+erukv_add_gtest_suite(AofTest)
+erukv_add_gtest_suite(BackgroundJobsTest)
+erukv_add_gtest_suite(BackgroundJobsForkTest)
+erukv_add_gtest_suite(ManifestTest)
+erukv_add_gtest_suite(IncrementalSyncTest)
+erukv_add_gtest_suite(SnapshotSyncTest)
+erukv_add_gtest_suite(ServerOptionsTest)
+erukv_add_gtest_suite(ServerTest)
+erukv_add_gtest_suite(IoThreadTest)
+erukv_add_gtest_suite(IoThreadDeathTest)
+erukv_add_gtest_suite(IdleClientSweeperTest)
+erukv_add_gtest_suite(MemoryPurgerTest)
+erukv_add_gtest_suite(ShutdownTest)
+erukv_add_gtest_suite(MultiStateTest)
+erukv_add_gtest_suite(ReplyTest)
+erukv_add_gtest_suite(ReplyDeathTest)
+erukv_add_gtest_suite(FloatsTest)
+erukv_add_gtest_suite(IntegersTest)
+erukv_add_gtest_suite(SipHashTest)
+erukv_add_gtest_suite(SizeClassTest)
+erukv_add_gtest_suite(SplitArgsTest)
+erukv_add_gtest_suite(ListTest)
+erukv_add_gtest_suite(ListEncodingTest)
+erukv_add_gtest_suite(SetTest)
+erukv_add_gtest_suite(SetAlgebraTest)
+erukv_add_gtest_suite(SetDeathTest)
+erukv_add_gtest_suite(HashTest)
+erukv_add_gtest_suite(HashEncodingTest)
+erukv_add_gtest_suite(ZSetListpackTest)
+erukv_add_gtest_suite(ZSetSkiplistTest)
+erukv_add_gtest_suite(ZSetSkiplistStandaloneTest)
+erukv_add_gtest_suite(ZSetTest)
+erukv_add_gtest_suite(ZSetEncodingTest)
+erukv_add_gtest_suite(RespParserTest)
+erukv_add_gtest_suite(ConnectionTest)
+erukv_add_gtest_suite(ClientTest)
+erukv_add_gtest_suite(ProtectedModeTest)
+erukv_add_gtest_suite(RequestParserTest)
+erukv_add_gtest_suite(TcpTest)
 
-redis_simple_add_executable(redis_simple_integration_tcp_server "integration/tcp/server_test.cpp")
-target_link_libraries(redis_simple_integration_tcp_server PRIVATE redis_simple_core)
+erukv_add_executable(erukv_integration_tcp_server "integration/tcp/server_test.cpp")
+target_link_libraries(erukv_integration_tcp_server PRIVATE erukv_core)
 
-redis_simple_add_executable(redis_simple_integration_tcp_client "integration/tcp/client_test.cpp")
-target_link_libraries(redis_simple_integration_tcp_client PRIVATE redis_simple_core)
+erukv_add_executable(erukv_integration_tcp_client "integration/tcp/client_test.cpp")
+target_link_libraries(erukv_integration_tcp_client PRIVATE erukv_core)
 
-redis_simple_add_executable(
-  redis_simple_integration_key_client
+erukv_add_executable(
+  erukv_integration_key_client
   "integration/commands/key_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_key_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_key_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_connection_client
+erukv_add_executable(
+  erukv_integration_connection_client
   "integration/commands/connection_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_connection_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_connection_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_string_client
+erukv_add_executable(
+  erukv_integration_string_client
   "integration/commands/string_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_string_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_string_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_set_client
+erukv_add_executable(
+  erukv_integration_set_client
   "integration/commands/set_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_set_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_set_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_list_client
+erukv_add_executable(
+  erukv_integration_list_client
   "integration/commands/list_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_list_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_list_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_zset_client
+erukv_add_executable(
+  erukv_integration_zset_client
   "integration/commands/zset_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_zset_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_zset_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_hash_client
+erukv_add_executable(
+  erukv_integration_hash_client
   "integration/commands/hash_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_hash_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_hash_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_transaction_client
+erukv_add_executable(
+  erukv_integration_transaction_client
   "integration/commands/transaction_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_transaction_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_transaction_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_aof_client
+erukv_add_executable(
+  erukv_integration_aof_client
   "integration/aof_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_aof_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_aof_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_rdb_client
+erukv_add_executable(
+  erukv_integration_rdb_client
   "integration/rdb_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_rdb_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_rdb_client PRIVATE erukv_cli)
 
-redis_simple_add_executable(
-  redis_simple_integration_io_threads_client
+erukv_add_executable(
+  erukv_integration_io_threads_client
   "integration/io_threads_client_test.cpp"
 )
-target_link_libraries(redis_simple_integration_io_threads_client PRIVATE redis_simple_cli)
+target_link_libraries(erukv_integration_io_threads_client PRIVATE erukv_cli)
 
 add_test(
-  NAME redis_simple_integration_tcp
+  NAME erukv_integration_tcp
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_tcp.sh"
-    $<TARGET_FILE:redis_simple_integration_tcp_server>
-    $<TARGET_FILE:redis_simple_integration_tcp_client>
+    $<TARGET_FILE:erukv_integration_tcp_server>
+    $<TARGET_FILE:erukv_integration_tcp_client>
 )
 
 add_test(
-  NAME redis_simple_integration_server_lifecycle
+  NAME erukv_integration_server_lifecycle
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_server_lifecycle_test.sh"
-    $<TARGET_FILE:redis_simple>
+    $<TARGET_FILE:erukv>
 )
 
 foreach(variant IN ITEMS "" _io_threads _command_base)
   add_test(
-    NAME redis_simple_integration_aof${variant}
+    NAME erukv_integration_aof${variant}
     COMMAND
       /bin/sh
       "${CMAKE_SOURCE_DIR}/scripts/run_aof_integration_test.sh"
-      $<TARGET_FILE:redis_simple>
-      $<TARGET_FILE:redis_simple_integration_aof_client>
+      $<TARGET_FILE:erukv>
+      $<TARGET_FILE:erukv_integration_aof_client>
   )
 endforeach()
 foreach(variant IN ITEMS "" _io_threads)
   add_test(
-    NAME redis_simple_integration_rdb${variant}
+    NAME erukv_integration_rdb${variant}
     COMMAND
       /bin/sh
       "${CMAKE_SOURCE_DIR}/scripts/run_rdb_integration_test.sh"
-      $<TARGET_FILE:redis_simple>
-      $<TARGET_FILE:redis_simple_integration_rdb_client>
+      $<TARGET_FILE:erukv>
+      $<TARGET_FILE:erukv_integration_rdb_client>
   )
 endforeach()
 set_tests_properties(
-  redis_simple_integration_rdb_io_threads
-  PROPERTIES ENVIRONMENT "REDIS_SIMPLE_SERVER_ARGS=--io-threads 4"
+  erukv_integration_rdb_io_threads
+  PROPERTIES ENVIRONMENT "ERUKV_SERVER_ARGS=--io-threads 4"
 )
 # Rewrites fork while the I/O threads run, which the fork hooks pause.
 set_tests_properties(
-  redis_simple_integration_aof_io_threads
-  PROPERTIES ENVIRONMENT "REDIS_SIMPLE_SERVER_ARGS=--io-threads 4"
+  erukv_integration_aof_io_threads
+  PROPERTIES ENVIRONMENT "ERUKV_SERVER_ARGS=--io-threads 4"
 )
 # The base file as commands instead of Redis' default RDB preamble.
 set_tests_properties(
-  redis_simple_integration_aof_command_base
-  PROPERTIES ENVIRONMENT "REDIS_SIMPLE_SERVER_ARGS=--aof-use-rdb-preamble no"
+  erukv_integration_aof_command_base
+  PROPERTIES ENVIRONMENT "ERUKV_SERVER_ARGS=--aof-use-rdb-preamble no"
 )
 
 add_test(
-  NAME redis_simple_integration_command_key
+  NAME erukv_integration_command_key
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_key_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_key_client>
 )
 
 add_test(
-  NAME redis_simple_integration_command_connection
+  NAME erukv_integration_command_connection
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_connection_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_connection_client>
 )
 
 add_test(
-  NAME redis_simple_integration_command_string
+  NAME erukv_integration_command_string
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_string_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_string_client>
 )
 
 add_test(
-  NAME redis_simple_integration_command_set
+  NAME erukv_integration_command_set
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_set_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_set_client>
 )
 
 add_test(
-  NAME redis_simple_integration_command_list
+  NAME erukv_integration_command_list
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_list_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_list_client>
 )
 
 add_test(
-  NAME redis_simple_integration_command_zset
+  NAME erukv_integration_command_zset
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_zset_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_zset_client>
 )
 
 add_test(
-  NAME redis_simple_integration_command_hash
+  NAME erukv_integration_command_hash
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_hash_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_hash_client>
 )
 
 add_test(
-  NAME redis_simple_integration_command_transaction
+  NAME erukv_integration_command_transaction
   COMMAND
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-    $<TARGET_FILE:redis_simple>
-    $<TARGET_FILE:redis_simple_integration_transaction_client>
+    $<TARGET_FILE:erukv>
+    $<TARGET_FILE:erukv_integration_transaction_client>
 )
 
 # Many concurrent pipelined clients, against a server without I/O threads and
 # one whose batches are large enough to share across them.
 foreach(variant IN ITEMS plain io_threads)
   add_test(
-    NAME redis_simple_integration_concurrent_clients_${variant}
+    NAME erukv_integration_concurrent_clients_${variant}
     COMMAND
       /bin/sh
       "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-      $<TARGET_FILE:redis_simple>
-      $<TARGET_FILE:redis_simple_integration_io_threads_client>
+      $<TARGET_FILE:erukv>
+      $<TARGET_FILE:erukv_integration_io_threads_client>
   )
   set_tests_properties(
-    redis_simple_integration_concurrent_clients_${variant}
+    erukv_integration_concurrent_clients_${variant}
     PROPERTIES
       LABELS integration
-      RESOURCE_LOCK redis_simple_port_8080
+      RESOURCE_LOCK erukv_port_8080
   )
 endforeach()
 set_tests_properties(
-  redis_simple_integration_concurrent_clients_io_threads
-  PROPERTIES ENVIRONMENT "REDIS_SIMPLE_SERVER_ARGS=--io-threads 4"
+  erukv_integration_concurrent_clients_io_threads
+  PROPERTIES ENVIRONMENT "ERUKV_SERVER_ARGS=--io-threads 4"
 )
 
 # The command families again against a server with I/O threads, which defers
 # every read and write to batches handled before the event loop waits.
 foreach(family IN ITEMS key connection string set list zset hash transaction)
   add_test(
-    NAME redis_simple_integration_command_${family}_io_threads
+    NAME erukv_integration_command_${family}_io_threads
     COMMAND
       /bin/sh
       "${CMAKE_SOURCE_DIR}/scripts/run_integration_commands.sh"
-      $<TARGET_FILE:redis_simple>
-      $<TARGET_FILE:redis_simple_integration_${family}_client>
+      $<TARGET_FILE:erukv>
+      $<TARGET_FILE:erukv_integration_${family}_client>
   )
   set_tests_properties(
-    redis_simple_integration_command_${family}_io_threads
+    erukv_integration_command_${family}_io_threads
     PROPERTIES
-      ENVIRONMENT "REDIS_SIMPLE_SERVER_ARGS=--io-threads 4"
+      ENVIRONMENT "ERUKV_SERVER_ARGS=--io-threads 4"
       LABELS integration
-      RESOURCE_LOCK redis_simple_port_8080
+      RESOURCE_LOCK erukv_port_8080
   )
 endforeach()
 
 set_tests_properties(
-  redis_simple_integration_tcp
-  redis_simple_integration_server_lifecycle
-  redis_simple_integration_aof
-  redis_simple_integration_aof_io_threads
-  redis_simple_integration_aof_command_base
-  redis_simple_integration_rdb
-  redis_simple_integration_rdb_io_threads
-  redis_simple_integration_command_connection
-  redis_simple_integration_command_key
-  redis_simple_integration_command_string
-  redis_simple_integration_command_set
-  redis_simple_integration_command_list
-  redis_simple_integration_command_zset
-  redis_simple_integration_command_hash
-  redis_simple_integration_command_transaction
+  erukv_integration_tcp
+  erukv_integration_server_lifecycle
+  erukv_integration_aof
+  erukv_integration_aof_io_threads
+  erukv_integration_aof_command_base
+  erukv_integration_rdb
+  erukv_integration_rdb_io_threads
+  erukv_integration_command_connection
+  erukv_integration_command_key
+  erukv_integration_command_string
+  erukv_integration_command_set
+  erukv_integration_command_list
+  erukv_integration_command_zset
+  erukv_integration_command_hash
+  erukv_integration_command_transaction
   PROPERTIES
     LABELS integration
 )
 set_tests_properties(
-  redis_simple_integration_tcp
-  redis_simple_integration_command_connection
-  redis_simple_integration_command_key
-  redis_simple_integration_command_string
-  redis_simple_integration_command_set
-  redis_simple_integration_command_list
-  redis_simple_integration_command_zset
-  redis_simple_integration_command_hash
-  redis_simple_integration_command_transaction
-  PROPERTIES RESOURCE_LOCK redis_simple_port_8080
+  erukv_integration_tcp
+  erukv_integration_command_connection
+  erukv_integration_command_key
+  erukv_integration_command_string
+  erukv_integration_command_set
+  erukv_integration_command_list
+  erukv_integration_command_zset
+  erukv_integration_command_hash
+  erukv_integration_command_transaction
+  PROPERTIES RESOURCE_LOCK erukv_port_8080
 )
 set_tests_properties(
-  redis_simple_integration_server_lifecycle
-  PROPERTIES RESOURCE_LOCK redis_simple_port_18080
+  erukv_integration_server_lifecycle
+  PROPERTIES RESOURCE_LOCK erukv_port_18080
 )
 set_tests_properties(
-  redis_simple_integration_aof
-  redis_simple_integration_aof_io_threads
-  redis_simple_integration_aof_command_base
-  PROPERTIES RESOURCE_LOCK redis_simple_port_18081
+  erukv_integration_aof
+  erukv_integration_aof_io_threads
+  erukv_integration_aof_command_base
+  PROPERTIES RESOURCE_LOCK erukv_port_18081
 )
 set_tests_properties(
-  redis_simple_integration_rdb
-  redis_simple_integration_rdb_io_threads
-  PROPERTIES RESOURCE_LOCK redis_simple_port_18082
+  erukv_integration_rdb
+  erukv_integration_rdb_io_threads
+  PROPERTIES RESOURCE_LOCK erukv_port_18082
 )
 
 set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "Disable benchmark's tests" FORCE)
 add_subdirectory("third_party/benchmark")
 
-redis_simple_collect_sources(REDIS_SIMPLE_BENCHMARK_SOURCES benchmarks)
+erukv_collect_sources(ERUKV_BENCHMARK_SOURCES benchmarks)
 # Replaces operator new and delete, so it is built only on request.
-redis_simple_exclude_sources(REDIS_SIMPLE_BENCHMARK_SOURCES
+erukv_exclude_sources(ERUKV_BENCHMARK_SOURCES
   "/benchmarks/mimalloc_new_delete\\.cpp$")
 
-redis_simple_add_executable(redis_simple_benchmarks ${REDIS_SIMPLE_BENCHMARK_SOURCES})
+erukv_add_executable(erukv_benchmarks ${ERUKV_BENCHMARK_SOURCES})
 target_link_libraries(
-  redis_simple_benchmarks
+  erukv_benchmarks
   PRIVATE
-    redis_simple_core
+    erukv_core
     benchmark::benchmark
 )
-if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND REDIS_SIMPLE_BENCHMARK_WITH_MIMALLOC)
-  target_sources(redis_simple_benchmarks
+if(ERUKV_MIMALLOC_ALLOWED AND ERUKV_BENCHMARK_WITH_MIMALLOC)
+  target_sources(erukv_benchmarks
     PRIVATE "${CMAKE_SOURCE_DIR}/benchmarks/mimalloc_new_delete.cpp")
-  target_link_libraries(redis_simple_benchmarks PRIVATE mimalloc-static)
-  redis_simple_export_new_and_delete(redis_simple_benchmarks)
+  target_link_libraries(erukv_benchmarks PRIVATE mimalloc-static)
+  erukv_export_new_and_delete(erukv_benchmarks)
 endif()
 
-if(REDIS_SIMPLE_BUILD_FUZZERS)
+if(ERUKV_BUILD_FUZZERS)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$")
     message(FATAL_ERROR "Fuzz targets require Clang or AppleClang")
   endif()
@@ -679,27 +679,27 @@ if(REDIS_SIMPLE_BUILD_FUZZERS)
   # The server's core sources again, compiled with libFuzzer's coverage
   # instrumentation. It holds no fuzzing code of its own.
   add_library(
-    redis_simple_core_instrumented
+    erukv_core_instrumented
     STATIC
-    ${REDIS_SIMPLE_CORE_SOURCES}
+    ${ERUKV_CORE_SOURCES}
   )
-  redis_simple_configure_target(redis_simple_core_instrumented)
+  erukv_configure_target(erukv_core_instrumented)
   target_link_libraries(
-    redis_simple_core_instrumented
+    erukv_core_instrumented
     PUBLIC Threads::Threads
   )
   target_compile_options(
-    redis_simple_core_instrumented
+    erukv_core_instrumented
     PRIVATE
       -fsanitize=fuzzer-no-link,address,undefined
       -fno-omit-frame-pointer
   )
 
   # Adds the fuzzer executable `<name>_fuzzer` and a short fixed-seed run of
-  # it as the test `redis_simple_fuzz_<name>`.
-  function(redis_simple_add_fuzzer target source)
+  # it as the test `erukv_fuzz_<name>`.
+  function(erukv_add_fuzzer target source)
     string(REGEX REPLACE "_fuzzer$" "" fuzzed_name ${target})
-    redis_simple_add_executable(${target} "${source}")
+    erukv_add_executable(${target} "${source}")
     target_compile_options(
       ${target}
       PRIVATE
@@ -707,9 +707,9 @@ if(REDIS_SIMPLE_BUILD_FUZZERS)
         -fno-omit-frame-pointer
     )
     target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
-    target_link_libraries(${target} PRIVATE redis_simple_core_instrumented)
+    target_link_libraries(${target} PRIVATE erukv_core_instrumented)
     add_test(
-      NAME redis_simple_fuzz_${fuzzed_name}
+      NAME erukv_fuzz_${fuzzed_name}
       COMMAND
         ${target}
         -runs=2000
@@ -718,7 +718,7 @@ if(REDIS_SIMPLE_BUILD_FUZZERS)
         -timeout=5
     )
     set_tests_properties(
-      redis_simple_fuzz_${fuzzed_name}
+      erukv_fuzz_${fuzzed_name}
       PROPERTIES
         LABELS fuzz
         TIMEOUT 60
@@ -726,7 +726,7 @@ if(REDIS_SIMPLE_BUILD_FUZZERS)
   endfunction()
 
   set(
-    REDIS_SIMPLE_FUZZ_TARGETS
+    ERUKV_FUZZ_TARGETS
     request_parser_fuzzer
     listpack_fuzzer
     quicklist_fuzzer
@@ -745,18 +745,18 @@ if(REDIS_SIMPLE_BUILD_FUZZERS)
     rdb_fuzzer
     event_loop_fuzzer
   )
-  foreach(fuzz_target IN LISTS REDIS_SIMPLE_FUZZ_TARGETS)
-    redis_simple_add_fuzzer(${fuzz_target} "fuzz/${fuzz_target}.cpp")
+  foreach(fuzz_target IN LISTS ERUKV_FUZZ_TARGETS)
+    erukv_add_fuzzer(${fuzz_target} "fuzz/${fuzz_target}.cpp")
   endforeach()
-  add_custom_target(redis_simple_fuzzers DEPENDS ${REDIS_SIMPLE_FUZZ_TARGETS})
+  add_custom_target(erukv_fuzzers DEPENDS ${ERUKV_FUZZ_TARGETS})
 endif()
 
 # A test that hangs fails after five minutes, and ctest names it and prints
 # its output, instead of holding its CI job until the job's own limit. The
 # slowest takes about 11 seconds in CI, sanitizers and the BSDs included. A
 # test that sets its own TIMEOUT, as the fuzz smoke runs do, keeps it.
-get_property(redis_simple_test_names DIRECTORY PROPERTY TESTS)
-foreach(test_name IN LISTS redis_simple_test_names)
+get_property(erukv_test_names DIRECTORY PROPERTY TESTS)
+foreach(test_name IN LISTS erukv_test_names)
   get_test_property(${test_name} TIMEOUT test_timeout)
   if(NOT test_timeout)
     set_tests_properties(${test_name} PROPERTIES TIMEOUT 300)

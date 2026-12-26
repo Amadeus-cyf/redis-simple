@@ -314,8 +314,8 @@ jobs:
           for tree in base head; do
             if [[ -d "${tree}" ]]; then
               (cd "${tree}" && cmake --preset release \
-                  -DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON &&
-                cmake --build --preset release --target redis_simple \
+                  -DERUKV_HASH_SEED_FROM_ENVIRONMENT=ON &&
+                cmake --build --preset release --target erukv \
                   --parallel "$(getconf _NPROCESSORS_ONLN)")
             fi
           done
@@ -342,7 +342,7 @@ jobs:
             baseline="$(command -v redis-server)"
             names="Redis ${REDIS_VERSION},main"
           else
-            baseline=base/build/release/redis_simple
+            baseline=base/build/release/erukv
             names=base,head
           fi
           # The Confirm step measures the same way.
@@ -354,7 +354,7 @@ jobs:
           } >> "$GITHUB_ENV"
           limit=$(( MEASURE_MINUTES - ($(date +%s) - JOB_START) / 60 ))
           tools/scripts/measure/benchmark_rounds.py "${baseline}" \
-            head/build/release/redis_simple --rounds "${rounds}" \
+            head/build/release/erukv --rounds "${rounds}" \
             --tools "${tools}" --workloads "${WORKLOADS}" --names "${names}" \
             --time-limit "$(( limit > 1 ? limit : 1 ))" \
             --json "${PLATFORM}--${PART}.json" |
@@ -402,7 +402,7 @@ jobs:
           fi
           echo "Measuring again: ${workloads}"
           tools/scripts/measure/benchmark_rounds.py "${BASELINE}" \
-            head/build/release/redis_simple --rounds "${ROUNDS_TAKEN}" \
+            head/build/release/erukv --rounds "${ROUNDS_TAKEN}" \
             --tools "${TOOLS_TAKEN}" --workloads "${workloads}" \
             --names "${NAMES}" --time-limit "${limit}" \
             --json "${PLATFORM}--${PART}--confirm.json" |

@@ -9,7 +9,7 @@
 
 #include "server/commands/command.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 // Upper bound for the argument bytes one MULTI may queue: Redis' default
 // client-query-buffer-limit.
@@ -64,4 +64,4 @@ void MultiState::Reset() {
   arg_ends_.clear();
   args_.clear();
 }
-}  // namespace redis_simple
+}  // namespace erukv

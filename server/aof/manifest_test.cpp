@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 TEST(ManifestTest, EncodesAndParsesRedisFormat) {
   Manifest manifest;
@@ -116,4 +116,4 @@ TEST(ManifestTest, RejectsMalformedManifests) {
       Manifest::Parse("file " + long_name + " seq 1 type b\n").has_value());
 }
 }  // namespace
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

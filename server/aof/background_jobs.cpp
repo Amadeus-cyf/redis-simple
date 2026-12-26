@@ -11,7 +11,7 @@
 
 #include "server/aof/file_ops.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 void BackgroundJobs::Stop() {
   // The sync thread stops first: it may still hand closes to the file
   // thread.
@@ -188,4 +188,4 @@ void BackgroundJobs::RunFileThread() {
     }
   }
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
