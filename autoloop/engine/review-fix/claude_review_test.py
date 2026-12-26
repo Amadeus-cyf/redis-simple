@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import claude_review as claude
-import codex_review as review
+import review_publish as review
 import codex_review_test as fixtures
 import coordinator
 import review_step

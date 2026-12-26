@@ -118,7 +118,8 @@ counts as failed for your branch, and the scorecard says why:
 - Follow `CLAUDE.md`, which wins over this file. Run the `pre-pr-check`
   checks your change needs: for a change under `.claude/` or
   `autoloop/`, the automation's tests (`python3 -m unittest discover -s
-  autoloop/engine -p '*_test.py'`, and the same with `autoloop/redis`), `scripts/check_docs.py`, and the offline check of any
+  autoloop/engine -p '*_test.py'`, and the same with `autoloop/codex`
+  and `autoloop/redis`), `scripts/check_docs.py`, and the offline check of any
   evaluation you add a task to.
 - Change only the automation: `.claude/agents/`, `autoloop/`,
   `.claude/skills/`, `CLAUDE.md` and the docs. Never the server, its

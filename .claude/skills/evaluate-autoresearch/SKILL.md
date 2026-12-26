@@ -27,7 +27,7 @@ publication.
 
 ```sh
 python3 -m unittest discover -s autoloop/engine -p 'automation_loops_test.py'
-python3 -m unittest discover -s autoloop/engine -p 'codex_*_test.py'
+python3 -m unittest discover -s autoloop/codex -p '*_test.py'
 ```
 
 ## Screen optimization ideas before coding

@@ -446,7 +446,7 @@ def ci_state(runs, check_runs):
 def answers_flags(body):
     """The short id of the graded head whose flags the comment `body`
     answers, or None. A review's context leaves such a comment out with the
-    scorecard (codex_review.trusted): it repeats the flags."""
+    scorecard (review_publish.trusted): it repeats the flags."""
     said = _FLAGS_ANSWERED.match(body or "")
     return said and said[1]
 

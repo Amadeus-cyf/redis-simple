@@ -10,14 +10,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 DIRECTORY = Path(__file__).resolve().parent
-sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
+sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent / "engine")]
 import agent_evidence
 import codex_fallback
-import codex_review as review
+import review_publish as review
 import coordinator
 import coordinator_test as fixtures
 import eval_agent
-import model_quota
+import codex_policy
 import review_step
 
 
@@ -38,8 +38,8 @@ def plan(step=STEP, **kw):
 class FallbackTest(unittest.TestCase):
     def test_requires_opt_in_and_confirmed_pause(self):
         for value in ("", "true", "-1", "0", "1.5", " 1", "13", "999"):
-            self.assertEqual(model_quota.daily_limit(value), 0)
-        self.assertEqual(model_quota.daily_limit("12"), 12)
+            self.assertEqual(codex_policy.daily_limit(value), 0)
+        self.assertEqual(codex_policy.daily_limit("12"), 12)
         self.assertEqual(plan()["provider"], "codex")
         self.assertFalse(plan()["branch"])
         for kw in (dict(codex_limit=0), dict(log=[]), dict(mode="dry-run"),
@@ -102,8 +102,8 @@ class FallbackTest(unittest.TestCase):
         self.assertEqual(moved["outcome"], "fallback-stale")
         self.assertFalse((Path(out) / "alert.md").exists())
         self.assertEqual(coordinator.alert(result, "fallback-stale")[0], "")
-        self.assertTrue(model_quota.available(1, [moved], "another"))
-        self.assertTrue(model_quota.available(1, [moved], moved["key"]))
+        self.assertTrue(codex_policy.available(1, [moved], "another"))
+        self.assertTrue(codex_policy.available(1, [moved], moved["key"]))
         with patch.dict(os.environ, CODEX_FALLBACK_LIMIT="1", RUN_ATTEMPT="2"):
             rerun, _ = cmd.decide(dict(STEP, branch="feature"))
         self.assertIsNone(rerun["agent"])
@@ -132,7 +132,7 @@ class FallbackTest(unittest.TestCase):
                            PLAN_HASH=codex_fallback.fingerprint(folder))
         with patch.dict(os.environ, environment), \
                 patch("sys.argv", ["codex_fallback.py", "prepare", str(folder)]), \
-                patch.object(review, "prepare") as prepare:
+                patch.object(codex_fallback, "prepare_review") as prepare:
             codex_fallback.main()
         prepare.assert_not_called()
         self.assertIn("stale=true", out.read_text())
@@ -167,8 +167,8 @@ class FallbackTest(unittest.TestCase):
             self.assertIn("github.run_attempt == 1", job)
             self.assertIn("github.ref == 'refs/heads/main'", job)
         self.assertNotIn("CODEX_PUBLISH_TOKEN:", model)
-        self.assertNotIn("OPENAI_API_KEY", publish)
-        self.assertIn("'workspace-write' || 'read-only'", model)
+        self.assertNotIn("CODEX_WORKER_TOKEN", publish)
+        self.assertIn("EDIT: $" + "{{ steps.prepare.outputs.edit }}", model)
         self.assertIn("ANSWER: " + "$" + "{{ needs.codex.outputs.answer }}", publish)
 
 

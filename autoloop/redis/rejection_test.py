@@ -9,8 +9,8 @@ from unittest.mock import Mock, patch
 
 DIRECTORY = Path(__file__).resolve().parent
 sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent / "engine")]
-import codex_implement
 import coordinator as c
+import codex_implement
 import coordinator_test as runs
 import eval_agent
 import eval_idea

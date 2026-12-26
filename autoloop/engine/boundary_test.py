@@ -16,7 +16,8 @@ import loop_paths
 
 ENGINE = Path(__file__).resolve().parent
 PROJECT = Path(loop_paths.PROJECT)
-SCRIPTS = sorted(path for path in ENGINE.rglob("*")
+CODEX = Path(loop_paths.CODEX)
+SCRIPTS = sorted(path for folder in (ENGINE, CODEX) for path in folder.rglob("*")
                  if path.suffix in (".py", ".sh")
                  and not path.name.endswith("_test.py"))
 
@@ -53,7 +54,7 @@ class BoundaryTest(unittest.TestCase):
         # one. An improvement's proof runs a test alone (improve_units.py).
         load = ("import runpy, sys; sys.path[0] = sys.argv[1]; "
                 "runpy.run_path(sys.argv[2], run_name='loaded')")
-        paths = sorted({*ENGINE.rglob("*.py"), *PROJECT.glob("*.py")})
+        paths = sorted({*ENGINE.rglob("*.py"), *CODEX.glob("*.py"), *PROJECT.glob("*.py")})
         self.assertGreater(len(paths), 60)
 
         def alone(path):
