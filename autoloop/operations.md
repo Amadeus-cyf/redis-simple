@@ -1,6 +1,6 @@
 # Operating the automation
 
-[Overview](README.md) · [Research](redis/README.md) · [Review and fix](engine/review-fix/README.md)
+[Overview](README.md) · [Research](engine/auto-research/README.md) · [Review and fix](engine/review-fix/README.md)
 
 The two GitHub Actions workflows share [one worker](../.github/workflows/automation.yml).
 An [older cloud routine](#owner-setup) can run the same decision scripts.
@@ -87,7 +87,7 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 - A job can fail after a successful push. When GitHub shows the step
   moved on, Record can log `success` with `no_report`. A successful job
   with no verifiable result is `unverified`. An unchanged step without
-  [rejection evidence](redis/README.md#handoff-and-unsuccessful-experiments)
+  [rejection evidence](engine/auto-research/README.md#handoff-and-unsuccessful-experiments)
   is `no-progress`.
 - Failed, cancelled, unverified and stalled steps count toward limits.
   A measured rejection completes an experiment and breaks the failure

@@ -4,10 +4,10 @@
 
 | Start here | Workflow | Responsibility |
 | --- | --- | --- |
-| [Research guide](redis/README.md) | [auto-research.yml](../.github/workflows/auto-research.yml) | Find and test an optimization, Redis feature or upgrade. Open at most one new PR. |
+| [Research guide](engine/auto-research/README.md) | [auto-research.yml](../.github/workflows/auto-research.yml) | Find and test an optimization, Redis feature or upgrade. Open at most one new PR. |
 | [Review and fix guide](engine/review-fix/README.md) | [auto-review-fix.yml](../.github/workflows/auto-review-fix.yml) | Review existing PRs, address findings, repair CI and follow up on benchmarks. |
-| [Large features](redis/README.md#large-features) | both | Design a Redis feature too large for one PR, review the design until its agents agree, then build it in phases once the owner approves. |
-| [Weekly improvement](redis/README.md#weekly-improvement) | [auto-research.yml](../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
+| [Large features](engine/auto-research/README.md#large-features) | both | Design a Redis feature too large for one PR, review the design until its agents agree, then build it in phases once the owner approves. |
+| [Weekly improvement](engine/auto-research/README.md#weekly-improvement) | [auto-research.yml](../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
 | [Operator guide](operations.md) | [automation.yml](../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
 
 **Where the code is.** The agents and skills are in
@@ -86,7 +86,7 @@ Each definition in [.claude/agents](../.claude/agents/) is the full rule. In sho
   day's first eligible fire takes the turn, which needs green CI on the
   current main commit and fewer than two open research PRs. A manual
   dispatch requests a turn directly.
-- **Weekly improvement** takes Sunday's turn when [one is due](redis/README.md#weekly-improvement).
+- **Weekly improvement** takes Sunday's turn when [one is due](engine/auto-research/README.md#weekly-improvement).
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
   completion, main pushes, relevant PR events and manual dispatch.
 
@@ -166,7 +166,7 @@ before enabling writes.
 
 | Question | Evidence |
 | --- | --- |
-| Was an idea worthwhile? | [Blind proposal audit and measured gains](redis/README.md#idea-quality) |
+| Was an idea worthwhile? | [Blind proposal audit and measured gains](engine/auto-research/README.md#idea-quality) |
 | Did the fixer resolve the issue? | [Check a planted bug and the real PR head](engine/review-fix/README.md#evaluating-fixes). |
 | Was the observed improvement real? | [Verify targets, CI and the PR head](operations.md#reading-the-outcome-report) |
 | Does a change to the agents weaken them? | [A model's flags against a rubric](#evaluating-a-change-to-the-agents) |
@@ -185,7 +185,7 @@ interpret outcomes and costs](operations.md#reading-the-outcome-report).
 
 ### Evaluating the research agent
 
-[Compare candidate and baseline](redis/README.md#evaluating-the-research-agent)
+[Compare candidate and baseline](engine/auto-research/README.md#evaluating-the-research-agent)
 on the same three tasks. The manual workflow consumes model allowance.
 
 ### Evaluating the review agent
@@ -252,7 +252,7 @@ cannot verify end-to-end autonomy.
 
 ### Proving an improvement
 
-A change the [weekly improvement](redis/README.md#weekly-improvement)
+A change the [weekly improvement](engine/auto-research/README.md#weekly-improvement)
 proposes stays only if it passes its own test in real runs.
 [improve_evals.py](engine/improve_evals.py) decides, and one comment on the PR shows
 every verdict. The improve agent writes these tests, so a pass does not say
@@ -354,7 +354,7 @@ CI runs the offline suites and checks fixture integrity. The
 [benchmark replay](operations.md#evaluating-the-automation) compares
 judge changes with main. Model evaluations are manual, except the
 review loop's [model judge](#evaluating-a-change-to-the-agents) and its
-evaluations of an [improve PR](redis/README.md#weekly-improvement).
+evaluations of an [improve PR](engine/auto-research/README.md#weekly-improvement).
 
 ## Scripts
 
