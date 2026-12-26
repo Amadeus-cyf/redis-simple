@@ -13,7 +13,7 @@
 #include "containers/listpack.h"
 #include "containers/listpack_test_util.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 // Reads every element as text, or nullopt if the reader reports corruption.
 std::optional<std::vector<std::string>> ReadAll(std::string_view blob) {
@@ -206,4 +206,4 @@ TEST(WidenCompactBacklensTest, DoesNotRepairCorruption) {
   }
 }
 }  // namespace
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

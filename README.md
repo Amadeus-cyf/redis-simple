@@ -1,9 +1,14 @@
-# redis-simple
+# EruKV
 
-`redis-simple` is a compact Redis-compatible server in modern C++23: a TCP
-server and event loop, Redis' data structures and encodings, AOF and RDB
-persistence that Redis itself can load, optional threaded I/O, and a simple
-CLI client. The executable is `redis_simple`.
+*A curious little key-value database.*
+
+EruKV is a compact Redis-compatible server in modern C++23: a TCP server and
+event loop, Redis' data structures and encodings, AOF and RDB persistence
+that Redis itself can load, optional threaded I/O, and a simple CLI client.
+The executable is `erukv`.
+
+*Eru* (得る) is Japanese for "to get", and KV stands for key-value. Until
+December 2026 the project was called `redis-simple`.
 
 ## Requirements
 
@@ -26,17 +31,17 @@ optimization (`-O3 -flto`), as Redis' release build does. The server
 allocates with the bundled [mimalloc](https://github.com/microsoft/mimalloc)
 (`third_party/mimalloc`, v3.7.2), which replaces global `operator new` and
 `delete` in the server executable only; sanitizer builds keep the default
-allocator, and `-DREDIS_SIMPLE_USE_MIMALLOC=OFF` selects the system one.
+allocator, and `-DERUKV_USE_MIMALLOC=OFF` selects the system one.
 
 ## Run
 
 ```sh
-./build/debug/redis_simple                      # 127.0.0.1:8080
-./build/debug/redis_simple --bind 0.0.0.0 --port 6380 --requirepass s3cret
-./build/debug/redis_simple --appendonly yes --appendfsync everysec
-./build/debug/redis_simple --dir /var/lib/redis_simple --save "900 1 300 10"
-./build/release/redis_simple --io-threads 4
-./build/debug/redis_simple --help
+./build/debug/erukv                             # 127.0.0.1:8080
+./build/debug/erukv --bind 0.0.0.0 --port 6380 --requirepass s3cret
+./build/debug/erukv --appendonly yes --appendfsync everysec
+./build/debug/erukv --dir /var/lib/erukv --save "900 1 300 10"
+./build/release/erukv --io-threads 4
+./build/debug/erukv --help
 ```
 
 Stop the server with `SIGINT` or `SIGTERM`. Any Redis client works against
@@ -94,7 +99,7 @@ described in [server/README.md](server/README.md).
 ctest --preset debug                                   # everything
 ctest --preset debug -L unit --output-on-failure
 ctest --preset debug -L integration --output-on-failure
-./build/debug/redis_simple_tests --gtest_filter=ListpackTest.*
+./build/debug/erukv_tests --gtest_filter=ListpackTest.*
 ```
 
 Unit tests live next to the code they cover; end-to-end tests live under
@@ -147,12 +152,12 @@ The code follows Google C++ style without exceptions.
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
 
-[Auto-research](autoloop/engine/auto-research/README.md) opens PRs for
-optimizations, Redis features and upgrades. A separate [review and fix
-loop](autoloop/engine/review-fix/README.md) handles reviews, CI repairs
+[Eru Research](autoloop/engine/auto-research/README.md), the research agent,
+opens PRs for optimizations, Redis features and upgrades. A separate [review
+and fix loop](autoloop/engine/review-fix/README.md) handles reviews, CI repairs
 and benchmark follow-up. Only the owner merges.
 
-[Evaluate auto-research](autoloop/README.md#agent-evaluation)
+[Evaluate Eru Research](autoloop/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use. Compare agent
 definitions with [known fixes, Redis features and upgrades](autoloop/README.md#evaluating-edits).
 The [optional Codex fallback](autoloop/README.md#codex-fallback)

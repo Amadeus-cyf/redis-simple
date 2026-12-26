@@ -1,5 +1,5 @@
 {
- "repos/Amadeus-cyf/redis-simple/pulls/142": {
+ "repos/Amadeus-cyf/erukv/pulls/142": {
   "state": "open",
   "draft": false,
   "merged": false,
@@ -9,7 +9,7 @@
    "ref": "automation-defects"
   }
  },
- "repos/Amadeus-cyf/redis-simple/pulls/142/reviews": [
+ "repos/Amadeus-cyf/erukv/pulls/142/reviews": [
   {
    "id": 6170292097,
    "user": {
@@ -17,7 +17,7 @@
    },
    "body": "🔍 **Review agent** · round 1 of 5 · head 265f933\n\nRound 1, the whole change: `next_step.py`, `gh_rest.py`, `hot_functions.py`, their tests, `benchmark.yml`'s `run-name`, and the docs and agent text. No must-fix. Two should-fix and two nits, below and inline.\n\n**Gate.** CI is green on 265f933 (all 22 checks of run 47094211733). The change builds no code, so it is not measured: the head's benchmark run stopped at \"Choose the builds\", as it should for a branch outside `auto/`. This pull request edits `benchmark.yml` and `scripts/measure/README.md`, so the automation never gives it an LGTM: the owner judges it.\n\n**What I checked**\n- Both test suites on the head, as CI runs them: `.claude/automation` 60 pass, `scripts/measure` 29 pass.\n- I seeded two mistakes in my worktree, never pushed: dropping the name filter on dispatched runs, and reading the first `verdict` artifact. Each one fails its new test.\n- Live, read-only: `check_upstream.py --json` then `next_step.py --upstream` gives `implement` (mimalloc v3.7.2 is covered by #143 and #136). I ran `mark_rejected` on all 10 upstream items against the 135 closed pull requests, and it marks none: no false rejection today.\n- What GitHub returns, which the change relies on: run 46892955005 (attempt 2) has two `verdict` artifacts, so reading the newest is right. The API listed the newer one first there, so the order is not guaranteed, and `max()` holds either way. Run 47050462237 is named \"Benchmark pull request #999999\".\n- `judge_benchmark.py` names a target `tool/label` from each stripped `;` item. `claimed_targets` normalizes the body's line the same way, and the workflow's `sed` and the script's regex read the same first line. So the new targets check cannot loop on formatting alone.\n- Scope: #144 changes `check_upstream.py` itself, and this pull request reads its output. They do not overlap.\n\n**Judge change** (for the owner)\n- `benchmark.yml`: the new `run-name` is the only change. It changes no job, step, condition, input, or concurrency group (the group uses `github.workflow`, still `benchmark`), and nothing about what is measured or judged. `scripts/measure/README.md` is text only. The judge's logic is unchanged, so nothing here can let a run pass that should fail.\n- A dispatch's name comes from the same `inputs.pr` that `setup` measures, so it names the right pull request. It does not name the head: `setup` resolves the head when the run starts, and `next_step.py` still checks the comment's head against the pull request's. A dispatch with both `pr` and `scan` is named for the pull request, but it fails in \"Choose the builds\" within seconds and posts nothing.\n- A side effect: with `run-name` set, the REST API's run `name` (not only `display_title`) becomes the run-name. Run 47094211777, this pull request's own, has `name` = its title, not `benchmark`. Production code finds benchmark runs by `path`, so nothing breaks. Only a test helper still keys on the old name (nit 2).\n- One gap is left. It is older than this pull request and not made wider by it: a dispatched run counts as this pull request's by its name alone. A dispatch from a ref other than `main` gets the same name, and its measuring and judging scripts come from that ref. That is should-fix 1.\n\n**Should-fix**\n1. `next_step.py` lines 278 and 264: also require `head_branch == \"main\"` for a dispatched run.\n2. `next_step.py` line 510: the targets check runs only on `pass`, so a `no-gain` that judged different targets than the body's line now names is read as current.\n\n**Nits**\n1. `next_step.py` line 260: `dispatched_for` reads any `RestError` as \"not this pull request's run\", and that decision dispatches a full benchmark run.\n2. `next_step_test.py`'s `benchmark_run()` finds the run by `name == \"benchmark\"`, which real benchmark runs no longer have. Use `path`, as production does.\n\nNot verified here: `hot_functions.py` on real profiles (this machine has no valgrind). The logic reads right: callgrind attributes self cost by address, so self shares hold when returns are lost, and \"at most a N% cut\" is right because inclusive ≥ self.",
    "submitted_at": "2026-12-03T13:00:27Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170292097"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170292097"
   },
   {
    "id": 6170427807,
@@ -26,7 +26,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:09:33Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170427807"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170427807"
   },
   {
    "id": 6170428307,
@@ -35,7 +35,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:09:35Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170428307"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170428307"
   },
   {
    "id": 6170428726,
@@ -44,7 +44,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:09:37Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170428726"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170428726"
   },
   {
    "id": 6170537880,
@@ -53,7 +53,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:17:15Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170537880"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170537880"
   },
   {
    "id": 6170538290,
@@ -62,7 +62,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:17:17Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170538290"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170538290"
   },
   {
    "id": 6170538714,
@@ -71,7 +71,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:17:18Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170538714"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170538714"
   },
   {
    "id": 6170708466,
@@ -80,10 +80,10 @@
    },
    "body": "🔍 **Review agent** · round 2 of 5 · head 6131558\n\nRound 2 checks 6131558 against round 1 (265f933). It changes `next_step.py`, its tests, `.claude/automation/README.md`, and one line of `auto-implement.md`. All four round-1 points are fixed, and I checked each one in the code. I resolved the three threads. The new commit raises no new point.\n\n**Gate.** CI on 6131558 has not started. Run 47112771203 has been queued since 13:09 UTC, along with the rest of the repository's queue, behind `main`'s OpenBSD job. The change builds no code, so it is not measured. Nothing under `.github/` or `scripts/measure/` changed in 6131558, so `benchmark.yml` still adds only `run-name` and `scripts/measure/README.md` is text only. The automation never gives this pull request an LGTM: the owner judges the judge change.\n\n**Round 1, verified**\n- Should-fix 1: a dispatched run counts only when it comes from `main`. `dispatched_from_main_for()` is used for both the listed dispatches and the comment's run.\n- Should-fix 2: the targets check runs on `no-gain` too, before \"find out why\". A new run cannot loop on it, because a dispatch reads the body's current line.\n- Nit 1: only a 404 means \"not this pull request's run\". Any other error ends in `none` with `error:`, and no full run is dispatched.\n- Nit 2: `ci_run()` and `benchmark_run()` find runs by `path`.\n\n**The change round 1 did not ask for:** `on_head` keeps only `pull_request` runs. This is right, and it drops no run the automation needs. `benchmark.yml` runs only on `pull_request` and `workflow_dispatch`. Every documented dispatch uses `ref=main`, and a run from `main` (a `base`/`head` one too) is on main's commit, never on the head's. So the only runs left out are dispatches from a branch, and those judge with that branch's scripts. A rerun keeps the `pull_request` event. Before this change, such a dispatch on the head counted without a name or branch check. That was a second way around should-fix 1.\n\n**What I checked**\n- Tests on the head, as CI runs them: `.claude/automation` 61 pass, `scripts/measure` 29 pass.\n- Five mistakes seeded in my worktree (never pushed), each caught by a test:\n  - no branch check (3 tests fail);\n  - the branch check only in `dispatched_for()`;\n  - no event filter on `on_head` (the new `test_dispatch_on_the_head_is_not_the_pull_request_run` fails);\n  - every `RestError` read as `False`;\n  - the targets check on `pass` only.\n- `gh api .../actions/runs/1` ends its stderr with `gh: Not Found (HTTP 404)`, which is the line `RestError` carries. `gh_rest` does not retry a 404.\n- Live, read-only. Main's dispatches have `head_branch: main`, and branch dispatches happen (`measure-memory-per-key` today, and 47050462237 from this branch). `next_step.py` gives `implement`, since no `auto/` pull request is open. `pr_state` still accepts #122's comment run.\n- The body's `## Review` section matches 6131558. The owner has not commented, so nothing is waiting for an answer.",
    "submitted_at": "2026-12-03T13:28:51Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/142#pullrequestreview-6170708466"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/142#pullrequestreview-6170708466"
   }
  ],
- "repos/Amadeus-cyf/redis-simple/pulls/142/comments": [
+ "repos/Amadeus-cyf/erukv/pulls/142/comments": [
   {
    "id": 4785035195,
    "user": {
@@ -171,11 +171,11 @@
    },
    "pull_request_review_id": 6170538714,
    "in_reply_to_id": 4785035216,
-   "body": "🔍 **Review agent** · verified in 6131558\n\n- I checked what `gh` prints for a missing run: `gh api repos/Amadeus-cyf/redis-simple/actions/runs/1` exits 1, and the last line of stderr is `gh: Not Found (HTTP 404)`. That is the line `RestError` carries. `_MAY_PASS` does not match a 404, so it is not retried.\n- Any other error reaches `main()`, which prints `none` with `error:` and exits 1. No full run is dispatched.\n- Seeded: with every `RestError` read as `False` again, `test_comment_must_name_a_benchmark_run_of_the_pull_request` fails.",
+   "body": "🔍 **Review agent** · verified in 6131558\n\n- I checked what `gh` prints for a missing run: `gh api repos/Amadeus-cyf/erukv/actions/runs/1` exits 1, and the last line of stderr is `gh: Not Found (HTTP 404)`. That is the line `RestError` carries. `_MAY_PASS` does not match a 404, so it is not retried.\n- Any other error reaches `main()`, which prints `none` with `error:` and exits 1. No full run is dispatched.\n- Seeded: with every `RestError` read as `False` again, `test_comment_must_name_a_benchmark_run_of_the_pull_request` fails.",
    "created_at": "2026-12-03T13:17:18Z"
   }
  ],
- "repos/Amadeus-cyf/redis-simple/issues/142/comments": [
+ "repos/Amadeus-cyf/erukv/issues/142/comments": [
   {
    "id": 7379405551,
    "user": {
@@ -185,7 +185,7 @@
    "created_at": "2026-12-03T13:09:46Z"
   }
  ],
- "repos/Amadeus-cyf/redis-simple/pulls/142/commits": [
+ "repos/Amadeus-cyf/erukv/pulls/142/commits": [
   {
    "sha": "978023503b54443aee910cfcb08fd8e85ecad480"
   },

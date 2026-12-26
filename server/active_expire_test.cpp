@@ -10,7 +10,7 @@
 #include "server/db/db.h"
 #include "server/db/redis_object.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr int64_t kNowMilliseconds = 1'000'000;
 constexpr int64_t kExpired = kNowMilliseconds - 1;
@@ -193,4 +193,4 @@ TEST(ActiveExpireTest, FastCycleRunsWhileManySampledKeysAreStale) {
 
   EXPECT_LT(db->KeyCount(), 100);
 }
-}  // namespace redis_simple
+}  // namespace erukv

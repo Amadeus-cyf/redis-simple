@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_UTILS_FLOATS_H_
-#define REDIS_SIMPLE_UTILS_FLOATS_H_
+#ifndef ERUKV_UTILS_FLOATS_H_
+#define ERUKV_UTILS_FLOATS_H_
 
 #include <array>
 #include <cstddef>
@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 // Holds any double's text from FormatFloat.
 using FloatBuffer = std::array<char, 64>;
 // Writes `value` into `buffer` as Redis 8 replies with it (d2string): "nan",
@@ -32,6 +32,6 @@ std::optional<double> ToDouble(std::string_view value);
 // (an infinity) are accepted. Plain decimals and "inf" are read in place,
 // without the copy strtod needs.
 std::optional<double> ToRangeDouble(std::string_view value);
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_FLOATS_H_
+#endif  // ERUKV_UTILS_FLOATS_H_

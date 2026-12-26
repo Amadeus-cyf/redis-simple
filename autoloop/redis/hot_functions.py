@@ -33,7 +33,7 @@ share, which is always right.
 
 Usage:
   PROFILE_OUTPUT_DIR=/tmp/profile scripts/measure/profile_server.sh \\
-      -w collections build/release/redis_simple
+      -w collections build/release/erukv
   autoloop/redis/hot_functions.py /tmp/profile \\
       --function 'Listpack::Find'
 Exits 1 when --function is given and no match can reach the gate, and 2

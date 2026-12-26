@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_LISTPACK_H_
-#define REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_LISTPACK_H_
+#ifndef ERUKV_DATA_TYPES_ZSET_ZSET_LISTPACK_H_
+#define ERUKV_DATA_TYPES_ZSET_ZSET_LISTPACK_H_
 
 #include <cstddef>
 #include <memory>
@@ -10,7 +10,7 @@
 #include "containers/listpack.h"
 #include "data_types/zset/zset_storage.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // The small sorted set encoding: one listpack of member and score pairs
 // kept in ascending (score, member) order, as Redis' zzl functions keep
 // it. Lookups and ranges walk the pairs, so ZSet bounds its size.
@@ -102,6 +102,6 @@ class ZSetListpack : public ZSetStorage {
   // Member and score pairs: each member is followed by its score.
   containers::Listpack listpack_;
 };
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_LISTPACK_H_
+#endif  // ERUKV_DATA_TYPES_ZSET_ZSET_LISTPACK_H_

@@ -1,5 +1,5 @@
 {
- "repos/Amadeus-cyf/redis-simple/actions/runs/46912265524": {
+ "repos/Amadeus-cyf/erukv/actions/runs/46912265524": {
   "id": 46912265524,
   "name": "ci",
   "path": ".github/workflows/ci.yml",
@@ -12,13 +12,13 @@
   "created_at": "2026-12-02T15:15:02Z",
   "updated_at": "2026-12-02T15:57:22Z",
   "run_started_at": "2026-12-02T15:49:46Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524",
   "display_title": "Automation: decide each run's step from GitHub, and define its two ag…",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/46912265524/attempts/1/jobs": {
+ "repos/Amadeus-cyf/erukv/actions/runs/46912265524/attempts/1/jobs": {
   "jobs": [
    {
     "id": 143570937764,
@@ -28,7 +28,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005564",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524/job/143570937764",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524/job/143570937764",
     "started_at": "2026-12-02T15:15:32Z",
     "completed_at": "2026-12-02T15:28:42Z",
     "steps": [
@@ -47,7 +47,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005563",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524/job/143570938260",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524/job/143570938260",
     "started_at": "2026-12-02T15:15:32Z",
     "completed_at": "2026-12-02T15:15:37Z",
     "steps": [
@@ -66,7 +66,7 @@
     "status": "completed",
     "conclusion": "cancelled",
     "runner_name": "",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524/job/143571024973",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524/job/143571024973",
     "started_at": "2026-12-02T15:15:37Z",
     "completed_at": "2026-12-02T15:30:39Z",
     "steps": []
@@ -79,7 +79,7 @@
     "status": "completed",
     "conclusion": "failure",
     "runner_name": "GitHub Actions 1000005580",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524/job/143571025159",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524/job/143571025159",
     "started_at": "2026-12-02T15:15:39Z",
     "completed_at": "2026-12-02T15:21:09Z",
     "steps": [
@@ -148,7 +148,7 @@
     "status": "completed",
     "conclusion": "failure",
     "runner_name": "GitHub Actions 1000005579",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524/job/143571025431",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524/job/143571025431",
     "started_at": "2026-12-02T15:15:40Z",
     "completed_at": "2026-12-02T15:21:13Z",
     "steps": [
@@ -211,7 +211,7 @@
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47099341441": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47099341441": {
   "id": 47099341441,
   "name": "ci",
   "path": ".github/workflows/ci.yml",
@@ -224,13 +224,13 @@
   "created_at": "2026-12-03T11:47:40Z",
   "updated_at": "2026-12-03T12:57:53Z",
   "run_started_at": "2026-12-03T12:52:05Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099341441",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099341441",
   "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47099341441/attempts/1/jobs": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47099341441/attempts/1/jobs": {
   "jobs": [
    {
     "id": 144228655343,
@@ -240,7 +240,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005922",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099341441/job/144228655343",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099341441/job/144228655343",
     "started_at": "2026-12-03T11:47:43Z",
     "completed_at": "2026-12-03T11:47:47Z",
     "steps": [
@@ -259,7 +259,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005923",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099341441/job/144228655912",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099341441/job/144228655912",
     "started_at": "2026-12-03T11:47:43Z",
     "completed_at": "2026-12-03T11:57:18Z",
     "steps": [
@@ -278,7 +278,7 @@
     "status": "completed",
     "conclusion": "failure",
     "runner_name": "GitHub Actions 1000005938",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099341441/job/144228719196",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099341441/job/144228719196",
     "started_at": "2026-12-03T11:47:50Z",
     "completed_at": "2026-12-03T11:53:22Z",
     "steps": [
@@ -341,7 +341,7 @@
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47048616747": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47048616747": {
   "id": 47048616747,
   "name": "ci",
   "path": ".github/workflows/ci.yml",
@@ -354,13 +354,13 @@
   "created_at": "2026-12-03T06:15:11Z",
   "updated_at": "2026-12-03T12:58:58Z",
   "run_started_at": "2026-12-03T12:52:26Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47048616747",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47048616747",
   "display_title": "Commands: always inline the typed key lookups, and pass SipHash's state by reference",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47048616747/attempts/1/jobs": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47048616747/attempts/1/jobs": {
   "jobs": [
    {
     "id": 144054552334,
@@ -370,7 +370,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005734",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47048616747/job/144054552334",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47048616747/job/144054552334",
     "started_at": "2026-12-03T06:15:14Z",
     "completed_at": "2026-12-03T06:15:20Z",
     "steps": [
@@ -389,7 +389,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005733",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47048616747/job/144054552438",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47048616747/job/144054552438",
     "started_at": "2026-12-03T06:15:13Z",
     "completed_at": "2026-12-03T06:28:33Z",
     "steps": [
@@ -408,7 +408,7 @@
     "status": "completed",
     "conclusion": "failure",
     "runner_name": "GitHub Actions 1000005750",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47048616747/job/144054620217",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47048616747/job/144054620217",
     "started_at": "2026-12-03T06:15:23Z",
     "completed_at": "2026-12-03T06:21:38Z",
     "steps": [
@@ -471,7 +471,7 @@
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/46860951351": {
+ "repos/Amadeus-cyf/erukv/actions/runs/46860951351": {
   "id": 46860951351,
   "name": "ci",
   "path": ".github/workflows/ci.yml",
@@ -484,13 +484,13 @@
   "created_at": "2026-12-02T10:25:08Z",
   "updated_at": "2026-12-02T11:53:47Z",
   "run_started_at": "2026-12-02T11:43:37Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46860951351",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46860951351",
   "display_title": "Benchmarks: judge pull requests with code from main, on paired seeds …",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/46860951351/attempts/1/jobs": {
+ "repos/Amadeus-cyf/erukv/actions/runs/46860951351/attempts/1/jobs": {
   "jobs": [
    {
     "id": 143389941334,
@@ -500,7 +500,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005335",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46860951351/job/143389941334",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46860951351/job/143389941334",
     "started_at": "2026-12-02T10:25:27Z",
     "completed_at": "2026-12-02T10:25:32Z",
     "steps": [
@@ -519,7 +519,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005336",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46860951351/job/143389945779",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46860951351/job/143389945779",
     "started_at": "2026-12-02T10:25:27Z",
     "completed_at": "2026-12-02T10:33:31Z",
     "steps": [
@@ -538,14 +538,14 @@
     "status": "completed",
     "conclusion": "cancelled",
     "runner_name": "",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46860951351/job/143390023276",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46860951351/job/143390023276",
     "started_at": "2026-12-02T10:25:32Z",
     "completed_at": "2026-12-02T11:38:22Z",
     "steps": []
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/46904443945": {
+ "repos/Amadeus-cyf/erukv/actions/runs/46904443945": {
   "id": 46904443945,
   "name": "ci",
   "path": ".github/workflows/ci.yml",
@@ -558,13 +558,13 @@
   "created_at": "2026-12-02T14:35:52Z",
   "updated_at": "2026-12-02T15:07:05Z",
   "run_started_at": "2026-12-02T15:02:06Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46904443945",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46904443945",
   "display_title": "Platforms: build and test on FreeBSD, OpenBSD, NetBSD, and DragonFly …",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/46904443945/attempts/1/jobs": {
+ "repos/Amadeus-cyf/erukv/actions/runs/46904443945/attempts/1/jobs": {
   "jobs": [
    {
     "id": 143542647627,
@@ -574,7 +574,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005502",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46904443945/job/143542647627",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46904443945/job/143542647627",
     "started_at": "2026-12-02T14:35:55Z",
     "completed_at": "2026-12-02T14:44:55Z",
     "steps": [
@@ -593,7 +593,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005503",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46904443945/job/143542648131",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46904443945/job/143542648131",
     "started_at": "2026-12-02T14:35:55Z",
     "completed_at": "2026-12-02T14:36:00Z",
     "steps": [
@@ -612,7 +612,7 @@
     "status": "completed",
     "conclusion": "cancelled",
     "runner_name": "GitHub Actions 1000005507",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46904443945/job/143542728990",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46904443945/job/143542728990",
     "started_at": "2026-12-02T14:36:02Z",
     "completed_at": "2026-12-02T15:01:51Z",
     "steps": [
@@ -675,7 +675,7 @@
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/workflows/ci.yml/runs?status=success&created=%3E%3D2026-11-26": {
+ "repos/Amadeus-cyf/erukv/actions/workflows/ci.yml/runs?status=success&created=%3E%3D2026-11-26": {
   "workflow_runs": [
    {
     "id": 47099341441,
@@ -690,10 +690,10 @@
     "created_at": "2026-12-03T11:47:40Z",
     "updated_at": "2026-12-03T12:57:53Z",
     "run_started_at": "2026-12-03T12:52:05Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099341441",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099341441",
     "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -709,10 +709,10 @@
     "created_at": "2026-12-03T06:15:11Z",
     "updated_at": "2026-12-03T12:58:58Z",
     "run_started_at": "2026-12-03T12:52:26Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47048616747",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47048616747",
     "display_title": "Commands: always inline the typed key lookups, and pass SipHash's state by reference",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -728,10 +728,10 @@
     "created_at": "2026-12-02T15:15:02Z",
     "updated_at": "2026-12-02T15:57:22Z",
     "run_started_at": "2026-12-02T15:49:46Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524",
     "display_title": "Automation: decide each run's step from GitHub, and define its two ag…",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -747,10 +747,10 @@
     "created_at": "2026-12-02T14:35:52Z",
     "updated_at": "2026-12-02T15:07:05Z",
     "run_started_at": "2026-12-02T15:02:06Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46904443945",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46904443945",
     "display_title": "Platforms: build and test on FreeBSD, OpenBSD, NetBSD, and DragonFly …",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -766,10 +766,10 @@
     "created_at": "2026-12-02T10:25:08Z",
     "updated_at": "2026-12-02T11:53:47Z",
     "run_started_at": "2026-12-02T11:43:37Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46860951351",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46860951351",
     "display_title": "Benchmarks: judge pull requests with code from main, on paired seeds …",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -785,10 +785,10 @@
     "created_at": "2026-12-03T12:03:38Z",
     "updated_at": "2026-12-03T12:49:39Z",
     "run_started_at": "2026-12-03T12:03:38Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880368",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101880368",
     "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -804,15 +804,15 @@
     "created_at": "2026-12-03T11:06:57Z",
     "updated_at": "2026-12-03T11:21:34Z",
     "run_started_at": "2026-12-03T11:06:57Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47092746040",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47092746040",
     "display_title": "Automation: keep the routine's prompt in the repository, and describe…",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10": {
+ "repos/Amadeus-cyf/erukv/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10": {
   "workflow_runs": [
    {
     "id": 47101118072,
@@ -827,10 +827,10 @@
     "created_at": "2026-12-03T11:58:58Z",
     "updated_at": "2026-12-03T13:39:22Z",
     "run_started_at": "2026-12-03T13:33:20Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072",
     "display_title": "Automation: check upstream releases over git when the API refuses (#140)",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -846,10 +846,10 @@
     "created_at": "2026-12-03T11:06:57Z",
     "updated_at": "2026-12-03T11:21:34Z",
     "run_started_at": "2026-12-03T11:06:57Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47092746040",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47092746040",
     "display_title": "Automation: keep the routine's prompt in the repository, and describe…",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -865,10 +865,10 @@
     "created_at": "2026-12-02T15:15:02Z",
     "updated_at": "2026-12-02T15:57:22Z",
     "run_started_at": "2026-12-02T15:49:46Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46912265524",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46912265524",
     "display_title": "Automation: decide each run's step from GitHub, and define its two ag…",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -884,15 +884,15 @@
     "created_at": "2026-12-02T15:08:14Z",
     "updated_at": "2026-12-02T15:15:30Z",
     "run_started_at": "2026-12-02T15:08:14Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/46910895596",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/46910895596",
     "display_title": "Benchmarks: fold each job's tables in the comment, and name jobs plai…",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47099400803": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47099400803": {
   "id": 47099400803,
   "name": "benchmark",
   "path": ".github/workflows/benchmark.yml",
@@ -905,13 +905,13 @@
   "created_at": "2026-12-03T11:48:04Z",
   "updated_at": "2026-12-03T13:17:05Z",
   "run_started_at": "2026-12-03T11:48:04Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099400803",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099400803",
   "display_title": "benchmark",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47099400803/attempts/1/jobs": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47099400803/attempts/1/jobs": {
   "jobs": [
    {
     "id": 144228876113,
@@ -921,7 +921,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005945",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099400803/job/144228876113",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099400803/job/144228876113",
     "started_at": "2026-12-03T11:49:16Z",
     "completed_at": "2026-12-03T11:49:21Z",
     "steps": [
@@ -940,7 +940,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005953",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099400803/job/144229560204",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099400803/job/144229560204",
     "started_at": "2026-12-03T11:51:25Z",
     "completed_at": "2026-12-03T12:14:14Z",
     "steps": [
@@ -959,7 +959,7 @@
     "status": "completed",
     "conclusion": "failure",
     "runner_name": "GitHub Actions 1000006107",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099400803/job/144270773470",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099400803/job/144270773470",
     "started_at": "2026-12-03T13:16:53Z",
     "completed_at": "2026-12-03T13:17:04Z",
     "steps": [
@@ -1017,7 +1017,7 @@
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47101118072": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47101118072": {
   "id": 47101118072,
   "name": "ci",
   "path": ".github/workflows/ci.yml",
@@ -1030,13 +1030,13 @@
   "created_at": "2026-12-03T11:58:58Z",
   "updated_at": "2026-12-03T13:32:37Z",
   "run_started_at": "2026-12-03T11:58:58Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072",
   "display_title": "Automation: check upstream releases over git when the API refuses (#140)",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47101118072/attempts/1/jobs": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47101118072/attempts/1/jobs": {
   "jobs": [
    {
     "id": 144234839772,
@@ -1046,7 +1046,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005959",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234839772",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234839772",
     "started_at": "2026-12-03T11:59:01Z",
     "completed_at": "2026-12-03T12:09:23Z",
     "steps": [
@@ -1065,7 +1065,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005960",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234840443",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234840443",
     "started_at": "2026-12-03T11:59:01Z",
     "completed_at": "2026-12-03T11:59:07Z",
     "steps": [
@@ -1084,7 +1084,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005963",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915510",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915510",
     "started_at": "2026-12-03T11:59:09Z",
     "completed_at": "2026-12-03T12:00:23Z",
     "steps": [
@@ -1103,7 +1103,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005967",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915540",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915540",
     "started_at": "2026-12-03T12:00:25Z",
     "completed_at": "2026-12-03T12:04:18Z",
     "steps": [
@@ -1122,7 +1122,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005971",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915565",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915565",
     "started_at": "2026-12-03T12:02:23Z",
     "completed_at": "2026-12-03T12:03:49Z",
     "steps": [
@@ -1141,7 +1141,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005961",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915588",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915588",
     "started_at": "2026-12-03T11:59:12Z",
     "completed_at": "2026-12-03T12:02:18Z",
     "steps": [
@@ -1160,7 +1160,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005965",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915591",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915591",
     "started_at": "2026-12-03T11:59:09Z",
     "completed_at": "2026-12-03T12:02:10Z",
     "steps": [
@@ -1179,7 +1179,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005962",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915625",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915625",
     "started_at": "2026-12-03T11:59:12Z",
     "completed_at": "2026-12-03T12:01:56Z",
     "steps": [
@@ -1198,7 +1198,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000006000",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915631",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915631",
     "started_at": "2026-12-03T12:25:14Z",
     "completed_at": "2026-12-03T12:28:25Z",
     "steps": [
@@ -1217,7 +1217,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005975",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915640",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915640",
     "started_at": "2026-12-03T12:05:34Z",
     "completed_at": "2026-12-03T12:10:15Z",
     "steps": [
@@ -1236,7 +1236,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005964",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915657",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915657",
     "started_at": "2026-12-03T11:59:09Z",
     "completed_at": "2026-12-03T12:02:21Z",
     "steps": [
@@ -1255,7 +1255,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000006002",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915676",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915676",
     "started_at": "2026-12-03T12:28:39Z",
     "completed_at": "2026-12-03T12:32:15Z",
     "steps": [
@@ -1274,7 +1274,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005968",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915711",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915711",
     "started_at": "2026-12-03T12:02:00Z",
     "completed_at": "2026-12-03T12:04:26Z",
     "steps": [
@@ -1293,7 +1293,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005969",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915745",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915745",
     "started_at": "2026-12-03T12:02:11Z",
     "completed_at": "2026-12-03T12:08:19Z",
     "steps": [
@@ -1312,7 +1312,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005974",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915759",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915759",
     "started_at": "2026-12-03T12:04:28Z",
     "completed_at": "2026-12-03T12:09:59Z",
     "steps": [
@@ -1331,7 +1331,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005978",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915760",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915760",
     "started_at": "2026-12-03T12:05:57Z",
     "completed_at": "2026-12-03T12:12:42Z",
     "steps": [
@@ -1350,7 +1350,7 @@
     "status": "completed",
     "conclusion": "cancelled",
     "runner_name": "GitHub Actions 1000005970",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915765",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915765",
     "started_at": "2026-12-03T12:02:19Z",
     "completed_at": "2026-12-03T13:32:36Z",
     "steps": [
@@ -1419,7 +1419,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005966",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915774",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915774",
     "started_at": "2026-12-03T11:59:10Z",
     "completed_at": "2026-12-03T12:07:55Z",
     "steps": [
@@ -1438,7 +1438,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005972",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915798",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915798",
     "started_at": "2026-12-03T12:03:52Z",
     "completed_at": "2026-12-03T12:08:49Z",
     "steps": [
@@ -1457,7 +1457,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000006015",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915846",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915846",
     "started_at": "2026-12-03T12:49:45Z",
     "completed_at": "2026-12-03T12:53:35Z",
     "steps": [
@@ -1476,7 +1476,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005979",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234915975",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234915975",
     "started_at": "2026-12-03T12:05:57Z",
     "completed_at": "2026-12-03T12:14:25Z",
     "steps": [
@@ -1495,7 +1495,7 @@
     "status": "completed",
     "conclusion": "success",
     "runner_name": "GitHub Actions 1000005980",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101118072/job/144234916075",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101118072/job/144234916075",
     "started_at": "2026-12-03T12:06:41Z",
     "completed_at": "2026-12-03T12:12:28Z",
     "steps": [
@@ -1508,7 +1508,7 @@
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/check-runs/144234915765/annotations": [
+ "repos/Amadeus-cyf/erukv/check-runs/144234915765/annotations": [
   {
    "path": ".github",
    "annotation_level": "failure",
@@ -1522,7 +1522,7 @@
    "message": "The operation was canceled."
   }
  ],
- "repos/Amadeus-cyf/redis-simple/check-runs/143542728990/annotations": [
+ "repos/Amadeus-cyf/erukv/check-runs/143542728990/annotations": [
   {
    "path": ".github",
    "annotation_level": "failure",
@@ -1536,7 +1536,7 @@
    "message": "The operation was canceled."
   }
  ],
- "repos/Amadeus-cyf/redis-simple/actions/runs?head_sha=c4c1369e275edcc2390ae3446bcce93b81628c27": {
+ "repos/Amadeus-cyf/erukv/actions/runs?head_sha=c4c1369e275edcc2390ae3446bcce93b81628c27": {
   "workflow_runs": [
    {
     "id": 47101880368,
@@ -1551,10 +1551,10 @@
     "created_at": "2026-12-03T12:03:38Z",
     "updated_at": "2026-12-03T12:49:39Z",
     "run_started_at": "2026-12-03T12:03:38Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880368",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101880368",
     "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -1570,15 +1570,15 @@
     "created_at": "2026-12-03T12:03:38Z",
     "updated_at": "2026-12-03T12:03:39Z",
     "run_started_at": "2026-12-03T12:03:38Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880652",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101880652",
     "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47101880368": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47101880368": {
   "id": 47101880368,
   "name": "ci",
   "path": ".github/workflows/ci.yml",
@@ -1591,13 +1591,13 @@
   "created_at": "2026-12-03T12:03:38Z",
   "updated_at": "2026-12-03T12:49:39Z",
   "run_started_at": "2026-12-03T12:03:38Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880368",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101880368",
   "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47101880652": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47101880652": {
   "id": 47101880652,
   "name": "benchmark",
   "path": ".github/workflows/benchmark.yml",
@@ -1610,13 +1610,13 @@
   "created_at": "2026-12-03T12:03:38Z",
   "updated_at": "2026-12-03T12:03:39Z",
   "run_started_at": "2026-12-03T12:03:38Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47101880652",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47101880652",
   "display_title": "Automation: stop only the item whose upstream check fails, and confirm an upgrade's release",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/pulls/144/files": [
+ "repos/Amadeus-cyf/erukv/pulls/144/files": [
   {
    "filename": ".claude/agents/auto-implement.md",
    "status": "modified"
@@ -1634,7 +1634,7 @@
    "status": "modified"
   }
  ],
- "repos/Amadeus-cyf/redis-simple/actions/runs?head_sha=b795c10c9f413603c6ed87381aea1116a1917e02": {
+ "repos/Amadeus-cyf/erukv/actions/runs?head_sha=b795c10c9f413603c6ed87381aea1116a1917e02": {
   "workflow_runs": [
    {
     "id": 47099340987,
@@ -1649,10 +1649,10 @@
     "created_at": "2026-12-03T11:47:40Z",
     "updated_at": "2026-12-03T11:47:41Z",
     "run_started_at": "2026-12-03T11:47:40Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099340987",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099340987",
     "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    },
    {
@@ -1668,15 +1668,15 @@
     "created_at": "2026-12-03T11:47:40Z",
     "updated_at": "2026-12-03T12:57:53Z",
     "run_started_at": "2026-12-03T12:52:05Z",
-    "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099341441",
+    "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099341441",
     "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
     "head_repository": {
-     "full_name": "Amadeus-cyf/redis-simple"
+     "full_name": "Amadeus-cyf/erukv"
     }
    }
   ]
  },
- "repos/Amadeus-cyf/redis-simple/actions/runs/47099340987": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47099340987": {
   "id": 47099340987,
   "name": "benchmark",
   "path": ".github/workflows/benchmark.yml",
@@ -1689,13 +1689,13 @@
   "created_at": "2026-12-03T11:47:40Z",
   "updated_at": "2026-12-03T11:47:41Z",
   "run_started_at": "2026-12-03T11:47:40Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099340987",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099340987",
   "display_title": "Build: keep mimalloc 3's page headers in page order and out of small-block pages, and two rare paths out of line",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/pulls/143/files": [
+ "repos/Amadeus-cyf/erukv/pulls/143/files": [
   {
    "filename": "CLAUDE.md",
    "status": "modified"
@@ -1713,7 +1713,7 @@
    "status": "modified"
   }
  ],
- "repos/Amadeus-cyf/redis-simple/actions/runs/47099396049": {
+ "repos/Amadeus-cyf/erukv/actions/runs/47099396049": {
   "id": 47099396049,
   "name": "benchmark",
   "path": ".github/workflows/benchmark.yml",
@@ -1726,13 +1726,13 @@
   "created_at": "2026-12-03T11:48:02Z",
   "updated_at": "2026-12-03T12:28:46Z",
   "run_started_at": "2026-12-03T11:48:02Z",
-  "html_url": "https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099396049",
+  "html_url": "https://github.com/Amadeus-cyf/erukv/actions/runs/47099396049",
   "display_title": "benchmark",
   "head_repository": {
-   "full_name": "Amadeus-cyf/redis-simple"
+   "full_name": "Amadeus-cyf/erukv"
   }
  },
- "repos/Amadeus-cyf/redis-simple/issues/143/comments": [
+ "repos/Amadeus-cyf/erukv/issues/143/comments": [
   {
    "id": 7378310454,
    "user": {
@@ -1742,7 +1742,7 @@
    "author_association": "NONE",
    "created_at": "2026-12-03T12:28:43Z",
    "updated_at": "2026-12-03T12:28:43Z",
-   "body": "<!-- benchmark-workflow -->\n**Benchmarks**: base `2bd6102` against head `b795c10`, from [run 47099396049](https://github.com/Amadeus-cyf/redis-simple/actions/runs/47099396049) (attempt 1), updated 2026-12-03 12:28 UTC.\n\n**Verdict: regression** (114 rows)"
+   "body": "<!-- benchmark-workflow -->\n**Benchmarks**: base `2bd6102` against head `b795c10`, from [run 47099396049](https://github.com/Amadeus-cyf/erukv/actions/runs/47099396049) (attempt 1), updated 2026-12-03 12:28 UTC.\n\n**Verdict: regression** (114 rows)"
   }
  ]
 }

@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_STORAGE_H_
-#define REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_STORAGE_H_
+#ifndef ERUKV_DATA_TYPES_ZSET_ZSET_STORAGE_H_
+#define ERUKV_DATA_TYPES_ZSET_ZSET_STORAGE_H_
 
 #include <cmath>
 #include <cstddef>
@@ -14,7 +14,7 @@
 #include "data_types/zset/zset_entry.h"
 #include "data_types/zset/zset_range_spec.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // A range collected into a vector of copies: a convenience for tests and
 // tools. Commands stream ranges through the ForEachIn...Range visitors.
 using ZSetEntryList = std::vector<ZSetEntry>;
@@ -173,6 +173,6 @@ class ZSetStorage {
     };
   }
 };
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_STORAGE_H_
+#endif  // ERUKV_DATA_TYPES_ZSET_ZSET_STORAGE_H_

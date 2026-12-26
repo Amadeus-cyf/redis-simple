@@ -13,7 +13,7 @@
 
 // Dict benchmarks over a fixed set of keys. Each benchmark builds its own
 // dict, so results do not depend on which benchmarks ran before it.
-namespace redis_simple {
+namespace erukv {
 namespace {
 using StringDict = containers::Dict<std::string, std::string>;
 
@@ -191,7 +191,7 @@ BENCHMARK(DictFindWhileRehashing)
     ->Unit(benchmark::kMicrosecond);
 BENCHMARK(DictDeleteAndInsertWhileRehashing)->Unit(benchmark::kMicrosecond);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
 BENCHMARK_MAIN();

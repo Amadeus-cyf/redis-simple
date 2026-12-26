@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_COMMANDS_SCAN_OPTIONS_H_
-#define REDIS_SIMPLE_SERVER_COMMANDS_SCAN_OPTIONS_H_
+#ifndef ERUKV_SERVER_COMMANDS_SCAN_OPTIONS_H_
+#define ERUKV_SERVER_COMMANDS_SCAN_OPTIONS_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -11,11 +11,11 @@
 #include "server/reply.h"
 #include "utils/strings.h"
 
-namespace redis_simple {
+namespace erukv {
 class Client;
 }
 
-namespace redis_simple::commands {
+namespace erukv::commands {
 // What a SCAN-family command iterates, which decides the options it takes:
 // TYPE only for SCAN, and NOVALUES only for HSCAN.
 enum class ScanTarget : uint8_t {
@@ -87,6 +87,6 @@ class ScanReply {
   std::string elements_;
   size_t count_{};
 };
-}  // namespace redis_simple::commands
+}  // namespace erukv::commands
 
-#endif  // REDIS_SIMPLE_SERVER_COMMANDS_SCAN_OPTIONS_H_
+#endif  // ERUKV_SERVER_COMMANDS_SCAN_OPTIONS_H_

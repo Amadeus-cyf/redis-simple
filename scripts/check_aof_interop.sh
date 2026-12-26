@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks that redis_simple and redis-server each load the other's AOF
+# Checks that erukv and redis-server each load the other's AOF
 # directory, with the base file in each format: an RDB file
 # (aof-use-rdb-preamble yes, the default) and commands.
 #
@@ -8,7 +8,7 @@
 # files, records the keyspace, stops the server, starts the other server on
 # the same directory, and compares its keyspace with the recorded one.
 #
-# Usage: scripts/check_aof_interop.sh REDIS_SIMPLE_BINARY [REDIS_SERVER]
+# Usage: scripts/check_aof_interop.sh ERUKV_BINARY [REDIS_SERVER]
 #
 # Requires redis-cli and a redis-server of version 7 or later (multi-part
 # AOF). Set INTEROP_PORT to change the first of the two ports (default 8600),
@@ -17,10 +17,10 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "usage: $0 REDIS_SIMPLE_BINARY [REDIS_SERVER]" >&2
+  echo "usage: $0 ERUKV_BINARY [REDIS_SERVER]" >&2
   exit 1
 fi
-simple_binary="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+erukv_binary="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 redis_binary="${2:-redis-server}"
 for tool in redis-cli "${redis_binary}"; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
@@ -28,14 +28,14 @@ for tool in redis-cli "${redis_binary}"; do
     exit 1
   fi
 done
-if [[ ! -x "${simple_binary}" ]]; then
-  echo "$0: ${simple_binary} is not an executable" >&2
+if [[ ! -x "${erukv_binary}" ]]; then
+  echo "$0: ${erukv_binary} is not an executable" >&2
   exit 1
 fi
 
-simple_port="${INTEROP_PORT:-8600}"
-redis_port=$((simple_port + 1))
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/redis_simple_aof_interop.XXXXXX")"
+erukv_port="${INTEROP_PORT:-8600}"
+redis_port=$((erukv_port + 1))
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/erukv_aof_interop.XXXXXX")"
 server_pid=""
 # yes or no: whether both servers write the base file as RDB.
 preamble=""
@@ -92,14 +92,14 @@ wait_for_rewrite() {
 }
 
 # Starts a server on `port` with its AOF in directory `dir`.
-start_simple() {
+start_erukv() {
   local dir="$1"
-  (cd "${dir}" && exec "${simple_binary}" --port "${simple_port}" --save '' \
+  (cd "${dir}" && exec "${erukv_binary}" --port "${erukv_port}" --save '' \
       --appendonly yes --appenddirname appendonlydir \
       --aof-use-rdb-preamble "${preamble}") \
       >"${work_dir}/server.log" 2>&1 &
   server_pid=$!
-  wait_until_ready "${simple_port}"
+  wait_until_ready "${erukv_port}"
 }
 
 start_redis() {
@@ -244,10 +244,10 @@ check_direction() {
   local dir="${work_dir}/${writer}_to_${loader}_preamble_${preamble}"
   mkdir -p "${dir}"
   "start_${writer}" "${dir}"
-  local writer_port="${simple_port}" loader_port="${redis_port}"
+  local writer_port="${erukv_port}" loader_port="${redis_port}"
   if [[ "${writer}" == redis ]]; then
     writer_port="${redis_port}"
-    loader_port="${simple_port}"
+    loader_port="${erukv_port}"
   fi
   write_data "${writer_port}"
   dump_keyspace "${writer_port}" >"${dir}/written.txt"
@@ -272,7 +272,7 @@ check_direction() {
 }
 
 for preamble in yes no; do
-  check_direction simple redis
-  check_direction redis simple
+  check_direction erukv redis
+  check_direction redis erukv
 done
 echo "AOF interoperability checks passed"

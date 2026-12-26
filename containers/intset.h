@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_INTSET_H_
-#define REDIS_SIMPLE_CONTAINERS_INTSET_H_
+#ifndef ERUKV_CONTAINERS_INTSET_H_
+#define ERUKV_CONTAINERS_INTSET_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // An in-memory set storing integers in ascending order. As in Redis' intset,
 // all values share one width (16, 32 or 64 bits), which is widened when a
 // larger value is added and never narrowed again.
@@ -86,6 +86,6 @@ class Intset::Iterator {
   const Intset* intset_;
   size_t index_;
 };
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_INTSET_H_
+#endif  // ERUKV_CONTAINERS_INTSET_H_

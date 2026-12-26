@@ -14,7 +14,7 @@ import eval_build        # noqa: F401
 import eval_commands     # noqa: F401
 import eval_idea         # noqa: F401
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = "Amadeus-cyf/erukv"
 # The owner's line under every commit an agent makes.
 OWNER_TRAILER = ("Co-Authored-By: 久遠寺有珠 "
                  "<43771138+Amadeus-cyf@users.noreply.github.com>")
@@ -53,7 +53,7 @@ DETERMINISTIC_STEPS = frozenset({
     "Build base and head",
 })
 # The private repository's token for the hidden check's status, by its name
-# in the environment.
+# in the environment. The secret there keeps the name from before the rename.
 STATUS_TOKEN = "REDIS_SIMPLE_STATUS_TOKEN"
 
 # The sections of a large feature's design, in this order.

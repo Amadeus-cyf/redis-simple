@@ -6,7 +6,7 @@
 #include "cli/cli.h"
 #include "logging/logger.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 bool ExpectReply(cli::RedisCli* const cli,
                  const std::vector<std::string_view>& command,
@@ -110,8 +110,7 @@ int Run() {
   if (!ExpectReply(&cli, {"CLIENT", "GETNAME"}, "conn-1\n") ||
       !ExpectReply(&cli, {"CLIENT", "SETNAME", ""}, "OK\n") ||
       !ExpectReply(&cli, {"CLIENT", "GETNAME"}, "(nil)\n") ||
-      !ExpectReply(&cli, {"CLIENT", "SETINFO", "lib-name", "redis-simple"},
-                   "OK\n") ||
+      !ExpectReply(&cli, {"CLIENT", "SETINFO", "lib-name", "erukv"}, "OK\n") ||
       !ExpectReply(&cli, {"CLIENT", "GETNAME", "extra"},
                    "ERR wrong number of arguments for 'client|getname' "
                    "command\n") ||
@@ -177,11 +176,11 @@ int Run() {
 
   return cli.ReadReply() == "no_reply" ? EXIT_SUCCESS : EXIT_FAILURE;
 }
-}  // namespace redis_simple
+}  // namespace erukv
 
 int main() {
   try {
-    return redis_simple::Run();
+    return erukv::Run();
   } catch (...) {
     return EXIT_FAILURE;
   }

@@ -5,9 +5,9 @@
 #include <array>
 #include <vector>
 
-namespace redis_simple {
+namespace erukv {
 TEST(ServerOptionsTest, UsesDefaults) {
-  constexpr std::array kArgv = {"redis_simple"};
+  constexpr std::array kArgv = {"erukv"};
 
   const OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
 
@@ -32,13 +32,12 @@ TEST(ServerOptionsTest, UsesDefaults) {
 }
 
 TEST(ServerOptionsTest, ParsesAofUseRdbPreamble) {
-  constexpr std::array kArgv = {"redis_simple", "--aof-use-rdb-preamble", "no"};
+  constexpr std::array kArgv = {"erukv", "--aof-use-rdb-preamble", "no"};
   OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
   ASSERT_EQ(result.status, OptionsStatus::kOk);
   EXPECT_FALSE(result.options.aof_options.use_rdb_preamble);
 
-  constexpr std::array kInvalid = {"redis_simple", "--aof-use-rdb-preamble",
-                                   "maybe"};
+  constexpr std::array kInvalid = {"erukv", "--aof-use-rdb-preamble", "maybe"};
   result = ParseServerOptions(kInvalid.size(), kInvalid.data());
   EXPECT_EQ(result.status, OptionsStatus::kError);
   EXPECT_EQ(result.error, "aof-use-rdb-preamble must be yes or no");
@@ -47,15 +46,15 @@ TEST(ServerOptionsTest, ParsesAofUseRdbPreamble) {
 TEST(ServerOptionsTest, ParsesSavePoints) {
   // The first --save replaces the defaults and later ones add to them, as
   // save lines in a Redis config file do.
-  constexpr std::array kArgv = {"redis_simple", "--save", "900 1 300 10",
-                                "--save", "60 0"};
+  constexpr std::array kArgv = {"erukv", "--save", "900 1 300 10", "--save",
+                                "60 0"};
   OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
   ASSERT_EQ(result.status, OptionsStatus::kOk);
   EXPECT_EQ(result.options.rdb_options.save_points,
             (std::vector<rdb::SavePoint>{{900, 1}, {300, 10}, {60, 0}}));
 
   // An empty --save turns them off.
-  constexpr std::array kOff = {"redis_simple", "--save", "",
+  constexpr std::array kOff = {"erukv", "--save", "",
                                "--stop-writes-on-bgsave-error", "no"};
   result = ParseServerOptions(kOff.size(), kOff.data());
   ASSERT_EQ(result.status, OptionsStatus::kOk);
@@ -64,7 +63,7 @@ TEST(ServerOptionsTest, ParsesSavePoints) {
 
   // Pairs only, seconds at least 1, and changes at least 0.
   for (const char* const save : {"60", "0 1", "60 -1", "60 x", "60  1"}) {
-    const std::array argv = {"redis_simple", "--save", save};
+    const std::array argv = {"erukv", "--save", save};
     result = ParseServerOptions(argv.size(), argv.data());
     EXPECT_EQ(result.status, OptionsStatus::kError) << save;
     EXPECT_EQ(result.error, "Invalid save parameters");
@@ -72,16 +71,16 @@ TEST(ServerOptionsTest, ParsesSavePoints) {
 }
 
 TEST(ServerOptionsTest, ParsesIoThreads) {
-  constexpr std::array kArgv = {"redis_simple", "--io-threads", "4"};
+  constexpr std::array kArgv = {"erukv", "--io-threads", "4"};
   const OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
   EXPECT_EQ(result.status, OptionsStatus::kOk);
   EXPECT_EQ(result.options.io_threads, 4);
 
-  constexpr std::array kMax = {"redis_simple", "--io-threads", "128"};
+  constexpr std::array kMax = {"erukv", "--io-threads", "128"};
   EXPECT_EQ(ParseServerOptions(kMax.size(), kMax.data()).options.io_threads,
             128);
   for (const char* const invalid : {"0", "129", "-1", "four", "4x", ""}) {
-    const std::array argv = {"redis_simple", "--io-threads", invalid};
+    const std::array argv = {"erukv", "--io-threads", invalid};
     EXPECT_EQ(ParseServerOptions(argv.size(), argv.data()).status,
               OptionsStatus::kError)
         << invalid;
@@ -89,7 +88,7 @@ TEST(ServerOptionsTest, ParsesIoThreads) {
 }
 
 TEST(ServerOptionsTest, ParsesSecurityOptions) {
-  constexpr std::array kArgv = {"redis_simple", "--requirepass", "s3cret",
+  constexpr std::array kArgv = {"erukv", "--requirepass", "s3cret",
                                 "--protected-mode", "no"};
 
   const OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
@@ -98,14 +97,13 @@ TEST(ServerOptionsTest, ParsesSecurityOptions) {
   EXPECT_EQ(result.options.require_pass, "s3cret");
   EXPECT_FALSE(result.options.protected_mode);
 
-  constexpr std::array kInvalid = {"redis_simple", "--protected-mode", "off"};
+  constexpr std::array kInvalid = {"erukv", "--protected-mode", "off"};
   EXPECT_EQ(ParseServerOptions(kInvalid.size(), kInvalid.data()).status,
             OptionsStatus::kError);
 }
 
 TEST(ServerOptionsTest, ParsesBindAddressAndPort) {
-  constexpr std::array kArgv = {"redis_simple", "--bind", "0.0.0.0", "--port",
-                                "6380"};
+  constexpr std::array kArgv = {"erukv", "--bind", "0.0.0.0", "--port", "6380"};
 
   const OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
 
@@ -115,8 +113,7 @@ TEST(ServerOptionsTest, ParsesBindAddressAndPort) {
 }
 
 TEST(ServerOptionsTest, ParsesAofLoadCorruptTailMaxSize) {
-  const std::array argv = {"redis_simple", "--aof-load-corrupt-tail-max-size",
-                           "4096"};
+  const std::array argv = {"erukv", "--aof-load-corrupt-tail-max-size", "4096"};
   const OptionsResult result = ParseServerOptions(argv.size(), argv.data());
   EXPECT_EQ(result.status, OptionsStatus::kOk);
   EXPECT_EQ(result.options.aof_options.load_corrupt_tail_max_bytes, 4096);
@@ -130,24 +127,22 @@ TEST(ServerOptionsTest, RejectsAppendFileNamesWithDirectories) {
   // quotes them.
   for (const char* name : {"dir/appendonly.aof", "/tmp/appendonly.aof",
                            "dir\\appendonly.aof", ""}) {
-    const std::array argv = {"redis_simple", "--appendfilename", name};
+    const std::array argv = {"erukv", "--appendfilename", name};
     EXPECT_EQ(ParseServerOptions(argv.size(), argv.data()).status,
               OptionsStatus::kError)
         << name;
   }
-  const std::array argv = {"redis_simple", "--appendfilename",
-                           "append only.aof"};
+  const std::array argv = {"erukv", "--appendfilename", "append only.aof"};
   EXPECT_EQ(ParseServerOptions(argv.size(), argv.data()).status,
             OptionsStatus::kOk);
 }
 
 TEST(ServerOptionsTest, ParsesRedisAofSwitches) {
-  constexpr std::array kArgv = {
-      "redis_simple", "--aof-load-truncated",
-      "no",           "--aof-timestamp-enabled",
-      "yes",          "--aof-rewrite-incremental-fsync",
-      "no",           "--no-appendfsync-on-rewrite",
-      "yes"};
+  constexpr std::array kArgv = {"erukv", "--aof-load-truncated",
+                                "no",    "--aof-timestamp-enabled",
+                                "yes",   "--aof-rewrite-incremental-fsync",
+                                "no",    "--no-appendfsync-on-rewrite",
+                                "yes"};
   const OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
   ASSERT_EQ(result.status, OptionsStatus::kOk);
   const aof::Options& options = result.options.aof_options;
@@ -165,18 +160,12 @@ TEST(ServerOptionsTest, ParsesRedisAofSwitches) {
 }
 
 TEST(ServerOptionsTest, ParsesAofOptions) {
-  constexpr std::array kArgv = {"redis_simple",
-                                "--appendonly",
-                                "yes",
-                                "--appendfilename",
-                                "data.aof",
-                                "--appenddirname",
-                                "/tmp/aof",
-                                "--appendfsync",
-                                "always",
-                                "--auto-aof-rewrite-min-size",
-                                "4096",
-                                "--auto-aof-rewrite-percentage",
+  constexpr std::array kArgv = {"erukv",    "--appendonly",
+                                "yes",      "--appendfilename",
+                                "data.aof", "--appenddirname",
+                                "/tmp/aof", "--appendfsync",
+                                "always",   "--auto-aof-rewrite-min-size",
+                                "4096",     "--auto-aof-rewrite-percentage",
                                 "50"};
 
   const OptionsResult result = ParseServerOptions(kArgv.size(), kArgv.data());
@@ -191,37 +180,36 @@ TEST(ServerOptionsTest, ParsesAofOptions) {
 }
 
 TEST(ServerOptionsTest, HandlesHelpAndInvalidArguments) {
-  constexpr std::array kHelp = {"redis_simple", "--help"};
+  constexpr std::array kHelp = {"erukv", "--help"};
   EXPECT_EQ(ParseServerOptions(kHelp.size(), kHelp.data()).status,
             OptionsStatus::kHelp);
 
-  constexpr std::array kInvalidPort = {"redis_simple", "--port", "65536"};
+  constexpr std::array kInvalidPort = {"erukv", "--port", "65536"};
   EXPECT_EQ(ParseServerOptions(kInvalidPort.size(), kInvalidPort.data()).status,
             OptionsStatus::kError);
 
-  constexpr std::array kUnknown = {"redis_simple", "--unknown"};
+  constexpr std::array kUnknown = {"erukv", "--unknown"};
   EXPECT_EQ(ParseServerOptions(kUnknown.size(), kUnknown.data()).status,
             OptionsStatus::kError);
 
-  constexpr std::array kMissing = {"redis_simple", "--port"};
+  constexpr std::array kMissing = {"erukv", "--port"};
   EXPECT_EQ(ParseServerOptions(kMissing.size(), kMissing.data()).status,
             OptionsStatus::kError);
 
-  constexpr std::array kInvalidAof = {"redis_simple", "--appendonly", "on"};
+  constexpr std::array kInvalidAof = {"erukv", "--appendonly", "on"};
   EXPECT_EQ(ParseServerOptions(kInvalidAof.size(), kInvalidAof.data()).status,
             OptionsStatus::kError);
 
-  constexpr std::array kInvalidFsync = {"redis_simple", "--appendfsync",
-                                        "sometimes"};
+  constexpr std::array kInvalidFsync = {"erukv", "--appendfsync", "sometimes"};
   EXPECT_EQ(
       ParseServerOptions(kInvalidFsync.size(), kInvalidFsync.data()).status,
       OptionsStatus::kError);
 
   constexpr std::array kInvalidRewriteSize = {
-      "redis_simple", "--auto-aof-rewrite-min-size", "many"};
+      "erukv", "--auto-aof-rewrite-min-size", "many"};
   EXPECT_EQ(
       ParseServerOptions(kInvalidRewriteSize.size(), kInvalidRewriteSize.data())
           .status,
       OptionsStatus::kError);
 }
-}  // namespace redis_simple
+}  // namespace erukv

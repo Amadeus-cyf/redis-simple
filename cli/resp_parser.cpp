@@ -12,7 +12,7 @@
 
 #include "utils/strings.h"
 
-namespace redis_simple::cli::resp_parser {
+namespace erukv::cli::resp_parser {
 namespace {
 constexpr std::string_view kNilReply = "(nil)";
 
@@ -315,4 +315,4 @@ ParseResult Parse(std::string_view input, std::vector<std::string>& reply) {
   }
   return result;
 }
-}  // namespace redis_simple::cli::resp_parser
+}  // namespace erukv::cli::resp_parser

@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_HANDLE_SET_H_
-#define REDIS_SIMPLE_CONTAINERS_HANDLE_SET_H_
+#ifndef ERUKV_CONTAINERS_HANDLE_SET_H_
+#define ERUKV_CONTAINERS_HANDLE_SET_H_
 
 #include <algorithm>
 #include <bit>
@@ -14,7 +14,7 @@
 #include "containers/dict.h"
 #include "utils/check.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // A set of handles to objects stored elsewhere, such as Dict::EntryRef. A
 // handle is one pointer wide and its default value means "none"; the set
 // keeps each handle in an 8-byte slot of an open-addressed table and
@@ -289,6 +289,6 @@ void HandleSet<Handle, Hash>::MoveOldSlot(size_t index) {
   --old_.used;
   Place(&main_, bits, hash_(std::bit_cast<Handle>(bits)));
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_HANDLE_SET_H_
+#endif  // ERUKV_CONTAINERS_HANDLE_SET_H_

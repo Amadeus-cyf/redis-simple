@@ -4,9 +4,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 base_image="${DOCKER_BASE_IMAGE:-${DOCKER_IMAGE:-ubuntu:24.04}}"
-toolchain_image="${DOCKER_TOOLCHAIN_IMAGE:-redis-simple-ubuntu-toolchain:24.04}"
+toolchain_image="${DOCKER_TOOLCHAIN_IMAGE:-erukv-ubuntu-toolchain:24.04}"
 container_repo="/work"
-container_build_dir="${LINUX_DOCKER_BUILD_DIR:-/tmp/redis_simple_linux_debug}"
+container_build_dir="${LINUX_DOCKER_BUILD_DIR:-/tmp/erukv_linux_debug}"
 
 prepare_container=""
 cleanup() {
@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 
 if ! docker image inspect "${toolchain_image}" >/dev/null 2>&1; then
-  prepare_container="redis-simple-toolchain-${$}"
+  prepare_container="erukv-toolchain-${$}"
   docker run --name "${prepare_container}" "${base_image}" bash -lc "
 set -euo pipefail
 apt-get update
@@ -41,7 +41,7 @@ set -euo pipefail
 cmake -S ${container_repo} -B ${container_build_dir} \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-  -DREDIS_SIMPLE_WARNINGS_AS_ERRORS=ON
+  -DERUKV_WARNINGS_AS_ERRORS=ON
 cmake --build ${container_build_dir} --parallel \"\$(nproc)\"
 ctest --test-dir ${container_build_dir} -L unit --output-on-failure -j \"\$(nproc)\"
 ctest --test-dir ${container_build_dir} -L integration --output-on-failure

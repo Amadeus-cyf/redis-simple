@@ -4,7 +4,7 @@
 
 #include <cstddef>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 TEST(SizeClassTest, StepsByEightBytesUpToSixtyFour) {
   EXPECT_EQ(AllocationSizeClass(0), 8);
   EXPECT_EQ(AllocationSizeClass(1), 8);
@@ -38,4 +38,4 @@ TEST(SizeClassTest, NeverShrinksAndIsItsOwnClass) {
     ASSERT_EQ(AllocationSizeClass(size_class), size_class);
   }
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

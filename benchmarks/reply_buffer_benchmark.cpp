@@ -13,7 +13,7 @@
 // appended, gathered into iovecs, and consumed once written. Each benchmark
 // owns its buffer, so memory stays bounded and results do not depend on the
 // run order.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // `count` replies of `bytes` each, then one write that sends them all: a
 // batch of pipelined replies. Batches past the inline buffer spill into the
@@ -96,4 +96,4 @@ BENCHMARK(ReplyBufferLargeBulkReply)
     ->ArgsProduct({{65'536, 1'048'576}, {0, 1}})
     ->ArgNames({"bytes", "by_reference"});
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

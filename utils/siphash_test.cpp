@@ -8,7 +8,7 @@
 #include <span>
 #include <string>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 SipHashKey SequentialKey() {
   SipHashKey key{};
@@ -66,4 +66,4 @@ TEST(SipHashTest, SeedIsStableWithinProcess) {
   EXPECT_EQ(SeededHash("key"), SeededHash(copy));
   EXPECT_NE(SeededHash("key1"), SeededHash("key2"));
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

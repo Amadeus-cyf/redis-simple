@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_FUZZ_FUZZ_INPUT_H_
-#define REDIS_SIMPLE_FUZZ_FUZZ_INPUT_H_
+#ifndef ERUKV_FUZZ_FUZZ_INPUT_H_
+#define ERUKV_FUZZ_FUZZ_INPUT_H_
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 #include <optional>
 #include <string>
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 // Decodes the bytes libFuzzer supplies into operations and their arguments.
 // It does not own the bytes. Once they run out, every read returns zero or
 // an empty string, so a harness can stop at HasData() without checking each
@@ -125,6 +125,6 @@ const T& ValueOrAbort(const std::optional<T>& value) {
   }
   return *value;
 }
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
-#endif  // REDIS_SIMPLE_FUZZ_FUZZ_INPUT_H_
+#endif  // ERUKV_FUZZ_FUZZ_INPUT_H_

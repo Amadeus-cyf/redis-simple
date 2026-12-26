@@ -281,7 +281,7 @@ class EditEvaluation(unittest.TestCase):
             # Its output would end up in the server.
             self.assertEqual(options["stdout"], subprocess.DEVNULL, command)
             if "--build" in command:
-                (self.folder / "redis_simple").write_bytes(server)
+                (self.folder / "erukv").write_bytes(server)
 
         for limit, status, written in (
                 (len(server), 0, server),
@@ -295,6 +295,26 @@ class EditEvaluation(unittest.TestCase):
                 self.assertEqual(commands.build(self.folder), status)
             self.assertEqual(out.buffer.getvalue(), written)
             self.assertEqual(run.call_count, 2)
+
+    def test_the_builder_takes_the_servers_name_from_the_source(self):
+        source = self.folder / "source"
+        source.mkdir()
+        (source / "CMakeLists.txt").write_text(
+            "project(before_it LANGUAGES C CXX)\n")
+
+        def cmake(command, **_):
+            if "--build" in command:
+                (self.folder / "before_it").write_bytes(b"\x7fELF")
+
+        out = io.TextIOWrapper(io.BytesIO())
+        with patch.object(commands.subprocess, "run",
+                          side_effect=cmake) as run, \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(commands.build(self.folder, source), 0)
+        self.assertEqual(out.buffer.getvalue(), b"\x7fELF")
+        configure, build = (call.args[0] for call in run.call_args_list)
+        self.assertIn("-DBEFORE_IT_USE_MIMALLOC=OFF", configure)
+        self.assertEqual(build[build.index("--target") + 1], "before_it")
 
     def test_a_container_builds_or_checks_as_its_action_says(self):
         with patch.object(commands, "build", return_value=7) as build:

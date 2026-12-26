@@ -112,7 +112,7 @@ def main():
     parser.add_argument("--port", type=int, default=8620)
     args = parser.parse_args()
 
-    directory = tempfile.mkdtemp(prefix="redis_simple_rdb_fixture.")
+    directory = tempfile.mkdtemp(prefix="erukv_rdb_fixture.")
     server = None
     try:
         server = subprocess.Popen(

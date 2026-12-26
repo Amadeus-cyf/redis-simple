@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       ref:
-        description: 'The branch of redis-simple with these scripts'
+        description: 'The branch of erukv with these scripts'
         type: string
         default: main
     secrets:
@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           path: public
           fetch-depth: 0
@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           fetch-depth: 0
           submodules: true
@@ -199,7 +199,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           path: public
           fetch-depth: 0
@@ -238,7 +238,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           fetch-depth: 0
           submodules: true
@@ -345,7 +345,7 @@ jobs:
           fetch-depth: 0      # the branch `results`
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           path: public
           fetch-depth: 0

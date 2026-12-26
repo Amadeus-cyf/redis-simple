@@ -23,7 +23,7 @@
 // encodings' limits, except that 700 elements make a listpack of about 9 KB,
 // slightly more than one 8 KiB quicklist node. ZSetListpackRangeByRank reads
 // a range from a listpack, which has to be walked to the range's first member.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // Fixed seeds keep runs comparable, which is the point of these benchmarks.
 std::mt19937 SeededRng(uint32_t offset) {
@@ -210,4 +210,4 @@ BENCHMARK(ZSetListpackRangeByRank)
     ->Args({118, 1, 1});
 BENCHMARK(HashListpackSet)->Arg(16)->Arg(128)->Arg(512);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

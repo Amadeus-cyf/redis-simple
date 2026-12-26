@@ -20,15 +20,14 @@
 #include "server/reply.h"
 
 // AOF load benchmarks: what a restart pays to read the file back.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // A temporary AOF directory whose manifest lists one incremental file with
 // the given commands, removed afterwards.
 class AofDirectory {
  public:
   explicit AofDirectory(std::string_view commands) {
-    constexpr std::string_view kTemplate =
-        "/tmp/redis_simple_aof_benchmark_XXXXXX";
+    constexpr std::string_view kTemplate = "/tmp/erukv_aof_benchmark_XXXXXX";
     std::array<char, kTemplate.size() + 1> path{};
     std::ranges::copy(kTemplate, path.begin());
     if (mkdtemp(path.data()) == nullptr) {
@@ -146,4 +145,4 @@ BENCHMARK(AofLoadSmallCommands)
     ->Arg(100'000)
     ->Unit(benchmark::kMicrosecond);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

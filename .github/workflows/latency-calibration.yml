@@ -47,14 +47,14 @@ jobs:
         run: |
           scripts/build_latest_redis.sh redis
           echo "${GITHUB_WORKSPACE}/redis/src" >> "$GITHUB_PATH"
-          cmake --preset release -DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON
-          cmake --build --preset release --target redis_simple \
+          cmake --preset release -DERUKV_HASH_SEED_FROM_ENVIRONMENT=ON
+          cmake --build --preset release --target erukv \
             --parallel "$(getconf _NPROCESSORS_ONLN)"
       - name: Compare CPU placement on one runner
         shell: bash
         run: |
           python3 autoloop/redis/calibrate_latency.py controls \
-            --binary build/release/redis_simple | tee -a "$GITHUB_STEP_SUMMARY"
+            --binary build/release/erukv | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

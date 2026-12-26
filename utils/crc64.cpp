@@ -15,7 +15,7 @@
 #endif
 #endif
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 // The Jones polynomial, bit-reversed for the reflected algorithm.
 constexpr uint64_t kReflectedPolynomial = 0x95ac9329ac4bc9b5ULL;
@@ -272,4 +272,4 @@ uint64_t Crc64(uint64_t crc, std::string_view data) {
 #endif
   return TableCrc(crc, bytes, data.size());
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

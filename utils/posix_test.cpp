@@ -6,7 +6,7 @@
 #include <cerrno>
 #include <climits>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 TEST(PosixTest, MaxIovCountIsAtLeastOneAndFitsAnInt) {
   EXPECT_GE(MaxIovCount(), 1);
@@ -21,4 +21,4 @@ TEST(PosixTest, WaitForChildReportsAMissingChild) {
   EXPECT_EQ(errno, ECHILD);
 }
 }  // namespace
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

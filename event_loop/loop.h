@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_EVENT_LOOP_LOOP_H_
-#define REDIS_SIMPLE_EVENT_LOOP_LOOP_H_
+#ifndef ERUKV_EVENT_LOOP_LOOP_H_
+#define ERUKV_EVENT_LOOP_LOOP_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +14,7 @@
 #include "event_loop/file_event.h"
 #include "event_loop/time_event.h"
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 enum class EventFlag {
   kReadable = 1,
   kWritable = 1 << 1,
@@ -120,6 +120,6 @@ class Loop {
   bool stop_requested_{false};
   bool dont_wait_{false};
 };
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop
 
-#endif  // REDIS_SIMPLE_EVENT_LOOP_LOOP_H_
+#endif  // ERUKV_EVENT_LOOP_LOOP_H_

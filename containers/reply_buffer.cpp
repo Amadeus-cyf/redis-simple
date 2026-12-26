@@ -9,7 +9,7 @@
 
 #include "utils/check.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 // Moves `from` into `to`, which must be null, and leaves `from` null. A
 // move-assignment would also free what `to` held, and GCC 15 on Linux
@@ -213,4 +213,4 @@ void ReplyBuffer::PopFront() {
     ++spare_count_;
   }
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

@@ -22,7 +22,7 @@
 // Client benchmarks: a request that reaches the client's socket in pieces,
 // each read and parsed before the next arrives, as a large value does over a
 // network.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // The bytes the peer writes before each read: a segment of the loopback
 // interface on macOS.
@@ -153,4 +153,4 @@ BENCHMARK(ClientReadLargeSet)
                    {0, 1}})
     ->ArgNames({"bytes", "option"});
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

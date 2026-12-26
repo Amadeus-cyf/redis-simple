@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-namespace redis_simple::client_connection {
+namespace erukv::client_connection {
 TEST(ProtectedModeTest, RejectsRemoteClientsWithoutPassword) {
   EXPECT_TRUE(RejectedByProtectedMode(true, "", "10.0.0.5"));
   EXPECT_TRUE(RejectedByProtectedMode(true, "", "192.168.1.20"));
@@ -18,4 +18,4 @@ TEST(ProtectedModeTest, PasswordOrDisabledModeAllowsRemoteClients) {
   EXPECT_FALSE(RejectedByProtectedMode(true, "s3cret", "10.0.0.5"));
   EXPECT_FALSE(RejectedByProtectedMode(false, "", "10.0.0.5"));
 }
-}  // namespace redis_simple::client_connection
+}  // namespace erukv::client_connection

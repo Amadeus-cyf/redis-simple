@@ -10,7 +10,7 @@
 #include "data_types/zset/zset_skiplist.h"
 #include "utils/check.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 ZSet::ZSet() : skiplist_(nullptr) {}
 
 std::unique_ptr<ZSet> ZSet::CreateForSize(size_t count) {
@@ -105,4 +105,4 @@ void ZSet::ConvertAndExpand() {
   skiplist_ = std::move(zset_skiplist);
   listpack_.Release();
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

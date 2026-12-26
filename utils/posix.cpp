@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 size_t MaxIovCount() {
   static const size_t kMaxIovCount = [] {
     // IOV_MAX on Linux and macOS, for a system that reports no limit.
@@ -30,4 +30,4 @@ pid_t WaitForChild(pid_t child, int* const wait_status, int options) {
     }
   }
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

@@ -10,7 +10,7 @@
 #include "server/db/db.h"
 #include "server/db/redis_object.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 struct DbValue {
   std::string value;
@@ -158,10 +158,10 @@ void RunOperations(FuzzInput* input) {
   }
 }
 }  // namespace
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  redis_simple::fuzz::FuzzInput input(data, size);
-  redis_simple::fuzz::RunOperations(&input);
+  erukv::fuzz::FuzzInput input(data, size);
+  erukv::fuzz::RunOperations(&input);
   return 0;
 }

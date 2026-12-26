@@ -7,7 +7,7 @@
 #include "cli/cli.h"
 #include "logging/logger.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 bool ExpectReply(cli::RedisCli* const cli,
                  const std::vector<std::string_view>& command,
@@ -124,11 +124,11 @@ int Run() {
   }
   return EXIT_SUCCESS;
 }
-}  // namespace redis_simple
+}  // namespace erukv
 
 int main() {
   try {
-    return redis_simple::Run();
+    return erukv::Run();
   } catch (...) {
     return EXIT_FAILURE;
   }

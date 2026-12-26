@@ -5,7 +5,7 @@ checks with:
 
 ```sh
 cmake --preset fuzz
-cmake --build --preset fuzz --target redis_simple_fuzzers
+cmake --build --preset fuzz --target erukv_fuzzers
 ctest --preset fuzz -L fuzz --output-on-failure
 ```
 
@@ -30,8 +30,8 @@ PATH="$(scripts/install_llvm.sh build/llvm):${PATH}" cmake --preset fuzz
 
 Each fuzzer is one file, `fuzz/<name>_fuzzer.cpp`, named after the class or
 module it drives. It builds the executable `<name>_fuzzer` and registers the
-CTest smoke check `redis_simple_fuzz_<name>`. `redis_simple_fuzzers` builds
-them all. `redis_simple_core_instrumented` is not a fuzzer: it is the server's
+CTest smoke check `erukv_fuzz_<name>`. `erukv_fuzzers` builds
+them all. `erukv_core_instrumented` is not a fuzzer: it is the server's
 core sources compiled with libFuzzer's coverage instrumentation, which every
 fuzzer links.
 

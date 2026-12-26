@@ -13,7 +13,7 @@
 #include "utils/check.h"
 #include "utils/floats.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 namespace {
 // The ranks a rank range visits: `first` up to, but not including, `end`.
 struct VisitedRanks {
@@ -606,4 +606,4 @@ bool ZSetListpack::GreaterOrEqual(double score, const RangeByScoreSpec* spec) {
 bool ZSetListpack::LessOrEqual(double score, const RangeByScoreSpec* spec) {
   return spec->maxex ? score < spec->max : score <= spec->max;
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

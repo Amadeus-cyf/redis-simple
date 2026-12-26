@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_COMMANDS_LOOKUP_H_
-#define REDIS_SIMPLE_SERVER_COMMANDS_LOOKUP_H_
+#ifndef ERUKV_SERVER_COMMANDS_LOOKUP_H_
+#define ERUKV_SERVER_COMMANDS_LOOKUP_H_
 
 #include <string_view>
 
@@ -7,7 +7,7 @@
 #include "server/db/redis_object.h"
 #include "utils/check.h"
 
-namespace redis_simple::commands {
+namespace erukv::commands {
 // Result of looking up a key that must hold one object type. `object` is null
 // when the key is missing or holds another type; `wrong_type` tells which.
 template <typename Object>
@@ -73,6 +73,6 @@ inline CreatingLookup LookupOrCreateTyped(db::RedisDb* const db,
   }
   return {.object = object};
 }
-}  // namespace redis_simple::commands
+}  // namespace erukv::commands
 
-#endif  // REDIS_SIMPLE_SERVER_COMMANDS_LOOKUP_H_
+#endif  // ERUKV_SERVER_COMMANDS_LOOKUP_H_

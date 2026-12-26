@@ -25,7 +25,7 @@ import hot_functions  # noqa: E402
 PROFILE = os.path.join(DIRECTORY, "testdata", "binary-collections.cg")
 LOST_RETURNS = os.path.join(DIRECTORY, "testdata", "aarch64-collections.cg")
 NOW = "std::chrono::_V2::steady_clock::now()"
-APPEND = ("redis_simple::reply::AppendBulkString(std::basic_string_view<char, "
+APPEND = ("erukv::reply::AppendBulkString(std::basic_string_view<char, "
           "std::char_traits<char> >, std::__cxx11::basic_string<char, "
           "std::char_traits<char>, std::allocator<char> >*)")
 
@@ -148,8 +148,8 @@ class HotFunctionsTest(unittest.TestCase):
         profile = hot_functions.load([LOST_RETURNS])["aarch64-collections"]
         distrusted = profile.distrusted()
         self.assertIn(NOW, distrusted)
-        for name in ("main", "redis_simple::event_loop::Loop::Run()",
-                     "redis_simple::event_loop::EpollPoller::Poll(timespec*)"):
+        for name in ("main", "erukv::event_loop::Loop::Run()",
+                     "erukv::event_loop::EpollPoller::Poll(timespec*)"):
             self.assertIn(name, distrusted)
         self.assertNotIn(APPEND, distrusted)
         self.assertTrue(profile.trusts(APPEND))
@@ -185,7 +185,7 @@ class HotFunctionsTest(unittest.TestCase):
         self.assertIn("show n/a and reach the gate only by their self "
                       "share", lost)
         self.assertNotIn("inclusive shares are not shown", lost)
-        self.assertIn("   3.00   50.00  redis_simple::reply::"
+        self.assertIn("   3.00   50.00  erukv::reply::"
                       "AppendBulkString(", lost)
         self.assertIn("self 3.0%, inclusive 50.0%: can reach the 2.0% gate "
                       "with a 4.0% cut of its cost", lost)

@@ -28,7 +28,7 @@ import review_body  # noqa: E402
 import review_loop  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = "Amadeus-cyf/erukv"
 BASE = f"repos/{REPOSITORY}"
 COMMIT = f"https://github.com/{REPOSITORY}/commit/"
 NOW = datetime.datetime(2026, 12, 3, 14, 0, tzinfo=datetime.timezone.utc)

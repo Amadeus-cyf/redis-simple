@@ -15,7 +15,7 @@
 #include "tcp/tcp.h"
 #include "tcp/tcp_test_util.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr std::string_view kRequest = "ping";
 constexpr std::string_view kResponse = "pong";
@@ -80,11 +80,11 @@ int Run(int port) {
   }
   return EXIT_SUCCESS;
 }
-}  // namespace redis_simple
+}  // namespace erukv
 
 int main(int argc, char** argv) {
   try {
-    return argc == 2 ? redis_simple::Run(std::stoi(argv[1])) : EXIT_FAILURE;
+    return argc == 2 ? erukv::Run(std::stoi(argv[1])) : EXIT_FAILURE;
   } catch (...) {
     return EXIT_FAILURE;
   }

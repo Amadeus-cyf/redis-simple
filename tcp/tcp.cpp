@@ -17,7 +17,7 @@
 
 #include "logging/logger.h"
 
-namespace redis_simple::tcp {
+namespace erukv::tcp {
 namespace {
 // Redis' default tcp-backlog, so bursts of new connections queue instead of
 // timing out. The kernel caps it at net.core.somaxconn.
@@ -287,4 +287,4 @@ bool IsSocketError(int fd) {
   RS_LOG_DEBUG("socket error %d\n", socket_error);
   return socket_error != 0;
 }
-}  // namespace redis_simple::tcp
+}  // namespace erukv::tcp

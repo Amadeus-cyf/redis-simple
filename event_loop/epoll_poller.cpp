@@ -16,7 +16,7 @@
 #include "logging/logger.h"
 #include "utils/time.h"
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 namespace {
 uint32_t ToEpollEvents(int mask) {
   uint32_t events = 0;
@@ -142,4 +142,4 @@ const std::vector<ReadyEvent>& EpollPoller::Poll(
 }
 
 EpollPoller::~EpollPoller() { close(epoll_fd_); }
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop

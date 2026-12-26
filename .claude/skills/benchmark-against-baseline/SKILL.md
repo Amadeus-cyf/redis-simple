@@ -16,11 +16,11 @@ Build the base ref in a separate worktree, in release mode, so the working
 tree stays untouched:
 
 ```sh
-base=/tmp/redis_simple_baseline   # any directory outside the repository
+base=/tmp/erukv_baseline   # any directory outside the repository
 git worktree add --detach "${base}" origin/main
 git -C "${base}" submodule update --init
-(cd "${base}" && cmake --preset release && cmake --build --preset release --target redis_simple)
-cmake --preset release && cmake --build --preset release --target redis_simple
+(cd "${base}" && cmake --preset release && cmake --build --preset release --target erukv)
+cmake --preset release && cmake --build --preset release --target erukv
 ```
 
 For a stacked pull request, use its base branch instead of `origin/main`.
@@ -31,13 +31,13 @@ Pick the tools the change calls for:
 
 | Change | Tool |
 | --- | --- |
-| Anything on the request path (parsing, command dispatch, replies, the database, the AOF), and RDB saving or loading | `scripts/measure/profile_server.sh build/release/redis_simple "${base}/build/release/redis_simple"` |
-| Object layout, encodings, or anything that changes memory per key | `scripts/measure/measure_server_memory.sh build/release/redis_simple "${base}/build/release/redis_simple"` |
-| One component (a container, the parser, reply encoding) | `redis_simple_benchmarks`, below |
-| Freeing, `FLUSHDB`, `UNLINK`, expiry, the server cron, or anything that forks | `scripts/measure/measure_pauses.py build/release/redis_simple "${base}/build/release/redis_simple" redis-server` |
-| Accepting or closing connections, the event loop, socket reads and writes, I/O threads | `scripts/measure/count_syscalls.py build/release/redis_simple "${base}/build/release/redis_simple" redis-server` |
-| A summary for a pull request, or any CPU measurement on macOS, where callgrind does not run | `scripts/measure/compare_builds.py "${base}/build/release/redis_simple" build/release/redis_simple`; for one workload, `scripts/measure/measure_server_cpu.sh` |
-| The RDB writer, `BGSAVE`, AOF rewrites | `scripts/measure/measure_snapshot_io.py build/release/redis_simple "${base}/build/release/redis_simple" redis-server --trace` |
+| Anything on the request path (parsing, command dispatch, replies, the database, the AOF), and RDB saving or loading | `scripts/measure/profile_server.sh build/release/erukv "${base}/build/release/erukv"` |
+| Object layout, encodings, or anything that changes memory per key | `scripts/measure/measure_server_memory.sh build/release/erukv "${base}/build/release/erukv"` |
+| One component (a container, the parser, reply encoding) | `erukv_benchmarks`, below |
+| Freeing, `FLUSHDB`, `UNLINK`, expiry, the server cron, or anything that forks | `scripts/measure/measure_pauses.py build/release/erukv "${base}/build/release/erukv" redis-server` |
+| Accepting or closing connections, the event loop, socket reads and writes, I/O threads | `scripts/measure/count_syscalls.py build/release/erukv "${base}/build/release/erukv" redis-server` |
+| A summary for a pull request, or any CPU measurement on macOS, where callgrind does not run | `scripts/measure/compare_builds.py "${base}/build/release/erukv" build/release/erukv`; for one workload, `scripts/measure/measure_server_cpu.sh` |
+| The RDB writer, `BGSAVE`, AOF rewrites | `scripts/measure/measure_snapshot_io.py build/release/erukv "${base}/build/release/erukv" redis-server --trace` |
 
 Instruction counts and memory per key only see the request path of
 long-lived connections. The last three tools cover what they miss, and each
@@ -54,14 +54,14 @@ callgrind files for step 3. A change that should not affect performance,
 such as a refactor, stays within about 1% on every workload; anything more
 has a cause worth finding.
 
-For a component, build `redis_simple_benchmarks` in both trees and compare them
+For a component, build `erukv_benchmarks` in both trees and compare them
 with Google Benchmark's tool:
 
 ```sh
-cmake --build --preset release --target redis_simple_benchmarks
-(cd "${base}" && cmake --build --preset release --target redis_simple_benchmarks)
+cmake --build --preset release --target erukv_benchmarks
+(cd "${base}" && cmake --build --preset release --target erukv_benchmarks)
 python3 third_party/benchmark/tools/compare.py benchmarks \
-  "${base}/build/release/redis_simple_benchmarks" build/release/redis_simple_benchmarks \
+  "${base}/build/release/erukv_benchmarks" build/release/erukv_benchmarks \
   --benchmark_filter=<Group> --benchmark_repetitions=5
 ```
 
@@ -119,7 +119,7 @@ them to its noise band. It runs by
 itself for `auto/` branches; for any other pull request, dispatch it:
 
 ```sh
-gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches \
+gh api -X POST repos/Amadeus-cyf/erukv/actions/workflows/benchmark.yml/dispatches \
   -f ref=main -f 'inputs[pr]=<number>'
 ```
 

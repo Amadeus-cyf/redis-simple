@@ -23,7 +23,7 @@
 #include "server/idle_client_sweeper.h"
 #include "tcp/tcp.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 using Handoff = IoThread::Handoff;
 
@@ -498,4 +498,4 @@ TEST(IoThreadDeathTest, AbortsWhenAClientComesBackTwice) {
   EXPECT_DEATH(ReturnAHandoffTwice(),
                "Check failed: message.client->HandedToMain");
 }
-}  // namespace redis_simple
+}  // namespace erukv

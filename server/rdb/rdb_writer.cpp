@@ -24,7 +24,7 @@
 #include "utils/lzf.h"
 #include "utils/strings.h"
 
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 namespace {
 // The buffer is written once it holds this much.
 constexpr size_t kBlockBytes = size_t{1024} * 1024;
@@ -433,4 +433,4 @@ WriteStatus WriteRdbFile(db::RedisDb* const db, const std::string& path,
   }
   return status;
 }
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb

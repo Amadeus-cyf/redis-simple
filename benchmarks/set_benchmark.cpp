@@ -15,7 +15,7 @@
 // Set-intersection benchmarks over dict-encoded sets, comparing probes that
 // reuse each member's stored hash with probes that rehash it, and benchmarks
 // of SINTER and SDIFF on sets of very different sizes.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // Members 0, step, 2 * step, ..., so sets built with steps 1 and 2 share
 // every second member of the first.
@@ -131,4 +131,4 @@ BENCHMARK(SetDifference)
     ->ArgsProduct({{2, 4, 8, 32}, {10, 1'000, 100'000}, {0, 1, 2}})
     ->ArgNames({"others", "other_size", "algorithm"});
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

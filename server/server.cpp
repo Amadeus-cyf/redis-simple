@@ -24,7 +24,7 @@
 #include "server/shutdown.h"
 #include "utils/time.h"
 
-namespace redis_simple {
+namespace erukv {
 Server::Server(const MemoryPurger::PurgeFunction purge_memory)
     : loop_(event_loop::Loop::Create()),
       purge_state_{.purge = purge_memory},
@@ -419,4 +419,4 @@ bool Server::MainThreadDidWork(const bool cron_freed_memory) {
   cron_key_count_ = key_count;
   return did_work;
 }
-}  // namespace redis_simple
+}  // namespace erukv

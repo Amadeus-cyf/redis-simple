@@ -8,7 +8,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 // Bit by bit, as the polynomial defines it, to check the table version.
 uint64_t SlowCrc64(uint64_t crc, const std::string& data) {
@@ -95,4 +95,4 @@ TEST(Crc64Test, FoldsOnArmBuildsWithTheCryptographicExtension) {
 }
 #endif
 }  // namespace
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

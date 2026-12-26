@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 std::string RoundTrip(const std::string& input) {
   // One compressor for every call, as the RDB writer reuses it.
@@ -111,4 +111,4 @@ TEST(LzfTest, DecompressRejectsMalformedInput) {
   EXPECT_EQ(output, std::string(10, 'a'));
 }
 }  // namespace
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

@@ -31,15 +31,15 @@ builds the latest release into `DIRECTORY/src`.
 
 ```sh
 # Instructions per workload, and memory per key (each takes a baseline too)
-scripts/measure/profile_server.sh build/release/redis_simple path/to/baseline/redis_simple
-scripts/measure/measure_server_memory.sh build/release/redis_simple path/to/baseline/redis_simple
+scripts/measure/profile_server.sh build/release/erukv path/to/baseline/erukv
+scripts/measure/measure_server_memory.sh build/release/erukv path/to/baseline/erukv
 # Pauses, system calls, and snapshot I/O: any number of binaries
-scripts/measure/measure_pauses.py build/release/redis_simple path/to/baseline/redis_simple redis-server
-scripts/measure/count_syscalls.py build/release/redis_simple path/to/baseline/redis_simple redis-server
-scripts/measure/measure_snapshot_io.py build/release/redis_simple path/to/baseline/redis_simple redis-server --trace
+scripts/measure/measure_pauses.py build/release/erukv path/to/baseline/erukv redis-server
+scripts/measure/count_syscalls.py build/release/erukv path/to/baseline/erukv redis-server
+scripts/measure/measure_snapshot_io.py build/release/erukv path/to/baseline/erukv redis-server --trace
 # Throughput, latency, CPU, and memory tables; CPU for one workload
-scripts/measure/compare_builds.py path/to/baseline/redis_simple build/release/redis_simple
-scripts/measure/measure_server_cpu.sh 7460 7 build/release/redis_simple path/to/baseline/redis_simple -- -t set,get -n 2000000 -P 16
+scripts/measure/compare_builds.py path/to/baseline/erukv build/release/erukv
+scripts/measure/measure_server_cpu.sh 7460 7 build/release/erukv path/to/baseline/erukv -- -t set,get -n 2000000 -P 16
 ```
 
 ### `profile_server.sh`
@@ -115,7 +115,7 @@ scripts/measure/measure_server_cpu.sh 7460 7 build/release/redis_simple path/to/
 drifts while they measure, such as shared CI runners:
 
 ```sh
-scripts/measure/benchmark_rounds.py path/to/baseline/redis_simple build/release/redis_simple
+scripts/measure/benchmark_rounds.py path/to/baseline/erukv build/release/erukv
 scripts/measure/benchmark_rounds.py BASE HEAD --tools latency,memory --workloads "AOF always, pipeline 16; sorted set" --rounds 3
 ```
 
@@ -145,10 +145,10 @@ scripts/measure/benchmark_rounds.py BASE HEAD --tools latency,memory --workloads
   the rounds that ran, and a line under each names the rows that ran fewer
   and the ones left out.
 - **Seeds:** every round gives its three builds the round's number as
-  `REDIS_SIMPLE_HASH_SEED` (the hash seed) and `MEASURE_SEED`
+  `ERUKV_HASH_SEED` (the hash seed) and `MEASURE_SEED`
   (`redis-benchmark --seed`), so placement and keys differ between rounds but
   not between builds. Only builds configured with
-  `-DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON` read the first; leave it off
+  `-DERUKV_HASH_SEED_FROM_ENVIRONMENT=ON` read the first; leave it off
   elsewhere, since a known hash seed is open to hash flooding.
 - **`held-out`** draws its collection sizes and value lengths from
   `HELD_OUT_SEED`, which the workflow sets anew in every run, so a change
@@ -175,7 +175,7 @@ It runs:
 - **by `workflow_dispatch` with `pr`,** for any pull request, the same way:
 
   ```sh
-  gh api -X POST repos/Amadeus-cyf/redis-simple/actions/workflows/benchmark.yml/dispatches \
+  gh api -X POST repos/Amadeus-cyf/erukv/actions/workflows/benchmark.yml/dispatches \
     -f ref=main -f 'inputs[pr]=<number>'
   ```
 

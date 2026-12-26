@@ -16,7 +16,7 @@
 #include "utils/strings.h"
 #include "utils/time.h"
 
-namespace redis_simple::commands::string {
+namespace erukv::commands::string {
 void HandleGet(Client* const client) {
   const auto [object, wrong_type] = LookupTyped(
       client->Db(), client->Args()[0], db::RedisObject::ObjectType::kString);
@@ -406,4 +406,4 @@ void HandleMSet(Client* const client) {
   client->MarkModified(static_cast<int64_t>(args.size() / 2));
   client->AddReply(reply::kOk);
 }
-}  // namespace redis_simple::commands::string
+}  // namespace erukv::commands::string

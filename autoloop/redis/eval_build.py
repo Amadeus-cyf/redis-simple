@@ -5,8 +5,10 @@ import os
 import re
 import subprocess
 
+from eval_commands import name
+
 # The container that builds and runs the server of an edit task.
-IMAGE = "redis-simple-edit-check"
+IMAGE = "erukv-edit-check"
 DOCKERFILE = """\
 FROM ubuntu:26.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
@@ -16,7 +18,6 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install \\
 WORKLOADS = ("small-mix", "pipelined-get", "unpipelined", "large-values",
              "mid-values", "collections", "aof-writes", "key-expiry",
              "rdb-save-load", "aof-load", "list-edits", "held-out")
-SERVER = "redis_simple"          # the target, and its binary's name
 
 
 def jobs():
@@ -26,21 +27,22 @@ def jobs():
 def release(run, tree, log):
     """Builds the server as it is measured, and whether it did."""
     return (run(["cmake", "--preset", "release",
-                 "-DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON"],
+                 f"-D{name(tree).upper()}_HASH_SEED_FROM_ENVIRONMENT=ON"],
                 tree, log)[0] and
             run(["cmake", "--build", "--preset", "release", "--target",
-                 SERVER, "--parallel", jobs()], tree, log)[0])
+                 name(tree), "--parallel", jobs()], tree, log)[0])
 
 
 def count(run, scripts, tree, log, workloads):
     """{workload: instructions} of release()'s server in `tree`, measured by
     the scripts of the checkout `scripts`."""
+    server = name(tree)
     done, output = run(
         [os.path.join(scripts, "scripts", "measure", "profile_server.sh"),
          "-w", ",".join(workloads),
-         os.path.join(tree, "build", "release", SERVER)], tree, log,
-        env=dict(os.environ, REDIS_SIMPLE_HASH_SEED="1", MEASURE_SEED="1",
-                 HELD_OUT_SEED="1"))
+         os.path.join(tree, "build", "release", server)], tree, log,
+        env={**os.environ, f"{server.upper()}_HASH_SEED": "1",
+             "MEASURE_SEED": "1", "HELD_OUT_SEED": "1"})
     return parse_profile(output) if done else {}
 
 
@@ -62,9 +64,10 @@ def tests(run, tree, log):
 
 def again(source):
     """Builds the server in a configured checkout, and its path."""
-    subprocess.run(["cmake", "--build", source / "build", "--target", SERVER,
+    server = name(source)
+    subprocess.run(["cmake", "--build", source / "build", "--target", server,
                     "-j", "8"], check=True, stdout=subprocess.DEVNULL)
-    return source / "build" / SERVER
+    return source / "build" / server
 
 
 def parse_profile(text):

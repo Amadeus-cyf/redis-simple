@@ -1,10 +1,10 @@
-#ifndef REDIS_SIMPLE_EVENT_LOOP_EVENT_POLLER_H_
-#define REDIS_SIMPLE_EVENT_LOOP_EVENT_POLLER_H_
+#ifndef ERUKV_EVENT_LOOP_EVENT_POLLER_H_
+#define ERUKV_EVENT_LOOP_EVENT_POLLER_H_
 
 #include <ctime>
 #include <vector>
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 // A descriptor and the EventFlag bits (kReadable, kWritable) ready on it.
 struct ReadyEvent {
   int fd;
@@ -25,6 +25,6 @@ class EventPoller {
       struct timespec* timeout_spec) = 0;
   virtual ~EventPoller() = default;
 };
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop
 
-#endif  // REDIS_SIMPLE_EVENT_LOOP_EVENT_POLLER_H_
+#endif  // ERUKV_EVENT_LOOP_EVENT_POLLER_H_

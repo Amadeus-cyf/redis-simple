@@ -17,7 +17,7 @@
 #include "utils/check.h"
 #include "utils/floats.h"
 
-namespace redis_simple::reply {
+namespace erukv::reply {
 namespace {
 constexpr std::string_view kCrlf = "\r\n";
 constexpr char kStringPrefix = '+';
@@ -244,4 +244,4 @@ std::string FromSetHeader(size_t size, ProtocolVersion protocol) {
   AppendSizeLine(kSetPrefix, size, &reply);
   return reply;
 }
-}  // namespace redis_simple::reply
+}  // namespace erukv::reply

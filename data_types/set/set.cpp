@@ -14,7 +14,7 @@
 #include "utils/integers.h"
 #include "utils/strings.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 Set::Set()
     : intset_(nullptr),
       listpack_(containers::Listpack::Unallocated()),
@@ -267,4 +267,4 @@ void Set::ConvertListpackToDict(size_t capacity) {
   listpack_.Release();
 }
 
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

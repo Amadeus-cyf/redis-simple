@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_SERVER_OPTIONS_H_
-#define REDIS_SIMPLE_SERVER_SERVER_OPTIONS_H_
+#ifndef ERUKV_SERVER_SERVER_OPTIONS_H_
+#define ERUKV_SERVER_SERVER_OPTIONS_H_
 
 #include <string>
 #include <string_view>
@@ -7,7 +7,7 @@
 #include "server/aof/aof.h"
 #include "server/rdb/rdb.h"
 
-namespace redis_simple {
+namespace erukv {
 struct ServerOptions {
   std::string bind_address{"127.0.0.1"};
   int port{8080};
@@ -46,6 +46,6 @@ struct OptionsResult {
 // Stops at the first --help or -h (kHelp) or invalid option (kError).
 OptionsResult ParseServerOptions(int argc, const char* const* argv);
 std::string_view ServerUsage();
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_SERVER_OPTIONS_H_
+#endif  // ERUKV_SERVER_SERVER_OPTIONS_H_

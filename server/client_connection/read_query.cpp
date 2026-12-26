@@ -8,7 +8,7 @@
 #include "server/client_connection/write_reply.h"
 #include "server/server.h"
 
-namespace redis_simple::client_connection {
+namespace erukv::client_connection {
 namespace {
 void ReadQuery(Server* const server, Client* const client) {
   connection::Connection* const connection = client->Connection();
@@ -44,4 +44,4 @@ connection::ConnectionCallback CreateReadQueryCallback(Server* const server,
     ReadQuery(server, client);
   };
 }
-}  // namespace redis_simple::client_connection
+}  // namespace erukv::client_connection

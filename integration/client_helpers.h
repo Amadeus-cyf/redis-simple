@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_INTEGRATION_CLIENT_HELPERS_H_
-#define REDIS_SIMPLE_INTEGRATION_CLIENT_HELPERS_H_
+#ifndef ERUKV_INTEGRATION_CLIENT_HELPERS_H_
+#define ERUKV_INTEGRATION_CLIENT_HELPERS_H_
 
 #include <cstddef>
 #include <sstream>
@@ -12,7 +12,7 @@
 
 // Helpers the command integration tests share. Each test is its own
 // executable, so these are inline.
-namespace redis_simple::integration {
+namespace erukv::integration {
 // A request as the client sends it, and the reply text it must produce.
 struct Case {
   std::string command;
@@ -90,6 +90,6 @@ inline bool ExpectLines(
   }
   return true;
 }
-}  // namespace redis_simple::integration
+}  // namespace erukv::integration
 
-#endif  // REDIS_SIMPLE_INTEGRATION_CLIENT_HELPERS_H_
+#endif  // ERUKV_INTEGRATION_CLIENT_HELPERS_H_

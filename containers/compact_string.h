@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_COMPACT_STRING_H_
-#define REDIS_SIMPLE_CONTAINERS_COMPACT_STRING_H_
+#ifndef ERUKV_CONTAINERS_COMPACT_STRING_H_
+#define ERUKV_CONTAINERS_COMPACT_STRING_H_
 
 #include <array>
 #include <cstddef>
@@ -7,7 +7,7 @@
 #include <cstring>
 #include <string_view>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // A byte string in 16 bytes, half a std::string: up to kInlineCapacity bytes
 // are stored in the object, and longer ones in a single heap block of exactly
 // their length. It holds values that are written whole and read as views,
@@ -97,6 +97,6 @@ class CompactString {
   alignas(8) std::array<char, 16> storage_{};
 };
 static_assert(sizeof(CompactString) == 16);
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_COMPACT_STRING_H_
+#endif  // ERUKV_CONTAINERS_COMPACT_STRING_H_

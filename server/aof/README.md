@@ -3,14 +3,14 @@
 How the server writes, rewrites, and loads its append-only file (AOF). It
 follows Redis 8.12's multi-part AOF (`src/aof.c`), and each server loads the
 other's files, with the base in either of Redis' formats. `docs/design.md`
-covers the code, and `redis_simple --help` lists the options.
+covers the code, and `erukv --help` lists the options.
 
 ## Enabling
 
 Off by default. Enable it with Redis' options:
 
 ```sh
-./build/debug/redis_simple --appendonly yes \
+./build/debug/erukv --appendonly yes \
   --appenddirname appendonlydir --appendfilename appendonly.aof \
   --appendfsync everysec \
   --auto-aof-rewrite-min-size 67108864 \

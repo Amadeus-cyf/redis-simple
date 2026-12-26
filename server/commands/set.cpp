@@ -20,7 +20,7 @@
 #include "server/reply.h"
 #include "utils/check.h"
 
-namespace redis_simple::commands::set {
+namespace erukv::commands::set {
 void HandleSAdd(Client* const client) {
   const commands::CommandArgs& args = client->Args();
   const auto [object, created, wrong_type] = LookupOrCreateTyped(
@@ -56,7 +56,7 @@ void HandleSCard(Client* const client) {
 }
 
 namespace {
-using ::redis_simple::data_types::Set;
+using ::erukv::data_types::Set;
 
 enum class SetLookupStatus : std::uint8_t {
   kOk,
@@ -341,4 +341,4 @@ void HandleSScan(Client* const client) {
   }
   std::move(reply).Send(client, next_cursor);
 }
-}  // namespace redis_simple::commands::set
+}  // namespace erukv::commands::set

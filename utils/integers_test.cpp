@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 TEST(IntegersTest, CountsDecimalDigitsAtBoundaries) {
   EXPECT_EQ(Digits10(0), 1);
   EXPECT_EQ(Digits10(9), 1);
@@ -15,4 +15,4 @@ TEST(IntegersTest, CountsDecimalDigitsAtBoundaries) {
   EXPECT_EQ(Digits10(1000000000000ULL), 13);
   EXPECT_EQ(Digits10(18446744073709551615ULL), 20);
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

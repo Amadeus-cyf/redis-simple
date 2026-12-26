@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_UTILS_SIPHASH_H_
-#define REDIS_SIMPLE_UTILS_SIPHASH_H_
+#ifndef ERUKV_UTILS_SIPHASH_H_
+#define ERUKV_UTILS_SIPHASH_H_
 
 #include <array>
 #include <bit>
@@ -9,7 +9,7 @@
 #include <span>
 #include <string_view>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 using SipHashKey = std::array<uint8_t, 16>;
 
 namespace siphash_internal {
@@ -153,6 +153,6 @@ const SipHashKey& HashSeed();
       siphash_internal::KeyedState(HashSeed());
   return siphash_internal::HashFrom<1, 2>(kSeededState, data);
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_SIPHASH_H_
+#endif  // ERUKV_UTILS_SIPHASH_H_

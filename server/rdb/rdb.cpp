@@ -23,7 +23,7 @@
 #include "utils/posix.h"
 #include "utils/time.h"
 
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 namespace {
 // After a failed background save, save points and scheduled saves wait this
 // long before trying again (Redis' CONFIG_BGSAVE_RETRY_DELAY).
@@ -323,4 +323,4 @@ RdbState Rdb::State() const {
       .last_load_keys_loaded = last_load_keys_loaded_,
   };
 }
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb

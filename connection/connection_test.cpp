@@ -15,7 +15,7 @@
 
 #include "tcp/tcp.h"
 
-namespace redis_simple::connection {
+namespace erukv::connection {
 namespace {
 class ScopedFd {
  public:
@@ -155,4 +155,4 @@ TEST(ConnectionTest, WriteVectorSendsAllBlocks) {
   EXPECT_EQ(std::string_view(received.data(), received.size()),
             "first-second-third");
 }
-}  // namespace redis_simple::connection
+}  // namespace erukv::connection
