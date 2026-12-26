@@ -795,7 +795,7 @@ Before committing, run the relevant build and tests.
   `REVIEW_PUBLISH_TOKEN`. It validates the original plan and rechecks the
   head, discussion and gates before posting a comment review. Keep
   `review-fix/claude_review.py` and the shared publication checks in
-  `review-fix/codex_review.py` covered together. No reviewer runs PR code.
+  `review-fix/review_publish.py` covered together. No reviewer runs PR code.
 - A rejected Claude quota pauses Claude until the reported reset
   (`autoloop/engine/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
@@ -837,11 +837,11 @@ Before committing, run the relevant build and tests.
   Only the publisher gets its collaborator token. It never checks out the
   proposal, runs code from it, approves, force-pushes or merges. Keep the
   path and mode checks in `codex_implement.py` and the review gates in
-  `codex_review.py` covered by offline tests.
-- The optional private worker lives in a separate private repository.
-  Keep its template outside `.github/workflows/` here. Never expose a
-  Codex login to a public runner or let an incomplete worker setup start
-  an API call. Keep its result subject to the same publisher checks.
+  `review_publish.py` covered by offline tests.
+- Keep Codex-specific policy, prompts, tests and the private workflow
+  template in `autoloop/codex/`. Only the dedicated private runner may
+  use the ChatGPT login. Never expose it to a public runner. Keep the
+  publisher and its credentials separate from the worker.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
   runs with known answers (`autoloop/redis/eval_judge.py`, records in
   `autoloop/redis/eval/`), with `main`'s records and script against
@@ -956,7 +956,7 @@ Before committing, run the relevant build and tests.
   They give no step once the pull request had every review it gets, or on a
   draft that is not the fix agent's to mark ready. The review agent judges
   without them: a read-only review's context leaves out the scorecard and
-  the fix agent's answer (`codex_review.trusted`), and `auto-review.md` says
+  the fix agent's answer (`review_publish.trusted`), and `auto-review.md` says
   not to act on either. A review that runs when they come is still posted
   (`review_step.without_flags`).
   Both definitions say the same of the evaluations' comments: keep that

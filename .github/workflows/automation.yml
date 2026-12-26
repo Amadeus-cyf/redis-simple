@@ -18,8 +18,6 @@ on:
         required: false
       CODEX_WORKER_TOKEN:
         required: false
-      OPENAI_API_KEY:
-        required: false
       REVIEW_PUBLISH_TOKEN:
         required: false
     inputs:
@@ -44,8 +42,8 @@ on:
 # which reads the run log, and Record, which appends to it, wait for each
 # other (the state group below), so a research agent and the review and
 # fix agents work side by side, as the owner chose. A run's agents count
-# toward the shared caps from its Record, so the other loop can start one
-# agent more than a cap while both run. The queue keeps every waiting job.
+# toward the shared caps from its Record. The private worker also reserves
+# each Codex start under the shared cap before invoking the CLI.
 
 permissions: {}
 
@@ -113,7 +111,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
-          CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_FALLBACK_LIMIT || '' }}
+          # A cap left over from before the private worker must not opt in.
+          CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_WORKER_REPO != '' && vars.CODEX_WORKER_SHA != '' && vars.CODEX_FALLBACK_LIMIT || '' }}
           # The owner turns read-only reviews on once REVIEW_PUBLISH_TOKEN
           # exists; until then the review agent runs as an agent job.
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
@@ -144,7 +143,7 @@ jobs:
           python3 autoloop/engine/coordinator.py decide --state state --out plan
           python3 autoloop/engine/review-fix/claude_review.py route plan
           if [[ -n "$CODEX_FALLBACK_LIMIT" ]]; then
-            python3 autoloop/engine/codex_fallback.py digest plan >> "$GITHUB_OUTPUT"
+            python3 autoloop/codex/codex_fallback.py digest plan >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v7
         with:
@@ -727,12 +726,15 @@ jobs:
           ANSWER: ${{ needs.reviewer.outputs.answer }}
         run: python3 autoloop/engine/review-fix/claude_review.py publish "$RUNNER_TEMP/plan"
 
-  # Only the main checkout supplies tools. Reviews inspect PR objects
-  # read-only. Implementation runs work in a disposable checkout.
+  # Trusted main prepares a request. Only the private worker runs Codex.
   codex:
     name: Codex fallback
     needs: decide
     if: needs.decide.outputs.codex == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    # Wait before preparing the assignment or starting the dispatch timeout.
+    concurrency:
+      group: private-codex-worker
+      queue: max
     timeout-minutes: 120
     environment:
       name: agents
@@ -746,60 +748,42 @@ jobs:
       pull-requests: read
       statuses: read
     outputs:
-      answer: ${{ steps.worker.outputs.answer || steps.review.outputs.final-message }}
+      answer: ${{ steps.worker.outputs.answer }}
       snapshot: ${{ steps.prepare.outputs.snapshot }}
       edit: ${{ steps.prepare.outputs.edit }}
-      stale: ${{ steps.prepare.outputs.stale }}
+      stale: ${{ steps.prepare.outputs.stale || steps.worker.outputs.stale }}
     steps:
+      - name: Check the private worker and publisher credentials
+        env:
+          WORKER: ${{ secrets.CODEX_WORKER_TOKEN != '' }}
+          PUBLISHER: ${{ secrets.CODEX_PUBLISH_TOKEN != '' }}
+        run: |
+          [[ "$WORKER" == true ]] || { echo "::error::Missing private Codex worker token"; exit 1; }
+          [[ "$PUBLISHER" == true ]] || { echo "::error::Missing Codex publisher"; exit 1; }
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-          submodules: true
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: plan
           path: ${{ runner.temp }}/plan
-      # Any private setting selects the private path. A partial setup
-      # must never fall through to a billable API request.
-      - name: Select the configured Codex backend
-        id: backend
-        env:
-          PRIVATE: ${{ vars.CODEX_WORKER_REPO != '' || vars.CODEX_WORKER_SHA != '' || secrets.CODEX_WORKER_TOKEN != '' }}
-          PRIVATE_READY: ${{ vars.CODEX_WORKER_REPO != '' && vars.CODEX_WORKER_SHA != '' && secrets.CODEX_WORKER_TOKEN != '' }}
-          API_READY: ${{ secrets.OPENAI_API_KEY != '' }}
-          PUBLISHER: ${{ secrets.CODEX_PUBLISH_TOKEN != '' }}
-        run: |
-          if [[ "$PRIVATE" == true ]]; then
-            [[ "$PRIVATE_READY" == true ]] || { echo "::error::Incomplete private Codex worker"; exit 1; }
-          else
-            [[ "$API_READY" == true ]] || { echo "::error::Missing Codex API key"; exit 1; }
-          fi
-          [[ "$PUBLISHER" == true ]] || { echo "::error::Missing Codex publisher"; exit 1; }
-          echo "private=$PRIVATE" >> "$GITHUB_OUTPUT"
-      - name: Install implementation tools from main
-        if: >-
-          steps.backend.outputs.private == 'false' &&
-          (needs.decide.outputs.agent == 'auto-research' || needs.decide.outputs.agent == 'auto-fix')
-        run: |
-          scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
-          sudo apt-get update -q && sudo apt-get install -y -q valgrind
       - name: Recheck eligibility and prepare the task
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
-        run: python3 autoloop/engine/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
+        run: python3 autoloop/codex/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
       - name: Bind the private assignment to this run
-        if: steps.backend.outputs.private == 'true' && steps.prepare.outputs.stale != 'true'
+        if: steps.prepare.outputs.stale != 'true'
         env:
           PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
           EDIT: ${{ steps.prepare.outputs.edit }}
           CODEX_WORKER_SHA: ${{ vars.CODEX_WORKER_SHA }}
-        run: python3 autoloop/engine/private_codex.py request
+        run: python3 autoloop/codex/private_codex.py request
       - uses: actions/upload-artifact@v7
-        if: steps.backend.outputs.private == 'true' && steps.prepare.outputs.stale != 'true'
+        if: steps.prepare.outputs.stale != 'true'
         with:
           name: codex-request
           path: codex-request.json
@@ -807,32 +791,13 @@ jobs:
           retention-days: 1
       - name: Wait for the pinned private worker
         id: worker
-        if: steps.backend.outputs.private == 'true' && steps.prepare.outputs.stale != 'true'
+        if: steps.prepare.outputs.stale != 'true'
         env:
           GH_TOKEN: ${{ secrets.CODEX_WORKER_TOKEN }}
           CODEX_WORKER_REPO: ${{ vars.CODEX_WORKER_REPO }}
-        run: python3 autoloop/engine/private_codex.py dispatch
-      - name: Run without publishing credentials
-        id: review
-        if: steps.prepare.outputs.stale != 'true' && steps.backend.outputs.private == 'false'
-        uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11  # v1.16
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          prompt-file: codex-prompt.md
-          output-schema-file: codex-schema.json
-          sandbox: ${{ steps.prepare.outputs.edit == 'true' && 'workspace-write' || 'read-only' }}
-          safety-strategy: drop-sudo
-          allow-bot-users: 'github-actions[bot],claude[bot]'
-
-      - name: Export the proposed change as data
-        if: steps.backend.outputs.private == 'false' && steps.prepare.outputs.edit == 'true'
-        env:
-          BASE: ${{ steps.prepare.outputs.base }}
-        run: |
-          git -C candidate add -A -- . ':!third_party'
-          git -C candidate diff --cached --no-ext-diff --no-textconv --no-renames --binary "$BASE" > "$RUNNER_TEMP/change.patch"
+        run: python3 autoloop/codex/private_codex.py dispatch
       - uses: actions/upload-artifact@v7
-        if: steps.prepare.outputs.edit == 'true'
+        if: steps.prepare.outputs.edit == 'true' && steps.worker.outputs.stale != 'true'
         with:
           name: proposed-change
           path: ${{ runner.temp }}/change.patch
@@ -881,7 +846,7 @@ jobs:
           PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
           ANSWER: ${{ needs.codex.outputs.answer }}
           SNAPSHOT: ${{ needs.codex.outputs.snapshot }}
-        run: python3 autoloop/engine/codex_fallback.py publish "${RUNNER_TEMP}/plan"
+        run: python3 autoloop/codex/codex_fallback.py publish "${RUNNER_TEMP}/plan"
 
   record:
     name: Record

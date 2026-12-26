@@ -28,7 +28,8 @@ DONE = dict(head_branch="main", status="completed", run_attempt=1,
 
 def task(**changes):
     row = dict(source=SOURCE, main=MAIN, base=MAIN, loop="review", worker=PIN,
-               edit=False, run=42, expires=int(time.time()) + 3600, plan="a" * 64,
+               edit=False, run=42, pr=None, key="step", limit=1,
+               expires=int(time.time()) + 3600, plan="a" * 64,
                finds={}, schema="{}", context="{}", prompt="Check the assignment")
     return bridge.encode({**row, **changes})
 
@@ -76,25 +77,59 @@ class HandoffTest(unittest.TestCase):
                 bridge.dispatch(task(), WORKER)
 
     def test_worker_requires_a_live_main_run_and_a_matching_artifact(self):
+        valid = task()
         for state in (dict(RUN, head_branch="pr"), dict(RUN, status="completed"),
                       dict(RUN, head_repository={"full_name": "stranger/project"}),
                       dict(RUN, event="pull_request"), dict(RUN, run_attempt=2),
                       dict(RUN, path=".github/workflows/ci.yml")):
             with patch.object(bridge, "api", return_value=state), \
-                    patch.object(bridge, "download", return_value=task()), \
+                    patch.object(bridge, "download", return_value=valid), \
                     self.assertRaises(ValueError):
-                bridge.receive(SOURCE, "42", digest(task()), PIN)
+                bridge.receive(SOURCE, "42", digest(valid), PIN)
         for raw in (task(run=41), task(worker=MAIN), task(expires=0),
                     task(main=PIN), task(source="other/project"), task(loop="research")):
             with patch.object(bridge, "api", return_value=RUN), \
                     patch.object(bridge, "download", return_value=raw), \
                     self.assertRaises(ValueError):
                 bridge.receive(SOURCE, "42", digest(raw), PIN)
-        for head, key in ((MAIN, "bad"), (PIN, digest(task()))):
+        for head, key in ((MAIN, "bad"), (PIN, digest(valid))):
             with patch.object(bridge, "api", side_effect=[RUN, {"sha": head}]), \
-                    patch.object(bridge, "download", return_value=task()), \
+                    patch.object(bridge, "download", return_value=valid), \
                     self.assertRaises(ValueError):
                 bridge.receive(SOURCE, "42", key, PIN)
+
+    def test_recheck_after_worker_wait_skips_changed_pull_requests(self):
+        assignment = json.loads(task(pr=12, branch="feature", draft=False, base=PIN))
+        head = dict(sha=PIN, ref="feature", repo={"full_name": SOURCE})
+        base = dict(sha=MAIN, ref="main")
+        pull = dict(head=head, base=base, draft=False, state="open", labels=[{"name": "auto-loop"}])
+        with patch.object(bridge, "api", side_effect=[RUN, {"sha": MAIN}, pull]) as api:
+            bridge.check_source(assignment)
+        api.assert_called_with(SOURCE + "/pulls/12")
+        for change in (dict(labels=[]), dict(state="closed"), dict(draft=True),
+                       dict(head=dict(head, sha=MAIN)), dict(head=dict(head, repo=None)),
+                       dict(base=dict(base, ref="elsewhere"))):
+            with patch.object(bridge, "api", side_effect=[RUN, {"sha": MAIN}, dict(pull, **change)]), \
+                    self.assertRaises(bridge.Stale):
+                bridge.check_source(assignment)
+        stale = bridge.encode(dict(request="same", stale=True))
+        with self.assertRaises(bridge.Stale):
+            bridge.check_result(stale, "same", True)
+        with self.assertRaisesRegex(ValueError, "wrong worker result"):
+            bridge.check_result(stale, "different", False)
+
+    def test_both_loops_share_the_start_limit_even_before_record(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            first = json.loads(task())
+            second = dict(first, run=43, loop="research", key="other")
+            bridge.reserve(home, first)
+            for blocked in (second, dict(second, key="step", limit=2),
+                            dict(second, run=42, limit=2)):
+                with self.assertRaises(bridge.Stale):
+                    bridge.reserve(home, blocked)
+            with patch.object(time, "time", return_value=time.time() + 86400):
+                bridge.reserve(home, dict(second, expires=time.time() + 10))
 
     def test_archive_and_reply_limits(self):
         payload = {"request": "same", "patch": "", "answer": {}}
@@ -118,23 +153,49 @@ class HandoffTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         bridge.download(WORKER, 1, "codex-result")
 
-    def test_account_is_private_and_api_cannot_run_on_the_private_route(self):
+    def test_both_loops_use_only_the_private_worker(self):
         root = Path(__file__).resolve().parents[2]
-        template = (root / "autoloop/engine/private-codex.yml.example").read_text()
+        template = Path(__file__).with_name("private-codex.yml.example").read_text()
+        workflows = root / ".github/workflows"
+        workflow = (workflows / "automation.yml").read_text()
+        callers = [(workflows / path).read_text() for path in bridge.LOOPS.values()]
+        for text in [*callers, workflow, template]:
+            for forbidden in ("OPENAI_API_KEY", "CODEX_API_KEY", "openai/codex-action",
+                              "openai-api-key", "api.openai.com"):
+                self.assertNotIn(forbidden, text)
         for guard in ("github.event.repository.private", "github.actor == vars.DISPATCH_ACTOR",
                       "github.sha == inputs.worker", "github.run_attempt == 1",
                       "github.ref == 'refs/heads/main'", "queue: max"):
             self.assertIn(guard, template)
-        for forbidden in ("OPENAI_API_KEY", "CODEX_PUBLISH_TOKEN", "pull_request:", "push:"):
+        for forbidden in ("CODEX_PUBLISH_TOKEN", "pull_request:", "push:"):
             self.assertNotIn(forbidden, template)
-        workflow = (root / ".github/workflows/automation.yml").read_text()
         model = workflow.split("\n  codex:\n")[1].split("\n  publish:\n")[0]
         self.assertNotIn("self-hosted", model)
         self.assertNotIn("CODEX_HOME", model)
-        self.assertIn("steps.prepare.outputs.stale != 'true' && "
-                      "steps.backend.outputs.private == 'false'\n        uses: openai/codex-action", model)
+        limit = workflow.split("CODEX_FALLBACK_LIMIT: ", 1)[1].splitlines()[0]
+        for setting in ("CODEX_WORKER_REPO", "CODEX_WORKER_SHA"):
+            self.assertIn(f"vars.{setting} != '' &&", limit)
+        self.assertIn("answer: $" + "{{ steps.worker.outputs.answer }}", model)
+        self.assertIn("steps.prepare.outputs.stale || steps.worker.outputs.stale", model)
+        self.assertIn("group: private-codex-worker", model)
+        self.assertIn("autoloop/codex/private_codex.py dispatch", model)
+        self.assertEqual(model.count("if: steps.prepare.outputs.stale != 'true'"), 3)
         self.assertIn("GH_TOKEN: $" + "{{ secrets.CODEX_WORKER_TOKEN }}", model)
         self.assertNotIn("CODEX_WORKER_TOKEN", workflow.split("\n  publish:\n")[1])
+
+    def test_wrong_login_never_starts_codex_exec(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            home = Path(tmp) / "home"
+            root.mkdir()
+            home.mkdir()
+            for message in (b"Logged in using an API key", b"Sign in with ChatGPT", b""):
+                status = subprocess.CompletedProcess([], 0, b"", message)
+                with patch.object(subprocess, "run", return_value=status) as run, \
+                        self.assertRaisesRegex(ValueError, "account sign-in required"):
+                    bridge.model(root, root / "source", {}, home)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_args.args[0], ["codex", "login", "status"])
 
     def test_real_checkout_edit_and_read_only_round_trip_with_fake_codex(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -153,11 +214,26 @@ class HandoffTest(unittest.TestCase):
             fake = root / "codex"
             fake.write_text("""#!/bin/sh
 set -eu
-test -z "${GH_TOKEN:-}${OPENAI_API_KEY:-}${CODEX_PUBLISH_TOKEN:-}"
+test -z "${GH_TOKEN:-}${OPENAI_API_KEY:-}${CODEX_API_KEY:-}${CODEX_PUBLISH_TOKEN:-}"
 if [ "$1" = login ]; then echo "Logged in using ChatGPT"; exit; fi
 test "$1 $2 $3" = '-a never exec'
+for feature in apps plugins remote_plugin multi_agent image_generation; do
+    case " $* " in
+        *" -c features.$feature=false "*) ;;
+        *) exit 1 ;;
+    esac
+done
+case " $* " in
+    *' -c forced_login_method="chatgpt" '*) ;;
+    *) exit 1 ;;
+esac
 test -f source/review-context.json
-if [ -d source/candidate ]; then echo after >source/candidate/file.txt; fi
+if [ -d source/candidate ]; then
+    test -f source/finds/saved.patch
+    echo after >source/candidate/file.txt
+else
+    test ! -d source/finds
+fi
 while [ "$1" != --output-last-message ]; do shift; done
 echo '{"body":"proposal"}' >"$2"
 """)
@@ -169,25 +245,47 @@ echo '{"body":"proposal"}' >"$2"
                        GITHUB_ACTOR="owner", DISPATCH_ACTOR="owner", WORKER=PIN,
                        PRIVATE_REPOSITORY="true", GITHUB_EVENT_NAME="workflow_dispatch",
                        SOURCE=SOURCE, SOURCE_RUN="42", CODEX_HOME=str(root / "home"),
-                       GH_TOKEN="dummy", OPENAI_API_KEY="dummy", CODEX_PUBLISH_TOKEN="dummy",
+                       GH_TOKEN="dummy", OPENAI_API_KEY="dummy", CODEX_API_KEY="dummy",
+                       CODEX_PUBLISH_TOKEN="dummy",
                        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="url." + str(origin) + ".insteadOf",
                        GIT_CONFIG_VALUE_0="https://github.com/" + SOURCE + ".git")
             old = os.getcwd()
             try:
                 os.chdir(root)
-                for loop, edit in (("research", True), ("review", False)):
-                    plan = dict(main=head, head=None, loop=loop, provider="codex", mode="live",
-                                ref="main", claude_reset=int(time.time()) + 3600)
+                Path("plan/finds").mkdir()
+                Path("plan/finds/saved.patch").write_text("experiment")
+                for run, (loop, edit) in enumerate((("research", True), ("review", False)), 42):
+                    plan = dict(main=head, head=None if edit else head, pr=None if edit else 8,
+                                loop=loop, provider="codex",
+                                key=loop, codex_limit=2, mode="live", ref="main",
+                                claude_reset=int(time.time()) + 3600)
                     (root / "plan/plan.json").write_bytes(bridge.encode(plan))
+                    step = {} if edit else dict(action="review", branch="auto/example", draft=False)
+                    (root / "plan/decision.json").write_bytes(bridge.encode(step))
                     for filename in ("codex-prompt.md", "review-context.json", "codex-schema.json"):
                         Path(filename).write_text("{}")
+                    env.update(GITHUB_RUN_ID=str(run), SOURCE_RUN=str(run))
                     with patch.dict(os.environ, dict(env, EDIT=str(edit).lower()), clear=True):
                         bridge.request(root / "plan")
                         raw = Path("codex-request.json").read_bytes()
                         self.assertNotIn(b"dummy", raw)
                         state = dict(RUN, head_sha=head, path=".github/workflows/" + bridge.LOOPS[loop])
+                        checks = [state, {"sha": head}]
+                        if not edit:
+                            checks.append(dict(state="open", draft=False, base=dict(ref="main", sha=head),
+                                               head=dict(ref=step["branch"], sha=head,
+                                                         repo={"full_name": SOURCE})))
+                        # Approval was valid, but the caller ended during clone.
                         with patch.dict(os.environ, GITHUB_SHA=PIN, REQUEST_HASH=digest(raw)), \
-                                patch.object(bridge, "api", side_effect=[state, {"sha": head}]), \
+                                patch.object(bridge, "api", side_effect=checks + [dict(state, status="completed")]), \
+                                patch.object(bridge, "download", return_value=raw), \
+                                patch.object(bridge, "reserve") as reserve:
+                            bridge.work()
+                            reserve.assert_not_called()
+                            self.assertEqual(json.loads(Path("codex-result.json").read_text()),
+                                             {"request": digest(raw), "stale": True})
+                        with patch.dict(os.environ, GITHUB_SHA=PIN, REQUEST_HASH=digest(raw)), \
+                                patch.object(bridge, "api", side_effect=checks * 2), \
                                 patch.object(bridge, "download", return_value=raw):
                             bridge.work()
                     answer, diff = bridge.check_result(Path("codex-result.json").read_bytes(),

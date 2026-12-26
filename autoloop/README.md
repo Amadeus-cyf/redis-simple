@@ -16,9 +16,10 @@
 | Folder | What it holds |
 | --- | --- |
 | [engine/](engine/loop_paths.py) | The loops for any repository: steps, limits, reviews, reports and evaluations. Its scripts never name Redis. |
+| [codex/](codex/README.md) | The optional fallback for both loops, its eligibility rules, private worker, publisher and offline tests. |
 | [redis/](redis/README.md) | What only this project knows: its facts and limits ([project.py](redis/project.py)), what its agents are told ([briefs.py](redis/briefs.py), [eval_briefs.py](redis/eval_briefs.py)), how it is built and measured ([eval_build.py](redis/eval_build.py)), the scripts that find work, and the evaluations' tasks. |
 
-The engine imports `project.py` and nothing else from `redis/`.
+The engine and Codex fallback import only `project.py` from `redis/`.
 [boundary_test.py](engine/boundary_test.py) checks both rules.
 
 **Who opened a PR** shows in its title and label:
@@ -152,9 +153,8 @@ label, quotas, and how to inspect a held step.
 
 Claude is the default. [Optional Codex fallback](operations.md#codex-fallback)
 can take one eligible step during a confirmed quota pause. It requires
-explicit configuration. Choose the API or a
-[private Codex worker](engine/private-codex.md). A missing report alone
-cannot trigger it.
+an explicit cap and a [private Codex worker](codex/README.md) signed
+in with ChatGPT. A missing report alone cannot trigger it.
 
 ### Safeguards
 
@@ -360,11 +360,12 @@ evaluations of an [improve PR](engine/auto-research/README.md#weekly-improvement
 ## Scripts
 
 Preview the queues without starting an agent. Both commands read GitHub.
-The last command runs offline, including both directories' tests.
+The three test suites run offline.
 
 ```sh
 python3 autoloop/engine/next_step.py --loop research --max-auto 2
 python3 autoloop/engine/next_step.py --loop review --max-auto 2 --alternatives 4
 python3 -m unittest discover -s autoloop/engine -p '*_test.py'
+python3 -m unittest discover -s autoloop/codex -p '*_test.py'
 python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 ```

@@ -59,7 +59,7 @@ TRIES = 2                         # runs that may fail for one of them
 RECENT = datetime.timedelta(days=7)
 ABOUT = "pull-request.md"         # the name its title and text are quoted by
 SECTION = re.compile(r"^## Review\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
-CODEX = re.compile(r"^Codex review\s*$", re.MULTILINE)  # codex_review.py's
+CODEX = re.compile(r"^Codex review\s*$", re.MULTILINE)  # review_publish.py's
 PLACE = re.compile(r"^`?([\w./-]+):([1-9]\d*)`?[\s:,–—-]+(?=\S)")
 NEAR = 3                          # lines a quote's number may be off by
 SERIOUS = ("must-fix", "should-fix")

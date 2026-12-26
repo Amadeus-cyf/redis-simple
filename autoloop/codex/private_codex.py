@@ -6,6 +6,7 @@ public runner registration, or write credential for the source repo.
 """
 
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -25,6 +26,15 @@ REQUEST = "codex-request"
 RESULT = "codex-result"
 LIMIT = 4 * 1024 * 1024
 PATCH = 512000
+
+
+class Stale(ValueError):
+    """A verified request that no longer needs a model start."""
+
+
+def current(condition):
+    if not condition:
+        raise Stale("assignment no longer due")
 
 
 def require(condition, reason):
@@ -85,12 +95,16 @@ def encode(data):
 
 def request(folder):
     plan = json.loads((folder / "plan.json").read_text())
+    step = json.loads((folder / "decision.json").read_text())
     env = os.environ
     require(plan["provider"] == "codex" and plan["mode"] == "live" and
             plan["ref"] == "main" and plan["main"] == env["GITHUB_SHA"] and
             plan["loop"] in LOOPS and env["GITHUB_RUN_ATTEMPT"] == "1" and
             env["GITHUB_REF"] == "refs/heads/main", "invalid source plan")
+    target = step["failure"] if step.get("action") == "fix-ci" else step
     payload = dict(source=repo(env["GITHUB_REPOSITORY"]), run=number(env["GITHUB_RUN_ID"]),
+                   pr=plan["pr"], branch=target.get("branch"), draft=target.get("draft"),
+                   key=plan["key"], limit=plan["codex_limit"],
                    main=sha(plan["main"]), base=sha(plan["head"] or plan["main"]),
                    loop=plan["loop"], edit=env["EDIT"] == "true",
                    expires=plan["claude_reset"], plan=env["PLAN_HASH"],
@@ -99,13 +113,15 @@ def request(folder):
                    schema=Path("codex-schema.json").read_text(),
                    context=Path("review-context.json").read_text())
     # Only the trusted main-side preparation creates these supporting files.
-    payload["finds"] = {p.name: p.read_text() for p in Path("finds").glob("*")
-                        if p.is_file() and not p.is_symlink()}
+    payload["finds"] = {p.name: p.read_text() for p in (folder / "finds").glob("*")
+                        if payload["edit"] and p.is_file() and not p.is_symlink()}
     Path(REQUEST + ".json").write_bytes(encode(payload))
 
 
 def check_result(raw, digest, edit):
     result = json.loads(raw)
+    if result == {"request": digest, "stale": True}:
+        raise Stale("worker skipped the assignment")
     require(set(result) == {"request", "answer", "patch"} and
             result["request"] == digest and isinstance(result["answer"], dict)
             and isinstance(result["patch"], str), "wrong worker result")
@@ -124,7 +140,7 @@ def dispatch(raw, worker, sleep=time.sleep):
             and api(target)["private"] is True, "expected a dedicated private repository")
     pin = sha(data["worker"])
     digest = hashlib.sha256(raw).hexdigest()
-    require(time.time() < data["expires"], "assignment expired")
+    current(time.time() < data["expires"])
     response = api(f"{target}/actions/workflows/{WORKFLOW}/dispatches", {
         "ref": "main", "inputs": {"source_run": str(data["run"]),
                                    "request_hash": digest, "worker": pin}})
@@ -142,30 +158,64 @@ def dispatch(raw, worker, sleep=time.sleep):
     raise TimeoutError("private worker did not finish")
 
 
-def receive(source, run, digest, pin):
-    """Accept only a current, first-attempt artifact from the designated loop."""
-    number(run)
-    repo(source)
+def check_source(task):
+    """Recheck after queueing and again after checkout, just before the CLI."""
+    source, run = repo(task["source"]), number(task["run"])
     state = api(f"{source}/actions/runs/{run}")
-    require(state["head_branch"] == "main" and state["status"] == "in_progress" and
+    require(state["head_branch"] == "main" and state["head_sha"] == sha(task["main"]) and
+            state["path"] == ".github/workflows/" + LOOPS[task["loop"]] and
             state["head_repository"]["full_name"] == source and
             state["run_attempt"] == 1 and state["event"] in {
                 "schedule", "workflow_dispatch", "workflow_run", "push", "issue_comment"},
             "source run is no longer eligible")
+    current(state["status"] == "in_progress" and time.time() < task["expires"])
+    current(task["main"] == api(source + "/commits/main")["sha"])
+    if task["pr"] is not None:
+        pull = api(f"{source}/pulls/{number(task['pr'])}")
+        head = pull["head"]
+        current(pull["state"] == "open" and pull["draft"] == task["draft"] and
+                pull["base"]["ref"] == "main" and pull["base"]["sha"] == task["main"] and
+                head["sha"] == task["base"] and head["ref"] == task["branch"] and
+                (head["repo"] or {}).get("full_name") == source and
+                (head["ref"].startswith("auto/") or
+                 any(label["name"] == "auto-loop" for label in pull["labels"])))
+
+
+def receive(source, run, digest, pin):
+    """Accept only a current, first-attempt artifact from the designated loop."""
+    number(run)
+    repo(source)
     raw = download(source, run, REQUEST)
     require(hashlib.sha256(raw).hexdigest() == digest, "assignment changed")
     task = json.loads(raw)
     require(task["source"] == source and task["run"] == int(run) and
-            task["worker"] == sha(pin) and task["expires"] > time.time() and
-            state["path"] == ".github/workflows/" + LOOPS[task["loop"]] and
-            state["head_sha"] == sha(task["main"]) == api(source + "/commits/main")["sha"],
-            "assignment does not match current main")
+            task["worker"] == sha(pin), "assignment does not match dispatch")
     sha(task["base"])
+    check_source(task)
     return task
+
+
+def reserve(home, task):
+    """Both loops may plan before either records. Reserve each actual start once."""
+    limit = task["limit"]
+    require(type(limit) is int and 1 <= limit <= 12, "invalid daily limit")
+    day = int((time.time() + 9 * 3600) // 86400)  # Asia/Tokyo
+    with (home / "autoloop-starts.jsonl").open("a+") as log:
+        fcntl.flock(log, fcntl.LOCK_EX)
+        log.seek(0)
+        starts = [json.loads(line) for line in log]
+        today = [row for row in starts if row["day"] == day]
+        current(len(today) < limit and all(row["key"] != task["key"] for row in today)
+                and all(row["run"] != task["run"] for row in starts))
+        current(time.time() < task["expires"])
+        print(json.dumps(dict(day=day, run=task["run"], key=task["key"])), file=log)
+        log.flush()
+        os.fsync(log.fileno())
 
 
 def git(path, *args):
     return subprocess.run(["git", "-C", path, "-c", "core.hooksPath=/dev/null", *args],
+                          env={k: v for k, v in os.environ.items() if k != "GH_TOKEN"},
                           check=True, capture_output=True, timeout=300).stdout
 
 
@@ -194,7 +244,8 @@ def model(root, source, task, home):
            "PATH": os.environ["PATH"], "LANG": "C.UTF-8"}
     status = subprocess.run(["codex", "login", "status"], env=env, cwd=root,
                             check=True, capture_output=True, timeout=30)
-    require(b"ChatGPT" in status.stdout + status.stderr, "account sign-in required")
+    require(b"Logged in using ChatGPT" in status.stdout + status.stderr,
+            "account sign-in required")
     (source / "review-context.json").write_text(task["context"])
     for name, value in task["finds"].items():
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name), "invalid find")
@@ -209,6 +260,10 @@ def model(root, source, task, home):
     table = ", ".join(json.dumps(k) + "=" + json.dumps(v) for k, v in rules.items())
     cmd = ["codex", "-a", "never", "exec", "--ignore-user-config", "--ignore-rules",
            "--strict-config", "--ephemeral", "--skip-git-repo-check",
+           "-c", 'forced_login_method="chatgpt"',
+           "-c", "features.apps=false", "-c", "features.plugins=false",
+           "-c", "features.remote_plugin=false", "-c", "features.multi_agent=false",
+           "-c", "features.image_generation=false",
            "-c", 'default_permissions="worker"',
            "-c", "permissions.worker.filesystem={" + table + "}",
            "-c", "permissions.worker.network.enabled=false",
@@ -219,7 +274,8 @@ def model(root, source, task, home):
               "Read any referenced plan/finds patches in source/finds/. "
               "Only source/candidate/ may be edited when assigned code work.\n"
               + task["prompt"])
-    require(time.time() < task["expires"], "expired before model start")
+    check_source(task)
+    reserve(home, task)
     subprocess.run(cmd, cwd=root, env=env, input=prompt.encode(), timeout=4500,
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     require(output.is_file() and not output.is_symlink() and
@@ -235,8 +291,15 @@ def work():
             and env["GITHUB_ACTOR"] == env["DISPATCH_ACTOR"], "untrusted worker run")
     digest = env["REQUEST_HASH"]
     require(Path(env["CODEX_HOME"]).is_absolute(), "CODEX_HOME must be an absolute path")
+    try:
+        response = propose(env, digest)
+    except Stale:
+        response = encode(dict(request=digest, stale=True))
+    (Path(env["RUNNER_TEMP"]) / (RESULT + ".json")).write_bytes(response)
+
+
+def propose(env, digest):
     task = receive(env["SOURCE"], env["SOURCE_RUN"], digest, env["WORKER"])
-    os.environ.pop("GH_TOKEN", None)
     with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as directory:
         root = Path(directory)
         source = checkout(root, task)
@@ -249,7 +312,7 @@ def work():
                         "--no-renames", "--binary", task["base"])
         response = encode(dict(request=digest, answer=answer, patch=patch.decode()))
         check_result(response, digest, task["edit"])
-        (root.parent / (RESULT + ".json")).write_bytes(response)
+        return response
 
 
 def main():
@@ -263,10 +326,14 @@ def main():
         request(temp / "plan")
     else:
         raw = Path(REQUEST + ".json").read_bytes()
-        answer, patch = dispatch(raw, os.environ["CODEX_WORKER_REPO"])
-        if json.loads(raw)["edit"]:
-            (temp / "change.patch").write_bytes(patch)
         with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
+            try:
+                answer, patch = dispatch(raw, os.environ["CODEX_WORKER_REPO"])
+            except Stale:
+                print("stale=true", file=outputs)
+                return
+            if json.loads(raw)["edit"]:
+                (temp / "change.patch").write_bytes(patch)
             print("answer=" + answer, file=outputs)
 
 

@@ -195,7 +195,7 @@ Do what `reason` says, on the same pull request, then mark it ready when
   4. Run the checks for what the merge touched (`pre-pr-check`): build and
      `ctest` for C++, and the unittest suites
      (`python3 -m unittest discover -s autoloop/engine -p '*_test.py'`,
-     the same for `autoloop/redis` and `scripts/measure`) for files under them.
+     the same for `autoloop/codex`, `autoloop/redis` and `scripts/measure`) for files under them.
   5. One merge commit, `Merge origin/<base> (<base sha7>): <the conflicted
      files>` (`none` when the merge was clean, as after GitHub moved it),
      with the attribution lines.

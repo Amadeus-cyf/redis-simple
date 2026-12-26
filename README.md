@@ -156,5 +156,5 @@ and benchmark follow-up. Only the owner merges.
 for experiment outcomes, review quality and resource use. Compare agent
 definitions with [known fixes, Redis features and upgrades](autoloop/README.md#evaluating-edits).
 The [optional Codex fallback](autoloop/README.md#codex-fallback)
-can continue work during a Claude quota pause using the API or a
-[dedicated private worker](autoloop/engine/private-codex.md).
+can continue work during a Claude quota pause using a
+[dedicated private worker](autoloop/codex/README.md).
