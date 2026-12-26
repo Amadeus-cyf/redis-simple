@@ -824,7 +824,7 @@ def run(
             if differences <= limit:
                 print(
                     f"{name} RESP{protocol} #{number}: {line}\n"
-                    f"  redis:  {expected!r}\n  simple: {actual!r}"
+                    f"  redis: {expected!r}\n  erukv: {actual!r}"
                 )
     return differences
 
@@ -869,7 +869,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         # Separate directories, so SAVE in each writes its own dump.rdb.
         reference_directory = os.path.join(directory, "redis")
-        test_directory = os.path.join(directory, "simple")
+        test_directory = os.path.join(directory, "erukv")
         os.mkdir(reference_directory)
         os.mkdir(test_directory)
         reference = start(

@@ -242,7 +242,7 @@ def main():
         servers = []
         for name, binary, port in (
             ("redis", args.redis_server, args.reference_port),
-            ("simple", args.binary, args.test_port),
+            ("erukv", args.binary, args.test_port),
         ):
             server_directory = os.path.join(directory, name)
             os.mkdir(server_directory)
@@ -256,8 +256,8 @@ def main():
                 if reference != test:
                     differences += 1
                     print(f"{case}")
-                    print(f"  redis:  {reference}")
-                    print(f"  simple: {test}")
+                    print(f"  redis: {reference}")
+                    print(f"  erukv: {test}")
             print(f"{len(CASES)} cases, {differences} differences")
             print("columns: replies, change count, WATCH failed, keyspace")
         finally:

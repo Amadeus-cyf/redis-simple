@@ -192,7 +192,7 @@ class Server:
 
 def start(kind, binary, port, directory):
     log = os.path.join(directory, f"{kind}-{port}.log")
-    if kind == "simple":
+    if kind == "erukv":
         command = [binary, "--port", str(port), "--dir", directory, "--save", ""]
     else:
         command = [binary, "--port", str(port), "--dir", directory, "--save", "",
@@ -238,19 +238,19 @@ def main():
     redis_server = shutil.which(args.redis_server)
     if redis_server is None:
         sys.exit(f"{args.redis_server} not found")
-    binaries = {"simple": os.path.abspath(args.binary), "redis": redis_server}
+    binaries = {"erukv": os.path.abspath(args.binary), "redis": redis_server}
     root = tempfile.mkdtemp(prefix="erukv_rdb_interop.")
     ok = True
     try:
-        ok &= run_direction("erukv -> redis-server", "simple", "redis",
+        ok &= run_direction("erukv -> redis-server", "erukv", "redis",
                             binaries, args.port, root)
-        ok &= run_direction("redis-server -> erukv", "redis", "simple",
+        ok &= run_direction("redis-server -> erukv", "redis", "erukv",
                             binaries, args.port, root)
         ok &= run_direction(
             "redis-server (no compression or checksum) -> erukv",
-            "redis", "simple", binaries, args.port, root,
+            "redis", "erukv", binaries, args.port, root,
             configure=[("rdbcompression", "no"), ("rdbchecksum", "no")])
-        ok &= run_direction("erukv -> erukv", "simple", "simple",
+        ok &= run_direction("erukv -> erukv", "erukv", "erukv",
                             binaries, args.port, root)
     finally:
         if args.keep:
