@@ -838,6 +838,10 @@ Before committing, run the relevant build and tests.
   proposal, runs code from it, approves, force-pushes or merges. Keep the
   path and mode checks in `codex_implement.py` and the review gates in
   `codex_review.py` covered by offline tests.
+- The optional private worker lives in a separate private repository.
+  Keep its template outside `.github/workflows/` here. Never expose a
+  Codex login to a public runner or let an incomplete worker setup start
+  an API call. Keep its result subject to the same publisher checks.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
   runs with known answers (`autoloop/redis/eval_judge.py`, records in
   `autoloop/redis/eval/`), with `main`'s records and script against

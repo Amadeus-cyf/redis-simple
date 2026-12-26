@@ -166,15 +166,16 @@ access to bypass a blocked publication. The cloud routine is separate.
 Claude remains the default. To let Codex take one eligible step per run
 during a confirmed Claude quota pause, use the following settings.
 
-1. In the existing main-only `agents` environment, set
-   `OPENAI_API_KEY` and `CODEX_PUBLISH_TOKEN`. The latter must identify a
+1. Choose the [private worker](engine/private-codex.md) or set
+   `OPENAI_API_KEY` in the main-only `agents` environment for the API.
+   Both routes require `CODEX_PUBLISH_TOKEN` there. It must identify a
    trusted collaborator. Scope it to this repository with read and write
    access to contents, issues and pull requests. Leave workflow writes off.
 2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
    to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
    value disables the fallback. The cap counts recorded attempts per Tokyo
-   day. OpenAI API usage is billed separately. Set spending controls on
-   the API project too.
+   day. API usage is billed separately. The private worker uses its own
+   Codex account allowance.
 3. Check Decide's provider and Record's outcome on the next live trigger.
    Dry runs, smoke tests, branch runs and reruns never start the fallback.
    A missing or invalid reset causes the usual 30-minute wait. At the
@@ -188,7 +189,7 @@ during a confirmed Claude quota pause, use the following settings.
 | Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
 
 - The model job uses the [Codex action](https://github.com/openai/codex-action)
-  without publishing credentials. Code work uses a disposable worktree.
+  or the private worker without publishing credentials. Code work uses a disposable worktree.
   Its report and patch are untrusted. The publisher runs main's scripts,
   checks the plan digest, repeats the decision and compares the PR context.
   A clean review must address prior blocking findings with evidence.

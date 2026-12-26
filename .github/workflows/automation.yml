@@ -16,6 +16,8 @@ on:
         required: false
       CODEX_PUBLISH_TOKEN:
         required: false
+      CODEX_WORKER_TOKEN:
+        required: false
       OPENAI_API_KEY:
         required: false
       REVIEW_PUBLISH_TOKEN:
@@ -744,7 +746,7 @@ jobs:
       pull-requests: read
       statuses: read
     outputs:
-      answer: ${{ steps.review.outputs.final-message }}
+      answer: ${{ steps.worker.outputs.answer || steps.review.outputs.final-message }}
       snapshot: ${{ steps.prepare.outputs.snapshot }}
       edit: ${{ steps.prepare.outputs.edit }}
       stale: ${{ steps.prepare.outputs.stale }}
@@ -759,8 +761,27 @@ jobs:
         with:
           name: plan
           path: ${{ runner.temp }}/plan
+      # Any private setting selects the private path. A partial setup
+      # must never fall through to a billable API request.
+      - name: Select the configured Codex backend
+        id: backend
+        env:
+          PRIVATE: ${{ vars.CODEX_WORKER_REPO != '' || vars.CODEX_WORKER_SHA != '' || secrets.CODEX_WORKER_TOKEN != '' }}
+          PRIVATE_READY: ${{ vars.CODEX_WORKER_REPO != '' && vars.CODEX_WORKER_SHA != '' && secrets.CODEX_WORKER_TOKEN != '' }}
+          API_READY: ${{ secrets.OPENAI_API_KEY != '' }}
+          PUBLISHER: ${{ secrets.CODEX_PUBLISH_TOKEN != '' }}
+        run: |
+          if [[ "$PRIVATE" == true ]]; then
+            [[ "$PRIVATE_READY" == true ]] || { echo "::error::Incomplete private Codex worker"; exit 1; }
+          else
+            [[ "$API_READY" == true ]] || { echo "::error::Missing Codex API key"; exit 1; }
+          fi
+          [[ "$PUBLISHER" == true ]] || { echo "::error::Missing Codex publisher"; exit 1; }
+          echo "private=$PRIVATE" >> "$GITHUB_OUTPUT"
       - name: Install implementation tools from main
-        if: needs.decide.outputs.agent == 'auto-research' || needs.decide.outputs.agent == 'auto-fix'
+        if: >-
+          steps.backend.outputs.private == 'false' &&
+          (needs.decide.outputs.agent == 'auto-research' || needs.decide.outputs.agent == 'auto-fix')
         run: |
           scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
@@ -769,13 +790,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
-          CONFIGURED: ${{ secrets.OPENAI_API_KEY != '' && secrets.CODEX_PUBLISH_TOKEN != '' }}
-        run: |
-          [[ "$CONFIGURED" == true ]] || { echo "::error::Missing Codex fallback credentials"; exit 1; }
-          python3 autoloop/engine/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
+        run: python3 autoloop/engine/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
+      - name: Bind the private assignment to this run
+        if: steps.backend.outputs.private == 'true' && steps.prepare.outputs.stale != 'true'
+        env:
+          PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
+          EDIT: ${{ steps.prepare.outputs.edit }}
+          CODEX_WORKER_SHA: ${{ vars.CODEX_WORKER_SHA }}
+        run: python3 autoloop/engine/private_codex.py request
+      - uses: actions/upload-artifact@v7
+        if: steps.backend.outputs.private == 'true' && steps.prepare.outputs.stale != 'true'
+        with:
+          name: codex-request
+          path: codex-request.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for the pinned private worker
+        id: worker
+        if: steps.backend.outputs.private == 'true' && steps.prepare.outputs.stale != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.CODEX_WORKER_TOKEN }}
+          CODEX_WORKER_REPO: ${{ vars.CODEX_WORKER_REPO }}
+        run: python3 autoloop/engine/private_codex.py dispatch
       - name: Run without publishing credentials
         id: review
-        if: steps.prepare.outputs.stale != 'true'
+        if: steps.prepare.outputs.stale != 'true' && steps.backend.outputs.private == 'false'
         uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11  # v1.16
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
@@ -786,7 +825,7 @@ jobs:
           allow-bot-users: 'github-actions[bot],claude[bot]'
 
       - name: Export the proposed change as data
-        if: steps.prepare.outputs.edit == 'true'
+        if: steps.backend.outputs.private == 'false' && steps.prepare.outputs.edit == 'true'
         env:
           BASE: ${{ steps.prepare.outputs.base }}
         run: |

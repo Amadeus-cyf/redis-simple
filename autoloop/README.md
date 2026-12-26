@@ -152,7 +152,8 @@ label, quotas, and how to inspect a held step.
 
 Claude is the default. [Optional Codex fallback](operations.md#codex-fallback)
 can take one eligible step during a confirmed quota pause. It requires
-explicit configuration and separate API billing. A missing report alone
+explicit configuration. Choose the API or a
+[private Codex worker](engine/private-codex.md). A missing report alone
 cannot trigger it.
 
 ### Safeguards
