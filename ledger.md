@@ -583,3 +583,7 @@
 - 2026-12-26 · #268 · LGTM in round 2 of 5 at f203c4f; round 1's six points verified · 1,232 tests pass on the tree merged with 2eff4c1, 19 of 20 seeded changes fail a test, the other had no effect
 - 2026-12-26 · #268 · note_against replaces `against` when main's definition changes after the verdict, so a catch can be lost · nit
 - 2026-12-26 · main CI · unfinished_test test_a_worktree_that_git_cannot_read_costs_only_itself failed on c45e067 (git show exit 128), passed on the merged tree; possibly flaky, cause not examined · 1 failure in run 51836526048
+- 2026-12-26 · #269 · LGTM in round 1 of 5 at 9788afb, docs only, benchmark not needed · 0 must-fix, 0 should-fix, 3 nits; 279 links resolve, 162 of 177 old units kept word for word
+- 2026-12-26 · #269 · docs/development.md:47 and autoloop/README.md:188 still point to the research guide for evaluation tasks now listed in autoloop/redis/README.md · nit
+- 2026-12-26 · #269 · the engine guide's link to the project's folder lands on "At a glance", one table too early · nit
+- 2026-12-26 · #269 · the file table in autoloop/redis/README.md leaves out testdata/ · nit
