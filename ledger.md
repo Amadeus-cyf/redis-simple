@@ -587,3 +587,5 @@
 - 2026-12-26 · #269 · docs/development.md:47 and autoloop/README.md:188 still point to the research guide for evaluation tasks now listed in autoloop/redis/README.md · nit
 - 2026-12-26 · #269 · the engine guide's link to the project's folder lands on "At a glance", one table too early · nit
 - 2026-12-26 · #269 · the file table in autoloop/redis/README.md leaves out testdata/ · nit
+- 2026-12-26 · #270 · merge of main not needed: the owner's account pushed it (fd81a50) before this run read the pull request · decision's head 371734c, new head mergeable, 2 conflicted files (README.md, autoloop/redis/README.md), nothing pushed
+- 2026-12-26 · #270 · overlap left by the merge with #269: the moved guide autoloop/engine/auto-research/README.md is still titled "Auto-research", not "Eru Research" · 1 line, reported to the owner
