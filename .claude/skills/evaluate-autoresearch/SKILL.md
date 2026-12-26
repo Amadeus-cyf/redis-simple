@@ -74,7 +74,7 @@ python3 autoloop/redis/eval_idea.py check /tmp/idea.json --profiles autoloop/red
   objects in `ideas`. Add `selected` to each, true only for the one tried.
   Use all false if none was tried, or an empty list for unrelated work.
   Keep the forecast unchanged after seeing results.
-- For an [attempted change that missed its target](../../../autoloop/redis/README.md#handoff-and-unsuccessful-experiments),
+- For an [attempted change that missed its target](../../../autoloop/engine/auto-research/README.md#handoff-and-unsuccessful-experiments),
   set `rejection` to the selected target and measured `baseline` and
   `candidate` in matching units. Record the command and numbers in the
   summary and ledger. Use null for an untested proposal or an opened PR.

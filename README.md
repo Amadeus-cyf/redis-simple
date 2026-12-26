@@ -147,7 +147,7 @@ The code follows Google C++ style without exceptions.
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
 
-[Auto-research](autoloop/redis/README.md) opens PRs for
+[Auto-research](autoloop/engine/auto-research/README.md) opens PRs for
 optimizations, Redis features and upgrades. A separate [review and fix
 loop](autoloop/engine/review-fix/README.md) handles reviews, CI repairs
 and benchmark follow-up. Only the owner merges.
