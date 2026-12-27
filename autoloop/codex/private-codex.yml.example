@@ -1,0 +1,54 @@
+name: Private Codex worker
+
+# Install ONLY as .github/workflows/private-codex.yml in a dedicated
+# private repository, alongside its own reviewed copy of private_codex.py.
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        type: string
+      request_hash:
+        required: true
+        type: string
+      worker:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: codex-account
+  queue: max
+
+jobs:
+  propose:
+    if: >-
+      github.event.repository.private && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && github.actor == vars.DISPATCH_ACTOR &&
+      github.sha == inputs.worker
+    runs-on: [self-hosted, linux, codex-private]
+    environment: codex-account
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify source and generate an untrusted proposal
+        env:
+          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+          DISPATCH_ACTOR: ${{ vars.DISPATCH_ACTOR }}
+          SOURCE: ${{ vars.CODEX_SOURCE }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          REQUEST_HASH: ${{ inputs.request_hash }}
+          WORKER: ${{ inputs.worker }}
+          GH_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          CODEX_HOME: ${{ vars.CODEX_HOME }}
+        run: python3 -I private_codex.py work
+      - uses: actions/upload-artifact@v7
+        with:
+          name: codex-result
+          path: ${{ runner.temp }}/codex-result.json
+          if-no-files-found: error
+          retention-days: 1

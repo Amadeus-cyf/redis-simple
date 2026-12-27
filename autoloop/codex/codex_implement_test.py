@@ -316,7 +316,6 @@ class GitTest(unittest.TestCase):
     def test_prepare_and_publish_across_clean_jobs(self):
         folder = Path("plan")
         folder.mkdir()
-        Path("third_party").mkdir()
         work = plan(NEW, head=None, kind="scheduled", main_sha=self.base)
         (folder / "plan.json").write_text(json.dumps(work))
         (folder / "decision.json").write_text(json.dumps(NEW))
@@ -360,6 +359,9 @@ class GitTest(unittest.TestCase):
             self.assertIn(work["branch"], prompt)
             self.assertNotIn("Return the structured report", prompt)
             os.environ["SNAPSHOT"] = values["snapshot"]
+            # Only the private worker gets an editable checkout.
+            self.assertFalse(Path("candidate").exists())
+            impl.git("worktree", "add", "--detach", "candidate", self.base)
             Path("candidate/README.md").write_text("proposed\n")
             impl.git("-C", "candidate", "add", "-A", "--", ".", ":!third_party")
             Path("proposal").mkdir()

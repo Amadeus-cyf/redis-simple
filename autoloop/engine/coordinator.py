@@ -96,7 +96,8 @@ sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW,
-                   loop_paths.PROJECT)
+                   loop_paths.PROJECT, loop_paths.CODEX)
+import codex_policy  # noqa: E402
 import change_judge  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
@@ -847,10 +848,10 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold("a flaky-test fix already ran today: the next waits for "
                     "tomorrow (Asia/Tokyo)")
     # Re-plan from GitHub on a later trigger. A missing report, a stale
-    # reset, or the generic 30-minute backoff cannot authorize API spend.
+    # reset, or the generic 30-minute backoff cannot authorize Codex.
     codex = (now < confirmed and mode == "live" and ref == "main" and
-             model_quota.eligible(decision, head, pr_branch, main_sha) and
-             model_quota.available(codex_limit, today, result["key"]))
+             codex_policy.eligible(decision, head, pr_branch, main_sha) and
+             codex_policy.available(codex_limit, today, result["key"]))
     if now < until and not codex:
         result["quota_wait"] = True
         return hold(f"usage limit: Claude resumes from "
@@ -880,7 +881,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                   branch=branch_for(action, decision, pr_branch, main_sha,
                                     now, run_number))
     if codex:
-        result.update(provider="codex", claude_reset=int(confirmed.timestamp()),
+        result.update(provider="codex", codex_limit=codex_limit,
+                      claude_reset=int(confirmed.timestamp()),
                       why="Codex during confirmed Claude quota pause")
         if agent == "auto-review":
             result["branch"] = ""
@@ -2293,7 +2295,7 @@ def command_decide(arguments, now=None):
         except (RestError, KeyError) as error:
             failed = True
             decision["reason"] = f"error: reading #{pr}: {error}"
-    limit = model_quota.daily_limit(os.environ.get("CODEX_FALLBACK_LIMIT", ""))
+    limit = codex_policy.daily_limit(os.environ.get("CODEX_FALLBACK_LIMIT", ""))
     if env["run"]["attempt"] != 1:
         limit = 0
     result = plan(decision, kind=kind, mode=env["mode"], log=log, now=now,

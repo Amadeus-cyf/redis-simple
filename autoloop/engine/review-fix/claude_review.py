@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import coordinator
-import codex_review as review
+import review_publish as review
 import designs
 import project
 from gh_rest import Rest

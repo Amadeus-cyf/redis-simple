@@ -8,20 +8,21 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import loop_paths
 
 loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW, loop_paths.PROJECT)
 import ci_failures
-import codex_review as review
+import review_publish as review
 import coordinator
 import project
 from project import eval_idea
-import model_quota
+import codex_policy
 
 BASE = "repos/" + coordinator.REPOSITORY
 EDIT = {"implement", "fix", "fix-ci", "fix-flake"}
@@ -67,7 +68,7 @@ def live(rest, plan, step, folder):
             or main != os.environ["GITHUB_SHA"] or step["action"] != action
             or step["pr"] != number or not re.fullmatch("[0-9a-f]{40}", head or main)
             or not coordinator.in_loop(step, plan.get("loop"))
-            or not model_quota.eligible(step, head, branch, main)
+            or not codex_policy.eligible(step, head, branch, main)
             or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)):
         raise ValueError("invalid implementation plan")
     if rest.get(BASE + "/git/ref/heads/main")["object"]["sha"] != main:
@@ -109,11 +110,6 @@ def prepare(rest, plan, step, folder):
     if step["action"] in EDIT:
         if git("diff", "--name-only", plan["main"], base, "--", "third_party"):
             raise ValueError("candidate needs different dependencies")
-        git("worktree", "add", "--detach", "candidate", base)
-        shutil.copytree("third_party", "candidate/third_party", dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns(".git"))
-        if (folder / "finds").is_dir():
-            shutil.copytree(folder / "finds", "finds")
     Path("review-context.json").write_text(context)
     spec = schema(plan)
     Path("codex-schema.json").write_text(json.dumps(spec))

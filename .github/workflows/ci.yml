@@ -217,6 +217,7 @@ jobs:
       - name: Test the automation's scripts
         run: |
           python3 -m unittest discover -s autoloop/engine -p '*_test.py'
+          python3 -m unittest discover -s autoloop/codex -p '*_test.py'
           python3 -m unittest discover -s autoloop/redis -p '*_test.py'
       # A change to the benchmark judge, or to its records, is scored on the
       # recorded runs with known answers (autoloop/redis/eval_judge.py).

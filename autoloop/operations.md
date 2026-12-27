@@ -166,15 +166,15 @@ access to bypass a blocked publication. The cloud routine is separate.
 Claude remains the default. To let Codex take one eligible step per run
 during a confirmed Claude quota pause, use the following settings.
 
-1. In the existing main-only `agents` environment, set
-   `OPENAI_API_KEY` and `CODEX_PUBLISH_TOKEN`. The latter must identify a
+1. Set up the [private worker](codex/README.md). Set
+   `CODEX_PUBLISH_TOKEN` in the main-only `agents` environment. It must identify a
    trusted collaborator. Scope it to this repository with read and write
    access to contents, issues and pull requests. Leave workflow writes off.
 2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
    to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
    value disables the fallback. The cap counts recorded attempts per Tokyo
-   day. OpenAI API usage is billed separately. Set spending controls on
-   the API project too.
+   day. The private worker uses the signed-in account's Codex allowance.
+   Without both worker variables the loops wait for Claude.
 3. Check Decide's provider and Record's outcome on the next live trigger.
    Dry runs, smoke tests, branch runs and reruns never start the fallback.
    A missing or invalid reset causes the usual 30-minute wait. At the
@@ -187,8 +187,8 @@ during a confirmed Claude quota pause, use the following settings.
 | Fix or eligible PR CI repair | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
 | Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
 
-- The model job uses the [Codex action](https://github.com/openai/codex-action)
-  without publishing credentials. Code work uses a disposable worktree.
+- Only the private worker runs Codex. It has no publishing credentials
+  and uses a disposable worktree for code changes.
   Its report and patch are untrusted. The publisher runs main's scripts,
   checks the plan digest, repeats the decision and compares the PR context.
   A clean review must address prior blocking findings with evidence.
@@ -199,23 +199,23 @@ during a confirmed Claude quota pause, use the following settings.
   mergeability. It edits only its own generated review table, and leaves
   one another account owns.
 - Only additions and edits to text files on the allowlist in
-  [codex_implement.py](engine/codex_implement.py) can ship: a new file is never
+  [codex_implement.py](codex/codex_implement.py) can ship: a new file is never
   executable, and an edited one keeps its mode (the compare scripts are
   executable). The limits are 40 files and a 512,000-byte
   patch. Workflows, dependency pointers, the automation and the judge
   cannot change. All current upgrades need files outside this list, so they
   wait for Claude without starting Codex.
 - A large feature's design, and each phase of one, waits for Claude.
-- A step gets at most one Codex attempt per day. A failed fallback updates
-  the quota alert and stops further attempts for that day. A step that
-  moved on before the model started is `fallback-stale`: no model run, no
-  alert, nothing spent. Codex's runs never touch Claude's failure streak.
-  A measured
-  rejection records its evidence without opening a PR. A successful
+- A step gets at most one Codex attempt per Tokyo day. A recorded failure
+  updates the quota alert and stops new fallback plans for the day.
+  A job already queued can still start within the shared daily cap.
+  A stale or duplicate request skips the model and publisher without
+  consuming a slot. Codex never changes Claude's failure streak.
+- A measured rejection records its evidence without opening a PR. A successful
   fallback leaves Claude's alert open until Claude makes progress.
 - The evaluator splits step outcomes and selected ideas by provider and
-  tags Codex forecasts. Codex costs are unavailable from Claude transcripts.
-  Check API billing separately. CI and the benchmark still gate every PR.
+  tags Codex forecasts. Check account usage separately because Claude
+  transcripts exclude Codex. CI and the benchmark still gate every PR.
 
 ## Safeguards
 
@@ -275,7 +275,7 @@ explains audits, missing evidence and cost estimates.
 | `--limit N` or repeated `--pr N` | Recent `auto/` PRs include closed ones and CI repairs. Reviewed, labeled PRs since the oldest selected PR contribute only to review metrics. Repeat `--pr` for a fixed comparison. |
 | `--runs N` | A separate window of live agent slots across the repository, default 20. Zero skips transcript access. |
 | `--snapshot FILE` | Replay saved observations offline. Use `--audit FILE` for independent PR labels or `--idea-audit FILE` for blinded proposals. |
-| `--rates FILE` | Estimate runner cost from a JSON map of runner labels to USD per minute. Missing usage stays unmeasured. Check Codex API billing separately. |
+| `--rates FILE` | Estimate runner cost from a JSON map of runner labels to USD per minute. Missing usage stays unmeasured. Codex account usage is separate. |
 
 - The log preserves historical `auto-implement` names and forecasts.
   Missing loops stay unclassified. Repair PRs belong to review. A
