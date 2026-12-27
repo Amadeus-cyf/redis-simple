@@ -166,15 +166,16 @@ access to bypass a blocked publication. The cloud routine is separate.
 Claude remains the default. To let Codex take one eligible step per run
 during a confirmed Claude quota pause, use the following settings.
 
-1. In the existing main-only `agents` environment, set
-   `OPENAI_API_KEY` and `CODEX_PUBLISH_TOKEN`. The latter must identify a
+1. Configure the [local desktop task](codex/README.md) and set the
+   repository variable `CODEX_DESKTOP=on`. In the main-only `agents`
+   environment set `CODEX_PUBLISH_TOKEN`. It must identify a
    trusted collaborator. Scope it to this repository with read and write
    access to contents, issues and pull requests. Leave workflow writes off.
 2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
    to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
    value disables the fallback. The cap counts recorded attempts per Tokyo
-   day. OpenAI API usage is billed separately. Set spending controls on
-   the API project too.
+   day. The desktop reserves starts separately to prevent overlapping
+   plans from consuming the same slot.
 3. Check Decide's provider and Record's outcome on the next live trigger.
    Dry runs, smoke tests, branch runs and reruns never start the fallback.
    A missing or invalid reset causes the usual 30-minute wait. At the
@@ -187,8 +188,8 @@ during a confirmed Claude quota pause, use the following settings.
 | Fix or eligible PR CI repair | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
 | Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
 
-- The model job uses the [Codex action](https://github.com/openai/codex-action)
-  without publishing credentials. Code work uses a disposable worktree.
+- GitHub waits for the owner's desktop reply for up to 75 minutes.
+  The desktop uses a disposable checkout without the publisher token.
   Its report and patch are untrusted. The publisher runs main's scripts,
   checks the plan digest, repeats the decision and compares the PR context.
   A clean review must address prior blocking findings with evidence.
@@ -207,15 +208,15 @@ during a confirmed Claude quota pause, use the following settings.
   wait for Claude without starting Codex.
 - A large feature's design, and each phase of one, waits for Claude.
 - A step gets at most one Codex attempt per day. A failed fallback updates
-  the quota alert and stops further attempts for that day. A step that
-  moved on before the model started is `fallback-stale`: no model run, no
-  alert, nothing spent. Codex's runs never touch Claude's failure streak.
-  A measured
-  rejection records its evidence without opening a PR. A successful
+  the quota alert and stops further attempts for that day. A timeout
+  counts as `fallback-unavailable`. A step that moved on before or during
+  the wait is `fallback-stale` and raises no alert. A local start still
+  counts against the desktop cap. Neither affects Claude's failure streak.
+  A measured rejection records its evidence without opening a PR. A successful
   fallback leaves Claude's alert open until Claude makes progress.
 - The evaluator splits step outcomes and selected ideas by provider and
   tags Codex forecasts. Codex costs are unavailable from Claude transcripts.
-  Check API billing separately. CI and the benchmark still gate every PR.
+  Check account usage separately. CI and the benchmark still gate every PR.
 
 ## Safeguards
 
@@ -227,7 +228,7 @@ cover both callers and the agent assignments.
 | --- | --- |
 | [Independent review](https://claude.com/resources/articles/introducing-claude-ship) | The reviewer gets the PR and gate evidence. Research notes stay with the research agent. A separate fixer answers findings. |
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
-| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | In Actions the Claude reviewer and Codex proposals use read-only GitHub access. Separate publishers revalidate the plan and PR context. Claude code jobs still have write access. |
+| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The Claude reviewer and the desktop handoff use read-only GitHub jobs. Separate publishers revalidate the plan and PR context. Claude code jobs still have write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
 | [Model grading beside code grading](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | A model flags a [change to the agents](README.md#evaluating-a-change-to-the-agents) against a rubric. It only reads, a flag needs a quote from the change, and no gate reads the flags. |
 | [Outcome verification](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Local rejection evidence is agent-reported. A published gain requires independent checks on the same commit. |
@@ -275,7 +276,7 @@ explains audits, missing evidence and cost estimates.
 | `--limit N` or repeated `--pr N` | Recent `auto/` PRs include closed ones and CI repairs. Reviewed, labeled PRs since the oldest selected PR contribute only to review metrics. Repeat `--pr` for a fixed comparison. |
 | `--runs N` | A separate window of live agent slots across the repository, default 20. Zero skips transcript access. |
 | `--snapshot FILE` | Replay saved observations offline. Use `--audit FILE` for independent PR labels or `--idea-audit FILE` for blinded proposals. |
-| `--rates FILE` | Estimate runner cost from a JSON map of runner labels to USD per minute. Missing usage stays unmeasured. Check Codex API billing separately. |
+| `--rates FILE` | Estimate runner cost from a JSON map of runner labels to USD per minute. Missing usage stays unmeasured. Desktop account usage is separate. |
 
 - The log preserves historical `auto-implement` names and forecasts.
   Missing loops stay unclassified. Repair PRs belong to review. A

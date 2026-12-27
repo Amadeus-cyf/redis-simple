@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -109,11 +108,6 @@ def prepare(rest, plan, step, folder):
     if step["action"] in EDIT:
         if git("diff", "--name-only", plan["main"], base, "--", "third_party"):
             raise ValueError("candidate needs different dependencies")
-        git("worktree", "add", "--detach", "candidate", base)
-        shutil.copytree("third_party", "candidate/third_party", dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns(".git"))
-        if (folder / "finds").is_dir():
-            shutil.copytree(folder / "finds", "finds")
     Path("review-context.json").write_text(context)
     spec = schema(plan)
     Path("codex-schema.json").write_text(json.dumps(spec))

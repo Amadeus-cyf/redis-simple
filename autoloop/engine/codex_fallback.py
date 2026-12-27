@@ -64,7 +64,6 @@ def main():
             coordinator.write_output("stale", "true")
             return
         coordinator.write_output("edit", "true" if edit else "false")
-        coordinator.write_output("base", plan["head"] or plan["main"])
         return
     answer = json.loads(os.environ["ANSWER"])
     rest, writer = Rest(), review_loop.Writer()

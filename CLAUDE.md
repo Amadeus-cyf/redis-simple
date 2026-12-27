@@ -831,13 +831,16 @@ Before committing, run the relevant build and tests.
   limit, except on a pull request the owner released (`retry`). Decide
   reads it from the newest agent transcript, only when an agent or a
   model judge's grading would start. A missing reading holds nothing.
-- Only an explicit `CODEX_FALLBACK_LIMIT` and a confirmed, future Claude
-  reset can select Codex. Recheck the trusted plan and GitHub state before
-  spending or publishing. Keep the model job separate from the publisher.
+- Only `CODEX_DESKTOP=on`, an explicit `CODEX_FALLBACK_LIMIT` and a
+  confirmed future Claude reset can send work to the desktop. Recheck
+  the trusted plan and GitHub state before spending or publishing.
+  Keep the model job separate from the publisher.
   Only the publisher gets its collaborator token. It never checks out the
   proposal, runs code from it, approves, force-pushes or merges. Keep the
   path and mode checks in `codex_implement.py` and the review gates in
-  `codex_review.py` covered by offline tests.
+  `codex_review.py` covered by offline tests. The owner-only reply
+  workflow stores data and runs no submitted code. Never put a Codex
+  login in GitHub. See `autoloop/codex/README.md`.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
   runs with known answers (`autoloop/redis/eval_judge.py`, records in
   `autoloop/redis/eval/`), with `main`'s records and script against

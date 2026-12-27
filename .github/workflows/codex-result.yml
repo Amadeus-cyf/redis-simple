@@ -1,0 +1,43 @@
+name: Codex desktop reply
+run-name: Codex reply to ${{ inputs.source_run }}
+
+# Transport only. Never check out or run the desktop's proposal. The waiting
+# job verifies the actor, ref, revision, run, attempt and request digest.
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Original AutoLoop run ID
+        type: string
+        required: true
+      proposal:
+        description: Compressed desktop proposal
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  receive:
+    if: >-
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.actor_id == github.event.repository.owner.id && vars.CODEX_DESKTOP == 'on'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Store the reply as data
+        run: |
+          python3 -I - <<'PY'
+          import json, os
+          from pathlib import Path
+          data = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["inputs"]
+          if not data["source_run"].isdigit() or len(data["proposal"]) > 64000:
+              raise ValueError("invalid submission")
+          Path("desktop-reply.txt").write_text(data["proposal"], encoding="ascii")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-reply
+          path: desktop-reply.txt
+          if-no-files-found: error
+          retention-days: 1

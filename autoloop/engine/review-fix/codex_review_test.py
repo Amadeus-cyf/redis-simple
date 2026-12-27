@@ -168,7 +168,9 @@ class FallbackTest(unittest.TestCase):
             self.assertIn("github.ref == 'refs/heads/main'", job)
         self.assertNotIn("CODEX_PUBLISH_TOKEN:", model)
         self.assertNotIn("OPENAI_API_KEY", publish)
-        self.assertIn("'workspace-write' || 'read-only'", model)
+        self.assertIn("EDIT: $" + "{{ steps.prepare.outputs.edit }}", model)
+        self.assertIn("steps.reply.outputs.answer", model)
+        self.assertNotIn("OPENAI_API_KEY", model)
         self.assertIn("ANSWER: " + "$" + "{{ needs.codex.outputs.answer }}", publish)
 
 

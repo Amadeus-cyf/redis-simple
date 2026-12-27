@@ -123,8 +123,7 @@ def costs(pulls, activity, rates):
                      f"across {len(spend)} slots. Billing may differ.")
     fallback = sum(r.get("provider") == "codex" for r in activity)
     if fallback:
-        lines.append(f"- {fallback} Codex fallback attempts. Check OpenAI API "
-                     "billing separately. The token totals exclude Codex.")
+        lines.append(f"- {fallback} Codex fallback attempts. The token totals exclude Codex.")
         lines += ["", "| Provider | Completed steps | Selected ideas | PRs opened |",
                   "| --- | ---: | ---: | ---: |"]
         for provider in ("claude", "codex"):

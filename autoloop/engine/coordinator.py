@@ -182,6 +182,7 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
              ".github/workflows/auto-review-fix.yml",
              ".github/workflows/auto-loop.yml",
              ".github/workflows/automation.yml",
+             ".github/workflows/codex-result.yml",
              ".github/workflows/resume.yml",
              ".github/workflows/edit-eval.yml",
              ".github/workflows/change-eval.yml",
@@ -203,7 +204,7 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
 #   unverified   GitHub could not confirm the next step
 #   quota-wait   a known limit deferred this step without starting an agent
 #   fallback-unavailable  Codex or its publisher could not complete the step
-#   fallback-stale  the step moved on before Codex started (no model run)
+#   fallback-stale  the step moved on before or during the desktop wait
 #   rejected     a measured experiment ended without a publishable change
 #   failure, cancelled  the agent's job failed or was cancelled (a timeout
 #                is a cancel)
@@ -380,7 +381,8 @@ HARD_RULES = """\
   `.github/workflows/hidden-check.yml`, `.github/workflows/hidden-write.yml`,
   `.github/workflows/real-cases.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
-  `.github/workflows/resume.yml`, `.github/workflows/benchmark.yml`,
+  `.github/workflows/codex-result.yml`, `.github/workflows/resume.yml`,
+  `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's
   `left_for_owner` instead. The coordinator hands any `auto/` pull request
   that touches them to the owner.
@@ -847,7 +849,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold("a flaky-test fix already ran today: the next waits for "
                     "tomorrow (Asia/Tokyo)")
     # Re-plan from GitHub on a later trigger. A missing report, a stale
-    # reset, or the generic 30-minute backoff cannot authorize API spend.
+    # reset, or the generic 30-minute backoff cannot start a desktop assignment.
     codex = (now < confirmed and mode == "live" and ref == "main" and
              model_quota.eligible(decision, head, pr_branch, main_sha) and
              model_quota.available(codex_limit, today, result["key"]))
@@ -880,7 +882,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                   branch=branch_for(action, decision, pr_branch, main_sha,
                                     now, run_number))
     if codex:
-        result.update(provider="codex", claude_reset=int(confirmed.timestamp()),
+        result.update(provider="codex", codex_limit=codex_limit,
+                      claude_reset=int(confirmed.timestamp()),
                       why="Codex during confirmed Claude quota pause")
         if agent == "auto-review":
             result["branch"] = ""

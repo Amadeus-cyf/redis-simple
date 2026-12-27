@@ -16,8 +16,6 @@ on:
         required: false
       CODEX_PUBLISH_TOKEN:
         required: false
-      OPENAI_API_KEY:
-        required: false
       REVIEW_PUBLISH_TOKEN:
         required: false
     inputs:
@@ -38,12 +36,10 @@ on:
         default: ''
 
 # Both loops use the same Claude quota, Codex cap, and state branch. Each
-# caller runs its loop one run at a time; across the two loops only Decide,
-# which reads the run log, and Record, which appends to it, wait for each
-# other (the state group below), so a research agent and the review and
-# fix agents work side by side, as the owner chose. A run's agents count
-# toward the shared caps from its Record, so the other loop can start one
-# agent more than a cap while both run. The queue keeps every waiting job.
+# caller runs its loop one run at a time. Decide and Record serialize
+# access to the log. Claude agents run side by side and count toward the
+# shared caps from Record, so the other loop can start one agent over a
+# cap. Desktop requests share a separate queue and a local start count.
 
 permissions: {}
 
@@ -111,7 +107,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
-          CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_FALLBACK_LIMIT || '' }}
+          CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_DESKTOP == 'on' && vars.CODEX_FALLBACK_LIMIT || '' }}
           # The owner turns read-only reviews on once REVIEW_PUBLISH_TOKEN
           # exists; until then the review agent runs as an agent job.
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
@@ -725,13 +721,15 @@ jobs:
           ANSWER: ${{ needs.reviewer.outputs.answer }}
         run: python3 autoloop/engine/review-fix/claude_review.py publish "$RUNNER_TEMP/plan"
 
-  # Only the main checkout supplies tools. Reviews inspect PR objects
-  # read-only. Implementation runs work in a disposable checkout.
+  # Both loops may offer one task at a time to the owner's desktop.
   codex:
     name: Codex fallback
     needs: decide
     if: needs.decide.outputs.codex == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
-    timeout-minutes: 120
+    concurrency:
+      group: codex-desktop
+      queue: max
+    timeout-minutes: 95
     environment:
       name: agents
       deployment: false
@@ -744,56 +742,50 @@ jobs:
       pull-requests: read
       statuses: read
     outputs:
-      answer: ${{ steps.review.outputs.final-message }}
+      answer: ${{ steps.reply.outputs.answer }}
       snapshot: ${{ steps.prepare.outputs.snapshot }}
       edit: ${{ steps.prepare.outputs.edit }}
-      stale: ${{ steps.prepare.outputs.stale }}
+      stale: ${{ steps.prepare.outputs.stale || steps.reply.outputs.stale }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-          submodules: true
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: plan
           path: ${{ runner.temp }}/plan
-      - name: Install implementation tools from main
-        if: needs.decide.outputs.agent == 'auto-research' || needs.decide.outputs.agent == 'auto-fix'
-        run: |
-          scripts/install_llvm.sh build/llvm >> "$GITHUB_PATH"
-          sudo apt-get update -q && sudo apt-get install -y -q valgrind
-      - name: Recheck eligibility and prepare the task
+      - name: Recheck eligibility and prepare the desktop assignment
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
-          CONFIGURED: ${{ secrets.OPENAI_API_KEY != '' && secrets.CODEX_PUBLISH_TOKEN != '' }}
+          PUBLISHER: ${{ secrets.CODEX_PUBLISH_TOKEN != '' }}
         run: |
-          [[ "$CONFIGURED" == true ]] || { echo "::error::Missing Codex fallback credentials"; exit 1; }
-          python3 autoloop/engine/codex_fallback.py prepare "${RUNNER_TEMP}/plan"
-      - name: Run without publishing credentials
-        id: review
+          [[ "$PUBLISHER" == true ]] || { echo "::error::Missing Codex publisher"; exit 1; }
+          python3 autoloop/engine/codex_fallback.py prepare "$RUNNER_TEMP/plan"
+      - name: Bind the assignment to this run
         if: steps.prepare.outputs.stale != 'true'
-        uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11  # v1.16
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          prompt-file: codex-prompt.md
-          output-schema-file: codex-schema.json
-          sandbox: ${{ steps.prepare.outputs.edit == 'true' && 'workspace-write' || 'read-only' }}
-          safety-strategy: drop-sudo
-          allow-bot-users: 'github-actions[bot],claude[bot]'
-
-      - name: Export the proposed change as data
-        if: steps.prepare.outputs.edit == 'true'
         env:
-          BASE: ${{ steps.prepare.outputs.base }}
-        run: |
-          git -C candidate add -A -- . ':!third_party'
-          git -C candidate diff --cached --no-ext-diff --no-textconv --no-renames --binary "$BASE" > "$RUNNER_TEMP/change.patch"
+          EDIT: ${{ steps.prepare.outputs.edit }}
+          PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
+        run: python3 autoloop/codex/desktop.py request
       - uses: actions/upload-artifact@v7
-        if: steps.prepare.outputs.edit == 'true'
+        if: steps.prepare.outputs.stale != 'true'
+        with:
+          name: desktop-request
+          path: desktop-request.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for the owner's desktop proposal
+        id: reply
+        if: steps.prepare.outputs.stale != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 autoloop/codex/desktop.py wait
+      - uses: actions/upload-artifact@v7
+        if: steps.prepare.outputs.edit == 'true' && steps.reply.outputs.answer != ''
         with:
           name: proposed-change
           path: ${{ runner.temp }}/change.patch
@@ -804,7 +796,9 @@ jobs:
   publish:
     name: Publish Codex result
     needs: [decide, codex]
-    if: needs.codex.result == 'success' && needs.codex.outputs.stale != 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: >-
+      needs.codex.result == 'success' && needs.codex.outputs.stale != 'true' &&
+      needs.codex.outputs.answer != '' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     timeout-minutes: 10
     environment:
       name: agents
@@ -902,7 +896,7 @@ jobs:
           AGENT_RAN: >-
             ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.ran || 'false') ||
                needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' &&
-               needs.codex.outputs.stale != 'true' && 'true' || needs.agent.outputs.ran }}
+               needs.codex.outputs.answer != '' && 'true' || needs.agent.outputs.ran }}
           SAVED: ${{ needs.agent.outputs.saved }}
           REFUSED: ${{ needs.agent.outputs.refused }}
           CODEX_STALE: ${{ needs.codex.outputs.stale }}
