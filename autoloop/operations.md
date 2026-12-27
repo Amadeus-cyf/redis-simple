@@ -173,9 +173,10 @@ during a confirmed Claude quota pause, use the following settings.
    access to contents, issues and pull requests. Leave workflow writes off.
 2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
    to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
-   value disables the fallback. The cap counts recorded attempts per Tokyo
-   day. The desktop reserves starts separately to prevent overlapping
-   plans from consuming the same slot.
+   value disables the fallback. The cap counts attempts per Tokyo day.
+   A request reserves a slot until its outcome is recorded, even if the
+   other loop already made a plan. A stale step counts only if the request
+   was uploaded. The desktop also checks its local starts before claiming.
 3. Check Decide's provider and Record's outcome on the next live trigger.
    Dry runs, smoke tests, branch runs and reruns never start the fallback.
    A missing or invalid reset causes the usual 30-minute wait. At the
@@ -209,9 +210,9 @@ during a confirmed Claude quota pause, use the following settings.
 - A large feature's design, and each phase of one, waits for Claude.
 - A step gets at most one Codex attempt per day. A failed fallback updates
   the quota alert and stops further attempts for that day. A timeout
-  counts as `fallback-unavailable`. A step that moved on before or during
-  the wait is `fallback-stale` and raises no alert. A local start still
-  counts against the desktop cap. Neither affects Claude's failure streak.
+  on a step still due counts as `fallback-unavailable`. A step that moved
+  on before or during the wait is `fallback-stale` and raises no alert.
+  Neither affects Claude's failure streak.
   A measured rejection records its evidence without opening a PR. A successful
   fallback leaves Claude's alert open until Claude makes progress.
 - The evaluator splits step outcomes and selected ideas by provider and

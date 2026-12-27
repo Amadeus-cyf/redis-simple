@@ -20,8 +20,9 @@ no model call in Actions and no self-hosted runner to register.
 3. On GitHub, set the two repository variables `CODEX_DESKTOP=on` and
    `CODEX_FALLBACK_LIMIT=1` for the first trial. Neither setting alone
    enables it. Check the next eligible live run on main, its Codex
-   fallback job, the separate publisher and Record. A retry, smoke test,
-   dry run or a weekly pacing hold cannot start a desktop proposal.
+   fallback job, the separate publisher and Record. Workflow reruns, smoke
+   tests, dry runs and weekly pacing holds cannot start a desktop proposal.
+   An owner-requested retry in a new run still has to pass the quota gates.
 4. To stop new requests, set the cap to zero or remove `CODEX_DESKTOP`.
    Cancel any in-flight job and pause the local task separately.
 
@@ -42,7 +43,9 @@ directory outside the checkout every time.
    change only `candidate/`. Never run untrusted code on your Mac.
    Report blocked if required evidence cannot be collected safely.
 3. Write the schema-conforming answer to `answer.json` at the clone root.
-   Exclude credentials, private data and unrelated work. No direct commits,
+   Inspect all changed and untracked files. The helper rejects patches
+   outside the publisher's file policy before dispatch. Exclude credentials,
+   private data and unrelated work from all allowed files. No direct commits,
    pushes, comments, approval or merge. Submit once with
    `python3 autoloop/codex/desktop.py submit`. A successful dispatch only
    means the reply was sent. Check publication in the original run.
@@ -55,9 +58,13 @@ directory outside the checkout every time.
 - The read-only GitHub job prepares a request bound to its first run,
   main commit, plan digest, PR and expiry. Only the trusted main version
   of the [helper](desktop.py) runs. Both loops queue on one desktop group.
-- The Mac verifies the live assignment and reserves a start under a file
-  lock. The local log prevents duplicate starts across both loops and
-  enforces the Tokyo-day cap before GitHub records the outcome.
+  Before offering a task, the queue checks today's requests and recorded
+  outcomes. An outstanding request holds the slot until Record finishes.
+  A request that goes stale after upload still counts toward the cap.
+- The Mac rechecks the PR, gates and trusted discussion before reserving
+  a start under a file lock. The local log prevents duplicate starts
+  across both loops. Only claim on the plan's Tokyo date. A task already
+  claimed can finish after midnight if its deadline has not passed.
 - The [reply workflow](../../.github/workflows/codex-result.yml) accepts
   owner dispatches on main. It has no repository permissions and only
   stores data. The waiting job checks the sender, workflow, commit,
@@ -68,10 +75,11 @@ directory outside the checkout every time.
   characters to fit the dispatch input. Large patches can exceed that
   before the publisher's 512,000-byte limit. Never truncate them.
 - The original job waits up to 75 minutes or the Claude reset, whichever
-  comes first. Waiting consumes runner time and holds the loop. No reply
-  skips publication and stops new fallback plans for the Tokyo day.
-  Scheduled desktop checks can use plan allowance even
-  when idle. A missing reply cannot prove whether a local model ran.
+  comes first. Waiting consumes runner time and holds the loop. A missed
+  reply stops further fallback plans for the Tokyo day only if the
+  assignment is still due when the wait expires.
+  Scheduled desktop checks can use plan allowance even when idle.
+  A missing reply cannot prove whether a local model ran.
 
 ## Offline verification
 

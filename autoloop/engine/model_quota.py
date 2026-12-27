@@ -129,11 +129,11 @@ def daily_limit(value):
     return int(value) if re.fullmatch(r"[1-9]|1[0-2]", value) else 0
 
 
-def available(limit, today, key):
+def available(limit, today, key, *, issued=()):
     """Stop after an unavailable fallback, or one attempt per step per day."""
-    # The desktop also counts local starts if the PR moved while waiting.
+    # A request that went stale after upload may already have started.
     used = [row for row in today if row.get("provider") == "codex" and
-            row.get("outcome") != "fallback-stale"]
+            (row.get("outcome") != "fallback-stale" or row.get("run") in issued)]
     return len(used) < limit and not any(
         row.get("outcome") == "fallback-unavailable" or row.get("key") == key
         for row in used)

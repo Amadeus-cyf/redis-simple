@@ -24,7 +24,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "autoloop/engine"))
 import coordinator
+import codex_implement
+import codex_review
 import model_quota
+from gh_rest import Rest
 
 REPO = coordinator.REPOSITORY
 LOOPS = {"research": "auto-research.yml", "review": "auto-review-fix.yml"}
@@ -71,6 +74,10 @@ def artifact(run, name, filename):
         return archive.read(filename)
 
 
+def tokyo_day(timestamp):
+    return int((timestamp + 9 * 3600) // 86400)
+
+
 def request(folder):
     """Only the trusted prepare step produces the files in this public artifact."""
     plan = json.loads((folder / "plan.json").read_text())
@@ -84,6 +91,8 @@ def request(folder):
     task = dict(repo=REPO, main=plan["main"], base=plan["head"] or plan["main"],
                 pr=plan["pr"], branch=target.get("branch"), draft=target.get("draft"),
                 run=int(env["GITHUB_RUN_ID"]), loop=plan["loop"], key=plan["key"],
+                day=tokyo_day(coordinator.parse_time(plan["time"]).timestamp()),
+                skip=plan.get("skip", []),
                 expires=min(int(time.time()) + WAIT, plan["claude_reset"]),
                 limit=plan["codex_limit"], plan=env["PLAN_HASH"], edit=env["EDIT"] == "true",
                 prompt=Path("codex-prompt.md").read_text(),
@@ -102,7 +111,33 @@ def trusted(run, workflow, main):
             run["path"] == ".github/workflows/" + workflow)
 
 
-def active(run, task):
+def still_due(task):
+    """Repeat the expensive choice at claim, submission and final disposition."""
+    step = json.loads(task["context"])["step"]
+    if task["pr"] is None:
+        # Match the publisher's alternatives for main CI and flake repairs.
+        choices, failed = coordinator.next_decisions(
+            skip=task["skip"], loop=task["loop"], count=coordinator.ALL_STEPS)
+    else:
+        current, failed = coordinator.next_decision(pr=task["pr"], loop=task["loop"])
+        choices = [current]
+    return not failed and any(
+        codex_review.stable(current) == codex_review.stable(step) and
+        model_quota.eligible(current, task["base"] if task["pr"] else None,
+                             task["branch"], task["main"]) for current in choices)
+
+
+def same_context(task, pull):
+    """A trusted comment or edit can invalidate an assignment at the same SHA."""
+    step = json.loads(task["context"])["step"]
+    try:
+        fresh = codex_review.snapshot(Rest(), pull, step)
+    except ValueError:  # A blocking thread opened or was closed.
+        return False
+    return codex_review.digest(fresh) == codex_review.digest(task["context"])
+
+
+def active(run, task, *, gates=False):
     """Do not spend a desktop attempt on an old PR, a fork or a cancelled job."""
     if not (task["repo"] == REPO and run["id"] == task["run"] and
             run["event"] in {"schedule", "workflow_dispatch", "workflow_run", "push", "issue_comment"}
@@ -110,8 +145,10 @@ def active(run, task):
             run["status"] == "in_progress" and time.time() < task["expires"] and
             api("commits/main")["sha"] == task["main"]):
         return False
+    if gates and not still_due(task):
+        return False
     if task["pr"] is None:
-        return task["base"] == task["main"]
+        return task["base"] == task["main"] and time.time() < task["expires"]
     pull = api(f"pulls/{int(task['pr'])}")
     head = pull["head"]
     return (pull["state"] == "open" and pull["draft"] == task["draft"] and
@@ -119,7 +156,8 @@ def active(run, task):
             head["sha"] == task["base"] and head["ref"] == task["branch"] and
             (head["repo"] or {}).get("full_name") == REPO and
             (head["ref"].startswith("auto/") or
-             any(label["name"] == "auto-loop" for label in pull["labels"])))
+             any(label["name"] == "auto-loop" for label in pull["labels"])) and
+            same_context(task, pull) and time.time() < task["expires"])
 
 
 def reserve(state, task):
@@ -129,10 +167,10 @@ def reserve(state, task):
         fcntl.flock(log, fcntl.LOCK_EX)
         log.seek(0)
         rows = [json.loads(line) for line in log]
-        day = int((time.time() + 9 * 3600) // 86400)
+        day = tokyo_day(time.time())
         today = [row for row in rows if row["day"] == day]
         limit = model_quota.daily_limit(str(task["limit"]))
-        if (time.time() >= task["expires"] or len(today) >= limit or
+        if (day != task["day"] or time.time() >= task["expires"] or len(today) >= limit or
                 any(row["key"] == task["key"] for row in today) or
                 any(row["run"] == task["run"] for row in rows)):
             return False
@@ -178,7 +216,7 @@ def claim(state, preview=False):
         if not raw:
             continue
         task = json.loads(raw)
-        if not active(run, task):
+        if task["day"] != tokyo_day(time.time()) or not active(run, task, gates=True):
             continue
         if preview:
             print("Available", task["loop"], task["run"])
@@ -227,7 +265,7 @@ def submit():
     raw = artifact(run_id, REQUEST, REQUEST + ".json")
     require(raw and digest(raw) == claim["digest"], "assignment changed")
     task = json.loads(raw)
-    require(active(api(f"actions/runs/{run_id}"), task), "stale request")
+    require(active(api(f"actions/runs/{run_id}"), task, gates=True), "stale request")
     path = ROOT / "answer.json"
     require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 120000,
             "missing or oversized answer")
@@ -238,6 +276,11 @@ def submit():
         git(folder, "add", "-A", "--", ".", ":!third_party")
         patch = git(folder, "diff", "--cached", "--no-ext-diff", "--no-textconv",
                     "--no-renames", "--binary", task["base"])
+        if patch:
+            # Fail locally on stray files, even though the publisher would
+            # reject them too. By then the proposal would already be public.
+            codex_implement.validate_index(task["base"], lambda *args: git(folder, *args))
+            require(b"GIT binary patch" not in patch, "binary patch")
     proposal = pack(digest(raw), answer, patch)
     unpack(proposal, digest(raw), task["edit"])
     # Never retry an ambiguous dispatch. Only the publisher can act on a reply.
@@ -268,7 +311,7 @@ def wait():
         current = active(api(f"actions/runs/{task['run']}"), task)
         result = reply(task, digest(raw)) if current else None
         if result is not None:
-            current = active(api(f"actions/runs/{task['run']}"), task)
+            current = active(api(f"actions/runs/{task['run']}"), task, gates=True)
         if time.time() >= task["expires"]:
             break
         if not current:
@@ -282,7 +325,12 @@ def wait():
             coordinator.write_output("answer", answer)
             return
         time.sleep(max(0, min(60, task["expires"] - time.time())))
-    # No answer and no stale flag. Record marks the desktop unavailable.
+    # A gate can move without a push or comment, for example a CI rerun.
+    # Do not report a desktop outage for work that can no longer be claimed.
+    if task["day"] != tokyo_day(time.time()) or not still_due(task):
+        coordinator.write_output("stale", "true")
+        print("Desktop assignment no longer due. Skip publication.")
+        return
     print("Desktop reply timed out. Skip publication.")
 
 

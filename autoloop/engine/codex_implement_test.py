@@ -347,6 +347,7 @@ class GitTest(unittest.TestCase):
                         ANSWER=json.dumps(RESULT)), \
                 patch.object(sys, "argv", args), \
                 patch.object(codex_fallback, "Rest", return_value=rest), \
+                patch.object(codex_fallback.agent_evidence, "run_log", return_value=[]), \
                 patch.object(codex_fallback.review_loop, "Writer", return_value=writer), \
                 patch.object(impl.review, "authenticate"), \
                 patch.object(codex_fallback.time, "time", return_value=NOW.timestamp()), \
