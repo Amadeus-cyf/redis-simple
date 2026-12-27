@@ -1,6 +1,7 @@
 """Two job entry points. The trusted plan determines every destination."""
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -10,10 +11,12 @@ import time
 import loop_paths
 
 loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW, loop_paths.PROJECT)
+import agent_evidence
 import codex_implement
 import codex_review
 import coordinator
 from gh_rest import Rest
+import model_quota
 import review_loop
 
 
@@ -26,6 +29,34 @@ def fingerprint(folder):
             digest.update(name.encode())
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def slot_available(rest, plan):
+    """Recheck the shared cap under the desktop queue, after both Decides.
+
+    A request artifact reserves the slot until Record writes its outcome.
+    A queued plan must defer even if the earlier job has left the queue
+    but its publisher or Record is still running.
+    """
+    now = datetime.datetime.fromtimestamp(time.time(), datetime.timezone.utc)
+    if not coordinator.same_day(plan, now):
+        return False
+    limit = plan["codex_limit"]
+    requests = rest.get_all(f"repos/{coordinator.REPOSITORY}/actions/artifacts"
+                            "?name=desktop-request", key="artifacts")
+    issued = set()
+    for item in requests:
+        run = item.get("workflow_run") or {}
+        if (item["name"] == "desktop-request" and run.get("head_branch") == "main"
+                and run.get("head_repository_id") == int(os.environ["GITHUB_REPOSITORY_ID"])
+                and coordinator.same_day({"time": item["created_at"]}, now)):
+            issued.add(run["id"])
+    # An upload at midnight can belong to a plan from the previous day.
+    records = [row for row in agent_evidence.run_log(rest) if row.get("provider") == "codex"]
+    if issued - {row.get("run") for row in records}:
+        return False
+    today = [row for row in records if coordinator.same_day(row, now)]
+    return model_quota.available(limit, today, plan["key"], issued=issued)
 
 
 def main():
@@ -55,16 +86,21 @@ def main():
         try:
             if time.time() >= plan["claude_reset"]:
                 raise codex_review.Stale("Claude quota has reset")
+            rest = Rest()
+            if not slot_available(rest, plan):
+                raise codex_review.Stale("desktop slot no longer available")
             if implementation:
-                codex_implement.prepare(Rest(), plan, step, args.folder)
+                codex_implement.prepare(rest, plan, step, args.folder)
             else:
-                codex_review.prepare(Rest(), plan, step)
+                codex_review.prepare(rest, plan, step)
+            now = datetime.datetime.fromtimestamp(time.time(), datetime.timezone.utc)
+            if not coordinator.same_day(plan, now) or now.timestamp() >= plan["claude_reset"]:
+                raise codex_review.Stale("desktop window ended during preparation")
         except codex_review.Stale as stale:
             print(f"::notice::Codex not started: {stale}")
             coordinator.write_output("stale", "true")
             return
         coordinator.write_output("edit", "true" if edit else "false")
-        coordinator.write_output("base", plan["head"] or plan["main"])
         return
     answer = json.loads(os.environ["ANSWER"])
     rest, writer = Rest(), review_loop.Writer()

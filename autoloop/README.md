@@ -152,7 +152,8 @@ label, quotas, and how to inspect a held step.
 
 Claude is the default. [Optional Codex fallback](operations.md#codex-fallback)
 can take one eligible step during a confirmed quota pause. It requires
-explicit configuration and separate API billing. A missing report alone
+an opted-in [desktop task](codex/README.md) and a daily cap. GitHub
+rechecks the proposal and publishes the result. A missing report alone
 cannot trigger it.
 
 ### Safeguards

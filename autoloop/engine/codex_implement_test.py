@@ -347,6 +347,7 @@ class GitTest(unittest.TestCase):
                         ANSWER=json.dumps(RESULT)), \
                 patch.object(sys, "argv", args), \
                 patch.object(codex_fallback, "Rest", return_value=rest), \
+                patch.object(codex_fallback.agent_evidence, "run_log", return_value=[]), \
                 patch.object(codex_fallback.review_loop, "Writer", return_value=writer), \
                 patch.object(impl.review, "authenticate"), \
                 patch.object(codex_fallback.time, "time", return_value=NOW.timestamp()), \
@@ -360,6 +361,8 @@ class GitTest(unittest.TestCase):
             self.assertIn(work["branch"], prompt)
             self.assertNotIn("Return the structured report", prompt)
             os.environ["SNAPSHOT"] = values["snapshot"]
+            self.assertFalse(Path("candidate").exists())
+            impl.git("worktree", "add", "--detach", "candidate", self.base)
             Path("candidate/README.md").write_text("proposed\n")
             impl.git("-C", "candidate", "add", "-A", "--", ".", ":!third_party")
             Path("proposal").mkdir()
