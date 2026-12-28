@@ -184,11 +184,15 @@ during a confirmed Claude quota pause, use the following settings.
 
 | Step | What can run |
 | --- | --- |
-| Review or final check | Read-only inspection of a ready PR with green CI, a passing or unnecessary benchmark and no open threads. The publisher posts a comment review. Only the owner merges. |
+| Review or final check | Read-only inspection of a ready PR with green CI, no open blocking threads and a benchmark verdict of `pass`, `not-needed` or `judge-changed`. The publisher posts a comment review. Only the owner merges. |
 | Performance idea, Redis feature or main CI and flake repairs | A draft on the planned `auto/` branch. The publisher marks finished work ready. |
 | Fix or eligible PR CI repair | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
 | Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
 
+- An opted-in PR that changes the benchmark judge can still receive
+  findings and fixes to allowed files. Even if the benchmark reports a
+  pass, a clean review leaves the decision to the owner without an LGTM.
+  Codex cannot close such a PR on a no-gain verdict.
 - GitHub waits for the owner's desktop reply for up to 75 minutes.
   The desktop uses a disposable checkout without the publisher token.
   Its report and patch are untrusted. The publisher runs main's scripts,

@@ -150,6 +150,21 @@ def main():
         print(f"reset={reset}")
 
 
+def judge_changed(step):
+    """The trusted file check also catches a changed judge reporting a pass."""
+    return (bool(step.get("judge_changed")) or
+            step.get("benchmark", {}).get("status") == "judge-changed")
+
+
+def review_gates_pass(step):
+    """Both reviewers can report findings on a judge change. Neither can
+    sign off on it, even if the changed workflow reports a pass."""
+    approvable = not judge_changed(step)
+    return (step.get("approvable") is approvable and
+            step.get("ci", {}).get("state") == "success" and
+            step.get("benchmark", {}).get("status") in ("pass", "not-needed", "judge-changed"))
+
+
 def eligible(step, head, branch, main):
     """Only handle steps whose exact destination can be checked again, and
     no design or phase of one (designs.py): Codex is not told of the design
@@ -177,13 +192,14 @@ def eligible(step, head, branch, main):
     target = step.get("failure", {}) if action == "fix-ci" else step
     if (not head or target.get("head") != head or not branch or
             target.get("branch") != branch or branch in ("main", "auto-research-state")
-            or step.get("base", "main") != "main" or step.get("judge_changed")):
+            or step.get("base", "main") != "main"):
         return False
     if action in ("review", "final-check"):
         return (not step.get("draft") and step.get("open_threads") == 0 and
-                step.get("approvable") is True and step.get("base") == "main" and
-                step.get("ci", {}).get("state") == "success" and
-                step.get("benchmark", {}).get("status") in ("pass", "not-needed"))
+                step.get("base") == "main" and review_gates_pass(step))
+    # Keep repairs available, but a changed judge cannot close its own PR.
+    if judge_changed(step) and (step.get("approvable") is not False or action == "close"):
+        return False
     if action == "ready":
         return bool(step.get("draft") and step.get("mark_ready"))
     if action == "close":

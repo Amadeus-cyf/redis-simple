@@ -66,7 +66,8 @@ flowchart TD
 The author marks the initial work ready once pushed, locally checked
 and documented. Reviews wait for green CI and a matching benchmark
 verdict of `pass`, `not-needed` or `judge-changed`. A changed judge
-requires the owner's judgment. The reviewer cannot give it an LGTM.
+still gets reviews and fixes, including eligible Codex fallback steps.
+Neither reviewer gives it an LGTM. The owner decides.
 
 | Changed lines, additions plus deletions | Rounds | Maximum counted reviews | Maximum counted fixes |
 | --- | ---: | ---: | ---: |
@@ -119,9 +120,10 @@ trusted root. [The publisher](review_threads.py) maps the comment IDs
 to the current PR, replies to verified or accepted points, resolves
 those threads and repeats the gates. An open finding blocks an LGTM.
 For body-only findings the reviewer must check each outstanding label
-and give evidence. The Codex fallback waits for inline threads to close.
+and give evidence. Codex can answer findings in a fix, but its reviewer
+waits for blocking inline threads to close.
 
-Fixes still use `claude[bot]`. Reviews are comments. Retain the
+Claude fixes use `claude[bot]`. Reviews are comments. Retain the
 original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
 existing threads. On a design the answers are the design agent's, tagged
 `📐 **Design agent**`, and the reviews are the design review agent's, tagged

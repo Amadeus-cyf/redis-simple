@@ -69,8 +69,7 @@ def live(rest, plan, step, folder):
             or not model_quota.eligible(step, head, branch, main)
             or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)):
         raise ValueError("invalid implementation plan")
-    if rest.get(BASE + "/git/ref/heads/main")["object"]["sha"] != main:
-        raise review.Stale("main moved since the plan")
+    review.check_main(rest, main)
     git("check-ref-format", "refs/heads/" + branch)
     upstream = folder / "upstream.json"
     steps, failed = coordinator.next_decisions(
@@ -84,7 +83,6 @@ def live(rest, plan, step, folder):
         if (not ci_failures.driven(pull, coordinator.REPOSITORY)
                 or pull["state"] != "open" or pull["head"]["ref"] != branch
                 or pull["head"]["sha"] != head or pull["base"]["ref"] != "main"
-                or pull["base"]["sha"] != main
                 or pull["draft"] != (step["failure"] if action == "fix-ci" else step)["draft"]):
             raise review.Stale("pull request moved or left the loop")
         return review.snapshot(rest, pull, step)
@@ -245,6 +243,7 @@ def publish(rest, writer, plan, step, answer, folder, patch, wait=time.sleep):
     tree = stage(head or plan["main"], patch) if edits else None
     if not tree and patch:
         raise ValueError("unexpected edits")
+    review.check_main(rest, plan["main"])
     review.authenticate(rest)
     if tree:
         head = push(plan, tree, title)
@@ -259,10 +258,10 @@ def publish(rest, writer, plan, step, answer, folder, patch, wait=time.sleep):
                             lambda p: p["head"]["sha"] == head, wait)
     if (current["state"] != "open" or current["head"]["sha"] != head
             or current["base"]["ref"] != "main"
-            or current["base"]["sha"] != plan["main"]
             or current["head"]["ref"] != plan["branch"]
             or not ci_failures.driven(current, coordinator.REPOSITORY)):
         raise ValueError("pull request changed during publication")
+    review.check_main(rest, plan["main"])
     if plan["pr"]:
         prefix = "🛠️ **Implementation agent** ·"
         if action == "close":

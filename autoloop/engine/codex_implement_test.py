@@ -14,7 +14,7 @@ import codex_fallback
 import codex_implement as impl
 import coordinator
 import coordinator_test as fixtures
-from codex_review_test import HEAD, LIMIT, NOW, STEP, plan
+from codex_review_test import HEAD, JUDGE, LIMIT, NOW, STEP, plan
 
 NEW = fixtures.IMPLEMENT
 FIX = dict(STEP, action="fix", mark_ready=True, draft=True)
@@ -50,6 +50,15 @@ class RoutingTest(unittest.TestCase):
             self.assertIsNone(plan(dict(FIX, **change))["agent"])
         self.assertIsNone(plan(NEW, head=None)["agent"])
         self.assertIsNone(plan(FIX, pr_branch="wrong")["agent"])
+
+    def test_judge_change_allows_fixes_but_never_closes_the_pr(self):
+        fix = dict(JUDGE, action="fix", draft=True, mark_ready=True, open_threads=3)
+        for step in (fix, dict(fix, action="ready"),
+                     dict(fix, action="fix-ci", failure=dict(fix, target="opted-in"))):
+            self.assertEqual(plan(step)["provider"], "codex")
+        for change in (dict(merge={"branch": "main"}), dict(mark_ready=False, action="ready"),
+                       dict(action="close", benchmark=dict(status="no-gain", targets=["cpu"]))):
+            self.assertIsNone(plan(dict(fix, **change))["agent"], change)
 
     def test_upgrades_wait_for_claude_before_starting_codex(self):
         for name in ("Redis", "LLVM", "third_party/mimalloc", "actions/checkout"):
@@ -121,6 +130,29 @@ class PublicationTest(unittest.TestCase):
     def snapshot(self):
         os.environ["SNAPSHOT"] = impl.review.digest(impl.live(
             self.rest, self.plan, self.step, self.folder))
+
+    def test_fix_can_answer_a_judge_change_on_an_older_branch(self):
+        self.step = dict(JUDGE, action="fix", draft=True, mark_ready=True, open_threads=3)
+        self.plan, self.current = plan(self.step), [self.step]
+        self.pull["head"]["ref"] = self.step["branch"]
+        self.pull["base"]["sha"] = "d" * 40
+        self.pull["labels"] = [{"name": "auto-loop"}]
+        self.snapshot()
+        with patch.object(impl.subprocess, "run") as ready, patch.object(impl, "push") as push:
+            self.assertTrue(self.submit(data=b"")["done"])
+        push.assert_not_called()
+        self.assertIn("/issues/175/comments", self.writer.send.call_args.args[1])
+        self.assertIn("ready", ready.call_args.args[0])
+
+    def test_retarget_or_main_move_blocks_fix_before_writing(self):
+        with patch.dict(self.pull["base"], ref="other"), self.assertRaises(impl.review.Stale):
+            self.submit(data=b"")
+        self.rest.get.side_effect = [{"object": {"sha": fixtures.MAIN}}, self.pull,
+                                     {"object": {"sha": "e" * 40}}]
+        with self.assertRaisesRegex(impl.review.Stale, "main moved"):
+            self.submit(data=b"")
+        impl.review.authenticate.assert_not_called()
+        self.writer.send.assert_not_called()
 
     def test_repair_rejects_research_role_and_proposals(self):
         with patch.dict(self.plan, agent="auto-research"), self.assertRaises(ValueError):
@@ -384,6 +416,7 @@ class GitTest(unittest.TestCase):
         tree = impl.stage(self.base, self.change("server/trial.cpp"))
         self.assertEqual(impl.git("show", tree + ":server/trial.cpp"), b"after\n")
         for name in (".github/workflows/ci.yml", "autoloop/engine/coordinator.py",
+                     ".github/workflows/benchmark.yml", "scripts/build_latest_redis.sh",
                      "scripts/measure/judge.py", "AGENTS.md", "server/../other.md"):
             with self.assertRaises(ValueError):
                 impl.stage(self.base, self.change(name))

@@ -65,6 +65,9 @@ directory outside the checkout every time.
   a start under a file lock. The local log prevents duplicate starts
   across both loops. Only claim on the plan's Tokyo date. A task already
   claimed can finish after midnight if its deadline has not passed.
+- The PR must still target `main` and its head must match the plan.
+  GitHub can report an older base commit in the PR record. Both the Mac
+  and the publisher check the current `main` commit directly.
 - The [reply workflow](../../.github/workflows/codex-result.yml) accepts
   owner dispatches on main. It has no repository permissions and only
   stores data. The waiting job checks the sender, workflow, commit,

@@ -152,7 +152,7 @@ def active(run, task, *, gates=False):
     pull = api(f"pulls/{int(task['pr'])}")
     head = pull["head"]
     return (pull["state"] == "open" and pull["draft"] == task["draft"] and
-            pull["base"]["ref"] == "main" and pull["base"]["sha"] == task["main"] and
+            pull["base"]["ref"] == "main" and
             head["sha"] == task["base"] and head["ref"] == task["branch"] and
             (head["repo"] or {}).get("full_name") == REPO and
             (head["ref"].startswith("auto/") or

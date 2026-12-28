@@ -838,9 +838,13 @@ Before committing, run the relevant build and tests.
   Only the publisher gets its collaborator token. It never checks out the
   proposal, runs code from it, approves, force-pushes or merges. Keep the
   path and mode checks in `codex_implement.py` and the review gates in
-  `codex_review.py` covered by offline tests. The owner-only reply
-  workflow stores data and runs no submitted code. Never put a Codex
-  login in GitHub. See `autoloop/codex/README.md`.
+  `codex_review.py` covered by offline tests. A benchmark judge change
+  allows otherwise eligible reviews and fixes. Keep judge files out of
+  fallback patches and leave the final decision to the owner without
+  an LGTM. Check the live main ref separately from the PR's target
+  branch and head. The owner-only reply workflow stores data and runs
+  no submitted code. Never put a Codex login in GitHub.
+  See `autoloop/codex/README.md`.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
   runs with known answers (`autoloop/redis/eval_judge.py`, records in
   `autoloop/redis/eval/`), with `main`'s records and script against

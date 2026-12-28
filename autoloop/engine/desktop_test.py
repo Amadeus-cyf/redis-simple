@@ -67,9 +67,11 @@ class DesktopTest(unittest.TestCase):
     def test_moved_closed_and_opted_out_pr(self):
         t = task(pr=3, branch="topic", base=HEAD, draft=False)
         head = dict(sha=HEAD, ref="topic", repo={"full_name": d.REPO})
-        pull = dict(state="open", draft=False, base=dict(sha=MAIN, ref="main"),
+        # PR metadata can still name the old base after main advances.
+        pull = dict(state="open", draft=False, base=dict(sha="d" * 40, ref="main"),
                     head=head, labels=[{"name": "auto-loop"}])
         for change in ({}, dict(labels=[]), dict(state="closed"), dict(draft=True),
+                       dict(base=dict(sha=MAIN, ref="other")),
                        dict(head=dict(head, sha=MAIN)), dict(head=dict(head, repo=None))):
             with patch.object(d, "api", side_effect=[{"sha": MAIN}, dict(pull, **change)]), \
                     patch.object(d, "same_context", return_value=True):

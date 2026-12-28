@@ -26,6 +26,8 @@ NOW = fixtures.MONDAY_1500
 STEP = dict(fixtures.REVIEW, head=HEAD, open_threads=0, draft=False,
             branch="auto/new", base="main", max_rounds=3, approvable=True,
             ci={"state": "success"}, benchmark={"status": "not-needed"})
+JUDGE = dict(STEP, branch="topic", opted_in=True, judge_changed=True,
+             approvable=False, benchmark={"status": "judge-changed"})
 LIMIT = fixtures.record(NOW - datetime.timedelta(minutes=1),
                         outcome="usage-limit", usage_reset=int(NOW.timestamp()) + 60)
 
@@ -63,6 +65,16 @@ class FallbackTest(unittest.TestCase):
             "provider"], "codex")
         self.assertEqual(plan(dict(STEP, action="fix", dispatch="benchmark"))[
             "dispatch"], 175)
+
+    def test_judge_changes_keep_the_normal_review_gates(self):
+        for step in (JUDGE, dict(JUDGE, action="final-check", round="final"),
+                     dict(JUDGE, benchmark={"status": "pass"}),
+                     dict(JUDGE, judge_changed=False)):
+            self.assertEqual(plan(step)["provider"], "codex")
+        for change in (dict(draft=True), dict(open_threads=1), dict(approvable=True),
+                       dict(ci={"state": "pending"}), dict(benchmark={"status": "unclear"})):
+            self.assertIsNone(plan(dict(JUDGE, **change))["agent"], change)
+        self.assertIsNone(plan(JUDGE, protected=["x"])["agent"])
 
     def test_daily_cap_repeat_and_failure(self):
         used = fixtures.record(NOW, key=plan()["key"], provider="codex")
@@ -184,6 +196,7 @@ class PublicationTest(unittest.TestCase):
         self.rest, self.writer = Mock(), Mock()
         self.rest.get_all.return_value = []
         self.rest.get.side_effect = lambda p: (
+            {"object": {"sha": fixtures.MAIN}} if p.endswith("/git/ref/heads/main") else
             {"login": "reviewer"} if p == "user" else
             {"permission": "write"} if p.endswith("/permission") else self.pull)
         self.writer.send.side_effect = lambda method, path, fields: {
@@ -201,6 +214,49 @@ class PublicationTest(unittest.TestCase):
     def post(self, data, current=STEP):
         with patch.object(coordinator, "next_decision", return_value=(current, False)):
             return review.publish(self.rest, self.writer, self.plan, STEP, data)
+
+    def post_judge(self, step, data):
+        self.pull["head"]["ref"] = step["branch"]
+        self.pull["labels"] = [{"name": "auto-loop"}]
+        self.pull["base"]["sha"] = "d" * 40  # Older than the current main ref.
+        os.environ["SNAPSHOT"] = review.digest(review.snapshot(self.rest, self.pull, step))
+        with patch.object(coordinator, "next_decision", return_value=(step, False)), \
+                patch.object(review.subprocess, "run") as run:
+            self.assertTrue(review.publish(self.rest, self.writer, plan(step), step, data)["done"])
+        self.assertIn("--undo", run.call_args.args[0])
+        self.writer.send.assert_called_once()
+        fields = self.writer.send.call_args.args[2]
+        self.assertEqual(fields["event"], "COMMENT")
+        self.assertNotIn("LGTM", fields["body"])
+        return fields["body"]
+
+    def test_changed_judge_can_receive_findings(self):
+        body = self.post_judge(JUDGE, dict(verdict="changes", body="- **should-fix** f:1 Wrong result."))
+        self.assertIn("round 1 of 3", body)
+
+    def test_clean_judge_change_goes_to_owner_after_checking_prior_findings(self):
+        prior = dict(id=51, user=dict(login="claude[bot]"), author_association="NONE",
+                     body="🔍 **Review agent** · round 1 of 3 · head 1234567\n"
+                          "- **must-fix** f:1 Bad result.")
+        self.rest.get_all.side_effect = lambda p: [prior] if p.endswith("/reviews") else []
+        step = dict(JUDGE, action="final-check", round="final")
+        with self.assertRaisesRegex(ValueError, "body-point verification"):
+            self.post_judge(step, self.clean)
+        self.writer.send.assert_not_called()
+        body = self.post_judge(step, dict(self.clean, body="**Round 1, checked**\n- 1.1: verified in bbbbbbb"))
+        self.assertIn("not ready: judge change", body)
+        self.assertIn("the owner judges", body)
+        # An edited workflow might report a pass. The file check still wins.
+        text, comment = review.render(dict(step, benchmark={"status": "pass"}), self.pull, self.clean)
+        self.assertIsNone(comment)
+        self.assertIn("not ready: judge change", text)
+
+    def test_a_moved_main_stops_review_even_when_the_pr_still_names_the_old_sha(self):
+        self.rest.get.side_effect = [self.pull, {"object": {"sha": fixtures.MAIN}},
+                                     self.pull, {"object": {"sha": "e" * 40}}]
+        with self.assertRaisesRegex(review.Stale, "main moved"):
+            self.post(self.clean)
+        self.writer.send.assert_not_called()
 
     def test_prior_body_points_need_evidence_before_publication(self):
         prior = dict(id=51, user=dict(login="claude[bot]"), author_association="NONE",
@@ -283,6 +339,8 @@ class PublicationTest(unittest.TestCase):
         reads = []
 
         def get(path):
+            if path.endswith("/git/ref/heads/main"):
+                return {"object": {"sha": fixtures.MAIN}}
             if path == "user":
                 return {"login": "reviewer"}
             if path.endswith("/permission"):
@@ -301,6 +359,8 @@ class PublicationTest(unittest.TestCase):
         reads = []
 
         def get(path):
+            if path.endswith("/git/ref/heads/main"):
+                return {"object": {"sha": fixtures.MAIN}}
             if path == "user":
                 return {"login": "reviewer"}
             if path.endswith("/permission"):
@@ -322,11 +382,13 @@ class PublicationTest(unittest.TestCase):
 
     def test_recheck_before_any_write(self):
         for change in (dict(head="c" * 40), dict(action="fix", merge=True), dict(round=2),
-                       dict(open_threads=1), dict(approvable=False),
+                       dict(open_threads=1), dict(approvable=False), dict(judge_changed=True),
+                       dict(benchmark={"status": "judge-changed"}),
                        dict(ci={"state": "failure"})):
             with self.assertRaises(ValueError):
                 self.post(self.clean, dict(STEP, **change))
         for change in (dict(state="closed"), dict(draft=True), dict(body="changed"),
+                       dict(base=dict(ref="other", sha=fixtures.MAIN)),
                        dict(head=dict(self.pull["head"], repo={"full_name": "fork"}))):
             with patch.dict(self.pull, **change), self.assertRaises(ValueError):
                 self.post(self.clean)

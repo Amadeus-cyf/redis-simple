@@ -15,6 +15,7 @@ import time
 
 import ci_failures
 import coordinator
+import model_quota
 import review_step
 import review_body
 import review_loop
@@ -74,12 +75,16 @@ SCHEMA = {
 }
 
 
+def check_main(rest, main):
+    """A PR's base.sha can lag main. Check the trusted ref independently
+    of the PR's target branch and exact head."""
+    if rest.get(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"] != main:
+        raise Stale("main moved since the plan")
+
+
 def live(rest, plan, step, *, provider="codex"):
     """Check the exact eligible review before spending and again before posting."""
     number, head = plan["pr"], plan["head"]
-    allowed = ("pass", "not-needed")
-    if provider == "claude":
-        allowed += ("judge-changed",)
     if (provider not in ("claude", "codex") or
             plan.get("provider", "claude") != provider or plan["agent"] != "auto-review" or
             plan["mode"] != "live" or plan["ref"] != "main" or
@@ -95,18 +100,18 @@ def live(rest, plan, step, *, provider="codex"):
     current = review_step.without_flags(current)
     if (failed or current.get("pr") != number or current.get("head") != head or
             current.get("open_threads") != (step.get("open_threads") if provider == "claude" else 0) or
-            current.get("ci", {}).get("state") != "success" or
-            current.get("benchmark", {}).get("status") not in allowed or
+            not model_quota.review_gates_pass(current) or
             any(current.get(key) != step.get(key) for key in
-                ("pr", "head", "action", "round", "max_rounds", "approvable",
+                ("pr", "head", "action", "round", "max_rounds", "approvable", "judge_changed",
                  "reviews_used", "fixes_used", "base", "branch"))):
         raise Stale("the review is no longer due")
     pull = rest.get(f"repos/{REPO}/pulls/{number}")
     if (not ci_failures.driven(pull, REPO) or pull["state"] != "open" or
             pull["draft"] or pull["head"]["sha"] != head or
             pull["head"]["ref"] != step["branch"] or
-            pull["base"]["ref"] != "main" or pull["base"]["sha"] != plan["main"]):
+            pull["base"]["ref"] != "main"):
         raise Stale("pull request moved or left the loop")
+    check_main(rest, plan["main"])
     return current, pull
 
 
@@ -167,7 +172,8 @@ under **Round <k>, checked** with '- k.i: verified in <commit>' or
 '- k.i: accepted: <reason>'. For changes use one '- **must-fix** path:line ...' or
 '- **should-fix** path:line ...' per issue. Only must-fixes on a final round.
 For clean, include benchmark evidence if applicable, rounds and what is
-left for the owner, or explicitly say nothing. Use blocked if you
+left for the owner, or explicitly say nothing. The publisher leaves a
+judge change to the owner even when clean. Use blocked if you
 cannot verify a requirement, including feature parity, prior fixes,
 test evidence or an incomplete diff. Never claim to have run tests.
 """)
@@ -206,9 +212,8 @@ def render(step, pull, result, *, provider="codex"):
         return f"{PREFIX}{tag}\n{contents}", None
     if result["verdict"] == "clean":
         review_threads.require_checks(text, [])
-    if (provider == "claude" and result["verdict"] == "clean" and
-            not review_step.open_points(text) and not step["approvable"] and
-            (step.get("judge_changed") or step["benchmark"]["status"] == "judge-changed")):
+    if (result["verdict"] == "clean" and not review_step.open_points(text) and
+            step["approvable"] is False and model_quota.judge_changed(step)):
         return (f"{PREFIX}final check · head {head[:7]} · not ready: judge change\n"
                 f"{contents}\n\n**Conclusion: not ready**: the owner judges a "
                 "change to the benchmark judge", None)
@@ -249,10 +254,11 @@ def publish(rest, writer, plan, step, result, *, provider="codex",
     # posts nothing: replies that close threads, or a tagged review that
     # lost its LGTM comment, would each read as a finished review.
     fresh = rest.get(f"repos/{REPO}/pulls/{number}")
-    if (fresh["head"]["sha"] != head or fresh["state"] != "open" or
-            fresh["draft"] or fresh["base"]["sha"] != plan["main"] or
+    if (fresh["head"]["sha"] != head or fresh["head"]["ref"] != step["branch"] or
+            fresh["state"] != "open" or fresh["draft"] or fresh["base"]["ref"] != "main" or
             not ci_failures.driven(fresh, REPO)):
         raise ValueError("pull request changed during publication")
+    check_main(rest, plan["main"])
     # Only the trusted publisher gets a credential for the collaborator who
     # posts the tagged COMMENT. No approval event or branch writes.
     read_token = os.environ.get("GH_TOKEN", "")
