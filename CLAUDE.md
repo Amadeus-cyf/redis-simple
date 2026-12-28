@@ -1265,6 +1265,8 @@ Before committing, run the relevant build and tests.
   conventions.
 - Keep CI branch pushes limited to `main`; validate feature branches through
   pull requests targeting `main`, and cancel superseded runs for the same ref.
+- Keep both NetBSD builds on the same pkgsrc mirrors over HTTPS. Check the
+  package index for the VM's architecture and release when changing mirrors.
 - CI's macOS jobs run on Intel (`macos-26-intel`) unless the repository
   variable `CI_MACOS` says otherwise: `arm64` (or `on`) for `macos-latest`,
   `off` for none. Intel since 2026-12-03, when GitHub ran short of arm64
