@@ -583,13 +583,12 @@ class FoundTest(unittest.TestCase):
             # And it does not hide the step's own.
             self.assertEqual(
                 self.found(stopped, {"outcome": "success", **other}), 1)
-        for other in ({"action": "close"}, {"provider": "codex"}):
+        for other in ({"action": "close"}, {"provider": "other"}):
             self.assertIsNone(self.found(dict(stopped, agent="auto-fix",
                                               **other)))
-        for plan in (dict(self.PLAN, agent="auto-review"),
-                     dict(self.PLAN, provider="codex")):
-            self.assertIsNone(coordinator.unfinished(
-                plan, [dict(plan, run=1, outcome="usage-limit")]))
+        plan = dict(self.PLAN, agent="auto-review")
+        self.assertIsNone(coordinator.unfinished(
+            plan, [dict(plan, run=1, outcome="usage-limit")]))
 
     def test_a_step_after_a_review_is_another_one(self):
         stopped = {"outcome": "usage-limit"}

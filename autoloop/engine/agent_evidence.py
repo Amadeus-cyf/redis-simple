@@ -326,7 +326,7 @@ def activity(rest, limit):
         attempt = record.get("attempt", 1)
         if type(attempt) is not int or attempt != 1:
             ambiguous.add(key)
-        if (record.get("agent") in agents and
+        if (record.get("agent") in agents and record.get("provider", "claude") == "claude" and
                 record.get("outcome") not in ("skipped", "none", "dry-run")):
             records.pop(key, None)
             records[key] = record
@@ -346,10 +346,6 @@ def activity(rest, limit):
                 row["opened"] = record["opened"]
         if record.get("loop") in ("research", "review"):
             row["loop"] = record["loop"]
-        if record.get("provider") == "codex":
-            # No Claude transcript is expected for this run.
-            row.update(provider="codex", started=record.get("model_started"),
-                       usage=None)
         result.append(row)
     return result
 

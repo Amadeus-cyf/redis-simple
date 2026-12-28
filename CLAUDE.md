@@ -794,8 +794,8 @@ Before committing, run the relevant build and tests.
   and main's files plus a text diff. Only the separate publisher receives
   `REVIEW_PUBLISH_TOKEN`. It validates the original plan and rechecks the
   head, discussion and gates before posting a comment review. Keep
-  `review-fix/claude_review.py` and the shared publication checks in
-  `review-fix/codex_review.py` covered together. No reviewer runs PR code.
+  `review-fix/claude_review.py` and its publication checks in
+  `review-fix/review_publish.py` covered together. No reviewer runs PR code.
 - A rejected Claude quota pauses Claude until the reported reset
   (`autoloop/engine/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
@@ -831,16 +831,6 @@ Before committing, run the relevant build and tests.
   limit, except on a pull request the owner released (`retry`). Decide
   reads it from the newest agent transcript, only when an agent or a
   model judge's grading would start. A missing reading holds nothing.
-- Only `CODEX_DESKTOP=on`, an explicit `CODEX_FALLBACK_LIMIT` and a
-  confirmed future Claude reset can send work to the desktop. Recheck
-  the trusted plan and GitHub state before spending or publishing.
-  Keep the model job separate from the publisher.
-  Only the publisher gets its collaborator token. It never checks out the
-  proposal, runs code from it, approves, force-pushes or merges. Keep the
-  path and mode checks in `codex_implement.py` and the review gates in
-  `codex_review.py` covered by offline tests. The owner-only reply
-  workflow stores data and runs no submitted code. Never put a Codex
-  login in GitHub. See `autoloop/codex/README.md`.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
   runs with known answers (`autoloop/redis/eval_judge.py`, records in
   `autoloop/redis/eval/`), with `main`'s records and script against
@@ -875,8 +865,7 @@ Before committing, run the relevant build and tests.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as
   `[auto-fix] Area: what changes`, labeled `auto-fix: ci fix`
-  (`coordinator.KIND_LABELS`; Codex's titles take
-  `codex_implement.FIX_TAG` and `RESEARCH_TAG`). Tests check both against
+  (`coordinator.KIND_LABELS`). Tests check both against
   the definitions. `[autoresearch]` is for the server alone. A change to
   the agents themselves is `[self-improve: <kinds>]`, with a label for each
   kind (`coordinator.IMPROVE_LABELS`): `run issue`, `agent knowledge`,
@@ -955,7 +944,7 @@ Before committing, run the relevant build and tests.
   They give no step once the pull request had every review it gets, or on a
   draft that is not the fix agent's to mark ready. The review agent judges
   without them: a read-only review's context leaves out the scorecard and
-  the fix agent's answer (`codex_review.trusted`), and `auto-review.md` says
+  the fix agent's answer (`review_publish.trusted`), and `auto-review.md` says
   not to act on either. A review that runs when they come is still posted
   (`review_step.without_flags`).
   Both definitions say the same of the evaluations' comments: keep that

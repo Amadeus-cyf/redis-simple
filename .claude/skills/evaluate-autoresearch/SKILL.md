@@ -22,13 +22,12 @@ to count an optimization gain.
 Profiling and idea scoring (`hot_functions.py`, `eval_idea.py`) and every
 evaluation's tasks are in `autoloop/redis/`. The scorers are in
 `autoloop/engine/`: planted slowdowns in `auto-research/`, reviews and CI
-repairs in `review-fix/`. For routing changes, test both loops and Codex
+repairs in `review-fix/`. For routing changes, test both loops and review
 publication.
 
 ```sh
 python3 -m unittest discover -s autoloop/engine -p 'automation_loops_test.py'
-python3 -m unittest discover -s autoloop/engine -p 'codex_*_test.py'
-python3 -m unittest discover -s autoloop/engine -p 'desktop_test.py'
+python3 -m unittest discover -s autoloop/engine -p '*review*_test.py'
 ```
 
 ## Screen optimization ideas before coding

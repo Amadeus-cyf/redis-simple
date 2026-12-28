@@ -10,26 +10,25 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import coordinator
-import codex_review as review
 import designs
 import project
 from gh_rest import Rest
 import review_loop
+import review_publish as review
 import review_step
 import review_threads
 from project import briefs
 
 
 def assignment(folder):
-    """At most one live Claude reviewer. Never route a fixer or fallback."""
+    """At most one live Claude reviewer. Never route a fixer."""
     selected = None
     for slot, suffix in (("1", ""), ("2", "-2")):
         path = folder / f"plan{suffix}.json"
         if not path.is_file():
             continue
         plan = json.loads(path.read_text())
-        if (plan.get("agent") != "auto-review" or not coordinator.runs_agent(plan)
-                or plan.get("provider") == "codex"):
+        if plan.get("agent") != "auto-review" or not coordinator.runs_agent(plan):
             continue
         step = json.loads((folder / f"decision{suffix}.json").read_text())
         if (selected or plan.get("provider", "claude") != "claude" or
@@ -112,7 +111,7 @@ def evidence(rest, plan, context, destination):
 
 
 def prepare(rest, plan, step, destination):
-    current, pull = review.live(rest, plan, step, provider="claude")
+    current, pull = review.live(rest, plan, step)
     context = review.snapshot(rest, pull, current)
     # Never check out a PR tree, load PR settings or run its filters.
     span = f"{plan['main']}...{plan['head']}"
@@ -214,7 +213,7 @@ def main():
         prepare(Rest(), plan, step, Path("review-input"))
     else:
         report = review.publish(Rest(), review_loop.Writer(), plan, step,
-                                json.loads(os.environ["ANSWER"]), provider="claude")
+                                json.loads(os.environ["ANSWER"]))
         coordinator.write_output("report", json.dumps(report))
 
 

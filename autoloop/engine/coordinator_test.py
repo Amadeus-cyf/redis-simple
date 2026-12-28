@@ -1008,7 +1008,7 @@ class WorkflowTest(unittest.TestCase):
         header = re.compile(r"^  (\w+):$", re.MULTILINE)
         jobs = dict(zip(header.findall(text), header.split(text)[2::2]))
         used = sorted(set(re.findall(r"\bsecrets\.(\w+)", text)))
-        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", used)
+        self.assertEqual(used, ["CLAUDE_CODE_OAUTH_TOKEN", "REVIEW_PUBLISH_TOKEN"])
         declared = trigger.split("\n  workflow_call:\n    secrets:\n")[1]
         self.assertEqual(
             re.findall(r"^      (\w+):$", declared.split("\n    inputs:")[0],
@@ -1107,18 +1107,15 @@ class RetryLabelTest(unittest.TestCase):
 class WaitTest(unittest.TestCase):
     def test_a_usage_limit_holds_claude_until_its_reset(self):
         self.assertEqual(coordinator.usage_wait([], MONDAY_1500),
-                         (MONDAY_1500, MONDAY_1500))
+                         MONDAY_1500)
         reset = MONDAY_1500 + datetime.timedelta(hours=2)
         limited = record(MONDAY_1500, outcome="usage-limit",
                          usage_reset=int(reset.timestamp()))
         self.assertEqual(coordinator.usage_wait([limited], MONDAY_1500),
-                         (reset, reset))
-        # A reset nobody reported holds for the fallback, and confirms
-        # nothing.
+                         reset)
         unknown = record(MONDAY_1500, outcome="usage-limit")
-        until, confirmed = coordinator.usage_wait([unknown], MONDAY_1500)
+        until = coordinator.usage_wait([unknown], MONDAY_1500)
         self.assertEqual(until, MONDAY_1500 + coordinator.model_quota.FALLBACK)
-        self.assertEqual(confirmed, MONDAY_1500)
 
     def test_what_makes_claude_wait_is_said(self):
         self.assertIsNone(coordinator.limit_waits([], MONDAY_1500))
@@ -3254,34 +3251,6 @@ class DesignTest(unittest.TestCase):
                 self.assertEqual("Push nothing" in brief,
                                  agent in coordinator.REVIEW_AGENTS)
 
-    def test_codex_takes_no_design_and_no_phase(self):
-        reset = int((MONDAY_1500 + datetime.timedelta(hours=3)).timestamp())
-        log = [dict(record(MONDAY_1500, outcome="usage-limit",
-                           usage_reset=reset))]
-        for step, codex in (
-                (IMPLEMENT, True), (dict(IMPLEMENT, phase=PHASE), False),
-                ({"action": "design", "pr": None, "reason": "due"}, False)):
-            plan_ = make_plan(step, kind="scheduled", log=log, codex_limit=5)
-            self.assertEqual(plan_.get("provider") == "codex", codex, step)
-        # Nor a step on a phase's pull request, which decides by its branch.
-        head = "b" * 40
-        for branch, codex in (("auto/x", True), ("auto/phase-a-2-7", False),
-                              (self.BRANCH, False)):
-            on = {"pr": 250, "head": head, "branch": branch, "base": "main",
-                  "open_threads": 0, "approvable": True, "reason": "due",
-                  "ci": {"state": "success"}, "design": False,
-                  "benchmark": {"status": "not-needed"}}
-            for step in (dict(on, action="review", round=1),
-                         dict(on, action="fix"),
-                         dict(on, action="fix-ci", failure={
-                             "pr": 250, "head": head, "branch": branch,
-                             "target": "auto"})):
-                plan_ = make_plan(step, log=log, codex_limit=5, head=head,
-                                  pr_branch=branch)
-                self.assertEqual(plan_.get("provider") == "codex", codex,
-                                 step)
-                self.assertEqual(bool(plan_["agent"]), codex)
-
     def test_a_turn_that_finds_nothing_worth_it_is_complete(self):
         plan_ = {"loop": "research", "action": "design", "pr": None,
                  "agent": "auto-design", "mode": "live", "key": "k",
@@ -3510,7 +3479,7 @@ class WeeklyReadingTest(unittest.TestCase):
                # None of these wrote a Claude transcript.
                self.agent(0.5, 8, agent=None, outcome="quota-wait"),
                self.agent(0.4, 9, outcome="dry-run"),
-               self.agent(0.3, 10, provider="codex"),
+               self.agent(0.3, 10, provider="other"),
                {"time": "long ago", "agent": "auto-review", "run": 11}]
         rest = self.rest(
             {7: [{"id": 70, "name": "transcript"},

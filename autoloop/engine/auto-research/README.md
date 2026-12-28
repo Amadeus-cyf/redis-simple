@@ -85,7 +85,7 @@ falling to 996 saves 0.4%, below a 2% target.
 ```
 
 This object belongs in `rejection`. Otherwise use `null`. Claude reports
-`done=true` and `pr=null`. Codex returns `result="rejected"` with its checks.
+`done=true` and `pr=null`.
 Include the command and result in the summary and ledger. The coordinator
 checks that the planned branch opened no PR, recomputes the gain in the
 correct direction and uses the gate from the judge. The measurements are
