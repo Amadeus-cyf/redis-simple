@@ -4,7 +4,7 @@ first review of each new pull request (review-compare.yml).
 
   pick    the oldest pull request whose first review is not compared yet.
           Its head, title and text are the ones the review agent read. One
-          that was not for main then, or that Codex read first, is left out.
+          that was not for main then is left out.
   isolate drops every later commit from the checkout, since the fixes tell
           what the review said.
   pool    after /code-review read the same commit, puts the must-fix and
@@ -59,7 +59,6 @@ TRIES = 2                         # runs that may fail for one of them
 RECENT = datetime.timedelta(days=7)
 ABOUT = "pull-request.md"         # the name its title and text are quoted by
 SECTION = re.compile(r"^## Review\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
-CODEX = re.compile(r"^Codex review\s*$", re.MULTILINE)  # codex_review.py's
 PLACE = re.compile(r"^`?([\w./-]+):([1-9]\d*)`?[\s:,–—-]+(?=\S)")
 NEAR = 3                          # lines a quote's number may be off by
 SERIOUS = ("must-fix", "should-fix")
@@ -185,8 +184,7 @@ def scoreboard(rest):
 
 def first_review(rest, number):
     """The review agent's first review of a pull request, an LGTM too:
-    {"id", "head", "time", "body"}. None without one, or when the Codex
-    fallback, which posts under the same first line, read it first."""
+    {"id", "head", "time", "body"}. None without one."""
     found = [review for review in rest.get_all(
         f"{BASE}/pulls/{number}/reviews") if review.get("submitted_at") and
         review_step.by_review_agent(review) and any(
@@ -195,8 +193,6 @@ def first_review(rest, number):
     if not found:
         return None
     first = min(found, key=lambda review: review["submitted_at"])
-    if CODEX.search(first["body"]):
-        return None
     return {"id": first["id"], "head": first["commit_id"],
             "time": first["submitted_at"], "body": first["body"]}
 

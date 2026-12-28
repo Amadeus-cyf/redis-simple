@@ -155,6 +155,5 @@ and benchmark follow-up. Only the owner merges.
 [Evaluate auto-research](autoloop/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use. Compare agent
 definitions with [known fixes, Redis features and upgrades](autoloop/README.md#evaluating-edits).
-The [optional Codex fallback](autoloop/README.md#codex-fallback)
-can send an eligible assignment to [Codex desktop](autoloop/codex/README.md)
-during a confirmed Claude quota pause.
+When Claude reaches its quota, both loops [wait for the reset](autoloop/operations.md#recovery-and-alerts).
+Benchmark runs can continue during the wait.

@@ -14,8 +14,6 @@ on:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
-      CODEX_PUBLISH_TOKEN:
-        required: false
       REVIEW_PUBLISH_TOKEN:
         required: false
     inputs:
@@ -35,11 +33,11 @@ on:
         type: string
         default: ''
 
-# Both loops use the same Claude quota, Codex cap, and state branch. Each
+# Both loops use the same Claude quota and state branch. Each
 # caller runs its loop one run at a time. Decide and Record serialize
 # access to the log. Claude agents run side by side and count toward the
 # shared caps from Record, so the other loop can start one agent over a
-# cap. Desktop requests share a separate queue and a local start count.
+# cap.
 
 permissions: {}
 
@@ -64,11 +62,9 @@ jobs:
       statuses: read
     outputs:
       agent: ${{ steps.plan.outputs.agent }}
-      codex: ${{ steps.plan.outputs.codex }}
       review_slot: ${{ steps.plan.outputs.review_slot }}
       review_hash: ${{ steps.plan.outputs.review_hash }}
       review_mode: ${{ steps.plan.outputs.review_mode }}
-      plan_hash: ${{ steps.plan.outputs.plan_hash }}
       run: ${{ steps.plan.outputs.run }}
       dispatch_pr: ${{ steps.plan.outputs.dispatch_pr }}
       branch: ${{ steps.plan.outputs.branch }}
@@ -107,7 +103,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AUTO_RESEARCH_MODE: ${{ inputs.mode }}
-          CODEX_FALLBACK_LIMIT: ${{ github.run_attempt == 1 && vars.CODEX_DESKTOP == 'on' && vars.CODEX_FALLBACK_LIMIT || '' }}
           # The owner turns read-only reviews on once REVIEW_PUBLISH_TOKEN
           # exists; until then the review agent runs as an agent job.
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
@@ -137,9 +132,6 @@ jobs:
         run: |
           python3 autoloop/engine/coordinator.py decide --state state --out plan
           python3 autoloop/engine/review-fix/claude_review.py route plan
-          if [[ -n "$CODEX_FALLBACK_LIMIT" ]]; then
-            python3 autoloop/engine/codex_fallback.py digest plan >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/upload-artifact@v7
         with:
           name: plan
@@ -721,129 +713,12 @@ jobs:
           ANSWER: ${{ needs.reviewer.outputs.answer }}
         run: python3 autoloop/engine/review-fix/claude_review.py publish "$RUNNER_TEMP/plan"
 
-  # Both loops may offer one task at a time to the owner's desktop.
-  codex:
-    name: Codex fallback
-    needs: decide
-    if: needs.decide.outputs.codex == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1
-    concurrency:
-      group: codex-desktop
-      queue: max
-    timeout-minutes: 95
-    environment:
-      name: agents
-      deployment: false
-    runs-on: ubuntu-26.04
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-      issues: read
-      pull-requests: read
-      statuses: read
-    outputs:
-      answer: ${{ steps.reply.outputs.answer }}
-      snapshot: ${{ steps.prepare.outputs.snapshot }}
-      edit: ${{ steps.prepare.outputs.edit }}
-      stale: ${{ steps.prepare.outputs.stale || steps.reply.outputs.stale }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: plan
-          path: ${{ runner.temp }}/plan
-      - name: Recheck eligibility and prepare the desktop assignment
-        id: prepare
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
-          PUBLISHER: ${{ secrets.CODEX_PUBLISH_TOKEN != '' }}
-        run: |
-          [[ "$PUBLISHER" == true ]] || { echo "::error::Missing Codex publisher"; exit 1; }
-          python3 autoloop/engine/codex_fallback.py prepare "$RUNNER_TEMP/plan"
-      - name: Bind the assignment to this run
-        if: steps.prepare.outputs.stale != 'true'
-        env:
-          EDIT: ${{ steps.prepare.outputs.edit }}
-          PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
-        run: python3 autoloop/codex/desktop.py request
-      - uses: actions/upload-artifact@v7
-        if: steps.prepare.outputs.stale != 'true'
-        with:
-          name: desktop-request
-          path: desktop-request.json
-          if-no-files-found: error
-          retention-days: 1
-      - name: Wait for the owner's desktop proposal
-        id: reply
-        if: steps.prepare.outputs.stale != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 autoloop/codex/desktop.py wait
-      - uses: actions/upload-artifact@v7
-        if: steps.prepare.outputs.edit == 'true' && steps.reply.outputs.answer != ''
-        with:
-          name: proposed-change
-          path: ${{ runner.temp }}/change.patch
-          if-no-files-found: error
-          retention-days: 7
-
-  # No model or PR code runs here. The patch is applied to the index only.
-  publish:
-    name: Publish Codex result
-    needs: [decide, codex]
-    if: >-
-      needs.codex.result == 'success' && needs.codex.outputs.stale != 'true' &&
-      needs.codex.outputs.answer != '' && github.ref == 'refs/heads/main' && github.run_attempt == 1
-    timeout-minutes: 10
-    environment:
-      name: agents
-      deployment: false
-    runs-on: ubuntu-26.04
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-      issues: read
-      pull-requests: read
-      statuses: read
-    outputs:
-      report: ${{ steps.post.outputs.report }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: plan
-          path: ${{ runner.temp }}/plan
-      - uses: actions/download-artifact@v8
-        if: needs.codex.outputs.edit == 'true'
-        with:
-          name: proposed-change
-          path: ${{ runner.temp }}/proposal
-      - name: Recheck the decision and publish on the exact head
-        id: post
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CODEX_PUBLISH_TOKEN: ${{ secrets.CODEX_PUBLISH_TOKEN }}
-          PLAN_HASH: ${{ needs.decide.outputs.plan_hash }}
-          ANSWER: ${{ needs.codex.outputs.answer }}
-          SNAPSHOT: ${{ needs.codex.outputs.snapshot }}
-        run: python3 autoloop/engine/codex_fallback.py publish "${RUNNER_TEMP}/plan"
-
   record:
     name: Record
     # After the judge's and the evaluations' dispatches too: runs of a loop
     # are serialized, so the next one then finds those runs and never
     # starts one twice.
-    needs: [decide, judge, evals, agent, agent_2, review_input, reviewer, review_post, codex, publish]
+    needs: [decide, judge, evals, agent, agent_2, review_input, reviewer, review_post]
     if: always() && needs.decide.result == 'success'
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
@@ -886,7 +761,7 @@ jobs:
             ${{ needs.decide.outputs.review_slot == '1' &&
                (needs.review_input.result != 'success' && needs.review_input.result ||
                 needs.reviewer.result != 'success' && needs.reviewer.result || needs.review_post.result) ||
-               needs.decide.outputs.codex == 'true' && needs.publish.result || needs.agent.result }}
+               needs.agent.result }}
           USAGE_LIMIT: >-
             ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.usage_limit) ||
                needs.agent.outputs.usage_limit }}
@@ -895,15 +770,13 @@ jobs:
                needs.agent.outputs.usage_reset }}
           AGENT_RAN: >-
             ${{ needs.decide.outputs.review_slot == '1' && (needs.reviewer.outputs.ran || 'false') ||
-               needs.decide.outputs.codex == 'true' && needs.codex.result == 'success' &&
-               needs.codex.outputs.answer != '' && 'true' || needs.agent.outputs.ran }}
+               needs.agent.outputs.ran }}
           SAVED: ${{ needs.agent.outputs.saved }}
           REFUSED: ${{ needs.agent.outputs.refused }}
-          CODEX_STALE: ${{ needs.codex.outputs.stale }}
           DISPATCHED: ${{ steps.dispatch.outcome }}
           REPORT: >-
             ${{ needs.decide.outputs.review_slot == '1' && (needs.review_post.outputs.report) ||
-               needs.publish.outputs.report || needs.agent.outputs.report }}
+               needs.agent.outputs.report }}
           REF: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}

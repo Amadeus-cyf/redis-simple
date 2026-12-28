@@ -106,8 +106,7 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 - The label also stays on after a refused push. The next run with it goes on
   with the same release, so a second refusal counts as a failed attempt.
 - Three consecutive failures or stalls can raise an `auto-research-alert`
-  issue. Check the workflow and transcript before retrying. Fallback
-  progress cannot clear a Claude quota alert.
+  issue. Check the workflow and transcript before retrying.
 - [model_quota.py](engine/model_quota.py) reads terminal quota signals. An
   unknown reset causes a 30-minute wait. A confirmed reset at least an
   hour away triggers an alert. A due benchmark can run during the wait
@@ -161,64 +160,6 @@ starting. Check the recorded evidence before retrying an unresolved
 thread. Replan on changed context. Never grant a reviewer write
 access to bypass a blocked publication. The cloud routine is separate.
 
-## Codex fallback
-
-Claude remains the default. To let Codex take one eligible step per run
-during a confirmed Claude quota pause, use the following settings.
-
-1. Configure the [local desktop task](codex/README.md) and set the
-   repository variable `CODEX_DESKTOP=on`. In the main-only `agents`
-   environment set `CODEX_PUBLISH_TOKEN`. It must identify a
-   trusted collaborator. Scope it to this repository with read and write
-   access to contents, issues and pull requests. Leave workflow writes off.
-2. Set the repository variable `CODEX_FALLBACK_LIMIT` to a number from 1
-   to 12. Start at 1. Removing it, setting it to 0 or giving an invalid
-   value disables the fallback. The cap counts attempts per Tokyo day.
-   A request reserves a slot until its outcome is recorded, even if the
-   other loop already made a plan. A stale step counts only if the request
-   was uploaded. The desktop also checks its local starts before claiming.
-3. Check Decide's provider and Record's outcome on the next live trigger.
-   Dry runs, smoke tests, branch runs and reruns never start the fallback.
-   A missing or invalid reset causes the usual 30-minute wait. At the
-   reset the next eligible trigger uses Claude again.
-
-| Step | What can run |
-| --- | --- |
-| Review or final check | Read-only inspection of a ready PR with green CI, a passing or unnecessary benchmark and no open threads. The publisher posts a comment review. Only the owner merges. |
-| Performance idea, Redis feature or main CI and flake repairs | A draft on the planned `auto/` branch. The publisher marks finished work ready. |
-| Fix or eligible PR CI repair | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
-| Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
-
-- GitHub waits for the owner's desktop reply for up to 75 minutes.
-  The desktop uses a disposable checkout without the publisher token.
-  Its report and patch are untrusted. The publisher runs main's scripts,
-  checks the plan digest, repeats the decision and compares the PR context.
-  A clean review must address prior blocking findings with evidence.
-- The context is the step's stable fields and the trusted posts, so a
-  stranger's comment or a CI state that moved during the run discards
-  nothing. The publisher makes every check before its first write, and
-  waits a few reads for GitHub to show a pushed head or compute
-  mergeability. It edits only its own generated review table, and leaves
-  one another account owns.
-- Only additions and edits to text files on the allowlist in
-  [codex_implement.py](engine/codex_implement.py) can ship: a new file is never
-  executable, and an edited one keeps its mode (the compare scripts are
-  executable). The limits are 40 files and a 512,000-byte
-  patch. Workflows, dependency pointers, the automation and the judge
-  cannot change. All current upgrades need files outside this list, so they
-  wait for Claude without starting Codex.
-- A large feature's design, and each phase of one, waits for Claude.
-- A step gets at most one Codex attempt per day. A failed fallback updates
-  the quota alert and stops further attempts for that day. A timeout
-  on a step still due counts as `fallback-unavailable`. A step that moved
-  on before or during the wait is `fallback-stale` and raises no alert.
-  Neither affects Claude's failure streak.
-  A measured rejection records its evidence without opening a PR. A successful
-  fallback leaves Claude's alert open until Claude makes progress.
-- The evaluator splits step outcomes and selected ideas by provider and
-  tags Codex forecasts. Codex costs are unavailable from Claude transcripts.
-  Check account usage separately. CI and the benchmark still gate every PR.
-
 ## Safeguards
 
 The owner makes merge decisions. Check these boundaries when changing
@@ -229,7 +170,7 @@ cover both callers and the agent assignments.
 | --- | --- |
 | [Independent review](https://claude.com/resources/articles/introducing-claude-ship) | The reviewer gets the PR and gate evidence. Research notes stay with the research agent. A separate fixer answers findings. |
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
-| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The Claude reviewer and the desktop handoff use read-only GitHub jobs. Separate publishers revalidate the plan and PR context. Claude code jobs still have write access. |
+| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The Claude reviewer runs in a read-only GitHub job. A separate publisher revalidates the plan and PR context. Claude code jobs still have write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
 | [Model grading beside code grading](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | A model flags a [change to the agents](README.md#evaluating-a-change-to-the-agents) against a rubric. It only reads, a flag needs a quote from the change, and no gate reads the flags. |
 | [Outcome verification](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Local rejection evidence is agent-reported. A published gain requires independent checks on the same commit. |
@@ -277,7 +218,7 @@ explains audits, missing evidence and cost estimates.
 | `--limit N` or repeated `--pr N` | Recent `auto/` PRs include closed ones and CI repairs. Reviewed, labeled PRs since the oldest selected PR contribute only to review metrics. Repeat `--pr` for a fixed comparison. |
 | `--runs N` | A separate window of live agent slots across the repository, default 20. Zero skips transcript access. |
 | `--snapshot FILE` | Replay saved observations offline. Use `--audit FILE` for independent PR labels or `--idea-audit FILE` for blinded proposals. |
-| `--rates FILE` | Estimate runner cost from a JSON map of runner labels to USD per minute. Missing usage stays unmeasured. Desktop account usage is separate. |
+| `--rates FILE` | Estimate runner cost from a JSON map of runner labels to USD per minute. Missing usage stays unmeasured. |
 
 - The log preserves historical `auto-implement` names and forecasts.
   Missing loops stay unclassified. Repair PRs belong to review. A
@@ -294,9 +235,8 @@ explains audits, missing evidence and cost estimates.
 - `runs.jsonl` on `auto-research-state` holds 90 days of outcomes.
   `ledger.md` and `tried-and-rejected.md` supply research notes.
   Plans and available Claude transcripts have 90-day artifact retention.
-  Codex patch artifacts use seven days, and what an agent had not pushed
-  when it stopped (`unfinished`, `unfinished-2`) 14. Keep secrets out of
-  reports.
+  GitHub keeps unpushed work (`unfinished`, `unfinished-2`) for 14 days.
+  Keep secrets out of reports.
 
 ## Evaluating the automation
 

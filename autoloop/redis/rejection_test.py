@@ -9,7 +9,6 @@ from unittest.mock import Mock, patch
 
 DIRECTORY = Path(__file__).resolve().parent
 sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent / "engine")]
-import codex_implement
 import coordinator as c
 import coordinator_test as runs
 import eval_agent
@@ -125,23 +124,3 @@ class RejectionTest(unittest.TestCase):
             self.assertIsNotNone(eval_idea.measured_rejection([idea], measure))
             measure.update(candidate=met)
             self.assertIsNone(eval_idea.measured_rejection([idea], measure))
-
-    def test_codex_rejection_uses_the_same_rules_and_cannot_publish(self):
-        plan = dict(self.plan, provider="codex", claude_reset=1800000000)
-        writer = Mock()
-        answer = dict(result="rejected", title="", body=self.report["summary"],
-                      checks="profile_server.sh", ledger=self.report["ledger"],
-                      ideas=[self.idea], rejection=self.measure, attempted_finds=[])
-        with patch.object(codex_implement, "stage") as stage:
-            for change, expected in (({}, "rejected"), (dict(checks=""), "fallback-unavailable"),
-                                     (dict(ideas=[]), "fallback-unavailable"),
-                                     (dict(rejection=None), "fallback-unavailable")):
-                report = codex_implement.publish(Mock(), writer, plan, runs.IMPLEMENT,
-                                                 dict(answer, **change), None, b"patch")
-                self.assertEqual(self.record(plan, report)["outcome"], expected)
-            with self.assertRaises(ValueError):
-                codex_implement.publish(Mock(), writer, plan, runs.IMPLEMENT,
-                                        dict(answer, result="done", title="Ship"), None, b"patch")
-            stage.assert_not_called()
-        writer.send.assert_not_called()
-        self.assertEqual(c.alert(plan, "rejected")[0], "")

@@ -182,7 +182,7 @@ def spent(rest, log, files, limit):
     costs = {}
     for record in reversed(log):
         number = record.get("pr")
-        if (not number or record.get("provider") == "codex" or
+        if (not number or record.get("provider", "claude") != "claude" or
                 record.get("outcome") in coordinator.NO_TRANSCRIPT):
             continue
         dollars = None

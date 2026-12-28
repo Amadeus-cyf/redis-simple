@@ -148,14 +148,6 @@ its turn.
 [Recovery and alerts](operations.md#recovery-and-alerts) explain the retry
 label, quotas, and how to inspect a held step.
 
-### Codex fallback
-
-Claude is the default. [Optional Codex fallback](operations.md#codex-fallback)
-can take one eligible step during a confirmed quota pause. It requires
-an opted-in [desktop task](codex/README.md) and a daily cap. GitHub
-rechecks the proposal and publishes the result. A missing report alone
-cannot trigger it.
-
 ### Safeguards
 
 GitHub holds PR state. [The coordinator](engine/coordinator.py) keeps retries
@@ -207,8 +199,7 @@ review too ([eval_compare.py](engine/eval_compare.py)).
   live loop does not wait for it.
 - `main`'s files are deleted before either agent starts, and the sandbox
   hides the event that started the run, with `main`'s last commit message.
-- A pull request that was not for `main` at its first review, or that the
-  Codex fallback reviewed first, is left out.
+- Only pull requests targeting `main` at their first review qualify.
 - Another agent, not told who raised which point, tries to prove each
   must-fix and should-fix, or to show it wrong, with a command or two quoted
   lines. The script looks both up, in that agent's transcript and in the

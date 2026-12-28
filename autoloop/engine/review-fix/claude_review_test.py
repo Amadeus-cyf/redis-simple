@@ -12,9 +12,9 @@ from unittest.mock import Mock, patch
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import claude_review as claude
-import codex_review as review
-import codex_review_test as fixtures
 import coordinator
+import review_publish as review
+import review_publish_test as fixtures
 import review_step
 
 
@@ -24,7 +24,7 @@ class ReadOnlyTest(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         case.setUp()
         self.case = case
-        self.plan = dict(fixtures.plan(log=[]), loop="review")
+        self.plan = dict(fixtures.plan(), loop="review")
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
@@ -48,12 +48,13 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertNotEqual(claude.assignment(self.folder)[1], second[1])
 
     def test_never_routes_other_roles_or_a_stale_decision(self):
-        for change in (dict(mode="dry-run"), dict(provider="codex"),
+        for change in (dict(mode="dry-run"),
                        dict(agent="auto-fix"), dict(agent=None)):
             self.write(dict(self.plan, **change))
             self.assertIsNone(claude.assignment(self.folder))
-        for change in (dict(loop="research"), dict(head="0" * 40),
-                       dict(pr=99), dict(ref="feature"), dict(action="fix")):
+        for change in (dict(loop="research"), dict(provider="unknown"),
+                       dict(head="0" * 40), dict(pr=99), dict(ref="feature"),
+                       dict(action="fix")):
             self.write(dict(self.plan, **change))
             with self.assertRaises(ValueError):
                 claude.assignment(self.folder)
@@ -146,9 +147,9 @@ class ReadOnlyTest(unittest.TestCase):
     def post(self, step=fixtures.STEP, result=None):
         with patch.object(coordinator, "next_decision", return_value=(step, False)):
             return review.publish(self.case.rest, self.case.writer, self.plan,
-                                  fixtures.STEP, result or self.case.clean, provider="claude")
+                                  fixtures.STEP, result or self.case.clean)
 
-    def test_codex_token_does_not_authorize_claude(self):
+    def test_missing_publisher_token_blocks_review(self):
         with patch.dict(os.environ, REVIEW_PUBLISH_TOKEN=""), self.assertRaises(ValueError):
             self.post()
         self.case.writer.send.assert_not_called()
@@ -175,7 +176,7 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertEqual((body["event"], body["commit_id"]), ("COMMENT", fixtures.HEAD))
         self.assertIn("Claude review", body["body"])
         step = dict(fixtures.STEP, approvable=False, judge_changed=True)
-        text, comment = review.render(step, self.case.pull, self.case.clean, provider="claude")
+        text, comment = review.render(step, self.case.pull, self.case.clean)
         self.assertIsNone(comment)
         self.assertTrue(review_step._FINAL.match(text.splitlines()[0]))
         self.assertIn("not ready", text)
@@ -196,7 +197,7 @@ class ReadOnlyTest(unittest.TestCase):
                 patch.object(coordinator, "next_decision", return_value=(step, False)):
             with self.assertRaises(ValueError):
                 review.publish(self.case.rest, self.case.writer, self.plan, step,
-                               self.case.clean, provider="claude")
+                               self.case.clean)
         self.case.writer.send.assert_not_called()
 
     def test_a_plan_that_moved_gets_no_reviewer_and_fails_nothing(self):
@@ -270,7 +271,7 @@ class ReadOnlyTest(unittest.TestCase):
                        dict(verdict="clean", body="**Round 1, checked**\n"
                             "- Must-fix 1: left for the owner")):
             with self.assertRaises(ValueError):
-                review.render(fixtures.STEP, self.case.pull, result, provider="claude")
+                review.render(fixtures.STEP, self.case.pull, result)
 
     def test_publisher_rejects_replays_and_untrusted_artifacts(self):
         env = dict(REVIEW_HASH=claude.assignment(self.folder)[1],
@@ -287,7 +288,7 @@ class ReadOnlyTest(unittest.TestCase):
     def test_workflow_boundaries_and_accounting(self):
         workflow = (Path(coordinator.ROOT) / ".github/workflows/automation.yml").read_text()
         model, post = workflow.split("\n  reviewer:\n")[1].split("\n  review_post:\n")
-        post = post.split("\n  codex:\n")[0]
+        post = post.split("\n  record:\n")[0]
         for job in (model, post):
             self.assertNotIn(": write", job)
             self.assertIn("persist-credentials: false", job)

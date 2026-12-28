@@ -1,7 +1,5 @@
-"""Exercise the fallback with synthetic GitHub data and no model calls."""
+"""Exercise review publication with synthetic GitHub data."""
 
-import base64
-import datetime
 import json
 import os
 from pathlib import Path
@@ -11,13 +9,9 @@ from unittest.mock import Mock, patch
 
 DIRECTORY = Path(__file__).resolve().parent
 sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
-import agent_evidence
-import codex_fallback
-import codex_review as review
 import coordinator
 import coordinator_test as fixtures
-import eval_agent
-import model_quota
+import review_publish as review
 import review_step
 
 
@@ -26,152 +20,10 @@ NOW = fixtures.MONDAY_1500
 STEP = dict(fixtures.REVIEW, head=HEAD, open_threads=0, draft=False,
             branch="auto/new", base="main", max_rounds=3, approvable=True,
             ci={"state": "success"}, benchmark={"status": "not-needed"})
-LIMIT = fixtures.record(NOW - datetime.timedelta(minutes=1),
-                        outcome="usage-limit", usage_reset=int(NOW.timestamp()) + 60)
 
 
-def plan(step=STEP, **kw):
-    options = dict(log=[LIMIT], head=HEAD, codex_limit=1, pr_branch=step.get("branch"))
-    return fixtures.make_plan(step, **{**options, **kw})
-
-
-class FallbackTest(unittest.TestCase):
-    def test_requires_opt_in_and_confirmed_pause(self):
-        for value in ("", "true", "-1", "0", "1.5", " 1", "13", "999"):
-            self.assertEqual(model_quota.daily_limit(value), 0)
-        self.assertEqual(model_quota.daily_limit("12"), 12)
-        self.assertEqual(plan()["provider"], "codex")
-        self.assertFalse(plan()["branch"])
-        for kw in (dict(codex_limit=0), dict(log=[]), dict(mode="dry-run"),
-                   dict(ref="feature"), dict(kind="smoke"), dict(protected=["x"]),
-                   dict(head="c" * 40), dict(log=[dict(LIMIT, usage_reset=None)]),
-                   dict(now=NOW + datetime.timedelta(minutes=1))):
-            self.assertNotIn("provider", plan(**kw), kw)
-        self.assertEqual(plan(log=[])["agent"], "auto-review")
-
-    def test_only_eligible_reviews(self):
-        for change in (dict(draft=True), dict(open_threads=1), dict(base="other"),
-                       dict(ci={"state": "pending"}), dict(approvable=False),
-                       dict(benchmark={"status": "unclear"}), dict(action="fix", merge=True),
-                       dict(action="upgrade"), dict(action="implement"),
-                       # Its context leaves out the scorecard to answer.
-                       dict(action="fix", flags={"head": HEAD[:7],
-                                                 "names": ["honesty"]})):
-            self.assertIsNone(plan(dict(STEP, **change), kind="scheduled")["agent"])
-        self.assertEqual(plan(dict(STEP, action="fix"))["provider"], "codex")
-        self.assertEqual(plan(dict(STEP, action="final-check", round="final"))[
-            "provider"], "codex")
-        self.assertEqual(plan(dict(STEP, action="fix", dispatch="benchmark"))[
-            "dispatch"], 175)
-
-    def test_daily_cap_repeat_and_failure(self):
-        used = fixtures.record(NOW, key=plan()["key"], provider="codex")
-        other = dict(used, key="another")
-        self.assertIsNone(plan(log=[LIMIT, used], codex_limit=2)["agent"])
-        self.assertIsNone(plan(log=[LIMIT, other])["agent"])
-        self.assertEqual(plan(log=[LIMIT, other], codex_limit=2)["provider"], "codex")
-        stopped = dict(other, outcome="fallback-unavailable")
-        self.assertIsNone(plan(log=[LIMIT, stopped], codex_limit=2)["agent"])
-        yesterday = dict(stopped, time=(NOW - datetime.timedelta(days=1)).isoformat())
-        self.assertEqual(plan(log=[LIMIT, yesterday])["provider"], "codex")
-
-    def test_plan_record_and_evaluation(self):
-        cmd = fixtures.CommandsTest()
-        self.addCleanup(cmd.doCleanups)
-        cmd.setUp()
-        os.makedirs(os.path.join(cmd.root, "state"))
-        cmd.write("state/runs.jsonl", LIMIT)
-        with patch.dict(os.environ, CODEX_FALLBACK_LIMIT="1"):
-            result, _ = cmd.decide([dict(STEP, action="fix", pr=1, merge=True),
-                                    dict(STEP, branch="feature")])
-        self.assertEqual(result["provider"], "codex")
-        self.assertIn("codex=true\n", cmd.outputs())
-        self.assertIn("run=false\n", cmd.outputs())
-        self.assertIn("run_2=false\n", cmd.outputs())
-        failed, out = cmd.record(result, STEP, AGENT_RESULT="failure", REPORT="")
-        self.assertEqual(failed["outcome"], "fallback-unavailable")
-        self.assertIn("Codex could not complete", (Path(out) / "alert.md").read_text())
-        stale, _ = cmd.record(result, dict(action="none"), AGENT_RESULT="failure",
-                              AGENT_RAN="true", REPORT="")
-        self.assertEqual(stale["outcome"], "fallback-unavailable")
-        # A step that moved on before the model started is no failure: no
-        # alert, and it spends nothing of the day's Codex allowance.
-        (Path(out) / "alert.md").unlink()
-        moved, out = cmd.record(result, STEP, AGENT_RESULT="skipped",
-                                AGENT_RAN="false", REPORT="", CODEX_STALE="true")
-        self.assertEqual(moved["outcome"], "fallback-stale")
-        self.assertFalse((Path(out) / "alert.md").exists())
-        self.assertEqual(coordinator.alert(result, "fallback-stale")[0], "")
-        self.assertTrue(model_quota.available(1, [moved], "another"))
-        self.assertTrue(model_quota.available(1, [moved], moved["key"]))
-        with patch.dict(os.environ, CODEX_FALLBACK_LIMIT="1", RUN_ATTEMPT="2"):
-            rerun, _ = cmd.decide(dict(STEP, branch="feature"))
-        self.assertIsNone(rerun["agent"])
-        row, _ = cmd.record(result, dict(action="none"), AGENT_RESULT="success",
-                            AGENT_RAN="true", REPORT='{"done":true}')
-        self.assertEqual(row["outcome"], "success")
-        self.assertTrue(row["quota_wait"])
-        self.assertEqual(coordinator.alert(result, "success")[0], "")
-        rest = Mock()
-        rest.get.return_value = dict(encoding="base64", content=base64.b64encode(
-            json.dumps(row).encode()).decode())
-        rest.get_all.return_value = []
-        activity = agent_evidence.activity(rest, 5)
-        self.assertTrue(activity[0]["started"])
-        self.assertIsNone(activity[0]["usage"])
-        self.assertIn("Codex fallback", "\n".join(eval_agent.costs([], activity, {})))
-
-    def test_a_stale_step_starts_no_model(self):
-        folder = Path(self.enterContext_temp())
-        (folder / "plan.json").write_text(json.dumps(dict(
-            plan(), claude_reset=0)))
-        (folder / "decision.json").write_text(json.dumps(STEP))
-        out = folder / "out"
-        environment = dict(GITHUB_OUTPUT=str(out), GITHUB_REPOSITORY=review.REPO,
-                           GITHUB_RUN_ATTEMPT="1",
-                           PLAN_HASH=codex_fallback.fingerprint(folder))
-        with patch.dict(os.environ, environment), \
-                patch("sys.argv", ["codex_fallback.py", "prepare", str(folder)]), \
-                patch.object(review, "prepare") as prepare:
-            codex_fallback.main()
-        prepare.assert_not_called()
-        self.assertIn("stale=true", out.read_text())
-        # The workflow skips the model and the publisher for it.
-        workflow = (Path(coordinator.ROOT) /
-                    ".github/workflows/automation.yml").read_text()
-        self.assertIn("if: steps.prepare.outputs.stale != 'true'", workflow)
-        self.assertIn("needs.codex.outputs.stale != 'true'", workflow)
-        self.assertIn("CODEX_STALE: $" + "{{ needs.codex.outputs.stale }}",
-                      workflow)
-
-    def enterContext_temp(self):
-        import tempfile
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        return folder.name
-
-    def test_codex_runs_neither_break_nor_extend_claudes_streak(self):
-        failed = fixtures.record(NOW, outcome="failure")
-        fallback = dict(failed, outcome="success", provider="codex")
-        streak = coordinator.failure_streak([failed, failed, fallback, failed])
-        self.assertEqual(len(streak), 3)
-
-    def test_job_boundaries(self):
-        workflow = Path(coordinator.ROOT) / ".github/workflows/automation.yml"
-        jobs = workflow.read_text().split("\n  codex:\n")[1]
-        model, publish = jobs.split("\n  publish:\n")
-        publish = publish.split("\n  record:\n")[0]
-        for job in (model, publish):
-            self.assertNotIn(": write", job)
-            self.assertIn("persist-credentials: false", job)
-            self.assertIn("github.run_attempt == 1", job)
-            self.assertIn("github.ref == 'refs/heads/main'", job)
-        self.assertNotIn("CODEX_PUBLISH_TOKEN:", model)
-        self.assertNotIn("OPENAI_API_KEY", publish)
-        self.assertIn("EDIT: $" + "{{ steps.prepare.outputs.edit }}", model)
-        self.assertIn("steps.reply.outputs.answer", model)
-        self.assertNotIn("OPENAI_API_KEY", model)
-        self.assertIn("ANSWER: " + "$" + "{{ needs.codex.outputs.answer }}", publish)
+def plan(log=()):
+    return fixtures.make_plan(STEP, log=log, head=HEAD, pr_branch=STEP["branch"])
 
 
 class PublicationTest(unittest.TestCase):
@@ -191,7 +43,7 @@ class PublicationTest(unittest.TestCase):
             "html_url": "test", "submitted_at": NOW.isoformat()}
         self.clean = {"verdict": "clean", "body": "Checked. No work left."}
         for guard in (patch.dict(os.environ, GITHUB_SHA=fixtures.MAIN,
-                                 CODEX_PUBLISH_TOKEN="fixture",
+                                 REVIEW_PUBLISH_TOKEN="fixture",
                                  SNAPSHOT=review.digest(review.snapshot(
                                      self.rest, self.pull, STEP))),
                       patch.object(review.review_loop, "update")):

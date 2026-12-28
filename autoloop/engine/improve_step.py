@@ -104,18 +104,17 @@ GUIDANCE = (
     "https://openai.com/news/",
     "https://developers.openai.com/api/docs/guides/agents",
     "https://developers.openai.com/api/docs/models",
-    "https://github.com/openai/codex/releases",
 )
 SPACING = datetime.timedelta(days=6)
 STUCK = datetime.timedelta(hours=72)
 # Run log outcomes that count as evidence (coordinator.FAILED, and a run
-# that could not plan or whose fallback could not finish).
+# that could not plan).
 FAILED = frozenset({"failure", "cancelled", "no-progress", "unverified",
-                    "decide-error", "fallback-unavailable"})
+                    "decide-error"})
 # Outcomes of a run whose agent never did the step's work
 # (coordinator.UNSPENT), so they say nothing of how the step goes.
 UNSPENT = frozenset({"usage-limit", "skipped", "none", "dry-run",
-                     "quota-wait", "fallback-stale"})
+                     "quota-wait"})
 REPEATED = 2          # usage limits on one step before it counts
 # The agents' notes for the owner: they explain what went wrong, but most
 # are routine (a merge to make), so alone they make nothing due.

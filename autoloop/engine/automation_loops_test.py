@@ -277,20 +277,21 @@ class Coordinator(unittest.TestCase):
                 c.brief(dict(plan, **change), runs.IMPLEMENT, "")
 
     def test_quota_is_shared_but_slot_selection_stays_separate(self):
-        from codex_review_test import LIMIT, STEP
-        state = Path(self.cmd.root) / "state"
-        state.mkdir()
-        self.cmd.write("state/runs.jsonl", dict(LIMIT, loop="review"))
-        with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="workflow_dispatch"):
-            held, _ = self.cmd.decide(runs.IMPLEMENT)
-            self.assertTrue(held["quota_wait"])
-            with patch.dict(os.environ, CODEX_FALLBACK_LIMIT="2"):
-                result, _ = self.cmd.decide([STEP, runs.IMPLEMENT])
-        self.assertEqual((result["action"], result["provider"]), ("implement", "codex"))
-        self.cmd.write("state/runs.jsonl", dict(LIMIT, loop="research"))
-        with patch.dict(os.environ, AUTOMATION_LOOP="review", CODEX_FALLBACK_LIMIT="2"):
-            review, _ = self.cmd.decide([runs.IMPLEMENT, dict(STEP, branch="feature")])
-        self.assertEqual((review["action"], review["provider"]), ("review", "codex"))
+        now = runs.MONDAY_1500
+        limit = runs.record(now - datetime.timedelta(minutes=1), outcome="usage-limit",
+                            usage_reset=int(now.timestamp()) + 60)
+        (Path(self.cmd.root) / "state").mkdir()
+        for loop, other, action in (("research", "review", "implement"),
+                                    ("review", "research", "review")):
+            self.cmd.write("state/runs.jsonl", dict(limit, loop=other))
+            with patch.dict(os.environ, AUTOMATION_LOOP=loop, EVENT="workflow_dispatch"):
+                held, folder = self.cmd.decide(
+                    [runs.REVIEW, runs.IMPLEMENT, dict(runs.REVIEW, action="fix", pr=42)])
+                self.assertFalse((Path(folder) / "plan-2.json").exists())
+                self.assertEqual(held["action"], action)
+                self.assertTrue(held["quota_wait"])
+                self.assertIsNone(held["agent"])
+                self.assertEqual(c.classify(held, "skipped", False, None), "quota-wait")
 
     def test_waiting_for_main_does_not_use_todays_turn(self):
         with patch.dict(os.environ, AUTOMATION_LOOP="research", EVENT="schedule"):
