@@ -194,12 +194,14 @@ def eligible(step, head, branch, main):
             target.get("branch") != branch or branch in ("main", "auto-research-state")
             or step.get("base", "main") != "main"):
         return False
+    # Only opted-in PRs get the judge-change exception. An auto/ branch
+    # cannot change its own judge, even if it carries the opt-in label.
+    if judge_changed(step) and (branch.startswith("auto/") or step.get("opted_in") is not True
+                                or step.get("approvable") is not False or action == "close"):
+        return False
     if action in ("review", "final-check"):
         return (not step.get("draft") and step.get("open_threads") == 0 and
                 step.get("base") == "main" and review_gates_pass(step))
-    # Keep repairs available, but a changed judge cannot close its own PR.
-    if judge_changed(step) and (step.get("approvable") is not False or action == "close"):
-        return False
     if action == "ready":
         return bool(step.get("draft") and step.get("mark_ready"))
     if action == "close":

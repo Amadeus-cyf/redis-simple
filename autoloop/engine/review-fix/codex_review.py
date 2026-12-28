@@ -98,6 +98,8 @@ def live(rest, plan, step, *, provider="codex"):
     current, failed = coordinator.next_decision(pr=number, loop=plan.get("loop"))
     # Flags that came after the plan do not cancel the review they precede.
     current = review_step.without_flags(current)
+    if provider == "codex" and not model_quota.eligible(current, head, step["branch"], plan["main"]):
+        raise Stale("the review is no longer eligible for Codex")
     if (failed or current.get("pr") != number or current.get("head") != head or
             current.get("open_threads") != (step.get("open_threads") if provider == "claude" else 0) or
             not model_quota.review_gates_pass(current) or
@@ -236,29 +238,28 @@ def publish(rest, writer, plan, step, result, *, provider="codex",
     context = snapshot(rest, pull, current)
     if digest(context) != os.environ["SNAPSHOT"]:
         raise ValueError("the review context changed")
-    if pull.get("mergeable") is None:
-        # null while GitHub computes it after a push or a change of main.
-        pull = settle(rest, f"repos/{REPO}/pulls/{plan['pr']}",
-                      lambda p: p.get("mergeable") is not None, wait)
     replies = {}
     if provider == "claude":
         result, replies = review_threads.checked(context, result)
     remaining = current["open_threads"] - len(replies)
-    body, comment = render(dict(current, open_threads=remaining), pull, result, provider=provider)
-    if comment or result.get("verdict") == "clean":
-        # A clean final check that leaves a judge change to the owner
-        # accounts for the open body points too, LGTM or not.
-        review_threads.require_checks(result["body"], json.loads(context)["required_checks"])
     number, head = plan["pr"], plan["head"]
     # Every check that can come before the first write does, so a refusal
     # posts nothing: replies that close threads, or a tagged review that
     # lost its LGTM comment, would each read as a finished review.
-    fresh = rest.get(f"repos/{REPO}/pulls/{number}")
+    # Use the last read for mergeability too. GitHub can still be
+    # computing it after a push or a change of main.
+    fresh = settle(rest, f"repos/{REPO}/pulls/{number}",
+                   lambda p: p.get("mergeable") is not None, wait)
     if (fresh["head"]["sha"] != head or fresh["head"]["ref"] != step["branch"] or
             fresh["state"] != "open" or fresh["draft"] or fresh["base"]["ref"] != "main" or
             not ci_failures.driven(fresh, REPO)):
         raise ValueError("pull request changed during publication")
     check_main(rest, plan["main"])
+    body, comment = render(dict(current, open_threads=remaining), fresh, result, provider=provider)
+    if comment or result.get("verdict") == "clean":
+        # A clean final check that leaves a judge change to the owner
+        # accounts for the open body points too, LGTM or not.
+        review_threads.require_checks(result["body"], json.loads(context)["required_checks"])
     # Only the trusted publisher gets a credential for the collaborator who
     # posts the tagged COMMENT. No approval event or branch writes.
     read_token = os.environ.get("GH_TOKEN", "")

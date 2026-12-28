@@ -76,6 +76,24 @@ class FallbackTest(unittest.TestCase):
             self.assertIsNone(plan(dict(JUDGE, **change))["agent"], change)
         self.assertIsNone(plan(JUDGE, protected=["x"])["agent"])
 
+    def test_judge_exception_is_only_for_opted_in_branches(self):
+        rest = Mock()
+        branch = "auto/trial"
+        rest.get.return_value = dict(head=dict(sha=HEAD, ref=branch))
+        for file in (dict(filename="scripts/other.py",
+                          previous_filename="scripts/measure/judge_benchmark.py"),
+                     dict(filename="scripts/build_latest_redis.sh")):
+            rest.get_all.return_value = [file]
+            head, ref, protected = coordinator.pull_facts(rest, review.REPO, JUDGE["pr"])
+            self.assertTrue(protected, file)
+            for action in ("review", "fix"):
+                step = dict(JUDGE, branch=ref, head=head, action=action)
+                self.assertTrue(plan(step, protected=protected)["needs_owner"])
+                # Even without the coordinator's hold a label on auto/
+                # cannot authorize a desktop task.
+                self.assertFalse(model_quota.eligible(step, head, ref, fixtures.MAIN))
+                self.assertIsNone(plan(dict(JUDGE, action=action, opted_in=False))["agent"])
+
     def test_daily_cap_repeat_and_failure(self):
         used = fixtures.record(NOW, key=plan()["key"], provider="codex")
         other = dict(used, key="another")
@@ -370,6 +388,15 @@ class PublicationTest(unittest.TestCase):
             return self.pull if len(reads) < 2 else dict(self.pull, head=moved)
         self.rest.get.side_effect = get
         with self.assertRaises(ValueError):
+            self.post(self.clean)
+        self.writer.send.assert_not_called()
+
+    def test_a_conflict_discovered_at_publication_blocks_lgtm(self):
+        self.pull["base"]["sha"] = "d" * 40
+        ref = {"object": {"sha": fixtures.MAIN}}
+        dirty = dict(self.pull, mergeable=False, mergeable_state="dirty")
+        self.rest.get.side_effect = [self.pull, ref, dirty, ref]
+        with self.assertRaisesRegex(ValueError, "cannot verify a clean review"):
             self.post(self.clean)
         self.writer.send.assert_not_called()
 

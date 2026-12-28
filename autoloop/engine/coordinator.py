@@ -382,8 +382,8 @@ HARD_RULES = """\
   `.github/workflows/real-cases.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
   `.github/workflows/codex-result.yml`, `.github/workflows/resume.yml`,
-  `.github/workflows/benchmark.yml`,
-  or `scripts/measure/`. Put such a change in your report's
+  `.github/workflows/benchmark.yml`, `scripts/measure/`,
+  or the judge's reference build script. Put such a change in your report's
   `left_for_owner` instead. The coordinator hands any `auto/` pull request
   that touches them to the owner.
 - You cannot start workflows: the Claude GitHub App's token has no
@@ -2051,14 +2051,17 @@ def opened_key(rest, plan_, repository=REPOSITORY):
 
 
 def pull_facts(rest, repository, number):
-    """A pull request's head, branch, and the PROTECTED paths it changes
-    (only an auto/ one's are checked)."""
+    """The head, branch, and protected paths that require the owner."""
     pull = rest.get(f"repos/{repository}/pulls/{number}")
     head, branch = pull["head"]["sha"], pull["head"]["ref"]
     protected = []
     if branch.startswith("auto/"):
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
-        protected = protected_paths(file["filename"] for file in files)
+        names = review_step.changed_names(files)
+        protected = protected_paths(names)
+        # The project's judge also includes its reference build script.
+        if not protected:
+            protected = sorted({name for name in names if project.JUDGE_PATHS.match(name)})
     elif branch.startswith(improve_step.BRANCH_PREFIX):
         # An improve pull request changes the automation by design, but
         # never its caps, guardrails, or judges (improve_step.forbidden).

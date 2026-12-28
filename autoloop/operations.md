@@ -189,8 +189,8 @@ during a confirmed Claude quota pause, use the following settings.
 | Fix or eligible PR CI repair | At most one commit on the exact head of a same-repository `auto/` or opted-in PR targeting main; a fix that only answers review points needs none. Merges and retargets wait for Claude. |
 | Ready or close | No patch. The current decision must authorize the draft transition or confirm a full no-gain verdict. |
 
-- An opted-in PR that changes the benchmark judge can still receive
-  findings and fixes to allowed files. Even if the benchmark reports a
+- An opted-in PR outside `auto/` that changes the benchmark judge can
+  still receive findings and fixes to allowed files. Even if it reports a
   pass, a clean review leaves the decision to the owner without an LGTM.
   Codex cannot close such a PR on a no-gain verdict.
 - GitHub waits for the owner's desktop reply for up to 75 minutes.
@@ -240,7 +240,8 @@ cover both callers and the agent assignments.
 
 [Protected paths](engine/coordinator.py) include agents, automation scripts,
 selected workflows and the benchmark judge. The coordinator applies
-this handoff to `auto/` PRs. The Claude action is pinned to a commit
+this handoff to `auto/` PRs, checking both sides of renames and the
+judge's reference build script. The Claude action is pinned to a commit
 and uses auto mode for code work. Read-only review uses `dontAsk`. After an action update, smoke-test
 the tools before the next live turn.
 

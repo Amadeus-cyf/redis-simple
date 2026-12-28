@@ -75,7 +75,8 @@ def live(rest, plan, step, folder):
     steps, failed = coordinator.next_decisions(
         str(upstream) if upstream.exists() else None, skip=plan.get("skip", ()),
         loop=plan.get("loop"), count=coordinator.ALL_STEPS)
-    if failed or not any(review.stable(s) == review.stable(step)
+    if failed or not any(review.stable(s) == review.stable(step) and
+                         model_quota.eligible(s, head, branch, main)
                          for s in steps):
         raise review.Stale("the planned step is no longer due")
     if number:

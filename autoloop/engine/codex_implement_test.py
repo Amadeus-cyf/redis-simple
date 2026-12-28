@@ -154,6 +154,14 @@ class PublicationTest(unittest.TestCase):
         impl.review.authenticate.assert_not_called()
         self.writer.send.assert_not_called()
 
+    def test_fix_that_now_requires_a_merge_cannot_publish(self):
+        self.current = [dict(FIX, merge={"branch": "main"}, mergeable_state="dirty")]
+        with patch.object(impl.subprocess, "run") as run, self.assertRaises(impl.review.Stale):
+            self.submit(data=b"")
+        impl.review.authenticate.assert_not_called()
+        self.writer.send.assert_not_called()
+        self.assertFalse(any(call.args[0][0] == "gh" for call in run.call_args_list))
+
     def test_repair_rejects_research_role_and_proposals(self):
         with patch.dict(self.plan, agent="auto-research"), self.assertRaises(ValueError):
             self.submit()
