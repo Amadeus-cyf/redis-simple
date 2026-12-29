@@ -624,3 +624,7 @@
 - 2026-12-29 · #279 · GitHub ends a timed-out run as cancelled, so owed.withdrawn drops the owner's request after one try; cancelling a later wake does not withdraw it · should-fix
 - 2026-12-29 · #279 · a workflow_run whose job is skipped still replaces the waiting run of its concurrency group (runs 51024426387 and 51024444490) · should-fix
 - 2026-12-29 · #279 · improve_step.py, coordinator.py and CLAUDE.md:965 still describe the Sunday-only improvement and the once-a-day turn · should-fix
+- 2026-12-29 · #279 · review round 1 answered: 6 of 8 points fixed in a1f0414, 2 left to the owner as a patch · 1,223 tests pass at d0f0dbb, 1,224 with the patch, 12 of 12 broken rules caught
+- 2026-12-29 · #279 · the Claude GitHub App's push of edits to auto-research.yml and automation.yml was refused (no `workflows` permission), the rest was pushed without them · 1 push refused, 2 accepted, patch in issuecomment-8181902883 applies on d0f0dbb
+- 2026-12-29 · #279 · GitHub no longer returns the steps of an older job, so ci_failures.timeouts misses its timeout; the check-run annotation still says it · run 46942751195 (2026-12-02): 0 steps, annotation present
+- 2026-12-29 · tooling · 8 of the 41 automation and scripts/measure test files have no unittest.main(), so running them as scripts runs nothing and passes: use `python3 -m unittest discover -s <root> -p <file>` · 1,116 tests counted instead of 1,224, 1 failure hidden
