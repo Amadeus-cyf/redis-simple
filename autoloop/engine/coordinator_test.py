@@ -1318,9 +1318,10 @@ class JudgeJobTest(unittest.TestCase):
 
 
 class EvalPublishTest(unittest.TestCase):
-    """The evaluations the review loop starts for an improve pull request
-    (improve_evals.py): what names their runs, and the job that posts
-    each one's scorecard on the pull request."""
+    """The evaluations the self-improve loop starts for an improve pull
+    request (improve_evals.py): what names their runs, the job that posts
+    each one's scorecard on the pull request, and the one that wakes the
+    loop."""
 
     SCORERS = {"review-eval": "score", "edit-eval": "report",
                "implementation-eval": "score"}
@@ -1402,7 +1403,31 @@ class EvalPublishTest(unittest.TestCase):
                          "python3", "claude-code-action"):
                 self.assertNotIn(held, job, name)
             self.assertIn(f'marker="<!-- {name} -->"', job, name)
+            # Two loops start it: the key says for what.
+            self.assertIn('started="by the automation, as ', job, name)
             self.assertIn('[[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]', job, name)
+
+    def test_the_end_of_one_that_a_loop_started_wakes_the_loop(self):
+        # GitHub starts nothing for the end of a run that a workflow's own
+        # token started (runs 52445539626 and 52452048963).
+        for name in self.SCORERS:
+            _, jobs = self.jobs(name)
+            job = jobs.pop("wake")
+            # It waits for every other job: one that is left out could
+            # still run when the loop looks.
+            needs = re.search(r"\n    needs: \[(.*)\]\n", job)[1].split(", ")
+            self.assertEqual(sorted(needs), sorted(jobs), name)
+            self.assertIn("\n    if: always() && inputs.key != '' && "
+                          "github.ref == 'refs/heads/main'\n", job, name)
+            permissions = job.split("    permissions:\n", 1)[1].split(
+                "\n    steps:")[0]
+            self.assertEqual(re.findall(r"^      ([\w-]+: \w+)", permissions,
+                                        re.MULTILINE),
+                             ["actions: write", "contents: read"], name)
+            self.assertIn("        run: python3 autoloop/engine/restart.py "
+                          "ended\n", job, name)
+            for held in ("secrets.", "environment:", "claude-code-action"):
+                self.assertNotIn(held, job, name)
 
     def test_the_agents_know_whose_the_evaluations_comments_are(self):
         markers = [f"<!-- {name} -->" for name in self.SCORERS] + [
@@ -1721,9 +1746,11 @@ class ImproveTest(unittest.TestCase):
                   encoding="utf-8") as file:
             wakes = file.read().split("\non:\n")[1].split("\n\n")[0]
         # What proves an improvement, and its CI, wake the loop that waits.
+        # The hidden check runs in the owner's private repository: this one
+        # has no run of it whose end could.
         named = wakes.split("workflows: [", 1)[1].split("]")[0].split(", ")
-        self.assertEqual(set(named), {"ci", "hidden-check",
-                                      *improve_evals.EVALUATIONS})
+        self.assertEqual(sorted(named), sorted(
+            {"ci", *improve_evals.EVALUATIONS}))
         prefix = coordinator.improve_step.BRANCH_PREFIX
         self.assertIn(f"branches: [main, '{prefix}**']", wakes)
 
