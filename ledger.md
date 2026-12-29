@@ -643,3 +643,9 @@
 - 2026-12-29 · #283 · The gate waits for a repeat that rerun_unacquired_jobs.sh refuses when main has moved since a dispatched benchmark run; nothing wakes the loop when the 20 minutes end, and the hourly check ran only every 4 to 11 hours since 2026-12-26 · should-fix
 - 2026-12-29 · #283 · repeat_coming leaves out timed-out Measure jobs, so a full run can still cancel their one repeat; 0 such jobs found since 2026-12-15 · nit
 - 2026-12-29 · #283 · Two of the six guards broken in review (status == "incomplete", run) fail no test, though the body says each new condition does · nit
+- 2026-12-29 · #284 · eval_cases.repair() raises when a repaired file was later renamed or deleted, or the named fix commit left the branch; find then uploads no candidates and every later fire repeats the same window · must-fix
+- 2026-12-29 · #284 · eval_cases.undoes() ignores indentation, line order and file, so invented plants pass; 7 of 9 live repairs hold moved or re-indented lines · should-fix
+- 2026-12-29 · #284 · eval_edits.py verify without --task assumes one shared base and breaks with real tasks; a unit test that times out leaves hidden_test.py behind · should-fix
+- 2026-12-29 · #284 · auto-fix.md's rule for cases/ branches lost its object ("correct a task's file says") · should-fix
+- 2026-12-29 · #284 · operations.md, autoloop/README.md and the flowchart keep the old scope and cost: 2 agent runs a week is now up to 6, 22 edit-eval calls up to 42 · should-fix
+- 2026-12-29 · #284 · live run of the case search on 733e88c · 31 cases, 3 min 8 s, 403 requests
