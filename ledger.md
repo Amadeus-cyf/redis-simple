@@ -739,3 +739,7 @@
 - 2026-12-30 · #293 · An ideas turn that opens only an improve-own/ PR and reports its number is recorded as no-progress, a failure · should-fix, reproduced through classify
 - 2026-12-30 · #293 · Ideas from a stuck or not-judged PR are never taken again, since their posts are listed as read and only the fixes turn has the retake rule · should-fix, by reading
 - 2026-12-30 · #293 · Round 1 of 7 at ba6443d · 2 must-fix, 3 should-fix, 2 nits; 24 of 25 broken rules caught by the tests
+- 2026-12-30 · #293 · review round 1 answered in 28bd081: 2 must-fix, 3 should-fix and 1 nit fixed; 1 nit in self-improve.yml left to the owner, since the Claude app may not push workflow files · 1,299 automation tests pass, 15 of 15 planted breaks caught after one test was made stricter
+- 2026-12-30 · #293 · an ideas turn's ledger now has one `read` line per GUIDANCE page, kept beside LEDGER_LINES' 20 others, so a long report no longer loses how far the posts were read · 14 pages and 45 posts: every page kept
+- 2026-12-30 · #293 · waking per pull request alone would let the self-improve and review loops start each other in turns when one PR's settle step is held and the other's evaluation fails to start; settles_next() wakes the review loop only for a step it would take · found by reading the code, held and capped cases tested
+- 2026-12-30 · #293 · a correction to an agent's definition after merging main into an improve/ branch belongs in the merge commit: improve_evals.parts() skips merges, but a separate commit without a proof would be reverted · read from the code
