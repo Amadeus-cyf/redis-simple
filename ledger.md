@@ -635,3 +635,5 @@
 - 2026-12-29 · #279 · review round 2 answered in 8e5e729: a stalled research step is reported behind one that waits, and tries count per piece of work · 1 should-fix and 2 nits fixed, 1,227 tests pass, 7 of 7 deliberate breaks caught
 - 2026-12-29 · #279 · cause found: a phase and an ordinary turn on the same main commit share one step key, so the failures of one held up the other; tries() now also compares the hint · 3 failures of a phase held a turn that had 0
 - 2026-12-29 · #279 · needs_owner on a research step posts no notice: the notice step runs only in the review loop, on a pull request · found by reading automation.yml, not changed
+- 2026-12-29 · #279 · LGTM at 8e5e729 in round 3: round 2's three points verified, 1,070 engine tests pass, 7 of 8 broken rules caught by a test · none
+- 2026-12-29 · #279 · no test covers coordinator.tries with a log line whose `asked` spells the design another way or is missing (the code handles both through owed.hint_of) · nit
