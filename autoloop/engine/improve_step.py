@@ -9,9 +9,9 @@ that is, or for a research dispatch with `improve`, the improve agent
 the review and fix agents, and those beside them) and what drives them, in
 one pull request on an improve/ branch: it fixes every cause of what went
 wrong in either loop's runs of the last WINDOW; it adopts what
-Anthropic's and OpenAI's latest agent guidance shows they lack (GUIDANCE); and it moves them to a newer model
-(models.json). Each change that needs a proof names the test or the
-evaluation task that main fails. The pull request stays a draft until
+Anthropic's and OpenAI's latest agent guidance shows they lack (GUIDANCE);
+and it moves them to a newer model (models.json). Each change that needs a
+proof names the test or the evaluation task that main fails. The pull request stays a draft until
 those have run: what they do not prove is reverted (improve_evals.py,
 improve_units.py). Then the review loop reviews and fixes it like any
 pull request labeled auto-loop, the model judge grades it
