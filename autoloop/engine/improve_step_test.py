@@ -487,13 +487,26 @@ class PendingTest(unittest.TestCase):
         self.assertTrue(coordinator.in_loop(step, "research"))
         self.assertFalse(coordinator.in_loop(step, "review"))
 
-    def test_another_day_only_when_a_dispatch_asks(self):
-        rest = FakeRest(green())
-        self.assertEqual(improve_step.pending(rest, self.LOG, TUESDAY),
-                         (None, "not Sunday in Asia/Tokyo"))
-        self.assertEqual(rest.paths, [])
-        step, _ = improve_step.pending(rest, self.LOG, TUESDAY, asked=True)
-        self.assertEqual(step["action"], "improve")
+    def test_it_is_due_from_sunday_until_an_agent_takes_it(self):
+        def line(time, outcome, **fields):
+            return dict({"loop": "research", "action": "improve", "agent":
+                         "auto-improve", "time": time.isoformat(),
+                         "outcome": outcome}, **fields)
+        hour = datetime.timedelta(hours=1)
+        week = line(SUNDAY - 7 * 24 * hour, "success")
+        for log, due in (
+                ([week], True), ([week, line(SUNDAY, "success")], False),
+                ([line(SUNDAY, "rejected")], False),
+                ([line(SUNDAY, "usage-limit")], True),
+                # The quota was away all Sunday, then main's CI was red.
+                ([line(SUNDAY, "quota-wait", agent=None)], True),
+                ([line(SUNDAY, "success", action="implement")], True),
+                ([line(SUNDAY, "failure")] * 2, True),
+                ([line(SUNDAY, "failure")] * 3, False)):
+            self.assertIs(improve_step.due(log, TUESDAY), due, log)
+        # Before 01:00 in Tokyo it is still last week's.
+        early = SUNDAY.astimezone(improve_step.TOKYO).replace(hour=0)
+        self.assertFalse(improve_step.due([week], early))
 
     def open_one(self, log=(), days=4, posts=None, **fields):
         """What pending() says while #240 is open, pushed `days` ago."""

@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Tests of owed.py: what research still has to do is found again, whatever
+ended the runs that were to do it.
+
+Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
+"""
+
+import datetime
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(
+    __file__))))
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW,
+                   loop_paths.PROJECT)
+import owed  # noqa: E402
+
+NOW = datetime.datetime(2026, 12, 29, 5, 30, tzinfo=datetime.timezone.utc)
+
+
+def at(hours):
+    """A time that many hours ago, as GitHub and the run log write it."""
+    return (NOW - datetime.timedelta(hours=hours)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def asked(title, hours=10, conclusion="success", number=1):
+    return {"id": number, "display_title": f"Research loop: {title}",
+            "created_at": at(hours), "conclusion": conclusion}
+
+
+def row(hours, outcome="success", agent="auto-research", **fields):
+    return {"loop": "research", "time": at(hours), "agent": agent,
+            "action": "implement", "outcome": outcome, **fields}
+
+
+class FakeRest:
+    """GitHub, with these runs of auto-research.yml. Those in `worked` had a
+    job."""
+
+    def __init__(self, runs, worked=()):
+        self.runs, self.worked, self.paths = runs, worked, []
+
+    def get(self, path):
+        self.paths.append(path)
+        if path.endswith("/jobs"):
+            return {"total_count": int(int(path.split("/")[-2])
+                                       in self.worked)}
+        return {"workflow_runs": self.runs}
+
+
+class RequestsTest(unittest.TestCase):
+    def open(self, runs, log=(), worked=()):
+        self.rest = FakeRest(runs, worked)
+        return owed.requests(self.rest, "o/r", list(log), NOW)
+
+    def test_one_that_no_agent_answered_stays_open(self):
+        # 2026-12-28: it waited for the quota, then main's CI was red, and
+        # the run that had carried it ended without starting another.
+        runs = [asked("design pub/sub", 80)]
+        lost = [row(70, "quota-wait", agent=None, asked="design:pub/sub"),
+                row(15, "none", agent=None, asked="design:pub/sub")]
+        self.assertEqual(self.open(runs, lost), ["design:pub/sub"])
+        # Only the owner's dispatches ask for something.
+        self.assertIn("event=workflow_dispatch&branch=main&actor=o&",
+                      self.rest.paths[0])
+
+    def test_an_agents_run_answers_the_requests_before_it(self):
+        runs = [asked("design pub/sub", 10)]
+        for line in (row(9, phase="pub-sub/1"),
+                     row(9, asked="design:pub-sub"),
+                     row(9, "rejected", asked="design:Pub Sub"),
+                     row(9, action="design", agent="auto-design")):
+            self.assertEqual(self.open(runs, [line]), [], line)
+        for line in (row(11, phase="pub-sub/1"),
+                     row(9, asked=""), row(9, asked="design:cluster"),
+                     row(9, "usage-limit", phase="pub-sub/1"),
+                     row(9, "unfinished", phase="pub-sub/1"),
+                     row(9, phase="pub-sub/1", loop="review")):
+            self.assertEqual(self.open(runs, [line]), ["design:pub/sub"],
+                             line)
+
+    def test_failures_end_it_after_three_tries(self):
+        runs = [asked("design cluster", 10)]
+        lost = [row(9, "failure", asked="design:cluster"),
+                row(8, "cancelled", asked="design:cluster"),
+                row(7, "unverified", asked="design:cluster")]
+        self.assertEqual(self.open(runs, lost[:2]), ["design:cluster"])
+        self.assertEqual(self.open(runs, lost), [])
+
+    def test_the_other_kinds_are_told_apart(self):
+        runs = [asked("started by hand", 5), asked("design a", 6),
+                asked("improve the automation", 7), asked("goes on", 4),
+                asked("the hourly check", 3),
+                asked("design old", 24 * 31),
+                {"id": 9, "display_title": "auto-research",
+                 "created_at": at(2), "conclusion": "success"}]
+        self.assertEqual(self.open(runs), ["improve", "design:a", ""])
+        self.assertEqual(self.open(runs, [
+            row(1, action="improve", agent="auto-improve"), row(1)]),
+            ["design:a"])
+
+    def test_one_asked_twice_is_one(self):
+        runs = [asked("design pub/sub", 5), asked("design Pub sub", 9)]
+        self.assertEqual(self.open(runs), ["design:pub/sub"])
+
+    def test_the_owner_withdraws_one_by_cancelling_its_work(self):
+        runs = [asked("design a", 9),
+                asked("design a", 8, "cancelled", number=7)]
+        self.assertEqual(self.open(runs, worked=[7]), [])
+        # GitHub cancels a run that waits when a newer one comes.
+        self.assertEqual(self.open(runs), ["design:a"])
+        self.assertEqual(self.open(runs[1:]), ["design:a"])
+
+
+class LogTest(unittest.TestCase):
+    def test_what_was_cut_short_goes_first(self):
+        for outcome in ("usage-limit", "refused", "unfinished"):
+            log = [row(9), row(5, outcome, phase="a-b/2"),
+                   row(4, "quota-wait", agent=None),
+                   row(3, "usage-limit", loop="review")]
+            self.assertEqual(owed.cut_short(log), ["design:a-b"])
+        self.assertEqual(owed.cut_short([row(5, "refused")]), [""])
+        self.assertEqual(owed.cut_short([row(5, "refused",
+                                             action="improve")]), ["improve"])
+        for log in ([], [row(5, "failure")],
+                    [row(5, "refused"), row(4, "success")]):
+            self.assertEqual(owed.cut_short(log), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

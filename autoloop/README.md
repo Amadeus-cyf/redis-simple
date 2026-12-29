@@ -81,12 +81,14 @@ Each definition in [.claude/agents](../.claude/agents/) is the full rule. In sho
 
 ### When it runs
 
-- **Research** checks at minute 7 of each hour from 01:00 Tokyo time on
-  Sunday, Tuesday and Thursday, the only hours a turn can be due. The
-  day's first eligible fire takes the turn, which needs green CI on the
-  current main commit and fewer than two open research PRs. A manual
-  dispatch requests a turn directly.
-- **Weekly improvement** takes Sunday's turn when [one is due](engine/auto-research/README.md#weekly-improvement).
+- **Research** wakes when `main`'s CI passes, hourly at minute 7, after each
+  of its own runs, and when the quota is back. Each wake works out
+  [what is owed](engine/auto-research/README.md#what-a-run-takes-up), so work
+  that could not start is not lost. A turn needs green CI on the current
+  `main` commit and fewer than two open research PRs. A new turn is due on
+  Sunday, Tuesday and Thursday from 01:00 Tokyo time. A manual dispatch
+  requests one directly.
+- **Weekly improvement** is [due from Sunday](engine/auto-research/README.md#weekly-improvement).
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
   completion, main pushes, relevant PR events and manual dispatch.
 

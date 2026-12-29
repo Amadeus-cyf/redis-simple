@@ -183,7 +183,10 @@ class Coordinator(unittest.TestCase):
             opened.assert_called_once()
         self.assertEqual(line["loop"], "research")
         self.assertEqual(line["outcome"], "success")
-        self.assertFalse(c.should_chain(result, "success", runs.REVIEW))
+        # More may be owed, which only a run that ended well asks at once.
+        for outcome, chains in (("success", True), ("rejected", True),
+                                ("failure", False), ("none", False)):
+            self.assertIs(c.should_chain(result, outcome, None), chains)
 
     def test_live_briefs_identify_the_caller_and_recheck_the_same_loop(self):
         for loop, workflow, steps in (
@@ -201,8 +204,13 @@ class Coordinator(unittest.TestCase):
                 self.assertIn(f"next_step.py --loop {loop}", assignment)
                 self.assertIn(f'"action": "{step["action"]}"', assignment)
 
-    def test_off_day_and_event_do_not_run_research(self):
-        for event in ("schedule", "workflow_run", "push", "issue_comment"):
+    def test_research_that_owes_nothing_only_logs_a_wait(self):
+        os.makedirs(os.path.join(self.cmd.root, "state"), exist_ok=True)
+        self.cmd.write("state/runs.jsonl", "".join(json.dumps(runs.record(
+            runs.SUNDAY_0107, loop="research", kind="scheduled",
+            action=action, agent="auto-research", outcome="success")) + "\n"
+            for action in ("improve", "implement")))
+        for event in ("schedule", "workflow_run"):
             with patch.dict(os.environ, EVENT=event, AUTOMATION_LOOP="research"), \
                     patch.object(c, "next_decisions") as scan:
                 result, _ = self.cmd.decide(runs.IMPLEMENT)
@@ -369,11 +377,20 @@ class Coordinator(unittest.TestCase):
             self.assertEqual(missing, [])
         self.assertEqual(c.MAX_AUTO, 2)
 
-    def test_research_fires_only_while_a_scheduled_turn_can_be_due(self):
-        # The research schedule fires hourly only in scheduled_due's Tokyo
-        # windows, so an idle fire never just logs a wait outside them.
+    def test_research_wakes_every_hour_and_when_mains_ci_passes(self):
+        # Owed work may start on any day, so no hour is left out.
         text = (Path(c.ROOT) / ".github/workflows/auto-research.yml").read_text()
         crons = re.findall(r"- cron: '([^']+)'", text)
+        self.assertIn("  workflow_run:\n    workflows: [ci]\n"
+                      "    types: [completed]\n    branches: [main]\n", text)
+        condition = " ".join(text.split("\n    if: >-\n")[1].split(
+            "\n    permissions:")[0].split())
+        for part in ("github.event_name != 'workflow_run' ||",
+                     "github.event.workflow_run.event == 'push' &&",
+                     "github.event.workflow_run.conclusion == 'success' &&",
+                     "github.event.workflow_run.head_repository.full_name "
+                     "== github.repository"):
+            self.assertIn(part, condition)
         def field(spec, value):
             for part in spec.split(","):
                 low, _, high = part.partition("-")
@@ -388,9 +405,7 @@ class Coordinator(unittest.TestCase):
         start = datetime.datetime(2026, 12, 14, 0, 7, tzinfo=datetime.timezone.utc)
         for hours in range(7 * 24):
             moment = start + datetime.timedelta(hours=hours)
-            self.assertEqual(fires(moment), c.scheduled_due(moment, []), moment)
-        self.assertEqual(sum(fires(start + datetime.timedelta(hours=h))
-                             for h in range(7 * 24)), 69)
+            self.assertTrue(fires(moment), moment)
 
     def test_entry_points_and_protected_files(self):
         workflows = Path(c.ROOT) / ".github/workflows"
@@ -402,7 +417,8 @@ class Coordinator(unittest.TestCase):
         worker, relay = read("automation"), read("auto-loop")
         self.assertIn("loop: research", research)
         self.assertIn("loop: review", review)
-        for event in ("workflow_run:", "issue_comment:", "push:", "retry:"):
+        self.assertIn("    workflows: [ci, benchmark, change-eval]\n", review)
+        for event in ("issue_comment:", "push:", "retry:", "benchmark"):
             self.assertNotIn(event, research)
             self.assertIn(event, review)
         for job in (worker, relay):

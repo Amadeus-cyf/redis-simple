@@ -95,6 +95,25 @@ A valid rejection consumes that turn and ends that experiment's retry
 history. Three stalls on the same step still trigger a hold. See
 [recovery and alerts](../../operations.md#recovery-and-alerts).
 
+## What a run takes up
+
+No run hands its work to the next one, since a message is lost with the run
+that carries it. Each run works out what is owed from GitHub, `main` and the
+run log ([owed.py](owed.py)), and takes the first that can start:
+
+1. What the last run left half done, with its saved work.
+2. The owner's dispatches that no agent has answered, for 30 days.
+3. [The week's improvement](#weekly-improvement).
+4. The newest turn of the schedule.
+5. The next phase of an approved design.
+
+- **Nothing is lost** to red CI, a usage limit, an error of GitHub's or a
+  cancelled wait: the work is still owed at the next wake, on any day.
+- **What ends it:** an agent that took it, or three failures. A phase waits
+  for the owner after two runs without a PR, and an issue tells them.
+- **To withdraw a request,** cancel its run while it is at work. To stop
+  everything, set the variable `AUTO_RESEARCH_MODE` to `off`.
+
 ## Large features
 
 A feature that takes several PRs starts with a design.
@@ -132,8 +151,8 @@ flowchart LR
   in between. A design or phase that waits for the owner uses one of the two
   open research PRs.
 - **A phase closed without merging**, or that two runs in a row left
-  without a PR, holds its design until the owner asks for it. Once a
-  correction of the design is merged, the phase is due again.
+  without a PR, holds its design until the owner asks for it. An issue
+  tells them. Once a correction of the design is merged, the phase is due again.
 - **The owner can ask** for a design, or for the next phase of an approved
   one, by its file's name (`pub/sub` finds `pub-sub.md`). This also skips
   the 14 days. A design whose phases are all built needs a new name for
@@ -148,9 +167,9 @@ Preview the next phase with `python3 autoloop/engine/designs.py next`.
 
 ## Weekly improvement
 
-Sunday's turn goes to [auto-improve](../../../.claude/agents/auto-improve.md) when
-[improve_step.py](../improve_step.py) finds an improvement due, and is
-research's otherwise. A dispatch with `improve` asks for one any day.
+From Sunday 01:00 Tokyo time, [auto-improve](../../../.claude/agents/auto-improve.md)
+takes the first turn that [improve_step.py](../improve_step.py) finds room
+for. A dispatch with `improve` asks for one any day.
 
 - **Due:** no `improve/` PR is open or was opened in the last six days,
   and main's CI passed on its head.
@@ -184,7 +203,7 @@ research's otherwise. A dispatch with `improve` asks for one any day.
 ```sh
 log=$(mktemp)
 git fetch origin auto-research-state && git show FETCH_HEAD:runs.jsonl > "$log"
-python3 autoloop/engine/improve_step.py pending --log "$log" --asked
+python3 autoloop/engine/improve_step.py pending --log "$log"
 python3 autoloop/engine/improve_evals.py pending
 ```
 

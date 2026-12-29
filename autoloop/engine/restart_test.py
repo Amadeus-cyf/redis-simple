@@ -8,8 +8,10 @@ Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 import datetime
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -59,35 +61,28 @@ def inputs(name):
 
 class StartTest(unittest.TestCase):
     def test_each_loop_gets_only_inputs_it_has(self):
-        for loop, hint, expected in (
-                ("review", "", {"kind": "auto",
-                                "hint": "goes on after a wait"}),
-                ("review", "design:replication", None),
-                ("research", "", {"resume": "true"}),
-                ("research", "improve", {"resume": "true",
-                                         "improve": "true"}),
-                ("research", "design:pub/sub", {"resume": "true",
-                                                "design": "pub/sub"})):
-            arguments = restart.start(loop, hint)
+        # Research's run is told no work: it finds what is owed (owed.py).
+        for loop, expected in (
+                ("review", {"kind": "auto", "hint": "goes on after a wait"}),
+                ("research", {"resume": "true"})):
+            arguments = restart.start(loop)
             name = restart.LOOPS[loop]
             self.assertEqual(arguments[:5],
                              ["workflow", "run", name, "--ref", "main"])
             self.assertLessEqual(set(given(arguments)), set(inputs(name)))
-            if expected is not None:
-                self.assertEqual(given(arguments), expected)
+            self.assertEqual(given(arguments), expected)
 
 
 class LaterTest(unittest.TestCase):
     def later(self, runs, loop="review"):
-        return restart.later(FakeRest(runs), "o/r", loop, "design:x", BACK)
+        return restart.later(FakeRest(runs), "o/r", loop, BACK)
 
     def test_it_starts_one_wait_for_each_loop_and_time(self):
         wanted = self.later([])
         self.assertEqual(wanted[:5],
                          ["workflow", "run", "resume.yml", "--ref", "main"])
         self.assertEqual(given(wanted), {
-            "loop": "review", "until": str(BACK), "at": "2026-12-25 15:50",
-            "hint": "design:x"})
+            "loop": "review", "until": str(BACK), "at": "2026-12-25 15:50"})
         self.assertEqual(set(given(wanted)), set(inputs("resume.yml")))
         same = {"display_title": "resume review at 2026-12-25 15:50"}
         for status in ("queued", "in_progress", "pending"):
@@ -139,23 +134,13 @@ class CommandTest(unittest.TestCase):
         started, = (call.args[0] for call in gh.call_args_list)
         return started, [call.args[0] for call in sleep.call_args_list]
 
-    def test_the_plan_says_which_loop_and_what_was_asked(self):
+    def test_the_plan_says_which_loop(self):
         plan = {"loop": "research", "hint": "design:pub/sub"}
         self.assertEqual(self.main("now", plan=plan)[0],
-                         restart.start("research", "design:pub/sub"))
+                         restart.start("research"))
         started, slept = self.main("later", "--until", str(BACK), plan=plan)
         self.assertEqual(given(started)["loop"], "research")
         self.assertEqual(slept, [])
-
-    def test_sundays_improve_turn_is_still_one_after_a_wait(self):
-        # The schedule's own turn: nobody had asked for it.
-        plan = {"loop": "research", "hint": "", "action": "improve"}
-        started, _ = self.main("later", "--until", str(BACK), plan=plan)
-        self.assertEqual(given(started)["hint"], "improve")
-        started, _ = self.main("wait", "--until", str(BACK), "--loop",
-                               "research", "--hint", given(started)["hint"])
-        self.assertEqual(given(started), {"resume": "true",
-                                          "improve": "true"})
 
     def test_it_sleeps_until_the_reset_and_no_longer_than_a_job(self):
         for until, pause in ((BACK, 3600 + restart.SPARE),
@@ -181,7 +166,7 @@ class RecordTest(unittest.TestCase):
                      "github.ref == 'refs/heads/main'",
                      "continue-on-error: true", "restart.py later"):
             self.assertIn(part, wait)
-        turn = steps["Go on with a research turn whose push GitHub refused"]
+        turn = steps["Go on with what else research owes"]
         for part in ("inputs.loop == 'research'", "restart.py now",
                      "steps.record.outputs.chain == 'true'"):
             self.assertIn(part, turn)
@@ -190,6 +175,33 @@ class RecordTest(unittest.TestCase):
         self.assertLess(names.index("Append to the run log"),
                         names.index(turn.split("\n")[0]))
         self.assertIn("resume.yml", " ".join(coordinator.PROTECTED))
+
+    def test_a_design_that_only_the_owner_releases_is_told_once(self):
+        text = (WORKFLOWS / "automation.yml").read_text()
+        self.assertIn("      waits_for_owner: "
+                      "${{ steps.plan.outputs.waits_for_owner }}\n", text)
+        step = text.split(
+            "      - name: Tell the owner that a design waits for them\n")[
+                1].split("\n      - name: ")[0]
+        script = textwrap.dedent(step.split("        run: |\n")[1])
+        with tempfile.TemporaryDirectory() as folder:
+            calls, gh = Path(folder, "calls"), Path(folder, "gh")
+            gh.write_text("#!/bin/bash\n"
+                          'if [[ "$2" == list ]]; then echo "${TOLD}"; else '
+                          'printf "%s\\n" "$@" > "${CALLS}"; fi\n')
+            gh.chmod(0o755)
+            title = "A design waits for you: a: its phase 2 was closed"
+            for told, opens in (("Another issue", True), (title + "!", True),
+                                (f"Another issue\n{title}", False)):
+                calls.write_text("")
+                subprocess.run(["bash", "-e", "-c", script], check=True, env={
+                    "PATH": f"{folder}:{os.environ['PATH']}",
+                    "CALLS": str(calls), "TOLD": told,
+                    "GITHUB_REPOSITORY": "o/r",
+                    "GITHUB_REPOSITORY_OWNER": "o",
+                    "WAITS": "a: its phase 2 was closed"})
+                self.assertEqual(title in calls.read_text().split("\n"),
+                                 opens, told)
 
     def test_a_resumed_research_turn_is_told_apart(self):
         text = (WORKFLOWS / "auto-research.yml").read_text()

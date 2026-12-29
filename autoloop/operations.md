@@ -116,7 +116,10 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   for the time it waits for, and then starts the loop
   ([restart.py](engine/restart.py)). A wait of more than five and a half
   hours takes several, one after the other. Cancelling it is safe: the next
-  event or schedule goes on.
+  event or schedule goes on. It carries no request: the loop finds
+  [what is owed](engine/auto-research/README.md#what-a-run-takes-up) itself.
+- An issue "A design waits for you" names a phase that was closed without
+  merging, or that two runs left without a PR. Everything else goes on.
 - The outcome `refused` means that GitHub no longer took an agent's token
   (it expires after an hour) or its push. The work is in the run's
   `unfinished` artifact, and the next run starts at once. After a second

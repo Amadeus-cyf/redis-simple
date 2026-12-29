@@ -64,10 +64,15 @@ LEDGER = ("# Ledger\n\n- 2026-12-06 · improve · retries · added a test\n"
 
 
 class RunKindTest(unittest.TestCase):
-    def test_a_waiting_research_turn_goes_on_unless_it_was_taken(self):
+    def test_a_research_turn_stays_due_until_it_is_taken(self):
         def kind(*log):
-            return coordinator.run_kind(MONDAY_1500, "workflow_dispatch",
-                                        "resume", log, loop="research")
+            kinds = {coordinator.run_kind(MONDAY_1500, event, requested, log,
+                                          loop="research")
+                     for event, requested in (
+                         ("workflow_dispatch", "resume"),
+                         ("schedule", "auto"), ("workflow_run", "auto"))}
+            self.assertEqual(len(kinds), 1)
+            return kinds.pop()
 
         def turn(**fields):
             return record(SUNDAY_0107, **dict({
@@ -77,27 +82,43 @@ class RunKindTest(unittest.TestCase):
                  turn(outcome="quota-wait"),
                  turn(outcome="none", quota_wait=True)]
         for line in waits:
-            self.assertEqual(kind(turn(), line), "scheduled", line)
-            # A fire of the schedule took it, or the review loop ran since.
+            self.assertEqual(kind(turn(time="2026-12-10T00:00:00+00:00"), line),
+                             "scheduled", line)
+            # A later run took it, or the review loop ran since.
             self.assertEqual(kind(line, turn()), "hourly", line)
             self.assertEqual(kind(line, turn(
                 outcome="none", research_wait=True)), "scheduled", line)
             self.assertEqual(kind(line, record(
                 MONDAY_1500, loop="review")), "scheduled", line)
-        self.assertEqual(kind(), "hourly")
+        # Sunday passed without a run that could start it.
+        self.assertEqual(kind(), "scheduled")
+        self.assertEqual(kind(turn(outcome="none", research_wait=True)),
+                         "scheduled")
+        # A design or a phase is no turn of the schedule.
+        self.assertEqual(kind(turn(asked="design:pub-sub")), "scheduled")
+        self.assertEqual(kind(turn(asked="improve")), "hourly")
+        # Three failures end it, and Tuesday brings the next one.
+        self.assertEqual(kind(*[turn(outcome="failure")] * 2), "scheduled")
+        self.assertEqual(kind(*[turn(outcome="failure")] * 3), "hourly")
+        self.assertEqual(coordinator.turn_start(MONDAY_1500).isoformat(),
+                         "2026-12-13T01:00:00+09:00")
+        # The owner's dispatch starts one any time.
+        self.assertEqual(coordinator.run_kind(
+            MONDAY_1500, "workflow_dispatch", "scheduled", [turn()],
+            loop="research"), "scheduled")
 
     def test_a_fire_on_a_scheduled_day_from_one_is_the_scheduled_run(self):
         self.assertEqual(
             coordinator.run_kind(SUNDAY_0107, "schedule", "auto", []),
             "scheduled")
 
-    def test_before_one_or_on_another_day_a_fire_is_hourly(self):
-        self.assertEqual(
-            coordinator.run_kind(SUNDAY_0030, "schedule", "auto", []),
-            "hourly")
-        self.assertEqual(
-            coordinator.run_kind(MONDAY_1500, "schedule", "auto", []),
-            "hourly")
+    def test_a_turn_that_was_taken_is_not_due_before_the_next_day(self):
+        taken = [record(SUNDAY_0107 - datetime.timedelta(days=3),
+                        kind="scheduled")]
+        for now, kind in ((SUNDAY_0030, "hourly"),
+                          (SUNDAY_0107, "scheduled")):
+            self.assertEqual(coordinator.run_kind(
+                now, "schedule", "auto", taken), kind)
 
     def test_the_scheduled_run_happens_once_unless_it_failed(self):
         later = SUNDAY_0107 + datetime.timedelta(hours=1)
@@ -967,8 +988,9 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("workflow_dispatch", events)
             for event in set(events) - {"workflow_dispatch"}:
                 self.assertIn(f"github.event_name == '{event}'", name)
-            # A benchmark of a pull request is named after its title.
-            if "workflow_run" in events:
+            # A benchmark of a pull request is named after its title. Only
+            # main's CI wakes research.
+            if caller == "auto-review-fix.yml":
                 self.assertIn("workflow_run.event == 'pull_request' &&\n"
                               "  github.event.workflow.name ||", name)
 
@@ -1674,6 +1696,13 @@ class CommandsTest(unittest.TestCase):
         # And the designs, on a feature turn: none is due, unless a test
         # says so.
         self.design_turn = coordinator.design_turn
+        # And what a run that nobody dispatched looks for (owed.py).
+        for module, name, nothing in ((coordinator, "design_state", {}),
+                                      (coordinator.owed, "requests", [])):
+            change = unittest.mock.patch.object(module, name,
+                                                return_value=nothing)
+            setattr(self, name, change.start())
+            self.addCleanup(change.stop)
         turn = unittest.mock.patch.object(
             coordinator, "design_turn", side_effect=lambda step, *_: [step])
         self.designs = turn.start()
@@ -2759,9 +2788,8 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual((plan_["action"], plan_["agent"], plan_["loop"]),
                          ("improve", "auto-improve", "research"))
         self.assertEqual(plan_["improve_why"], IMPROVE["reason"])
-        (_, log, now), options = self.improve.call_args
-        self.assertEqual((log, now, options["asked"]), ([], SUNDAY_0107,
-                                                        False))
+        (_, log, now), _ = self.improve.call_args
+        self.assertEqual((log, now), ([], SUNDAY_0107))
         self.assertIn("agent=auto-improve\n", self.outputs())
         with open(os.path.join(out, "brief.md"), encoding="utf-8") as file:
             text = file.read()
@@ -2804,16 +2832,14 @@ class CommandsTest(unittest.TestCase):
                                        "KIND": "scheduled",
                                        "HINT": "improve"}):
             plan_, _ = self.decide(IMPLEMENT)
-        self.assertTrue(self.improve.call_args.kwargs["asked"])
+        self.improve.assert_called_once()
         # Not due: the turn stays research's, with the reason shown.
         self.assertEqual(plan_["agent"], "auto-research")
         self.assertEqual(plan_["improve_why"], "not Sunday in Asia/Tokyo")
 
-    def test_only_a_scheduled_live_research_turn_looks_for_one(self):
+    def test_only_a_live_research_turn_looks_for_one(self):
         for environment in ({"AUTOMATION_LOOP": "review",
                              "EVENT": "schedule"},
-                            {"AUTOMATION_LOOP": "research",
-                             "EVENT": "workflow_run"},
                             {"AUTOMATION_LOOP": "research",
                              "EVENT": "schedule",
                              "AUTO_RESEARCH_MODE": "off"}):
@@ -3000,12 +3026,143 @@ PHASE = {"design": "pub-sub", "path": "docs/designs/pub-sub.md", "of": 3,
          "adds": "PSUBSCRIBE", "checks": "a test"}
 
 
+class OwedTest(unittest.TestCase):
+    """A run of the research loop that nobody dispatched does what is owed,
+    whatever ended the runs that were to do it."""
+
+    RED = {"action": "none", "pr": None,
+           "reason": "waiting for green CI on main"}
+
+    def setUp(self):
+        self.cmd = CommandsTest()
+        self.cmd.setUp()
+        self.addCleanup(self.cmd.doCleanups)
+        os.makedirs(os.path.join(self.cmd.root, "state"))
+        # The turn of the last scheduled day and the week's improvement are
+        # done, unless a test says otherwise.
+        self.done = [record(SUNDAY_0107, loop="research", kind="scheduled",
+                            action=action, agent="auto-research")
+                     for action in ("improve", "implement")]
+        self.phase = {"phase": PHASE}
+        self.cmd.designs.side_effect = lambda step, log, now, asked: [
+            dict(step, phase=PHASE) if asked else step]
+
+    def wake(self, step=IMPLEMENT, log=None, **environment):
+        self.cmd.write("state/runs.jsonl", "".join(
+            json.dumps(line) + "\n"
+            for line in (self.done if log is None else log)))
+        with unittest.mock.patch.dict(os.environ, {
+                "AUTOMATION_LOOP": "research", "EVENT": "workflow_run",
+                **environment}):
+            plan_, _ = self.cmd.decide(step)
+        return plan_
+
+    def line(self, plan_, outcome):
+        return coordinator.log_line(plan_, outcome, run={
+            "run": 1, "attempt": 1}, report={}, after=None)
+
+    def test_a_request_outlasts_the_quota_and_a_red_main(self):
+        # What happened on 2026-12-28 (runs 52262098219 and 52316366907).
+        coordinator.owed.requests.return_value = ["design:pub/sub"]
+        red = self.wake(self.RED)
+        self.assertIsNone(red["agent"])
+        line = self.line(red, "none")
+        self.assertEqual((line["asked"], line["research_wait"]),
+                         ("design:pub/sub", True))
+        for environment in ({}, {"EVENT": "schedule"},
+                            {"EVENT": "workflow_dispatch",
+                             "KIND": "resume"}):
+            plan_ = self.wake(log=[*self.done, line], **environment)
+            self.assertEqual((plan_["agent"], plan_["phase"]),
+                             ("auto-research", "pub-sub/2"))
+            self.assertEqual(self.line(plan_, "success")["asked"],
+                             "design:pub/sub")
+
+    def test_the_next_phase_needs_no_request(self):
+        self.assertIsNone(self.wake()["agent"])
+        coordinator.design_state.return_value = self.phase
+        plan_ = self.wake()
+        self.assertEqual((plan_["kind"], plan_["phase"]),
+                         ("scheduled", "pub-sub/2"))
+        # It takes no turn of the schedule.
+        self.assertTrue(coordinator.scheduled_due(MONDAY_1500, [
+            self.line(plan_, "success")]))
+
+    def test_the_most_urgent_goes_first(self):
+        stopped = record(MONDAY_1500, loop="research", action="implement",
+                         agent="auto-research", outcome="unfinished",
+                         phase="cluster/1")
+        coordinator.owed.requests.return_value = ["design:pub/sub", ""]
+        coordinator.design_state.return_value = self.phase
+        with unittest.mock.patch.dict(os.environ, {"AUTO_IMPROVE": ""}):
+            def turns(log):
+                return coordinator.research_turns(
+                    {"event": "schedule", "requested": "auto", "hint": ""},
+                    log, MONDAY_1500)[0]
+            self.assertEqual(turns([stopped]), [
+                "design:cluster", "design:pub/sub", "", "improve",
+                "design:pub-sub"])
+            self.assertEqual(turns(self.done), [
+                "design:pub/sub", "", "design:pub-sub"])
+            os.environ["AUTO_IMPROVE"] = "off"
+            self.assertNotIn("improve", turns([]))
+
+    def test_one_that_cannot_start_holds_up_no_other(self):
+        # The improvement's pull request of last week is still open.
+        self.cmd.improve.return_value = (None, "#240 is still open")
+        plan_ = self.wake(log=[])
+        self.assertEqual((plan_["action"], plan_["agent"]),
+                         ("implement", "auto-research"))
+        self.assertEqual(plan_["improve_why"], "#240 is still open")
+        self.assertEqual(self.line(plan_, "success")["asked"], "")
+
+    def test_only_a_turn_of_the_schedule_checks_upstream(self):
+        coordinator.design_state.return_value = self.phase
+        with unittest.mock.patch.object(
+                coordinator, "upstream_check", return_value="u") as check, \
+                unittest.mock.patch.object(
+                    coordinator, "next_decisions",
+                    return_value=([dict(self.RED)], False)) as decisions, \
+                unittest.mock.patch("sys.stdout"):
+            for log, checked in ((self.done, None), ([], "u")):
+                self.cmd.write("state/runs.jsonl", "".join(
+                    json.dumps(line) + "\n" for line in log))
+                decisions.reset_mock()
+                with unittest.mock.patch.dict(os.environ, {
+                        "AUTOMATION_LOOP": "research"}):
+                    coordinator.command_decide(unittest.mock.Mock(
+                        state=os.path.join(self.cmd.root, "state"),
+                        out=os.path.join(self.cmd.root, "plan"),
+                        decision=None), now=MONDAY_1500)
+                # One look at GitHub serves every candidate.
+                decisions.assert_called_once_with(checked, None,
+                                                  loop="research")
+            check.assert_called_once()
+
+    def test_github_s_silence_hides_no_turn_of_the_schedule(self):
+        coordinator.owed.requests.side_effect = coordinator.RestError("502")
+        self.assertEqual(self.wake(log=[])["agent"], "auto-research")
+        self.assertIsNone(self.wake()["agent"])
+
+    def test_the_owner_is_told_of_a_design_that_waits_for_them(self):
+        coordinator.design_state.return_value = {
+            "held": True, "waits": "pub-sub: its phase 2 was closed"}
+        plan_ = self.wake()
+        self.assertIn("no research turn due; designs: pub-sub: its phase 2",
+                      plan_["why"])
+        self.assertIn("waits_for_owner=pub-sub: its phase 2 was closed\n",
+                      self.cmd.outputs())
+        coordinator.design_state.return_value = {"waits": "one is open"}
+        self.assertNotIn("waits_for_owner", self.wake())
+
+
 class DesignTest(unittest.TestCase):
     """A large feature: a design first, then a pull request a phase."""
 
     BRANCH = "auto/design-2026-12-13-42"
 
     def setUp(self):
+        self.design_state = coordinator.design_state
         self.cmd = CommandsTest()
         self.cmd.setUp()
         self.addCleanup(self.cmd.doCleanups)
@@ -3015,6 +3172,7 @@ class DesignTest(unittest.TestCase):
         os.makedirs(os.path.join(self.cmd.root, "state"), exist_ok=True)
         self.cmd.write("state/runs.jsonl", log)
         self.cmd.designs.side_effect = self.cmd.design_turn
+        coordinator.design_state.side_effect = self.design_state
         with unittest.mock.patch.object(coordinator, "Rest"), \
                 unittest.mock.patch.object(
                     coordinator.designs, "state",

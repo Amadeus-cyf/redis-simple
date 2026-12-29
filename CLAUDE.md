@@ -802,7 +802,9 @@ Before committing, run the relevant build and tests.
   progress before it clears the coordinator alert.
 - GitHub's schedule is hours late, so a step that waits for the quota has
   `restart.py` start `resume.yml`, which sleeps until the reset and starts
-  the loop again. It never calls Claude. A usage limit leaves the agent's
+  the loop again. It never calls Claude. No run passes work on in a message,
+  which red CI or a replaced run would lose: research finds what it owes on
+  every wake (`auto-research/owed.py`). A usage limit leaves the agent's
   job green; any other failure must still fail it.
 - A fix, design or research agent (`unfinished.AGENTS`) that stops before
   it is done loses no work. The job keeps what it had not pushed, committed

@@ -167,14 +167,21 @@ def branches(pulls, repository):
             repository]
 
 
+def slug(name):
+    """A design's name in one spelling: `pub/sub` is `pub-sub`."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
 def given_up(closed, repository):
-    """The phases whose newest closed pull request was not merged. A merged
-    one after it corrected the design, so the phase is still to come."""
+    """{phase: the number of its newest closed pull request}, where that one
+    was not merged. A merged one after it corrected the design, so the phase
+    is still to come."""
     newest = {}
     for pull in sorted(closed, key=lambda pull: pull["closed_at"]):
         for branch in branches([pull], repository):
-            newest[phase_of(branch)] = bool(pull.get("merged_at"))
-    return {phase for phase, merged in newest.items() if phase and not merged}
+            newest[phase_of(branch)] = pull
+    return {phase: pull["number"] for phase, pull in newest.items()
+            if phase and not pull.get("merged_at")}
 
 
 def fruitless(log):
@@ -196,12 +203,13 @@ def fruitless(log):
 def state(designs, opened, closed, repository, request="", log=()):
     """What the research loop may do with designs: `phase`, the next one to
     build, or `design`, true when a new design may be proposed, or `waits`,
-    why there is neither. `opened` and `closed` are pull requests, the
-    latter merged or not. `request` is the owner's: a design to go on with,
+    why there is neither, with `held` when only the owner can end that.
+    `opened` and `closed` are pull requests, the latter merged or not.
+    `request` is the owner's: a design to go on with,
     by its file's name in any spelling (`pub/sub` is `pub-sub`), or a
     feature to design. One whose phases are all built is neither: it waits
     for a request that names what to add. `log` is the run log."""
-    named = re.sub(r"[^a-z0-9]+", "-", request.lower()).strip("-")
+    named = slug(request)
     live = branches(opened, repository)
     building = [branch for branch in live if branch.startswith(PHASE_PREFIX)]
     if building:
@@ -226,7 +234,8 @@ def state(designs, opened, closed, repository, request="", log=()):
         number = phase["number"]
         tries = runs[f"{name}/{number}"]
         if (name, number) in closing:
-            held[name] = f"its phase {number} was closed without merging"
+            held[name] = (f"its phase {number} was closed without merging "
+                          f"(#{closing[name, number]})")
         elif tries >= FAILURES:
             held[name] = (f"{tries} runs in a row opened no pull request "
                           f"for its phase {number}")
@@ -243,7 +252,7 @@ def state(designs, opened, closed, repository, request="", log=()):
     if drafts:
         return {"waits": f"`{drafts[0]}` is open: one design at a time"}
     if not request and (held or broken):
-        return {"waits": "; ".join(
+        return {"held": True, "waits": "; ".join(
             [f"{name}: {why}, so the owner says whether it goes on"
              for name, why in held.items()]
             + [f"{FOLDER}/{name}.md has not the form that designs.py check "

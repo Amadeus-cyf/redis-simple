@@ -55,7 +55,8 @@ class RejectionTest(unittest.TestCase):
         self.assertEqual(self.turn(7, log)["agent"], "auto-research")
         self.assertEqual(c.failure_streak(log), [])
         self.assertEqual(c.alert(plan, "rejected"), ("clear", []))
-        self.assertFalse(c.should_chain(plan, "rejected", runs.REVIEW))
+        # The next run asks at once whether research owes anything else.
+        self.assertTrue(c.should_chain(plan, "rejected", runs.REVIEW))
         report = eval_agent.costs([], [dict(row, usage=None) for row in log], {})
         self.assertIn("| auto-research | 3/3 |", report)
         self.assertIn("| rejected | 3 | 0 |", report)

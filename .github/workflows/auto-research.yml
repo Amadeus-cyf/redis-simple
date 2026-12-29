@@ -2,22 +2,29 @@ name: auto-research
 run-name: >-
   Research loop:
   ${{ github.event_name == 'schedule' && 'the hourly check'
+  || github.event_name == 'workflow_run' && 'CI passed on main'
+  || inputs.resume && 'goes on'
   || inputs.design && format('design {0}', inputs.design)
   || inputs.improve && 'improve the automation' || 'started by hand' }}
 
-# Only new work. A scheduled fire checks the Tokyo calendar in coordinator.py
-# (scheduled_due): a turn is due on Sunday, Tuesday, and Thursday from 01:00
-# Asia/Tokyo to the end of that day, so the schedule fires hourly only then,
-# in UTC: 16:07 to 23:07 on Saturday, Monday, and Wednesday, and 00:07 to
-# 14:07 on Sunday, Tuesday, and Thursday. A dispatch starts a turn any time.
-# Sunday's turn goes to the week's improvement to the automation when one
-# is due (improve_step.py); a dispatch with `improve` asks for it any day.
-# One with `design` asks for a feature's design, or for the next phase of an
-# approved one (designs.py).
+# Only new work. Every wake works out what is owed (owed.py): what a run left
+# half done, the owner's dispatches that no agent has answered, the week's
+# improvement to the automation (improve_step.py, from Sunday), the turn of
+# the schedule (coordinator.scheduled_due: Sunday, Tuesday, and Thursday from
+# 01:00 Asia/Tokyo), and the next phase of an approved design. Work that
+# cannot start stays owed until a later wake, on whatever day. So the loop
+# wakes when main's CI passes, which is what new work waits for and what
+# follows each merge, and hourly, since GitHub skips many of those hours.
+# A dispatch starts a turn any time. One with `improve` asks for the week's
+# improvement, one with `design` for a feature's design, or for the next
+# phase of an approved one (designs.py).
 on:
   schedule:
-    - cron: '7 16-23 * * 1,3,6'
-    - cron: '7 0-14 * * 0,2,4'
+    - cron: '7 * * * *'
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       improve:
@@ -29,7 +36,7 @@ on:
         type: string
         default: ''
       resume:
-        description: 'Go on with the last turn if it still has to be done (restart.py starts this)'
+        description: 'Do what is owed, as any wake (restart.py starts this)'
         type: boolean
         default: false
 
@@ -43,7 +50,14 @@ permissions: {}
 
 jobs:
   research:
-    if: contains(fromJSON('["dry-run", "live"]'), vars.AUTO_RESEARCH_MODE)
+    # A fork's branch may be called main too.
+    if: >-
+      contains(fromJSON('["dry-run", "live"]'), vars.AUTO_RESEARCH_MODE) &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name ==
+      github.repository))
     permissions:
       actions: write
       checks: read
