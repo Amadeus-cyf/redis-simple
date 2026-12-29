@@ -77,11 +77,13 @@ import re
 import sys
 import zipfile
 
-import eval_tasks
-import improve_step
-import models
-from gh_rest import Rest, RestError
-import loop_paths
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(
+    __file__))))
+import eval_tasks  # noqa: E402
+import improve_step  # noqa: E402
+import models  # noqa: E402
+from gh_rest import Rest, RestError  # noqa: E402
+import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.REVIEW, loop_paths.PROJECT)
 import review_step  # noqa: E402

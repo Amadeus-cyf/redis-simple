@@ -103,7 +103,7 @@ sys.path.insert(0, DIRECTORY)
 import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW,
-                   loop_paths.PROJECT)
+                   loop_paths.IMPROVE, loop_paths.PROJECT)
 import change_judge  # noqa: E402
 import ci_failures  # noqa: E402
 import designs  # noqa: E402
@@ -1167,7 +1167,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         f"- Today in Asia/Tokyo: {tokyo(now):%Y-%m-%d %H:%M}. Read the time "
         "with `TZ=JST-9 date '+%F %H:%M'`.",
         "- The following decision from `autoloop/engine/"
-        + ("improve_step.py" if action == "improve" else "next_step.py")
+        + ("self-improve/improve_step.py" if action == "improve" else
+           "next_step.py")
         + "` defines your task.",
         "",
         "```json",

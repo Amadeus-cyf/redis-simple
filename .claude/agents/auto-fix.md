@@ -119,9 +119,9 @@ review.
 ## settle
 
 The week's improvement to the agents (an `improve/` branch), once its
-evaluations are in (`autoloop/engine/improve_evals.py`). `drop` lists
-the commits they do not support, newest first, each with why. The
-evaluations decide: argue with none of them, and repair nothing.
+evaluations are in (`autoloop/engine/self-improve/improve_evals.py`).
+`drop` lists the commits they do not support, newest first, each with why.
+The evaluations decide: argue with none of them, and repair nothing.
 1. Check that the branch's head is the decision's `head`.
 2. `git revert --no-edit <sha>` each commit in `drop`, in that order, and
    keep the message's `This reverts commit <sha>.` line. On a conflict,

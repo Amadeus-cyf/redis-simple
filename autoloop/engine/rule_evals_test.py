@@ -8,10 +8,13 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import eval_critics
-import improve_evals
-import rule_evals
-from gh_rest import RestError
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.IMPROVE)
+import eval_critics  # noqa: E402
+import improve_evals  # noqa: E402
+import rule_evals  # noqa: E402
+from gh_rest import RestError  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 28, 6, tzinfo=datetime.timezone.utc)
 REVIEW, FIX = (f".claude/agents/auto-{name}.md" for name in ("review", "fix"))

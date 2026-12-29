@@ -976,9 +976,10 @@ Before committing, run the relevant build and tests.
 - Once a week the research loop improves the automation's agents. The
   improvement is due from Sunday 01:00 in Tokyo until an agent takes it, on
   whatever day that is, or when a research dispatch asks with `improve`. It
-  goes to the improve agent once `autoloop/engine/improve_step.py` finds
-  room for it: no `improve/` pull request open or opened in the last six
-  days, and green CI on main. An open one that nothing moved for 72 hours
+  goes to the improve agent once
+  `autoloop/engine/self-improve/improve_step.py` finds room for it: no
+  `improve/` pull request open or opened in the last six days, and green CI
+  on main. An open one that nothing moved for 72 hours
   (a push, a post of the agents or the owner, an agent's run, the owner's
   release), without the loop's LGTM, is stuck: the improve agent closes it
   and takes its causes again. Hours in which Claude waited do not count. Its

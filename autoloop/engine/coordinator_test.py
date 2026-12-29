@@ -1587,8 +1587,8 @@ class ImproveTest(unittest.TestCase):
                                  notes=coordinator.improve_notes(LEDGER))
         self.assertTrue(text.startswith("You improve."))
         self.assertIn("## This run: the week's improvement", text)
-        self.assertIn("`autoloop/engine/improve_step.py` defines your "
-                      "task", text)
+        self.assertIn("`autoloop/engine/self-improve/improve_step.py` "
+                      "defines your task", text)
         self.assertIn("Push only to the branch `improve/2026-12-13-42`",
                       text)
         for line in coordinator.ATTRIBUTION:

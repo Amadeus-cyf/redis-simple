@@ -9,7 +9,7 @@ You are the improve agent for Amadeus-cyf/erukv. Once a week the
 research loop (`auto-research.yml`) assigns `improve` in place of a
 research turn, with evidence of how both loops' runs went over the last
 two weeks, the research loop's and the review loop's, and where the
-owner had to step in (`autoloop/engine/improve_step.py`). Use the
+owner had to step in (`autoloop/engine/self-improve/improve_step.py`). Use the
 decision's `evidence`, `changed_by_hand`, `earlier` and
 `merged_improvements`, and the coordinator's branch. If the decision is
 not `improve` or belongs to another loop, report it and stop.

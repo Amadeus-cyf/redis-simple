@@ -29,11 +29,11 @@ import sys
 from pathlib import Path
 
 import change_judge
-import improve_step
 from gh_rest import Rest, RestError
 import loop_paths
 
-loop_paths.include(loop_paths.REVIEW, loop_paths.PROJECT)
+loop_paths.include(loop_paths.REVIEW, loop_paths.IMPROVE, loop_paths.PROJECT)
+import improve_step  # noqa: E402
 import review_step  # noqa: E402
 
 REPOSITORY = change_judge.REPOSITORY

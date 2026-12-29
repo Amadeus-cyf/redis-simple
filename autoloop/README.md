@@ -298,14 +298,14 @@ tests cover code changes. They cannot verify end-to-end autonomy.
 
 A change the [weekly improvement](engine/auto-research/README.md#weekly-improvement)
 proposes stays only if it passes its own test in real runs.
-[improve_evals.py](engine/improve_evals.py) decides, and one comment on the PR shows
+[improve_evals.py](engine/self-improve/improve_evals.py) decides, and one comment on the PR shows
 every verdict. The improve agent writes these tests, so a pass does not say
 that a change is good: the review and the owner judge that.
 
 | Change | Its proof | Kept when |
 | --- | --- | --- |
 | Agent definition | A task that shows the failure, 3 runs on the branch and 3 on main | The branch passes 3 of 3, main at most 1 of 3 |
-| Script | A unit test, in CI's `Improve proofs` job ([improve_units.py](engine/improve_units.py)) | It passes on the commit and fails on main |
+| Script | A unit test, in CI's `Improve proofs` job ([improve_units.py](engine/self-improve/improve_units.py)) | It passes on the commit and fails on main |
 | Model ([models.json](engine/models.json)) | Every evaluation, against main's model | No task does worse |
 | Brief, skill, docs (not a script's regex or f-string) | None: "not measured" | It fixes a run issue; new guidance here is reverted |
 
@@ -351,8 +351,8 @@ that a change is good: the review and the owner judge that.
   chose the task's words, and must not win by them.
 
 ```sh
-python3 autoloop/engine/improve_evals.py pending
-python3 autoloop/engine/improve_units.py --base origin/main --every
+python3 autoloop/engine/self-improve/improve_evals.py pending
+python3 autoloop/engine/self-improve/improve_units.py --base origin/main --every
 ```
 
 ### Evaluating a change to the agents

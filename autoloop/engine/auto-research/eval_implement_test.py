@@ -18,6 +18,9 @@ import unittest.mock
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.IMPROVE)
 import eval_implement  # noqa: E402
 import improve_step  # noqa: E402
 
