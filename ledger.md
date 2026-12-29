@@ -705,3 +705,7 @@
 - 2026-12-30 · #287 · a phase could add .claude/settings.json or change a skill and merge by itself; now left to the owner (merge_phase.AGENT_FILES) · should-fix, verified
 - 2026-12-30 · #287 · a second copy of a section, phase or line in a design hid a lowered target from designs.kept(); a repeat is now an error of the design · nit, verified, 4 of 4 tricks refused on the real pub-sub.md
 - 2026-12-30 · #287 · not tested before the merge: a real merge with the Record job's token, and review-eval.yml on the changed auto-review.md · left for the owner
+- 2026-12-30 · #285 · final check at e6f1188: a stalled base round no longer hides a regression; round 1's must-fix is verified · 515 latency rows in 22 no-change runs scaled x1.3 to x2, 0 regressions lost against main
+- 2026-12-30 · #285 · the widened latency interval flags the planted stall far more often · 36 of 38 rows (main 9); one workload at a time 15 of 20 (main 7)
+- 2026-12-30 · #285 · cost of the widened interval on runs without a slowdown · same verdict on 25 of 25 runs, at most 2 more rows a run cleared by server CPU
+- 2026-12-30 · #285 · nit: the verdict comment leaves out better_bound, so a regression can read +8.68% to +95.91% against a 25% tolerance · deciding end +79.78%, only in verdict.json
