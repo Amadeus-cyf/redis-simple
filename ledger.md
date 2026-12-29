@@ -750,3 +750,6 @@
 - 2026-12-30 · #293 · review round 2 answered in 772d7f8: CLAUDE.md's old ledger form, a cut-off ideas turn counted as done, ideas without room or in a PR closed as stuck lost · 3 of 3 should-fix fixed, 1,368 tests pass, 6 of 6 broken lines caught
 - 2026-12-30 · #293 · cause: a PR that a turn can open before its main one shows progress only when the report says done, or a cut-off turn counts as over · 3 endings tested (refused, failure, cancelled)
 - 2026-12-30 · #293 · cause: ledger lines are cut at their end (500 characters, 300 in the improve notes), so fixed words that a later turn looks for belong right after the link · covered by test_a_long_report_loses_no_page_that_was_read
+- 2026-12-30 · #293 · LGTM at 772d7f8: round 2's three points verified, nothing new; two workflow comments and one sentence of the PR's text left for the owner · 0 must-fix, 0 should-fix; 9 of 9 seeded mistakes caught; 1,368 tests pass
+- 2026-12-30 · #293 · a PR that a turn may open before its main one counts as the turn's result only when the report says done: true, or a turn that was cut off counts as finished · should-fix, verified
+- 2026-12-30 · #293 · eval_edits_test.py runs small suites that are meant to fail and prints their FAILED lines: judge the automation's tests by the exit code, not by the output · note
