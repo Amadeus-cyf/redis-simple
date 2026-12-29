@@ -506,6 +506,39 @@ class RerunUnacquiredJobsTest(unittest.TestCase):
                  "steps": job[3]}, benchmark=job[0] == "Report") or {}
             self.assertEqual(found.get("kind") == "runner", reruns, job)
 
+    def test_the_script_and_the_gate_agree_on_a_repeat(self):
+        # Where they differ, a pull request's gate waits for a repeat that
+        # does not come, or a full run cancels the one that does.
+        untaken = ("Measure (macOS arm64, cpu)", "cancelled", UNACQUIRED)
+        late = ("Measure (macOS arm64, memory)", "cancelled",
+                f"The job {ci_failures.TIMEOUT_NOTE} of 1h15m0s",
+                [{"name": "Measure", "conclusion": "cancelled"}])
+        run = self.responses[self.RUN]
+        run.update(id=7, path=ci_failures.BENCHMARK_WORKFLOW,
+                   status="completed", updated_at=at(2))
+        here, moved = ({"object": {"sha": sha * 40}} for sha in "ab")
+        for jobs, branch, fields, reruns in (
+                ([untaken], here, {}, True),
+                ([untaken], moved, {}, False),
+                ([untaken], None, {}, False),
+                ([untaken], here, {"run_attempt": 3}, True),
+                ([untaken], here, {"run_attempt": 4}, False),
+                ([untaken], here, {"conclusion": "cancelled"}, False),
+                ([untaken, late], here, {"run_attempt": 2}, False),
+                ([], here, {}, False)):
+            run.update({"run_attempt": 1, "conclusion": "failure", **fields})
+            self.responses[self.BRANCH] = branch
+            if not branch:
+                del self.responses[self.BRANCH]
+            self.jobs(*jobs, ("Report", "failure", None, [
+                {"name": ci_failures.VERDICT_STEP, "conclusion": "failure"}]),
+                attempt=run["run_attempt"])
+            case = (jobs, branch, fields)
+            self.assertEqual(bool(self.rerun(dry_run=False)[1]), reruns, case)
+            self.assertEqual(bool(ci_failures.repeat_coming(
+                FakeRest(self.responses), REPOSITORY, run, NOW)), reruns,
+                case)
+
     def test_the_benchmarks_report_and_its_verdict_check_do_not_count(self):
         # Run 50803078054's first two attempts: no runner took one Measure
         # job, the Report job judged the rest, and GitHub listed the neutral

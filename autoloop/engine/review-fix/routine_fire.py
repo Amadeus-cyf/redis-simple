@@ -173,22 +173,6 @@ def outcome(do, why, text=None):
     return {"do": do, "why": why, **({"text": text} if text else {})}
 
 
-def head_is_current(rest, base, run):
-    """Whether the run's branch still points at its head. A rerun of an
-    older head would cancel the branch's newer run in its concurrency
-    group, and a fix for it is out of date."""
-    branch = run.get("head_branch")
-    if not branch:
-        return False
-    try:
-        ref = rest.get(f"{base}/git/ref/heads/"
-                       f"{urllib.parse.quote(branch, safe='/')}")
-    except RestError:
-        return False
-    return isinstance(ref, dict) and (ref.get("object") or {}).get(
-        "sha") == run["head_sha"]
-
-
 def find_target(ci, run_id):
     main = ci["main"]
     targets = ([main] if main and main["red"] else []) + ci["pulls"]
@@ -399,7 +383,7 @@ def recovered(rest, repository, run, clock):
             break
     if (run.get("run_attempt") or 1) == 1 and not failed_before:
         return outcome("nothing", "it passed")
-    if not head_is_current(rest, base, run):
+    if not ci_failures.head_is_current(rest, base, run):
         return outcome("nothing", "main has moved on")
     pulls = rest.get_all(f"{base}/pulls?state=open")
     ci = ci_failures.gather(rest, repository, pulls, now=clock(),
@@ -662,7 +646,7 @@ def decide_run(rest, repository, run, clock, sleep):
         return passed(rest, repository, run, clock)
     if conclusion not in ci_failures.FAILED_RUN | {"cancelled"}:
         return outcome("nothing", f"it ended {conclusion}")
-    if not head_is_current(rest, base, run):
+    if not ci_failures.head_is_current(rest, base, run):
         return outcome("nothing", "the branch has moved on")
     attempt = run.get("run_attempt") or 1
     jobs = rest.get_all(f"{base}/actions/runs/{run['id']}/attempts/{attempt}"

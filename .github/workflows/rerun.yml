@@ -55,7 +55,7 @@ jobs:
       vars.ROUTINE_FIRE_ENABLED == 'true'))
     runs-on: ubuntu-26.04
     # The choice can wait up to half an hour for a pull request's head to be
-    # quiet, after the unacquired jobs' five minutes.
+    # quiet, after the unacquired jobs' minute.
     timeout-minutes: 45
 
     steps:

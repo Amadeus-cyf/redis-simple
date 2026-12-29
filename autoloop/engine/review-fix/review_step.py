@@ -647,8 +647,10 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                     issue_comments):
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
-    pending, or missing. A pull_request run that benchmark.yml skipped (on
-    a branch that is not this repository's auto/ one) is no verdict."""
+    pending (also while a job that no runner took, or that ran out of time,
+    is about to be repeated), or missing. A pull_request run that
+    benchmark.yml skipped (on a branch that is not this repository's auto/
+    one) is no verdict."""
     # The pull_request run on the head. A dispatch on the head's commit
     # (from the pull request's branch) is not one: it judges with the
     # branch's scripts.
@@ -682,6 +684,12 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                         f"the benchmark comment names run {comment['run']}, "
                         "which is not a benchmark run of this pull request"}
         verdict, status = comment_verdict(rest, repository, comment)
+        run = next((run for run in on_head + for_pull
+                    if run["id"] == comment["run"]), None)
+        if status == "incomplete" and run and (
+                repeat := ci_failures.repeat_coming(rest, repository, run)):
+            return {"status": "pending", "run": run["id"],
+                    "started": started_at(run), "detail": repeat}
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
         if from_dispatch:
@@ -1391,7 +1399,8 @@ def due_step(pr, now):
             return full_run("the benchmark run has not finished in "
                     f"{STALE_HOURS} hours: cancel it and dispatch a full "
                     "run for the head", extra)
-        return wait("the benchmark", "the benchmark is still running")
+        return wait("the benchmark", benchmark.get("detail") or
+                    "the benchmark is still running")
     if status == "missing":
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return full_run(f"no benchmark verdict for the head{detail}: dispatch "
