@@ -757,3 +757,6 @@
 - 2026-12-30 · #294 · the test of that list takes its names from BESIDE itself, so removing an entry passes all 62 tests; compare with what the workflows run instead · should-fix
 - 2026-12-30 · #294 · eval_edits.original runs git show in the scripts' own checkout, so a pinned checkout needs its full history; no comment or test says so · nit
 - 2026-12-30 · #294 · a caller's ref input goes before job.workflow_sha, so ref: main undoes the pin and behind() lists nothing · nit
+- 2026-12-30 · #294 · review round 1 answered in d5ecfaa: the list of what waits for a newer pin left out scripts/build_latest_redis.sh, and its test took the names from the list itself; a test now compares the list with what both workflows run · 1 should-fix and 3 nits, 4 of 4 fixed
+- 2026-12-30 · #294 · a pinned checkout of depth 1 makes fix and research tasks look broken, since eval_edits.original reads each task's own commit there; a test now holds fetch-depth 0 in the six jobs that read them · 4 of 4 public tasks tried failed from a clone of depth 1
+- 2026-12-30 · #294 · an engine script may not name Redis, a script's path included (boundary_test.py): such a path goes in autoloop/redis/project.py · 1 failure in the first full run, 0 after the move
