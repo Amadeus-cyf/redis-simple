@@ -680,3 +680,10 @@
 - 2026-12-30 · #287 · cause: comparing the owner's last post only with the LGTM's time misses a comment posted while the review runs; the LGTM has to come after the answer · 7 post orders tested with the real decide_pr
 - 2026-12-30 · #287 · cause: phases' Speed lines point to targets under ## Performance, which designs.kept did not compare · pub-sub.md phases 4, 5 and 9
 - 2026-12-30 · automation tests · running each test file as its own process, 4 at a time, is a quick full check · 43 files, 1,253 tests in 12.5 s
+- 2026-12-30 · #288 · critic-eval's scorecard marker is in neither auto-review.md nor auto-fix.md, which CLAUDE.md requires · must-fix
+- 2026-12-30 · #288 · a case-check run stopped by a usage limit is scored as wrong verdicts (1 of 3 and 0 of 2 after one correct answer, against 3 of 3 and 2 of 2) · should-fix
+- 2026-12-30 · #288 · 3 of 5 review cases for the case checker, one of them `right`, lack `same` and `other` and fail the gate real tasks pass · should-fix
+- 2026-12-30 · #288 · corrected and agreed designs reach the case checker without design.md, and its brief does not mention `document` · should-fix
+- 2026-12-30 · #288 · a PR that changes both auto-fix.md and auto-research.md keeps only the second edit-eval scorecard and uses up both of its runs · should-fix
+- 2026-12-30 · #288 · the design judge's prompt is estimated at 156 to 187 kB with 3 attempts and a baseline, over Linux's 128 KiB for one environment variable · should-fix
+- 2026-12-30 · #288 · the hand-made sound design pub-sub-merged stays sound after main corrects it, since standing() reads only real-* · should-fix
