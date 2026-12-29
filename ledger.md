@@ -675,3 +675,8 @@
 - 2026-12-30 · #285 · cause found: the regression rule read the widened interval's better end, so one stalled base round hid a slowdown in every head round; it now reads the median round's interval alone · 15 lost p99 regressions (4, 7, 2, 1, 1 at x1.3, 1.4, 1.5, 1.75, 2; 215 rows per factor) are back, 0 p99 rows differ from main
 - 2026-12-30 · #285 · judge with the widened latency interval, replayed on saved runs · 13 no-change runs: 12 unclear without step 6, 0 with it; stall in one workload: 19 of 20 workloads unclear without step 6, 15 with it (main 7); corpus stall 36 of 38 rows flagged (main 9)
 - 2026-12-30 · #285 · margins of REPEAT_LIMIT (3.5 times the tolerance) under the new judge · noise reaches 2.9 times; the one-workload stall gives 4.0 to 23.1 times on the 30 p99 rows that stay unclear, 1.1 to 2.7 on the 6 that pass
+- 2026-12-30 · #287 · review round 1 answered in 165099d · 3 must-fix, 2 should-fix and 3 inline nits fixed; 1 nit on the owner's description left; 1,262 tests pass, 25 of 25 mutants caught
+- 2026-12-30 · #287 · cause: a phase's own CI copy judged it, so it could drop the check that keeps it to its design; main's code now checks again before the merge · CI_GATE has 5 entries, 3 files exempt
+- 2026-12-30 · #287 · cause: comparing the owner's last post only with the LGTM's time misses a comment posted while the review runs; the LGTM has to come after the answer · 7 post orders tested with the real decide_pr
+- 2026-12-30 · #287 · cause: phases' Speed lines point to targets under ## Performance, which designs.kept did not compare · pub-sub.md phases 4, 5 and 9
+- 2026-12-30 · automation tests · running each test file as its own process, 4 at a time, is a quick full check · 43 files, 1,253 tests in 12.5 s
