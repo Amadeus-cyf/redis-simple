@@ -391,6 +391,14 @@ class Coordinator(unittest.TestCase):
                      "github.event.workflow_run.head_repository.full_name "
                      "== github.repository"):
             self.assertIn(part, condition)
+        # The worker takes a run for each event that starts the caller.
+        worker = (Path(c.ROOT) / ".github/workflows/automation.yml").read_text()
+        taken = re.search(r"inputs\.loop == 'research' &&\n\s+contains\("
+                          r"fromJSON\('([^']+)'\),\n\s+github\.event_name\)",
+                          worker.split("\n  decide:\n")[1])
+        events = re.findall(r"^  (\w+):$", text.split("\non:\n", 1)[
+            1].split("\n\n")[0], re.MULTILINE)
+        self.assertEqual(sorted(json.loads(taken[1])), sorted(events))
         def field(spec, value):
             for part in spec.split(","):
                 low, _, high = part.partition("-")

@@ -46,8 +46,9 @@ jobs:
     name: Decide
     if: >-
       contains(fromJSON('["dry-run", "live"]'), inputs.mode) &&
-      ((inputs.loop == 'research' && (github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch')) || inputs.loop == 'review')
+      (inputs.loop == 'review' || (inputs.loop == 'research' &&
+      contains(fromJSON('["schedule", "workflow_run", "workflow_dispatch"]'),
+      github.event_name)))
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'auto-research-state' || format('auto-research-state-test-{0}', github.ref_name) }}
       queue: max
