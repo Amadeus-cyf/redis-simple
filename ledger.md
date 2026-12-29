@@ -654,3 +654,7 @@
 - 2026-12-30 · #284 · review round 1 answered: 7 of 7 points fixed in 897e048 · 1 must-fix, 4 should-fix, 2 nits
 - 2026-12-30 · #284 · cause: one git call on a renamed file or a force-pushed commit ended eval_cases.py find for all three agents, and every later run would have met the same pull request again · such points are now skipped; the real search still finds 31 cases in 277 s and 403 requests
 - 2026-12-30 · #284 · cause: comparing a plant as one set of stripped lines let moved, re-indented and wrong-file edits pass · now per file, in order and with indentation; 218 of 218 whole-file undos from main's last 40 commits count as real
+- 2026-12-30 · #283 · the benchmark gate waited for a repeat that never comes once main moved past a dispatched run; fixed and verified in 3b4b003 · should-fix
+- 2026-12-30 · #283 · a timed-out Measure job was not counted when deciding whether a repeat is coming; fixed and verified in 3b4b003 · nit
+- 2026-12-30 · #283 · two new guards had no test; fixed in 3b4b003, 7 of 7 removed conditions now fail a test · nit
+- 2026-12-30 · #283 · already on main: a pull request's own benchmark run without a repeat after 20 minutes or on attempt 4 gets fix-ci (cause runner) before the full run, a wasted agent step · left for the owner
