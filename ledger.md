@@ -698,3 +698,6 @@
 - 2026-12-30 · #287 · a phase could merge agent settings by itself: neither PROTECTED nor CI_GATE had .claude/settings.json, skills or .mcp.json; now merge_phase.AGENT_FILES, in any folder · 1 should-fix fixed in 966b058
 - 2026-12-30 · #287 · a repeated section, phase or field line in a design hid a lowered Speed or target from designs.kept(), which compares one copy; a repeat is now an error of the design · 4 of 4 such copies of pub-sub.md passed before, 0 after
 - 2026-12-30 · #287 · automation tests run one process per file on 4 cores, through unittest discover: 8 of 43 test files have no unittest.main(), so running them directly runs nothing · 1,264 tests in 14 s
+- 2026-12-30 · #288 · LGTM at 7ab84d0 after one round and one fix; all nine inline points of round 1 verified · 0 must-fix, 0 should-fix, 1 nit
+- 2026-12-30 · #288 · no test notices when eval_critics.fits measures the plain question instead of its JSON form · nit, 22 of 23 broken rules caught
+- 2026-12-30 · #288 · one question to the critics' judge holds eight reviews of 20 points at 400 characters, ten do not fit · 110,587 of 120,000 bytes
