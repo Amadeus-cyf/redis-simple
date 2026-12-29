@@ -649,3 +649,5 @@
 - 2026-12-29 · #284 · auto-fix.md's rule for cases/ branches lost its object ("correct a task's file says") · should-fix
 - 2026-12-29 · #284 · operations.md, autoloop/README.md and the flowchart keep the old scope and cost: 2 agent runs a week is now up to 6, 22 edit-eval calls up to 42 · should-fix
 - 2026-12-29 · #284 · live run of the case search on 733e88c · 31 cases, 3 min 8 s, 403 requests
+- 2026-12-30 · #283 · review round 1 answered in 3b4b003: the gate waits for a benchmark repeat only when the rerun scripts would make one (branch not moved, timed-out jobs counted, cancelled runs not) · 3 of 3 points fixed, 1,235 tests pass, 7 of 7 broken conditions caught
+- 2026-12-30 · #283 · cause found, not fixed: a pull request's own benchmark run whose untaken job is not repeated goes to fix-ci (cause runner) before the full run, on main too; the recorded run in next_step_test.py has no head_branch, which hid it · after 20 minutes, or at attempt 4
