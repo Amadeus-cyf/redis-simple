@@ -1548,6 +1548,28 @@ TEST(AofTest, LoadsRedisSelectRecordsForTheOnlyDatabase) {
   EXPECT_EQ(Aof::Open(Always(file), restored.get()), nullptr);
 }
 
+TEST(AofTest, DropsTheRepliesOfReplayedCommands) {
+  // Each kind of reply a write command makes: a line, an integer, a value,
+  // and an array.
+  const std::string commands =
+      Encode("SET", {"key", "old"}) + Encode("SET", {"key", "new", "GET"}) +
+      Encode("RPUSH", {"list", "a", "b", "c", "d"}) + Encode("LPOP", {"list"}) +
+      Encode("LPOP", {"list", "2"});
+  {
+    TemporaryAof file;
+    ASSERT_TRUE(file.Append(commands));
+    auto restored = db::RedisDb::Create();
+    ASSERT_NE(Aof::Open(Always(file), restored.get()), nullptr);
+    EXPECT_EQ(restored->LookupKey("key")->String(), "new");
+    EXPECT_EQ(restored->LookupKey("list")->List()->Size(), 1);
+  }
+  // An error is the one reply that counts: the file is refused.
+  TemporaryAof file;
+  ASSERT_TRUE(file.Append(commands + Encode("RPUSH", {"key", "a"})));
+  auto restored = db::RedisDb::Create();
+  EXPECT_EQ(Aof::Open(Always(file), restored.get()), nullptr);
+}
+
 TEST(AofTest, RefusesATornTailWithoutAofLoadTruncated) {
   TemporaryAof file;
   ASSERT_TRUE(file.Append(Encode("SET", {"key", "value"})));

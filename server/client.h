@@ -238,9 +238,11 @@ class Client {
   [[gnu::always_inline]] inline bool PropagateMutation(
       const commands::Command& command);
   bool CanQueueReply(size_t size);
-  // Take the replies of a client whose `discard_replies_` is set: AOF replay
-  // drops them, a redirect collects them. They return the bytes taken, or 0
-  // when the client's replies pass the hard limit.
+  // Take the replies of a client whose `discard_replies_` is set. Without a
+  // PushState the client replays the AOF, which drops them. Otherwise they are
+  // redirected, and the Divert functions collect them. All return the bytes
+  // taken, or 0 when the client's replies pass the hard limit.
+  size_t DropReply(std::string_view reply);
   size_t Divert(std::string_view reply);
   size_t DivertParts(std::initializer_list<std::string_view> parts);
   size_t DivertBulk(std::shared_ptr<const std::string> value);

@@ -94,6 +94,27 @@ inline size_t DecimalDigits(uint64_t value) {
   return digits;
 }
 
+// Writes the `digits` decimal digits of `value` to `out`. Like DecimalDigits,
+// it skips the loop below 100, for its cost and for what comes before it: GCC
+// aligns a loop with no-ops, which run each time the code reaches it, and how
+// many depends on where the function lands. Code elsewhere that moved it added
+// three to every element of a collection reply on arm64, 1.2% of the work.
+inline void WriteDigits(uint64_t value, size_t digits, char* const out) {
+  if (value < 10) {
+    out[0] = static_cast<char>('0' + value);
+    return;
+  }
+  if (value < 100) {
+    out[0] = static_cast<char>('0' + (value / 10));
+    out[1] = static_cast<char>('0' + (value % 10));
+    return;
+  }
+  for (size_t index = digits; index > 0; --index) {
+    out[index - 1] = static_cast<char>('0' + (value % 10));
+    value /= 10;
+  }
+}
+
 // Copies `text` to `out`. Short values, the common case in collection replies,
 // use fixed-size overlapping copies that compile to a few moves instead of a
 // memcpy call.
@@ -136,12 +157,7 @@ inline void AppendBulkString(std::string_view value, std::string* const reply) {
       new_size, [&](char* const data, size_t) {
         char* out = data + old_size;
         *out = '$';
-        // Write the length's digits from the last one back.
-        size_t remaining = length;
-        for (char* digit = out + digits; digit > out; --digit) {
-          *digit = static_cast<char>('0' + (remaining % 10));
-          remaining /= 10;
-        }
+        reply_internal::WriteDigits(length, digits, out + 1);
         out += 1 + digits;
         *out++ = '\r';
         *out++ = '\n';

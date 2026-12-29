@@ -1182,6 +1182,11 @@ Before committing, run the relevant build and tests.
   x86_64 and cost every request eight instructions, so such paths sit in
   `[[gnu::cold, gnu::noinline]]` or `[[gnu::noinline]]` functions
   (`request_parser`'s `ReserveArgs`, `Client::QueueCommand`).
+  Loops have a cost that moves as well: GCC pads the code before one with
+  no-ops to align it, how many depends on where the function lands, and they
+  run each time the code falls into the loop. A function called for every
+  element therefore handles its common short case without a loop, as
+  `reply_internal::WriteDigits` does.
 - Keep event-loop pollers platform-selected in `CMakeLists.txt`: `epoll` for
   Linux, and `kqueue` for macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD,
   as Redis' `ae.c` chooses. Code that differs by platform names each system

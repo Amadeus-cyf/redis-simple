@@ -115,15 +115,19 @@ void Client::EndRedirect() {
   }
 }
 
+// AOF replay only asks whether a command failed. Inlined, since the replies to
+// every command it runs come here: behind a call that also handles a redirect,
+// each took 21 more instructions on arm64.
+[[gnu::always_inline]] inline size_t Client::DropReply(
+    std::string_view reply_text) {
+  reply_error_ =
+      reply_error_ || (!reply_text.empty() && reply_text.front() == '-');
+  return reply_text.size();
+}
+
 // Kept out of the reply functions, which run for every command of every
 // client, as are the functions below.
 [[gnu::noinline]] size_t Client::Divert(std::string_view reply_text) {
-  if (push_ == nullptr) {
-    // AOF replay only asks whether a command failed.
-    reply_error_ =
-        reply_error_ || (!reply_text.empty() && reply_text.front() == '-');
-    return reply_text.size();
-  }
   return DivertParts({reply_text});
 }
 
@@ -132,9 +136,6 @@ void Client::EndRedirect() {
   size_t size = 0;
   for (const std::string_view part : parts) {
     size += part.size();
-  }
-  if (push_ == nullptr) {
-    return size;
   }
   if (!CanDivert(size)) {
     return 0;
@@ -152,9 +153,6 @@ void Client::EndRedirect() {
   const size_t header_size = reply::EncodeBulkStringHeader(
       value->size(), header.data(), header.size());
   const size_t total_size = header_size + value->size() + kCrlf.size();
-  if (push_ == nullptr) {
-    return total_size;
-  }
   if (!CanDivert(total_size)) {
     return 0;
   }
@@ -229,7 +227,7 @@ bool Client::AppendOutput(std::string_view bytes,
 
 size_t Client::AddReply(std::string_view reply_text) {
   if (discard_replies_) {
-    return Divert(reply_text);
+    return push_ == nullptr ? DropReply(reply_text) : Divert(reply_text);
   }
   if (!CanQueueReply(reply_text.size())) {
     return 0;
@@ -257,7 +255,7 @@ size_t Client::AddFloatReply(double value) {
 
 size_t Client::AddReply(std::string&& reply_text) {
   if (discard_replies_) {
-    return Divert(reply_text);
+    return push_ == nullptr ? DropReply(reply_text) : Divert(reply_text);
   }
   if (!CanQueueReply(reply_text.size())) {
     return 0;
@@ -272,7 +270,7 @@ size_t Client::AddReply(std::string&& header, std::string&& body) {
   }
   const size_t total_size = header.size() + body.size();
   if (discard_replies_) {
-    return DivertParts({header, body});
+    return push_ == nullptr ? total_size : DivertParts({header, body});
   }
   if (!CanQueueReply(total_size)) {
     return 0;
@@ -289,7 +287,9 @@ size_t Client::AddBulkReply(std::string_view value) {
       reply::EncodeBulkStringHeader(value.size(), header.data(), header.size());
   const size_t total_size = header_size + value.size() + kCrlf.size();
   if (discard_replies_) {
-    return DivertParts({{header.data(), header_size}, value, kCrlf});
+    return push_ == nullptr
+               ? total_size
+               : DivertParts({{header.data(), header_size}, value, kCrlf});
   }
   if (!CanQueueReply(total_size)) {
     return 0;
@@ -302,7 +302,8 @@ size_t Client::AddBulkReply(std::string_view value) {
 
 size_t Client::AddBulkReply(std::shared_ptr<const std::string> value) {
   RS_CHECK(value != nullptr);
-  if (value->size() < containers::ReplyBuffer::kMinMovedReplySize) {
+  if (value->size() < containers::ReplyBuffer::kMinMovedReplySize ||
+      (discard_replies_ && push_ == nullptr)) {
     return AddBulkReply(std::string_view(*value));
   }
   if (discard_replies_) {
