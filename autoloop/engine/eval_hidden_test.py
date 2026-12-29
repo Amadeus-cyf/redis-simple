@@ -1281,6 +1281,25 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(re.findall(r"^  (\w+):", starts, re.MULTILINE),
                              ["workflow_call"])
 
+    def test_only_the_scripts_get_the_status_token(self):
+        steps = re.split(r"\n      - ", self.check.split("\njobs:\n")[1])
+        with_token = [step for step in steps if "STATUS_TOKEN" in step]
+        self.assertEqual([step.split("\n")[0] for step in with_token],
+                         ["name: Plan the round",
+                          "name: Say what the results show"])
+        for step in with_token:
+            self.assertIn(
+                f"          {hidden.project.STATUS_TOKEN}: ${{{{ secrets."
+                f"{hidden.project.STATUS_TOKEN} || "
+                "secrets.REDIS_SIMPLE_STATUS_TOKEN }}\n", step)
+        # The caller passes one of the two names, whichever it has.
+        declared = self.check.split("\n    secrets:\n")[1].split("\n\n")[0]
+        for name in (hidden.project.STATUS_TOKEN,
+                     "REDIS_SIMPLE_STATUS_TOKEN"):
+            self.assertRegex(
+                declared, rf"      {name}:\n +description: .+\n"
+                          r" +required: false\b")
+
     def test_the_writers_reach_nothing_but_claude(self):
         jobs = re.split(r"\n  (?=\w+:\n    name:)", self.write)
         for name in ("write", "doubt"):

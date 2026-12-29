@@ -28,9 +28,12 @@ on:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
-      REDIS_SIMPLE_STATUS_TOKEN:
+      ERUKV_STATUS_TOKEN:
         description: 'Writes commit statuses on erukv, and nothing else'
-        required: true
+        required: false
+      REDIS_SIMPLE_STATUS_TOKEN:
+        description: 'Its old name, until the private repository passes the new one'
+        required: false
 
 permissions: {}
 
@@ -75,7 +78,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          REDIS_SIMPLE_STATUS_TOKEN: ${{ secrets.REDIS_SIMPLE_STATUS_TOKEN }}
+          ERUKV_STATUS_TOKEN: ${{ secrets.ERUKV_STATUS_TOKEN || secrets.REDIS_SIMPLE_STATUS_TOKEN }}
           POST: ${{ inputs.post }}
           AGENT: ${{ inputs.agent }}
           ONLY: ${{ inputs.only }}
@@ -431,6 +434,6 @@ jobs:
           git -C results-branch push --quiet origin results
       - name: Say what the results show
         env:
-          REDIS_SIMPLE_STATUS_TOKEN: ${{ secrets.REDIS_SIMPLE_STATUS_TOKEN }}
+          ERUKV_STATUS_TOKEN: ${{ secrets.ERUKV_STATUS_TOKEN || secrets.REDIS_SIMPLE_STATUS_TOKEN }}
           POST: ${{ inputs.post }}
         run: python3 "${HIDDEN}" verdict --plan plan/plan.json --results results-branch
