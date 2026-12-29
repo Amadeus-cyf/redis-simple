@@ -335,6 +335,14 @@ the diff, expected rows and controls where available.
   a local one that works on the agents included, so an agent writes them
   there. Nothing is posted on a task that it did not write, or while another
   account can read the repository.
+- **What may read them:** only scripts that the owner has looked at. The
+  private repository names a commit in both calls
+  (`uses: Amadeus-cyf/erukv/.github/workflows/hidden-check.yml@<commit>`),
+  and the scripts come from that commit too. The agents' definitions, the
+  model and the public tasks still come from main. When main has changed a
+  script since, the run's summary lists it: look at the changes, then name a
+  newer commit in both. Until then the earlier scripts go on. With `@main`
+  nothing is pinned.
 - **A rewrite of those tasks** keeps up to five for each agent: the ones on
   which a definition that failed the check was wrong at least half more
   often than main's. The writer makes that many fewer, so a check costs the

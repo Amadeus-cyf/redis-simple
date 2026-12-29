@@ -6,6 +6,11 @@ name: hidden-check
 # it, every 6 hours, and everything it writes stays there but one commit
 # status. In a called workflow, `github` and a checkout without
 # `repository` are the caller's.
+#
+# These scripts read the hidden tasks, so the caller names a commit that the
+# owner looked at (`uses: …/hidden-check.yml@<commit>`), and the scripts come
+# from that one too: `job.workflow_sha`, in `pinned`. What main says today is
+# in `public`: the agents' definitions, the model and the tasks' commits.
 on:
   workflow_call:
     inputs:
@@ -22,9 +27,9 @@ on:
         type: string
         default: ''
       ref:
-        description: 'The branch of erukv with these scripts'
+        description: 'Another commit or branch of erukv for the scripts'
         type: string
-        default: main
+        default: ''
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -39,7 +44,8 @@ permissions: {}
 
 env:
   HIDDEN_HOME: ${{ github.workspace }}/home
-  HIDDEN: public/autoloop/engine/eval_hidden.py
+  HIDDEN_MAIN: ${{ github.workspace }}/public
+  HIDDEN: pinned/autoloop/engine/eval_hidden.py
 
 jobs:
   plan:
@@ -64,8 +70,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Amadeus-cyf/erukv
-          ref: ${{ inputs.ref }}
+          ref: main
           path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/erukv
+          ref: ${{ inputs.ref || job.workflow_sha || 'no commit' }}
+          path: pinned
           fetch-depth: 0
           persist-credentials: false
       - name: Take the results so far
@@ -129,8 +142,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Amadeus-cyf/erukv
-          ref: ${{ inputs.ref }}
-          path: hidden/public
+          ref: ${{ inputs.ref || job.workflow_sha || 'no commit' }}
+          path: hidden/pinned
           sparse-checkout: autoloop
           persist-credentials: false
       - uses: actions/download-artifact@v8
@@ -302,8 +315,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Amadeus-cyf/erukv
-          ref: ${{ inputs.ref }}
+          ref: main
           path: public
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Amadeus-cyf/erukv
+          ref: ${{ inputs.ref || job.workflow_sha || 'no commit' }}
+          path: pinned
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v8
@@ -324,7 +344,7 @@ jobs:
           # Without the image or the clone the edits have no result, and the
           # round still counts, with the reviews' results.
           if [[ "${EDITS}" != '[]' ]]; then
-            { python3 public/autoloop/engine/eval_edits.py image &&
+            { python3 pinned/autoloop/engine/eval_edits.py image &&
               git clone --quiet --recurse-submodules public base; } ||
               echo '::warning::nothing can grade the edits'
           fi
@@ -402,9 +422,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Amadeus-cyf/erukv
-          ref: ${{ inputs.ref }}
-          path: public
-          fetch-depth: 0
+          ref: ${{ inputs.ref || job.workflow_sha || 'no commit' }}
+          path: pinned
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
