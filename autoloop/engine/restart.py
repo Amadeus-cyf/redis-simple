@@ -17,6 +17,9 @@ reset. Record asks this script for the next run instead:
   main-ci  at the end of a ci run of main that merge_phase.py started: the
          end of such a run wakes nothing, so a minute later, when GitHub
          calls the run finished, each loop starts.
+  ended  at the end of an evaluation that a loop started, for the same
+         reason: a minute later, the self-improve loop starts. It reads
+         what the evaluation said, or starts one that waited for it.
   wait   resume.yml's own command. A GitHub job ends after six hours, so it
          sleeps at most LONGEST. When the quota is still away then, the run
          it starts holds its step, and its Record asks for the next wait.
@@ -31,6 +34,7 @@ Usage:
   restart.py now (--plan FILE | --loop LOOP)
   restart.py later --plan FILE --until SECONDS
   restart.py main-ci
+  restart.py ended
   restart.py wait --until SECONDS --loop LOOP
 """
 
@@ -99,6 +103,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("main-ci")
+    commands.add_parser("ended")
     for name in ("now", "later", "wait"):
         command = commands.add_parser(name)
         which = command.add_mutually_exclusive_group(required=True)
@@ -118,9 +123,10 @@ def main(argv=None):
         time.sleep(pause)
         gh(start(arguments.loop))
         return 0
-    if arguments.command == "main-ci":
+    if arguments.command in ("main-ci", "ended"):
         from coordinator import REPOSITORY
-        for loop in LOOPS:
+        for loop in (LOOPS if arguments.command == "main-ci" else
+                     [owed.SELF_IMPROVE]):
             # It takes the place of a wait for the quota. The run it starts
             # asks for that one again when it still has to wait.
             wanted = later(Rest(), REPOSITORY, loop, time.time())

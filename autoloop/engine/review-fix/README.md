@@ -27,9 +27,10 @@ research. Only the owner merges, except for
 - On a labeled PR, the fixer keeps the author's title, body and branch.
   It can merge the base into the branch, but never force-push, rebase or
   replace it. Closure requires a confirmed `no-gain` verdict.
-- A [self-improve](../self-improve/README.md) PR is labeled like others, once its proofs mark it ready. Before that the
-  loop only merges its base into it. One that changes what it may not goes
-  to the owner before any agent's next step.
+- A [self-improve](../self-improve/README.md) PR is labeled like others, once
+  its proofs mark it ready. Before that the loop only merges its base into
+  it. One that changes what it may not goes to the owner before any agent's
+  next step.
 - **CI-only exception.** An unlabeled same-repository PR may receive a
   CI repair after 30 quiet minutes if ready and below the two-fix daily
   limit. The fixer leaves review and draft state alone. Forks are excluded.

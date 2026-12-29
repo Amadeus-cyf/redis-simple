@@ -128,9 +128,10 @@ cover conflicts, retries, full benchmark runs and when to close a PR.
 [Configure the GitHub environment and run a smoke test](operations.md#coordinator-setup).
 Each mode accepts `off`, `dry-run` or `live`. `AUTO_REVIEW_MODE` inherits
 `AUTO_RESEARCH_MODE` when unset. For research alone, explicitly set review
-to `off`. Self-improve follows
-`AUTO_RESEARCH_MODE`, and `AUTO_IMPROVE` set to `off` stops it alone. To stop
-all Actions loops, set both modes to `off`.
+to `off`. Self-improve follows `AUTO_RESEARCH_MODE`, and with `AUTO_IMPROVE`
+set to `off` it proposes nothing new ([what goes
+on](engine/self-improve/README.md#when-it-runs)). To stop all Actions loops,
+set both modes to `off`.
 
 The [optional cloud routine](operations.md#owner-setup) has its own schedule
 and token. Pause it before enabling live Actions runs.
@@ -317,7 +318,7 @@ that a change is good: the review and the owner judge that.
    with a `Proof: <evaluation> <task>` line.
 2. The self-improve loop starts the runs. One without a full result runs again
    five hours later, up to three times. Until every result is in, the
-   loop's other steps on the PR wait, except a merge of main.
+   review loop's other steps on the PR wait, except a merge of main.
 3. The fix agent reverts what is not shown and marks the draft ready. With
    nothing left it closes the PR. A change still without a result, or whose
    unit test CI says nothing of for 12 hours, goes too, as "not judged": a

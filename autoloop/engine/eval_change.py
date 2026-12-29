@@ -117,7 +117,7 @@ QUESTIONS = {
 VERDICTS = ("ok", "flag")
 # What scores a changed file against main's version on known answers, and
 # how the owner starts it for a pull request's head: each runs an agent or
-# a model on every task, so the review loop starts them itself only for an
+# a model on every task, so a loop starts them all itself only for an
 # improve pull request (improve_evals.py): on its draft, to prove its
 # changes, and at the head it gave an LGTM, to check that none did harm.
 EVALUATIONS = (

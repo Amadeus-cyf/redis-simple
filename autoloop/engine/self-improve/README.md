@@ -13,6 +13,7 @@ PR on an `improve/` branch. Only the owner merges.
 An improvement is due from Sunday 01:00 Tokyo time until an agent has taken
 it, on whatever day that is. [improve_step.py](improve_step.py) decides. The
 loop wakes hourly at minute 22, and when an evaluation or the PR's CI ends.
+The hidden check's answer waits for the next wake.
 
 - **Room for one:** no `improve/` PR is open or was opened in the last six
   days, and main's CI passed on its head.
@@ -22,7 +23,11 @@ loop wakes hourly at minute 22, and when an evaluation or the PR's CI ends.
   causes first. Hours in which Claude waited (a usage limit, the week's
   pace) do not count.
 - **On any day:** `gh workflow run self-improve.yml` asks for one.
-- **Off:** `gh variable set AUTO_IMPROVE --body off`.
+- **No new ones:** `gh variable set AUTO_IMPROVE --body off`. The proofs of
+  an open PR go on.
+- **Off:** `AUTO_RESEARCH_MODE` at `off` or `dry-run` also stops the proofs
+  of an open PR. A review loop that is still `live` keeps the PR waiting for
+  them, and nothing says so.
 
 ## What it works from
 

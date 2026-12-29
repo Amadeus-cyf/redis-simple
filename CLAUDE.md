@@ -765,11 +765,13 @@ Before committing, run the relevant build and tests.
   and `auto-review.md`'s merge steps in step with its `fix` reasons. Keep
   `routine_fire.py`'s payloads and `ci_failures.py`'s CI fix rules in step
   with the prompt's steps 0, 2 and 3 and `auto-fix.md`.
-- `.github/workflows/auto-research.yml` only starts new research PRs.
-  `auto-review-fix.yml` handles reviews, repairs and retries. Its
-  `AUTO_REVIEW_MODE` defaults to `AUTO_RESEARCH_MODE`. Both workflows
-  call `automation.yml` and share one quota and writer. Restrict both
-  planners and the publisher to the caller's loop. Test the rules in code,
+- `.github/workflows/auto-research.yml` only starts new research PRs, and
+  `self-improve.yml` the week's improvement and the evaluations that prove
+  it. `auto-review-fix.yml` handles reviews, repairs and retries. Its
+  `AUTO_REVIEW_MODE` defaults to `AUTO_RESEARCH_MODE`, which the other two
+  follow. All three call `automation.yml` and share one quota and writer.
+  Restrict the planners and the publisher to the caller's loop. Test the
+  rules in code,
   as `next_step.py`'s are. Every trigger runs main's workflow file, and
   every job checks out `main`. `auto-loop.yml` is the one a pull request
   runs from its own copy, so its dispatch starts nothing, and passes, while
@@ -781,7 +783,7 @@ Before committing, run the relevant build and tests.
   with the Claude GitHub App's, whose pushes start CI; with the workflow's
   own token a push's runs wait for approval (`coordinator_test.py`'s
   `WorkflowTest`, and the smoke run, check it). A called workflow reads
-  only the secrets its caller passes, so both callers pass every secret
+  only the secrets its caller passes, so each caller passes every secret
   `automation.yml` reads, by name, and it declares them: one left out
   is empty there, with no error, even in a job that names the
   environment (the same `WorkflowTest`). Never pass them with
@@ -1064,8 +1066,8 @@ Before committing, run the relevant build and tests.
   sandbox or existing inputs, or the coordinator's caps, guardrails,
   check of it and brief for it (`improve_step.forbidden`, which
   `coordinator.pull_facts` applies at every step: one that does goes to
-  the owner). The variable `AUTO_IMPROVE` set to `off` stops the
-  improvements. Keep
+  the owner). The variable `AUTO_IMPROVE` set to `off` proposes
+  no new improvement. Keep
   `improve_step.ALLOWED`, `FORBIDDEN` and `GUARDS`,
   `coordinator.improve_brief`, and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:

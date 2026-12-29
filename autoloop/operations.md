@@ -177,7 +177,7 @@ since GitHub starts nothing for such a merge.
 
 Check these boundaries when changing an agent, workflow or token. The
 [routing tests](engine/automation_loops_test.py)
-cover both callers and the agent assignments.
+cover every caller and the agent assignments.
 
 | Practice | Implementation and limits |
 | --- | --- |
@@ -309,7 +309,7 @@ the diff, expected rows and controls where available.
   version again.
   Start it by hand, which counts toward neither:
   `gh workflow run change-eval.yml -f pr=<number> -f attempts=2`.
-- **The loop's evaluations of an improve PR:** a live review run on main
+- **The loop's evaluations of an improve PR:** a live self-improve run on main
   starts them ([improve_evals.py](engine/self-improve/improve_evals.py)): at
   most ten runs of each evaluation per PR, none while Claude waits, and none
   while that evaluation has a run queued or running. The run's **Evaluations** row
