@@ -628,3 +628,7 @@
 - 2026-12-29 · #279 · the Claude GitHub App's push of edits to auto-research.yml and automation.yml was refused (no `workflows` permission), the rest was pushed without them · 1 push refused, 2 accepted, patch in issuecomment-8181902883 applies on d0f0dbb
 - 2026-12-29 · #279 · GitHub no longer returns the steps of an older job, so ci_failures.timeouts misses its timeout; the check-run annotation still says it · run 46942751195 (2026-12-02): 0 steps, annotation present
 - 2026-12-29 · tooling · 8 of the 41 automation and scripts/measure test files have no unittest.main(), so running them as scripts runs nothing and passes: use `python3 -m unittest discover -s <root> -p <file>` · 1,116 tests counted instead of 1,224, 1 failure hidden
+- 2026-12-29 · #279 · round 2: a step that three agents left is no longer reported to the owner when a more urgent hint waits (first_that_starts returns the waiting one; needs_owner and notify true at 3530bec, false at cc111c0) · should-fix
+- 2026-12-29 · #279 · round 2: phases and ordinary turns share the key `implement main <sha>`, so two failed phase runs and one failed turn stall the turn until main moves; main does the same · nit
+- 2026-12-29 · #279 · round 2: improve_step.py:14 has 97 columns · nit
+- 2026-12-29 · #279 · round 1's 8 points verified in a1f0414 and cc111c0 · 11 of 11 seeded mistakes caught by tests
