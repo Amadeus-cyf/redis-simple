@@ -7,18 +7,18 @@ run-name: >-
   github.event.workflow_run.name, github.event.workflow_run.head_branch)
   || inputs.resume && 'goes on' || 'started by hand' }}
 
-# The agents and what drives them; auto-research.yml works on the server.
-# One improvement a week (improve_step.py), due from Sunday 01:00
-# Asia/Tokyo until an agent has taken it, on whatever day that is. The review
-# loop reviews its pull request, and this loop starts the evaluations that
-# prove its changes (improve_evals.py). So it wakes when one of them or the
-# pull request's CI ends, when the review loop finds one to start, and
-# hourly, since GitHub skips many of those hours. An evaluation that a loop
-# started wakes it through its own last job (restart.py ended): GitHub starts
-# nothing for the end of such a run, only for that of one the owner started.
-# The hidden check runs in the owner's private repository, so its answer
-# waits for the next wake. A dispatch asks for an improvement any day. The
-# AUTO_IMPROVE variable set to off proposes none.
+# The agents and what drives them; auto-research.yml works on the server. Two
+# turns a week, one for fixes and one for ideas (improve_step.py), each due
+# from Sunday 01:00 Asia/Tokyo until an agent has taken it, on whatever day
+# that is. The review loop reviews its pull request, and this loop starts the
+# evaluations that prove its changes (improve_evals.py). So it wakes when one
+# of them or the pull request's CI ends, when the review loop finds one to
+# start, and hourly, since GitHub skips many of those hours. An evaluation that
+# a loop started wakes it through its own last job (restart.py ended): GitHub
+# starts nothing for the end of such a run, only for that of one the owner
+# started. The hidden check runs in the owner's private repository, so its
+# answer waits for the next wake. A dispatch asks for an improvement any day.
+# The AUTO_IMPROVE variable set to off proposes none.
 on:
   schedule:
     - cron: '22 * * * *'
