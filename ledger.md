@@ -701,3 +701,7 @@
 - 2026-12-30 · #288 · LGTM at 7ab84d0 after one round and one fix; all nine inline points of round 1 verified · 0 must-fix, 0 should-fix, 1 nit
 - 2026-12-30 · #288 · no test notices when eval_critics.fits measures the plain question instead of its JSON form · nit, 22 of 23 broken rules caught
 - 2026-12-30 · #288 · one question to the critics' judge holds eight reviews of 20 points at 400 characters, ten do not fit · 110,587 of 120,000 bytes
+- 2026-12-30 · #287 · LGTM in round 3 of 7: approved phases merge by themselves; all four points of round 2 verified in 966b058 · 19 of 19 broken rules caught by a test
+- 2026-12-30 · #287 · a phase could add .claude/settings.json or change a skill and merge by itself; now left to the owner (merge_phase.AGENT_FILES) · should-fix, verified
+- 2026-12-30 · #287 · a second copy of a section, phase or line in a design hid a lowered target from designs.kept(); a repeat is now an error of the design · nit, verified, 4 of 4 tricks refused on the real pub-sub.md
+- 2026-12-30 · #287 · not tested before the merge: a real merge with the Record job's token, and review-eval.yml on the changed auto-review.md · left for the owner
