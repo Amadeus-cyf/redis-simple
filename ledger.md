@@ -717,3 +717,8 @@
 - 2026-12-30 · #290 · LGTM in round 1: the self-improve scripts move to autoloop/engine/self-improve/ with no rule changed · 1,180 engine tests against main's 1,179, 0 must-fix, 0 should-fix, 3 nits
 - 2026-12-30 · #290 · no test notices when improve_units.py is taken out of improve_step.FORBIDDEN, on main too · nit
 - 2026-12-30 · #290 · two lines left unwrapped after the longer paths · auto-research/README.md:202 at 114 characters, ci.yml:92 at 84 · nit
+- 2026-12-30 · #292 · review-loop log lines lose `paused` while an improvement's proofs wait for Claude, so stuck() would have the PR closed · must-fix · 5-day wait: 93 h counted as waiting on main, 23 h on the head, limit 72 h idle
+- 2026-12-30 · #292 · workflow_run never fires for evaluations started with github.token, and hidden-check has only workflow_call, so the self-improve loop does not wake when they end · should-fix · 2 of 2 bot-started change-eval runs on 12-29 woke no review run; the review loop's hourly schedule ran 2 to 4 times a day
+- 2026-12-30 · #292 · CLAUDE.md, operations.md and three evaluation workflows still describe two loops or name the review loop as the starter of an improvement's evaluations · should-fix · 9 places
+- 2026-12-30 · #292 · no test covers self-improve.yml's kind, run-name, mode, permissions or cron lines · nit · 7 of 22 planted changes missed there, 1 more in automation.yml
+- 2026-12-30 · #292 · with research off and review live, an open improvement waits for its proofs without a message · nit · read from the code, not run
