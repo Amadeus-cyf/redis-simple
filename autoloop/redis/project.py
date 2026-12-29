@@ -46,8 +46,8 @@ DETERMINISTIC_STEPS = frozenset({
     "Build base and head",
 })
 # The private repository's token for the hidden check's status, by its name
-# in the environment. The secret there keeps the name from before the rename.
-STATUS_TOKEN = "REDIS_SIMPLE_STATUS_TOKEN"
+# in the environment.
+STATUS_TOKEN = "ERUKV_STATUS_TOKEN"
 
 # The sections of a large feature's design, in this order.
 DESIGN_SECTIONS = ("Goal", "Left out", "How Redis does it",
