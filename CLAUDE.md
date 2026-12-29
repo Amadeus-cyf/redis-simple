@@ -256,6 +256,21 @@ Guidance for AI coding agents working in this repository.
   allocations, such as `fork`. Run the threaded integration variants
   (`*_io_threads`) and the `thread-sanitizer` preset's suite after changing
   this path; CI runs that suite too.
+- The one exception to a client's single side is a client whose replies are
+  redirected (`Client::RedirectReplies`), as a pub/sub subscriber's are to
+  be: its I/O thread owns the socket and the output buffer also while the
+  main thread runs its commands. The main thread then never touches either,
+  nor calls what reads them (`PendingReplyBytes`, `HasPendingReplies`). It
+  sends all output through `IoThread::QueueOutput` and `QueueReply`, in
+  order, and the I/O thread reads fields of the main thread
+  (`ShouldCloseAfterReply`, `PushState::redirected`) only once it has the
+  client back. `PushState` (`server/push_state.h`) lists each side's fields.
+  Free such a client only after `IoThread::QueueRelease` has brought it
+  back, since entries may still name it, and call `SendOutput` only where
+  its replies could leave too (with `appendfsync always`, after the flush).
+  The I/O thread writes to clients through its `OutputList`, at most 128 or
+  4 MiB an iteration, and never tries a socket that has a write callback:
+  the last write filled it.
 - Commands reach server-wide state (the database, the AOF, the password, the
   I/O threads) through `Client::Server()`, the `ServerContext` the server
   owns. Add server-wide state there, not to `Client`.
@@ -409,7 +424,8 @@ Guidance for AI coding agents working in this repository.
   unchanged: never write through a buffer another holder shares.
   `AssignString` and `MutableString()` already allocate a new buffer in that
   case. Only the main thread may take a reference
-  (`RedisObject::SharedStringBytes()`); I/O threads only release them.
+  (`RedisObject::SharedStringBytes()`); I/O threads only release them, and
+  move one that comes through `IoThread::QueueReply`.
 - Only commands marked `AllowBeforeAuth` in the command table (`AUTH`,
   `HELLO`, and `QUIT`, as in Redis) run before a client authenticates when
   `--requirepass` is set.

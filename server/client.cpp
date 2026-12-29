@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <string>
@@ -12,6 +13,8 @@
 
 #include "logging/logger.h"
 #include "server/aof/aof.h"
+#include "server/io_thread.h"
+#include "server/push_state.h"
 #include "server/rdb/rdb.h"
 #include "server/reply.h"
 #include "server/request_parser.h"
@@ -96,11 +99,137 @@ uint64_t Client::NextId() {
   return next_id.fetch_add(1, std::memory_order_relaxed);
 }
 
-size_t Client::AddReply(std::string_view reply_text) {
-  if (discard_replies_) {
+void Client::RedirectReplies(IoThread* const thread) {
+  if (push_ == nullptr) {
+    push_ = std::make_unique<PushState>(this);
+  }
+  push_->io_thread = thread;
+  push_->redirected = true;
+  push_->redirect_ends = false;
+  discard_replies_ = true;
+}
+
+void Client::EndRedirect() {
+  if (push_ != nullptr && push_->redirected) {
+    push_->redirect_ends = true;
+  }
+}
+
+// Kept out of the reply functions, which run for every command of every
+// client, as are the functions below.
+[[gnu::noinline]] size_t Client::Divert(std::string_view reply_text) {
+  if (push_ == nullptr) {
+    // AOF replay only asks whether a command failed.
     reply_error_ =
         reply_error_ || (!reply_text.empty() && reply_text.front() == '-');
     return reply_text.size();
+  }
+  return DivertParts({reply_text});
+}
+
+[[gnu::noinline]] size_t Client::DivertParts(
+    std::initializer_list<std::string_view> parts) {
+  size_t size = 0;
+  for (const std::string_view part : parts) {
+    size += part.size();
+  }
+  if (push_ == nullptr) {
+    return size;
+  }
+  if (!CanDivert(size)) {
+    return 0;
+  }
+  for (const std::string_view part : parts) {
+    push_->replies.append(part);
+  }
+  return size;
+}
+
+[[gnu::noinline]] size_t Client::DivertBulk(
+    std::shared_ptr<const std::string> value) {
+  constexpr std::string_view kCrlf = "\r\n";
+  std::array<char, reply::kBulkStringHeaderCapacity> header{};
+  const size_t header_size = reply::EncodeBulkStringHeader(
+      value->size(), header.data(), header.size());
+  const size_t total_size = header_size + value->size() + kCrlf.size();
+  if (push_ == nullptr) {
+    return total_size;
+  }
+  if (!CanDivert(total_size)) {
+    return 0;
+  }
+  push_->replies.append(header.data(), header_size);
+  QueueDivertedReplies();
+  push_->io_thread->QueueReply(this, std::move(value));
+  push_->replies.append(kCrlf);
+  return total_size;
+}
+
+// The output buffer, whose bytes CanQueueReply counts, belongs to the I/O
+// thread, so this bounds what one read's requests add to it.
+bool Client::CanDivert(size_t size) {
+  if (push_->overflowed) {
+    return false;
+  }
+  if (size > output_limits_.hard_bytes - push_->reply_bytes) {
+    RS_LOG_DEBUG("client output buffer limit exceeded\n");
+    push_->overflowed = true;
+    close_after_reply_ = true;
+    return false;
+  }
+  push_->reply_bytes += size;
+  return true;
+}
+
+void Client::QueueDivertedReplies() {
+  std::string& replies = push_->replies;
+  if (replies.size() < Frame::kMinSharedBytes) {
+    if (!replies.empty()) {
+      push_->io_thread->QueueReply(this, replies);
+      replies.clear();
+    }
+    return;
+  }
+  push_->io_thread->QueueReply(
+      this, std::make_shared<const std::string>(std::exchange(replies, {})));
+}
+
+[[gnu::noinline]] void Client::FinishRedirectedRun() {
+  // The I/O thread closes a client that overflowed when it comes back.
+  if (push_->overflowed) {
+    push_->replies = std::string();
+  } else {
+    QueueDivertedReplies();
+  }
+  push_->reply_bytes = 0;
+  if (push_->redirect_ends) {
+    // All that was queued for this client goes before the client itself does.
+    push_->redirect_ends = false;
+    push_->redirected = false;
+    discard_replies_ = false;
+  }
+}
+
+bool Client::AppendOutput(std::string_view bytes,
+                          std::shared_ptr<const std::string> shared) {
+  // Not CanQueueReply, which sets a flag of the thread that runs commands.
+  const size_t size = shared != nullptr ? shared->size() : bytes.size();
+  const size_t pending = PendingReplyBytes();
+  if (size > output_limits_.hard_bytes ||
+      pending > output_limits_.hard_bytes - size) {
+    return false;
+  }
+  if (shared != nullptr) {
+    reply_buffer_.AppendShared(std::move(shared));
+  } else {
+    reply_buffer_.Append(bytes.data(), bytes.size());
+  }
+  return true;
+}
+
+size_t Client::AddReply(std::string_view reply_text) {
+  if (discard_replies_) {
+    return Divert(reply_text);
   }
   if (!CanQueueReply(reply_text.size())) {
     return 0;
@@ -128,9 +257,7 @@ size_t Client::AddFloatReply(double value) {
 
 size_t Client::AddReply(std::string&& reply_text) {
   if (discard_replies_) {
-    reply_error_ =
-        reply_error_ || (!reply_text.empty() && reply_text.front() == '-');
-    return reply_text.size();
+    return Divert(reply_text);
   }
   if (!CanQueueReply(reply_text.size())) {
     return 0;
@@ -145,7 +272,7 @@ size_t Client::AddReply(std::string&& header, std::string&& body) {
   }
   const size_t total_size = header.size() + body.size();
   if (discard_replies_) {
-    return total_size;
+    return DivertParts({header, body});
   }
   if (!CanQueueReply(total_size)) {
     return 0;
@@ -162,7 +289,7 @@ size_t Client::AddBulkReply(std::string_view value) {
       reply::EncodeBulkStringHeader(value.size(), header.data(), header.size());
   const size_t total_size = header_size + value.size() + kCrlf.size();
   if (discard_replies_) {
-    return total_size;
+    return DivertParts({{header.data(), header_size}, value, kCrlf});
   }
   if (!CanQueueReply(total_size)) {
     return 0;
@@ -175,9 +302,11 @@ size_t Client::AddBulkReply(std::string_view value) {
 
 size_t Client::AddBulkReply(std::shared_ptr<const std::string> value) {
   RS_CHECK(value != nullptr);
-  if (discard_replies_ ||
-      value->size() < containers::ReplyBuffer::kMinMovedReplySize) {
+  if (value->size() < containers::ReplyBuffer::kMinMovedReplySize) {
     return AddBulkReply(std::string_view(*value));
+  }
+  if (discard_replies_) {
+    return DivertBulk(std::move(value));
   }
   constexpr std::string_view kCrlf = "\r\n";
   std::array<char, reply::kBulkStringHeaderCapacity> header{};
@@ -406,6 +535,9 @@ ClientStatus Client::RunParsedQueries() {
     }
   }
   query_buffer_.Compact();
+  if (push_ != nullptr && push_->redirected) {
+    FinishRedirectedRun();
+  }
   return status;
 }
 

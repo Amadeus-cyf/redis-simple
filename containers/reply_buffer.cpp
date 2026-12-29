@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "utils/check.h"
+#include "utils/posix.h"
 
 namespace erukv::containers {
 namespace {
@@ -62,6 +63,12 @@ size_t ReplyBuffer::Append(std::shared_ptr<const std::string> reply) {
   if (length < kMinMovedReplySize) {
     return Append(reply->data(), length);
   }
+  return AppendShared(std::move(reply));
+}
+
+size_t ReplyBuffer::AppendShared(std::shared_ptr<const std::string> reply) {
+  RS_CHECK(reply != nullptr && !reply->empty());
+  const size_t length = reply->size();
   PushNode(ReplyChunk::CreateShared(std::move(reply)));
   pending_bytes_ += length;
   return length;
@@ -114,12 +121,16 @@ std::unique_ptr<ReplyChunk> ReplyBuffer::TakeChunk(size_t length) {
 void ReplyBuffer::FillBlocks(std::vector<iovec>* const blocks) {
   RS_CHECK(blocks != nullptr);
   blocks->clear();
-  blocks->reserve(node_count_ + (size_ > 0 ? 1 : 0));
+  // One writev takes no more, and walking the rest of a long list for each
+  // try would make every write to a slow client cost its whole backlog.
+  const size_t max_blocks = utils::MaxIovCount();
+  blocks->reserve(std::min(node_count_ + (size_ > 0 ? 1 : 0), max_blocks));
   if (size_ > 0) {
     blocks->push_back({buffer_.get() + sent_, size_ - sent_});
   }
   size_t offset = size_ > 0 ? 0 : sent_;
-  for (ReplyChunk* node = reply_head_.get(); node != nullptr;
+  for (ReplyChunk* node = reply_head_.get();
+       node != nullptr && blocks->size() < max_blocks;
        node = node->next.get()) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): writev only reads
     char* const bytes = const_cast<char*>(node->Bytes());

@@ -345,7 +345,7 @@ of `CLAUDE.md` it touches. "Scenarios" compare several connections with Redis in
 
 ### Phase 1: Output for a client its I/O thread owns
 
-- **Status:** planned
+- **Status:** built
 - **Needs:** none
 - **Adds:** `IoThread::QueueOutput`, `PushState` with redirected replies, the
   list, the cap in `FillBlocks`, the counts of untried output and of clients

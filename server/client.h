@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <string>
@@ -19,6 +20,7 @@
 #include "server/db/db.h"
 #include "server/db/key_watcher.h"
 #include "server/multi_state.h"
+#include "server/push_state.h"
 #include "server/reply.h"
 #include "server/request_parser.h"
 #include "server/server_context.h"
@@ -45,7 +47,9 @@ struct OutputBufferLimits {
 
 // One connection's state: its query and reply buffers, the request being
 // parsed and run, its RESP version, and its MULTI and WATCH state. A client
-// belongs to one thread at a time (see HandedToMain).
+// belongs to one thread at a time (see HandedToMain), but for one whose
+// replies are redirected: its I/O thread then owns the connection and the
+// output buffer all the time (see RedirectReplies).
 class Client {
  public:
   // `server` must outlive the client. The client starts authenticated
@@ -137,6 +141,36 @@ class Client {
   // buffer, which neither thread touches in between.
   bool ParseQueries();
   ClientStatus RunParsedQueries();
+  // What a client that gets messages holds besides, or null for one that
+  // never did. PushState says which thread uses which field.
+  PushState* Push() { return push_.get(); }
+  // Main thread, while it runs this client's commands: from here on, `thread`,
+  // the client's I/O thread, alone appends to the output buffer and writes to
+  // the socket, also while this thread holds the client, so that messages of
+  // other clients' commands reach it. This client's replies are encoded into
+  // PushState::replies, and RunParsedQueries queues them for `thread` before
+  // it returns. Replies already in the output buffer stay first in it.
+  void RedirectReplies(IoThread* thread);
+  // Main thread, while it runs this client's commands: the redirect ends when
+  // the requests of this read have run, so the replies to the rest of them
+  // keep their place after the output queued before.
+  void EndRedirect();
+  // The thread that owns the output buffer: appends `shared`, or `bytes` when
+  // that is null. Returns false, and appends nothing, if the output would
+  // pass its hard limit.
+  bool AppendOutput(std::string_view bytes,
+                    std::shared_ptr<const std::string> shared);
+  // Fetches the parts of this object a write reads, and then what those point
+  // to, while the output of the clients before it is written.
+  void PrefetchObject() const {
+    __builtin_prefetch(&connection_);
+    __builtin_prefetch(&reply_buffer_);
+    __builtin_prefetch(&push_);
+  }
+  void PrefetchOutput() const {
+    __builtin_prefetch(connection_.get());
+    __builtin_prefetch(reply_buffer_.UnsentBuffer());
+  }
   // Closes the connection, for Server::RemoveClient, which destroys the
   // client after the current event.
   void Close() { connection_->Close(); }
@@ -204,6 +238,15 @@ class Client {
   [[gnu::always_inline]] inline bool PropagateMutation(
       const commands::Command& command);
   bool CanQueueReply(size_t size);
+  // Take the replies of a client whose `discard_replies_` is set: AOF replay
+  // drops them, a redirect collects them. They return the bytes taken, or 0
+  // when the client's replies pass the hard limit.
+  size_t Divert(std::string_view reply);
+  size_t DivertParts(std::initializer_list<std::string_view> parts);
+  size_t DivertBulk(std::shared_ptr<const std::string> value);
+  bool CanDivert(size_t size);
+  void QueueDivertedReplies();
+  void FinishRedirectedRun();
   ssize_t SendBufferReply();
   ssize_t SendListReply();
   std::unique_ptr<connection::Connection> connection_;
@@ -241,11 +284,14 @@ class Client {
   bool propagation_failed_{};
   MultiState multi_;
   db::KeyWatcher watcher_;
+  // Replies skip the output buffer: AOF replay drops them, and a redirect
+  // (RedirectReplies) sends them another way.
   bool discard_replies_{};
   bool reply_error_{};
   bool authenticated_{true};
   uint64_t id_{NextId()};
   std::string name_;
+  std::unique_ptr<PushState> push_;
 
   static uint64_t NextId();
 };

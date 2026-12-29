@@ -56,9 +56,13 @@ class ReplyBuffer {
   // Queues `reply`, which must not be null, without copying it when it is
   // large enough to be moved: the buffer holds the string until it is sent.
   size_t Append(std::shared_ptr<const std::string> reply);
+  // The same for a string of any size but 0, which is never copied: one that
+  // many clients get costs each a list node instead of its bytes.
+  size_t AppendShared(std::shared_ptr<const std::string> reply);
   // Drops the first `nwritten` unsent bytes, which have been sent.
   void Consume(size_t nwritten);
-  // Replaces `blocks` with the unsent bytes in order, for writev.
+  // Replaces `blocks` with the unsent bytes in order, for writev: all of
+  // them, or as many blocks from the front as one writev takes.
   void FillBlocks(std::vector<iovec>* blocks);
   bool Empty() const { return size_ == 0 && node_count_ == 0; }
   // Frees the main buffer and the spare chunks of a buffer that is Empty().

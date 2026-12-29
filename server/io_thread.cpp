@@ -9,6 +9,8 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -21,6 +23,7 @@
 #include "logging/logger.h"
 #include "server/client.h"
 #include "server/client_connection/write_reply.h"
+#include "server/push_state.h"
 #include "utils/check.h"
 
 namespace erukv {
@@ -176,25 +179,80 @@ IoThread::~IoThread() {
   }
 }
 
-void IoThread::Assign(Client* const client) {
-  ++clients_;
-  Send(std::span<Client* const>(&client, 1), false);
+void IoThread::Queue::Take(Queue* const other) {
+  messages.swap(other->messages);
+  // Most batches only return clients.
+  if (!other->frames.empty()) {
+    frames.swap(other->frames);
+    bytes.swap(other->bytes);
+    std::swap(frame_bytes, other->frame_bytes);
+  }
 }
 
-void IoThread::Return(std::span<Client* const> clients) { Send(clients, true); }
+void IoThread::Queue::Append(Queue* const other) {
+  const auto first_frame = static_cast<uint32_t>(frames.size());
+  const size_t first_byte = bytes.size();
+  messages.reserve(messages.size() + other->messages.size());
+  for (const Message& message : other->messages) {
+    messages.push_back(
+        {message.client, message.kind, message.frame + first_frame});
+  }
+  for (QueuedFrame& frame : other->frames) {
+    frames.push_back(
+        {frame.offset + first_byte, frame.size, std::move(frame.shared)});
+  }
+  bytes.append(other->bytes);
+  frame_bytes += other->frame_bytes;
+}
 
-void IoThread::Send(std::span<Client* const> clients, bool returning) {
-  if (clients.empty()) {
+void IoThread::Queue::Clear() {
+  if (messages.capacity() * sizeof(Message) > kMaxKeptQueueBytes) {
+    std::vector<Message>().swap(messages);
+  }
+  messages.clear();
+  if (frames.empty()) {
     return;
   }
+  if (frames.capacity() * sizeof(QueuedFrame) > kMaxKeptQueueBytes) {
+    std::vector<QueuedFrame>().swap(frames);
+  }
+  if (bytes.capacity() > kMaxKeptQueueBytes) {
+    std::string().swap(bytes);
+  }
+  frames.clear();
+  bytes.clear();
+  frame_bytes = 0;
+}
+
+void IoThread::Assign(Client* const client) {
+  ++clients_;
   bool was_empty = false;
   {
     const std::scoped_lock lock(mutex_);
-    was_empty = inbox_.empty();
+    was_empty = inbox_.messages.empty();
+    inbox_.messages.push_back({client, Message::Kind::kAssign, 0});
+  }
+  WakeForInbox(was_empty);
+}
+
+void IoThread::Return(std::span<Client* const> clients) {
+  if (clients.empty()) {
+    return;
+  }
+  // Before the clients, as an entry may be the last for one of them.
+  SendOutput();
+  bool was_empty = false;
+  {
+    const std::scoped_lock lock(mutex_);
+    was_empty = inbox_.messages.empty();
     for (Client* const client : clients) {
-      inbox_.push_back({client, returning});
+      inbox_.messages.push_back({client, Message::Kind::kReturn, 0});
     }
   }
+  WakeForInbox(was_empty);
+}
+
+void IoThread::WakeForInbox(bool was_empty) {
   // The thread takes the whole inbox before it sleeps and on each wakeup,
   // so only the first message since then needs to wake it, and only if it
   // is asleep, as Redis' sendPendingClientsToIOThreads does. If it went to
@@ -203,6 +261,60 @@ void IoThread::Send(std::span<Client* const> clients, bool returning) {
   if (was_empty && !running_.Running()) {
     inbox_wakeup_->Signal();
   }
+}
+
+uint32_t IoThread::StoreFrame(std::string_view bytes,
+                              std::shared_ptr<const std::string> shared) {
+  const auto index = static_cast<uint32_t>(batch_.frames.size());
+  const size_t size = shared != nullptr ? shared->size() : bytes.size();
+  batch_.frames.push_back({batch_.bytes.size(), size, std::move(shared)});
+  batch_.bytes.append(bytes);
+  batch_.frame_bytes += size;
+  queued_frame_bytes_ += size;
+  return index;
+}
+
+uint32_t IoThread::AddFrame(const Frame& frame) {
+  const uint32_t index = frame.Shared() != nullptr
+                             ? StoreFrame({}, frame.Shared())
+                             : StoreFrame(frame.Bytes(), nullptr);
+  recent_frames_[next_recent_frame_] = {frame.Id(), index};
+  next_recent_frame_ = 1 - next_recent_frame_;
+  return index;
+}
+
+void IoThread::QueueReply(Client* const client, std::string_view reply) {
+  AddEntry(client, Message::Kind::kReply, StoreFrame(reply, nullptr),
+           reply.size());
+}
+
+void IoThread::QueueReply(Client* const client,
+                          std::shared_ptr<const std::string> reply) {
+  AddEntry(client, Message::Kind::kReply, StoreFrame({}, std::move(reply)),
+           kSharedFrameCost);
+}
+
+void IoThread::QueueRelease(Client* const client) {
+  AddEntry(client, Message::Kind::kRelease, 0, 0);
+}
+
+void IoThread::SendOutput() {
+  if (batch_.messages.empty()) {
+    return;
+  }
+  bool was_empty = false;
+  {
+    const std::scoped_lock lock(mutex_);
+    was_empty = inbox_.messages.empty();
+    if (was_empty) {
+      inbox_.Take(&batch_);
+    } else {
+      inbox_.Append(&batch_);
+    }
+  }
+  batch_.Clear();
+  recent_frames_ = {};
+  WakeForInbox(was_empty);
 }
 
 void IoThread::Stop() {
@@ -254,6 +366,11 @@ void IoThread::HandleInbox() {
     std::unique_lock<std::mutex> lock(mutex_);
     WaitWhilePaused(&lock);
     if (stopping_) {
+      lock.unlock();
+      // What the main thread sent before it stops this thread still leaves,
+      // in one write for each client, which never waits.
+      ProcessInbox(true);
+      WriteOutput(true);
       loop_->Stop();
       return;
     }
@@ -267,40 +384,165 @@ void IoThread::BeforeSleep() {
   // so poll without waiting and stay awake; the main thread then keeps
   // sending without wakeups.
   const bool took_messages = ProcessInbox();
-  if (!took_messages) {
-    // A message sent before Send could see the flag cleared came without a
-    // wakeup, so the inbox is taken again once it is. ProcessInbox finishes
-    // what it takes, so the poll may wait whether or not there was any.
+  // Clients left with output wait for the next iteration, after a poll for
+  // the others.
+  bool output_left = HasOutput() && WriteOutput();
+  if (!took_messages && !output_left) {
+    // A message sent before WakeForInbox could see the flag cleared came
+    // without a wakeup, so the inbox is taken again once it is. ProcessInbox
+    // finishes what it takes, so the poll may wait whether or not there was
+    // any, unless it brought more output than one iteration writes.
     running_.SleepAndTake([this] { return ProcessInbox(); });
+    output_left = HasOutput() && WriteOutput();
   }
-  loop_->SetDontWait(took_messages);
+  loop_->SetDontWait(took_messages || output_left);
 }
 
-bool IoThread::ProcessInbox() {
+bool IoThread::ProcessInbox(bool last) {
   {
     const std::scoped_lock lock(mutex_);
-    // Stopping leaves the inbox to the main thread, as HandleInbox does.
-    if (stopping_ || inbox_.empty()) {
+    // HandleInbox takes the inbox a last time once the thread shall stop.
+    if ((stopping_ && !last) || inbox_.messages.empty()) {
       return false;
     }
-    incoming_.swap(inbox_);
+    incoming_.Take(&inbox_);
   }
-  for (const Message& message : incoming_) {
-    if (message.returning) {
-      // Its commands ran: send the replies, then read again unless the
-      // output is too far behind. The main thread gives each handoff back
-      // once.
-      RS_CHECK(message.client->HandedToMain());
-      message.client->SetHandedToMain(false);
-      message.client->SetReadsPaused(message.client->ShouldPauseReads());
-      WriteReplies(message.client);
-    } else {
-      idle_client_sweeper_.Add(message.client);
-      StartReading(message.client);
+  for (const Message& message : incoming_.messages) {
+    switch (message.kind) {
+      case Message::Kind::kAssign:
+        idle_client_sweeper_.Add(message.client);
+        StartReading(message.client);
+        break;
+      case Message::Kind::kReturn:
+        TakeBackClient(message.client);
+        break;
+      case Message::Kind::kOutput:
+      case Message::Kind::kReply:
+        TakeOutput(message);
+        break;
+      case Message::Kind::kRelease:
+        taken_bytes_ += sizeof(Message);
+        HandToMain(message.client, Handoff::Kind::kReleased);
+        break;
     }
   }
-  incoming_.clear();
+  if (incoming_.frame_bytes != 0) {
+    taken_frame_bytes_.store(taken_frame_bytes_.load() + incoming_.frame_bytes);
+  }
+  incoming_.Clear();
   return true;
+}
+
+void IoThread::TakeBackClient(Client* const client) {
+  // Its commands ran: send the replies, then read again unless the output is
+  // too far behind. The main thread gives each handoff back once.
+  RS_CHECK(client->HandedToMain());
+  client->SetHandedToMain(false);
+  if (PushState* const push = client->Push(); push != nullptr) {
+    if (push->closed || push->overflowed) {
+      Close(client);
+      return;
+    }
+    // Once the redirect has ended, every entry for the client came before the
+    // client, whose output is again written only while this thread holds it.
+    push->takes_entries = push->redirected;
+    if (!push->redirected) {
+      LeaveOutput(push);
+    }
+  }
+  client->SetReadsPaused(client->ShouldPauseReads());
+  WriteReplies(client);
+}
+
+void IoThread::TakeOutput(const Message& message) {
+  QueuedFrame& frame = incoming_.frames[message.frame];
+  const size_t cost = sizeof(Message) +
+                      (frame.shared != nullptr ? kSharedFrameCost : frame.size);
+  taken_bytes_ += cost;
+  Client* const client = message.client;
+  PushState* const push = client->Push();
+  if (push->closed) {
+    return;
+  }
+  push->takes_entries = true;
+  bool appended = false;
+  if (frame.shared == nullptr) {
+    appended = client->AppendOutput(
+        std::string_view(incoming_.bytes).substr(frame.offset, frame.size),
+        nullptr);
+  } else if (message.kind == Message::Kind::kReply) {
+    // Moved, since only the main thread may add a reference to a string value
+    // of the database (RedisObject::SharedStringBytes).
+    appended = client->AppendOutput({}, std::move(frame.shared));
+  } else {
+    appended = client->AppendOutput({}, frame.shared);
+  }
+  if (!appended) {
+    RS_LOG_DEBUG("client output buffer limit exceeded\n");
+    Close(client);
+    return;
+  }
+  SetLagging(push, client->PendingReplyBytes() > PushState::kLagBytes);
+  // With a write callback the last write filled the socket, so another try
+  // now would only walk the backlog. The callback writes once there is room.
+  if (!client->Connection()->HasWriteCallback()) {
+    output_list_.Add(push, cost);
+  }
+}
+
+bool IoThread::WriteOutput(bool all) {
+  size_t writes = 0;
+  size_t bytes = 0;
+  while (PushState* const push = output_list_.Front()) {
+    if (!all &&
+        (writes >= kMaxWritesPerIteration || bytes >= kMaxBytesPerIteration)) {
+      break;
+    }
+    if (const PushState* const next = push->next; next != nullptr) {
+      next->client->PrefetchOutput();
+      if (next->next != nullptr) {
+        next->next->client->PrefetchObject();
+      }
+    }
+    ++writes;
+    bytes += WriteReplies(push->client);
+  }
+  ReportProgress();
+  return !output_list_.Empty();
+}
+
+void IoThread::ReportProgress() {
+  // This thread alone stores the count, so comparing it needs no order.
+  const uint64_t tried = taken_bytes_ - output_list_.UntriedBytes();
+  if (tried == tried_bytes_.load(std::memory_order_relaxed)) {
+    return;
+  }
+  tried_bytes_.store(tried);
+  if (tried >= wake_at_tried_.load()) {
+    // A newer request this overwrites is not lost: the wakeup makes the main
+    // thread look at the counts, and ask again.
+    wake_at_tried_.store(kNoWakeup);
+    outbox_wakeup_->Signal();
+  }
+}
+
+void IoThread::SetLagging(PushState* const push, bool lagging) {
+  if (push->lagging.load(std::memory_order_relaxed) == lagging) {
+    return;
+  }
+  push->lagging.store(lagging, std::memory_order_relaxed);
+  if (lagging) {
+    lagging_clients_.fetch_add(1);
+  } else if (lagging_clients_.fetch_sub(1) == 1 &&
+             wake_when_none_lags_.load()) {
+    wake_when_none_lags_.store(false);
+    outbox_wakeup_->Signal();
+  }
+}
+
+void IoThread::LeaveOutput(PushState* const push) {
+  output_list_.Remove(push);
+  SetLagging(push, false);
 }
 
 void IoThread::WaitWhilePaused(std::unique_lock<std::mutex>* const lock) {
@@ -319,7 +561,6 @@ void IoThread::StartReading(Client* const client) {
           })) {
     RS_LOG_DEBUG("failed to set the read callback\n");
     Close(client);
-    HandToMain(client, true);
   }
 }
 
@@ -339,24 +580,31 @@ void IoThread::OnReadable(Client* const client) {
     if (client->Connection()->State() !=
         connection::ConnectionState::kConnected) {
       Close(client);
-      HandToMain(client, true);
     }
     return;
   }
   if (client->ParseQueries()) {
-    HandToMain(client, false);
+    HandToMain(client, Handoff::Kind::kReady);
   }
 }
 
-void IoThread::WriteReplies(Client* const client) {
+size_t IoThread::WriteReplies(Client* const client) {
   connection::Connection* const connection = client->Connection();
+  PushState* const push = client->Push();
+  if (push != nullptr) {
+    // Whatever this write leaves behind was tried.
+    output_list_.Remove(push);
+  }
   const ssize_t written = client_connection::WritePendingReplies(client);
   writes_processed_.fetch_add(1, std::memory_order_relaxed);
   if (written < 0 &&
       connection->State() != connection::ConnectionState::kConnected) {
     Close(client);
-    HandToMain(client, true);
-    return;
+    return 0;
+  }
+  const size_t bytes = written < 0 ? 0 : static_cast<size_t>(written);
+  if (push != nullptr && push->takes_entries) {
+    SetLagging(push, client->PendingReplyBytes() > PushState::kLagBytes);
   }
   if (client->HasPendingReplies()) {
     if (!connection->HasWriteCallback() &&
@@ -366,15 +614,18 @@ void IoThread::WriteReplies(Client* const client) {
             })) {
       RS_LOG_DEBUG("failed to install the write callback\n");
     }
-  } else {
-    if (connection->HasWriteCallback() && !connection->UnsetWriteCallback()) {
-      RS_LOG_DEBUG("failed to unset the write callback\n");
-    }
-    if (client->ShouldCloseAfterReply()) {
-      Close(client);
-      HandToMain(client, true);
-      return;
-    }
+  } else if (connection->HasWriteCallback() &&
+             !connection->UnsetWriteCallback()) {
+    RS_LOG_DEBUG("failed to unset the write callback\n");
+  }
+  if (client->HandedToMain()) {
+    // Only the output is this thread's now. Whether the connection ends or
+    // is read again waits for the client's return.
+    return bytes;
+  }
+  if (!client->HasPendingReplies() && client->ShouldCloseAfterReply()) {
+    Close(client);
+    return bytes;
   }
   if (client->ReadsPaused() && client->ShouldResumeReads()) {
     client->SetReadsPaused(false);
@@ -382,20 +633,23 @@ void IoThread::WriteReplies(Client* const client) {
   if (!client->ReadsPaused() && !connection->HasReadCallback()) {
     StartReading(client);
   }
+  return bytes;
 }
 
-void IoThread::HandToMain(Client* const client, bool closed) {
-  if (closed) {
+void IoThread::HandToMain(Client* const client, Handoff::Kind kind) {
+  if (kind != Handoff::Kind::kReady) {
     // The main thread may free the client as soon as it sees it.
     idle_client_sweeper_.Remove(client);
   } else {
     // The main thread owns the client until it returns it. The read callback
     // stays registered, saving two epoll_ctl calls per request; OnReadable
     // leaves the client alone meanwhile. The write callback goes, as only
-    // WriteReplies sends replies, once the client is back.
+    // WriteReplies sends replies, once the client is back, unless this thread
+    // keeps the client's output.
     client->SetHandedToMain(true);
     connection::Connection* const connection = client->Connection();
-    if (connection->HasWriteCallback()) {
+    if (connection->HasWriteCallback() &&
+        (client->Push() == nullptr || !client->Push()->takes_entries)) {
       connection->UnsetWriteCallback();
     }
   }
@@ -403,7 +657,7 @@ void IoThread::HandToMain(Client* const client, bool closed) {
   // event callback reads its state after the client callback returns, and
   // the main thread may free a closed client as soon as it sees it. One
   // batch per iteration also takes the lock and wakes the main thread once.
-  handoffs_.push_back({client, closed});
+  handoffs_.push_back({client, kind});
   if (!handoffs_scheduled_) {
     handoffs_scheduled_ = true;
     loop_->Defer([this] { SendHandoffs(); });
@@ -419,7 +673,7 @@ void IoThread::SendHandoffs() {
     outbox_.insert(outbox_.end(), handoffs_.begin(), handoffs_.end());
   }
   handoffs_.clear();
-  // As Send does: the main thread takes the outbox before it sleeps
+  // As WakeForInbox does: the main thread takes the outbox before it sleeps
   // (TakeHandoffs), so it needs a wakeup only if it is asleep.
   if (was_empty && (main_running_ == nullptr || !main_running_->Running())) {
     outbox_wakeup_->Signal();
@@ -427,9 +681,22 @@ void IoThread::SendHandoffs() {
 }
 
 void IoThread::Close(Client* const client) {
+  connection::Connection* const connection = client->Connection();
+  if (PushState* const push = client->Push(); push != nullptr) {
+    push->closed = true;
+    LeaveOutput(push);
+    if (client->HandedToMain()) {
+      // TakeBackClient closes it. Nothing is written to it before.
+      if (connection->HasWriteCallback()) {
+        connection->UnsetWriteCallback();
+      }
+      return;
+    }
+  }
   // Unregisters the socket from this thread's loop, so freeing the client on
   // the main thread touches no loop.
-  client->Connection()->Close();
+  connection->Close();
+  HandToMain(client, Handoff::Kind::kClosed);
 }
 
 void IoThread::HandleOutbox() {
