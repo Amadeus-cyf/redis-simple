@@ -77,7 +77,7 @@ import re
 import sys
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH,
@@ -139,10 +139,10 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              ".claude/agents/auto-design.md",
              ".claude/agents/auto-design-review.md",
              loop_paths.PROJECT_PATH + "case-check.md",
-             "autoloop/engine/improve_step.py",
+             "autoloop/engine/self-improve/improve_step.py",
              "autoloop/engine/change_judge.py",
-             "autoloop/engine/improve_evals.py",
-             "autoloop/engine/improve_units.py",
+             "autoloop/engine/self-improve/improve_evals.py",
+             "autoloop/engine/self-improve/improve_units.py",
              "autoloop/engine/rule_evals.py",
              "autoloop/engine/loop_paths.py",
              # What the owner's approval of a design covers, and what may

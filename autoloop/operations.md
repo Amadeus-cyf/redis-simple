@@ -201,7 +201,7 @@ the tools before the next live turn.
   and docs, and not the workflows, `scripts/measure/`, the step's own files,
   the design agents' definitions, an evaluation's scorer, sandbox or
   existing input, or the coordinator's caps, guardrails and its check and
-  brief for the step ([improve_step.py](engine/improve_step.py)).
+  brief for the step ([improve_step.py](engine/self-improve/improve_step.py)).
   One that does goes to the owner. What main changed after the branch last
   had it does not count. The check covers the direct routes; the owner's
   merge decides.
@@ -309,9 +309,9 @@ the diff, expected rows and controls where available.
   Start it by hand, which counts toward neither:
   `gh workflow run change-eval.yml -f pr=<number> -f attempts=2`.
 - **The loop's evaluations of an improve PR:** a live review run on main
-  starts them ([improve_evals.py](engine/improve_evals.py)): at most ten runs of
-  each evaluation per PR, none while Claude waits, and none while that
-  evaluation has a run queued or running. The run's **Evaluations** row
+  starts them ([improve_evals.py](engine/self-improve/improve_evals.py)): at
+  most ten runs of each evaluation per PR, none while Claude waits, and none
+  while that evaluation has a run queued or running. The run's **Evaluations** row
   says what it started, or why nothing. A run without a full result runs
   again after five hours. After three, the change is reverted as not
   judged, or, after the LGTM, a comment tells the owner. The label

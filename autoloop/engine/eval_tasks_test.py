@@ -18,6 +18,9 @@ from unittest.mock import patch
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.IMPROVE)
 import eval_edits  # noqa: E402
 import eval_tasks  # noqa: E402
 import improve_units  # noqa: E402

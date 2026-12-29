@@ -17,6 +17,9 @@ import unittest
 import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.IMPROVE)
 import coordinator  # noqa: E402
 import eval_compare as compare  # noqa: E402
 import improve_step  # noqa: E402

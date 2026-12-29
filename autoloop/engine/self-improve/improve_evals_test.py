@@ -17,7 +17,7 @@ import unittest.mock
 import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import eval_change  # noqa: E402
 import eval_edits  # noqa: E402
 import eval_tasks  # noqa: E402

@@ -198,8 +198,8 @@ Preview the next phase with `python3 autoloop/engine/designs.py next`.
 ## Weekly improvement
 
 From Sunday 01:00 Tokyo time, [auto-improve](../../../.claude/agents/auto-improve.md)
-takes the first turn that [improve_step.py](../improve_step.py) finds room
-for. A dispatch with `improve` asks for one any day.
+takes the first turn that
+[improve_step.py](../self-improve/improve_step.py) finds room for. A dispatch with `improve` asks for one any day.
 
 - **Due:** no `improve/` PR is open or was opened in the last six days,
   and main's CI passed on its head.
@@ -233,8 +233,8 @@ for. A dispatch with `improve` asks for one any day.
 ```sh
 log=$(mktemp)
 git fetch origin auto-research-state && git show FETCH_HEAD:runs.jsonl > "$log"
-python3 autoloop/engine/improve_step.py pending --log "$log"
-python3 autoloop/engine/improve_evals.py pending
+python3 autoloop/engine/self-improve/improve_step.py pending --log "$log"
+python3 autoloop/engine/self-improve/improve_evals.py pending
 ```
 
 ## Evaluating the research agent

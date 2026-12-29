@@ -14,7 +14,7 @@ from unittest.mock import patch
 import urllib.parse
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DIRECTORY)
+sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
 import coordinator  # noqa: E402
 import improve_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
@@ -103,6 +103,12 @@ class ForbiddenTest(unittest.TestCase):
         return improve_step.forbidden([{"filename": name, "status": status}
                                        for name in names])
 
+    def test_each_path_it_may_not_change_is_there(self):
+        # A file that moves would otherwise lose its protection.
+        for path in (*improve_step.FORBIDDEN, *improve_step.EVAL_INPUTS):
+            self.assertTrue(os.path.exists(os.path.join(
+                coordinator.ROOT, path)), path)
+
     def test_what_judges_or_limits_the_automation_stays_the_owners(self):
         self.assertEqual(self.names(
             ".github/workflows/ci.yml", ".github/dependabot.yml",
@@ -110,9 +116,9 @@ class ForbiddenTest(unittest.TestCase):
             ".claude/agents/auto-improve.md",
             ".claude/agents/auto-design.md",
             ".claude/agents/auto-design-review.md",
-            "autoloop/engine/improve_step.py",
+            "autoloop/engine/self-improve/improve_step.py",
             "autoloop/engine/change_judge.py",
-            "autoloop/engine/improve_evals.py",
+            "autoloop/engine/self-improve/improve_evals.py",
             "autoloop/engine/rule_evals.py",
             "autoloop/redis/case-check.md",
             "autoloop/engine/eval_change.py",
@@ -126,10 +132,10 @@ class ForbiddenTest(unittest.TestCase):
             "autoloop/engine/change_judge.py",
             "autoloop/engine/eval_change.py",
             "autoloop/engine/eval_critics.py",
-            "autoloop/engine/improve_evals.py",
-            "autoloop/engine/improve_step.py",
             "autoloop/engine/review-fix/eval_review.py",
             "autoloop/engine/rule_evals.py",
+            "autoloop/engine/self-improve/improve_evals.py",
+            "autoloop/engine/self-improve/improve_step.py",
             "autoloop/redis/case-check.md",
             "scripts/measure/"])
 

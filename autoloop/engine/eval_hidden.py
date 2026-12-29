@@ -57,7 +57,8 @@ AUTOMATION = Path(__file__).resolve().parent
 PUBLIC = AUTOMATION.parents[1]
 TASKS = Path(os.environ.get("HIDDEN_HOME") or ".").resolve() / "tasks"
 import loop_paths  # noqa: E402
-loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH, loop_paths.PROJECT)
+loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH, loop_paths.IMPROVE,
+                   loop_paths.PROJECT)
 import eval_edits  # noqa: E402
 import eval_review  # noqa: E402
 import improve_step  # noqa: E402
