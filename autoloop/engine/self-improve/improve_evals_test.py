@@ -32,6 +32,13 @@ NEWER = "claude-opus-9-1"
 UTC = datetime.timezone.utc
 
 
+def pending(*arguments, **options):
+    """What the one open improve pull request needs, and why."""
+    found, why = evals.pending(*arguments, **options)
+    choice, = found or [None]
+    return choice, why
+
+
 def sha(digit):
     return digit * 40
 
@@ -449,7 +456,7 @@ class LifeTest(unittest.TestCase):
             files=[changed(evals.FIX), changed(evals.REVIEW),
                    changed(TASKS + "edit-tasks/new-case.json",
                            status="added")])
-        choice, why = evals.pending(rest)
+        choice, why = pending(rest)
         start, = choice["start"]
         self.assertEqual(start["inputs"], {
             "definition_ref": rest.item["head"]["sha"], "baseline": "true",
@@ -460,7 +467,7 @@ class LifeTest(unittest.TestCase):
         # Main fails only the new case; the second change does nothing.
         rest.finish(start, lambda task, label, _: (
             task == "rename-ttl" or label == "candidate"))
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(choice["start"], [])
         self.assertEqual(self.states(choice), [
             ("proven", "a"), ("unproven", "b"), ("unproven", "c")])
@@ -477,10 +484,10 @@ class LifeTest(unittest.TestCase):
         rest = self.fake(
             commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
             files=[changed(evals.FIX)])
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         rest.finish(choice["start"][0], lambda _, label, __:
                     label == "candidate")
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(choice["step"]["drop"], [])
         self.assertIn("then mark it ready", choice["step"]["reason"])
         self.assertTrue(choice["holds"])
@@ -488,11 +495,11 @@ class LifeTest(unittest.TestCase):
         rest.item["draft"] = False
         rest.reviews = [review(rest.item["head"]["sha"], tag="round")]
         rest.item["draft"] = True
-        self.assertEqual(evals.pending(rest), (None, "#240 is in review"))
+        self.assertEqual(pending(rest), (None, "#240 is in review"))
         # A fix from the review names no proof of its own.
         rest.commits.append(commit("b", "Address round 1", evals.FIX))
         rest.approve()
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         start, = choice["start"]
         self.assertRegex(start["key"], "^harm-")
         self.assertEqual(start["inputs"]["attempts"], "1")
@@ -501,7 +508,7 @@ class LifeTest(unittest.TestCase):
         # One task only main passes runs again, and stays worse.
         rest.finish(start, lambda task, label, _: (
             label == "main" or task != "set-get"))
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         start, = choice["start"]
         self.assertRegex(start["key"], "^harmagain-")
         self.assertEqual((start["inputs"]["tasks"],
@@ -509,7 +516,7 @@ class LifeTest(unittest.TestCase):
         self.assertIsNone(choice["step"])
         rest.finish(start, lambda _, label, attempt: (
             label == "main" or attempt == 0))
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(self.states(choice), [("worse", "a"),
                                                ("worse", "b")])
         self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
@@ -520,11 +527,11 @@ class LifeTest(unittest.TestCase):
         rest = self.fake(
             commit("a", "Good\n\nProof: review-eval mget-null",
                    evals.REVIEW), files=[changed(evals.REVIEW)])
-        rest.finish(evals.pending(rest)[0]["start"][0],
+        rest.finish(pending(rest)[0]["start"][0],
                     lambda _, label, __: label == "candidate")
         rest.approve()
-        rest.finish(evals.pending(rest)[0]["start"][0], lambda *_: True)
-        choice, _ = evals.pending(rest)
+        rest.finish(pending(rest)[0]["start"][0], lambda *_: True)
+        choice, _ = pending(rest)
         self.assertIsNone(choice["step"])
         self.assertEqual(choice["start"], [])
         self.assertFalse(choice["holds"])
@@ -538,37 +545,37 @@ class LifeTest(unittest.TestCase):
         for number, post in ((9, table), (10, done)):
             rest.comments.append({"id": number, "user": {"login": evals.BOT},
                                   "body": post["body"].strip()})
-        self.assertEqual(evals.pending(rest)[0]["comments"], [])
+        self.assertEqual(pending(rest)[0]["comments"], [])
         rest.comments[-2]["body"] = evals.MARKER + " old"
         self.assertEqual([post["id"] for post in
-                          evals.pending(rest)[0]["comments"]], [9])
+                          pending(rest)[0]["comments"]], [9])
 
     def test_marked_ready_too_early_it_still_needs_its_proofs(self):
         rest = self.fake(commit("a", "No proof named", evals.FIX),
                          commit("b", "X\n\nProof: edit-eval mget-null",
                                 evals.FIX), files=[changed(evals.FIX)])
         rest.item["draft"] = False
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertTrue(choice["holds"])
         rest.finish(choice["start"][0], lambda _, label, __:
                     label == "candidate")
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
                          ["a"])
         # With everything proven there is nothing to settle: its review.
         del rest.commits[0]
         rest.files = [changed(evals.FIX)]
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual((choice["step"], choice["holds"]), (None, False))
 
     def test_before_the_review_a_change_without_a_result_goes(self):
         rest = self.fake(
             commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
             files=[changed(evals.FIX)])
-        start, = evals.pending(rest)[0]["start"]
+        start, = pending(rest)[0]["start"]
         for _ in range(evals.TRIES):
             rest.finish(start, lambda *_: None)
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         drop, = choice["step"]["drop"]
         # A later turn may take its cause again: nothing judged it.
         self.assertEqual(drop["why"], "no result, not judged: edit-eval left "
@@ -577,7 +584,7 @@ class LifeTest(unittest.TestCase):
         self.assertTrue(choice["holds"])
         self.assertIn("reverted next", self.table(choice)["body"])
         released = {240: datetime.datetime(2026, 12, 21, tzinfo=UTC)}
-        choice, _ = evals.pending(rest, released=released)
+        choice, _ = pending(rest, released=released)
         self.assertEqual(choice["start"], [start])
         self.assertIsNone(choice["step"])
 
@@ -586,14 +593,14 @@ class LifeTest(unittest.TestCase):
             commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
             files=[changed(evals.FIX)])
         rest.approve()
-        proof, = evals.pending(rest)[0]["start"]
+        proof, = pending(rest)[0]["start"]
         self.assertRegex(proof["key"], "^proof-")
         rest.finish(proof, lambda _, label, __: label == "candidate")
-        harm, = evals.pending(rest)[0]["start"]
+        harm, = pending(rest)[0]["start"]
         self.assertRegex(harm["key"], "^harm-")
         for _ in range(evals.TRIES):
             rest.finish(harm, lambda *_: None)
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         # The review passed it, so nothing takes it out.
         self.assertIsNone(choice["step"])
         self.assertEqual(self.states(choice), [("missing", "a")])
@@ -603,10 +610,10 @@ class LifeTest(unittest.TestCase):
         self.assertIn("edit-eval left no full result", told["body"])
         rest.comments.append({"id": 9, "user": {"login": evals.BOT},
                               "body": told["body"]})
-        self.assertEqual(len(evals.pending(rest)[0]["comments"]), 1)
+        self.assertEqual(len(pending(rest)[0]["comments"]), 1)
         # A result after a release says so in a comment of its own.
         rest.finish(harm, lambda *_: True)
-        told = evals.pending(rest)[0]["comments"][-1]
+        told = pending(rest)[0]["comments"][-1]
         self.assertIn("**Evaluations: ready to merge.**", told["body"])
 
     def harmless(self, *commits):
@@ -615,7 +622,7 @@ class LifeTest(unittest.TestCase):
             changed(name["filename"]) for entry in commits
             for name in entry["files"]])
         rest.approve()
-        while start := evals.pending(rest)[0]["start"]:
+        while start := pending(rest)[0]["start"]:
             for one in start:
                 rest.finish(one, lambda _, label, attempt: (
                     label == "candidate" or one["key"][:4] != "proo"))
@@ -628,7 +635,7 @@ class LifeTest(unittest.TestCase):
                           "creator": {"login": "Amadeus-cyf"}}] + [
             {"context": evals.HIDDEN, "state": state, "description": text,
              "creator": {"login": login or "Amadeus-cyf"}}] * bool(text)
-        return evals.pending(rest, hidden=True)[0]
+        return pending(rest, hidden=True)[0]
 
     def asked(self, rest, hours, login=evals.BOT, head=None):
         """The loop's comment that asks for it, `hours` ago."""
@@ -647,7 +654,7 @@ class LifeTest(unittest.TestCase):
     def test_the_hidden_check_comes_before_the_owner(self):
         rest = self.harmless(*self.TWO)
         self.assertIn("ready to merge.**",
-                      evals.pending(rest)[0]["comments"][-1]["body"])
+                      pending(rest)[0]["comments"][-1]["body"])
         choice = self.hidden(rest)
         self.assertEqual(self.states(choice), [
             ("running", "a"), ("running", "b"), ("not measured", "c")])
@@ -695,7 +702,7 @@ class LifeTest(unittest.TestCase):
                 before = rest.statuses
                 self.hidden(rest, f"fix: better; review: {newest}")
                 rest.statuses += before
-                choice = evals.pending(rest, hidden=True)[0]
+                choice = pending(rest, hidden=True)[0]
                 self.assertEqual(self.states(choice)[1], (state, "b"))
 
     def test_a_public_worse_stays_worse_whatever_the_hidden_check_says(self):
@@ -705,7 +712,7 @@ class LifeTest(unittest.TestCase):
                 if " proof-" in entry["display_title"]]
         self.assertEqual(len(kept), 1)
         rest.runs["edit-eval"] = kept
-        while start := evals.pending(rest)[0]["start"]:
+        while start := pending(rest)[0]["start"]:
             rest.finish(start[0], lambda _, label, __: label == "main")
         rest.paths.clear()
         choice = self.hidden(rest, "fix: no clear harm found; review: better")
@@ -723,7 +730,7 @@ class LifeTest(unittest.TestCase):
 
     def test_the_hidden_check_waits_for_the_review(self):
         rest = self.fake(self.TWO[0], files=[changed(evals.FIX)])
-        rest.finish(evals.pending(rest, hidden=True)[0]["start"][0],
+        rest.finish(pending(rest, hidden=True)[0]["start"][0],
                     lambda _, label, __: label == "candidate")
         choice = self.hidden(rest)
         self.assertEqual(self.states(choice), [("proven", "a")])
@@ -795,11 +802,11 @@ class LifeTest(unittest.TestCase):
                    TASKS + "edit-tasks/new-case.json"),
             files=[changed(evals.FIX), changed(
                 TASKS + "edit-tasks/new-case.json", status="added")])
-        start, = evals.pending(rest)[0]["start"]
+        start, = pending(rest)[0]["start"]
         rest.runs["edit-eval"] = [run(start, id=5)]
         rest.runs["edit-eval"][0]["results"] = saved(
             {"mget-null": rows([True], [True])}, {"new-case": "a text"})
-        drop, = evals.pending(rest)[0]["step"]["drop"]
+        drop, = pending(rest)[0]["step"]["drop"]
         self.assertEqual(drop["why"], "edit-eval new-case: refused: a text")
         self.assertEqual(evals.worse({"x": {
             "refused": "a text", "candidate": [], "main": [True]}}), ())
@@ -810,12 +817,12 @@ class LifeTest(unittest.TestCase):
             files=[changed(evals.FIX), changed(
                 TASKS + "edit-tasks/new-case.json", status="added")])
         rest.approve()
-        rest.finish(evals.pending(rest)[0]["start"][0],
+        rest.finish(pending(rest)[0]["start"][0],
                     lambda _, label, __: label == "candidate")
         for worse in ((), ("set-get",)):
             with self.subTest(worse):
                 del rest.runs["edit-eval"][:-1]          # but the proof's
-                start, = evals.pending(rest)[0]["start"]
+                start, = pending(rest)[0]["start"]
                 self.assertIn("new-case", start["inputs"]["tasks"].split())
                 while start:
                     rest.finish(start, lambda task, label, _: (
@@ -826,7 +833,7 @@ class LifeTest(unittest.TestCase):
                             {name: rows for name, rows in
                              tasks["tasks"].items() if name != "new-case"},
                             {"new-case": "a text"})
-                    choice, _ = evals.pending(rest)
+                    choice, _ = pending(rest)
                     start = next(iter(choice["start"]), None)
                 self.assertEqual(self.states(choice), [
                     ("worse" if worse else "proven", "a")])
@@ -839,16 +846,16 @@ class LifeTest(unittest.TestCase):
         rest = self.fake(
             commit("a", "A word\n\nProof: review-eval mget-null",
                    evals.REVIEW), files=[changed(evals.REVIEW)])
-        start, = evals.pending(rest)[0]["start"]
+        start, = pending(rest)[0]["start"]
         rest.runs["review-eval"] = [run(start, id=5)]
         rest.runs["review-eval"][0]["results"] = saved(
             {"mget-null": rows([True] * 3, [False] * 3)},
             proofs={"mget-null": rows([True] * 3, [True] * 3)})
-        drop, = evals.pending(rest)[0]["step"]["drop"]
+        drop, = pending(rest)[0]["step"]["drop"]
         self.assertIn("main 3 of 3", drop["why"])
         # A scorer that leaves no such table left no result.
         del rest.runs["review-eval"][0]["results"]["proofs"]
-        self.assertIsNone(evals.pending(rest)[0]["step"])
+        self.assertIsNone(pending(rest)[0]["step"])
 
     def test_one_definitions_push_keeps_the_others_results(self):
         rest = self.fake(
@@ -858,17 +865,17 @@ class LifeTest(unittest.TestCase):
             files=[changed(evals.FIX), changed(evals.RESEARCH)])
         keys = set()
         for _ in range(2):       # one run of an evaluation at a time
-            start, = evals.pending(rest)[0]["start"]
+            start, = pending(rest)[0]["start"]
             keys.add(start["key"])
             rest.finish(start, lambda task, label, _: (
                 label == "candidate" or task == "strlen"))
         self.assertEqual(len(keys), 2)
-        self.assertEqual(self.states(evals.pending(rest)[0]),
+        self.assertEqual(self.states(pending(rest)[0]),
                          [("proven", "a"), ("unproven", "b")])
         # The fix's proof stands once the research change is gone.
         del rest.commits[1]
         rest.files = [changed(evals.FIX)]
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(choice["start"], [])
         self.assertEqual(self.states(choice), [("proven", "a")])
 
@@ -876,9 +883,9 @@ class LifeTest(unittest.TestCase):
         rest = self.fake(
             commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
             files=[changed(evals.FIX)])
-        rest.finish(evals.pending(rest)[0]["start"][0], lambda *_: True)
+        rest.finish(pending(rest)[0]["start"][0], lambda *_: True)
         rest.download = unittest.mock.Mock(side_effect=RestError("HTTP 502"))
-        choice, why = evals.pending(rest)
+        choice, why = pending(rest)
         self.assertEqual((choice["pr"], choice["start"], choice["comments"]),
                          (None, [], []))
         # Its review does not come first because a page went unread.
@@ -888,7 +895,7 @@ class LifeTest(unittest.TestCase):
     def test_a_newer_model_runs_every_evaluation_against_mains(self):
         rest = self.fake(commit("a", "Opus 9.1", models.FILE),
                          files=[changed(models.FILE)], model=NEWER)
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual({start["workflow"] for start in choice["start"]},
                          {f"{name}.yml" for name in evals.EVALUATIONS})
         for start in choice["start"]:
@@ -897,20 +904,20 @@ class LifeTest(unittest.TestCase):
             self.assertEqual(start["inputs"]["attempts"], "1")
         for start in choice["start"]:
             rest.finish(start, lambda *_: True)
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(self.states(choice), [("proven", "a")])
         self.assertEqual(choice["step"]["drop"], [])
         # A model that does worse goes, whatever its number.
         rest.runs["review-eval"] = []
-        start, = evals.pending(rest)[0]["start"]
+        start, = pending(rest)[0]["start"]
         rest.finish(start, lambda _, label, __: label == "main")
-        start, = evals.pending(rest)[0]["start"]
+        start, = pending(rest)[0]["start"]
         rest.finish(start, lambda _, label, __: label == "main")
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(self.states(choice), [("worse", "a")])
         self.assertEqual(len(choice["step"]["drop"]), 1)
         rest.model = "gpt; rm -rf /"
-        self.assertEqual(self.states(evals.pending(rest)[0]),
+        self.assertEqual(self.states(pending(rest)[0]),
                          [("unproven", "a")])
 
     def test_a_model_main_moved_to_since_is_not_its_change(self):
@@ -918,7 +925,7 @@ class LifeTest(unittest.TestCase):
         rest = self.fake(commit("a", "Reword", evals.FIX),
                          files=[changed(evals.FIX)], model=NEWER)
         rest.approve()
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual([start["inputs"]["model"]
                           for start in choice["start"]], [""])
 
@@ -926,16 +933,16 @@ class LifeTest(unittest.TestCase):
         script = "autoloop/engine/next_step.py"
         rest = self.fake(commit("a", "Fix", script),
                          commit("b", "Fix", script), files=[changed(script)])
-        self.assertEqual(self.states(evals.pending(rest)[0]),
+        self.assertEqual(self.states(pending(rest)[0]),
                          [("running", "a"), ("running", "b")])
         rest.checks = [{"id": 5, "status": "completed",
                         "conclusion": "failure"}]
-        self.assertEqual(self.states(evals.pending(rest)[0])[0],
+        self.assertEqual(self.states(pending(rest)[0])[0],
                          ("running", "a"))
         rest.annotations = [{"title": f"unproven {sha('b')}",
                              "message": "it passes on main too"},
                             {"title": None, "message": "exit code 1"}]
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(self.states(choice), [("proven", "a"),
                                                ("unproven", "b")])
         self.assertEqual(choice["step"]["drop"][0]["why"],
@@ -943,22 +950,22 @@ class LifeTest(unittest.TestCase):
         self.assertEqual(choice["start"], [])
         # Under the loop's label CI only warns, and they count as well.
         rest.checks[0]["conclusion"] = "success"
-        self.assertEqual(len(evals.pending(rest)[0]["step"]["drop"]), 1)
+        self.assertEqual(len(pending(rest)[0]["step"]["drop"]), 1)
         rest.annotations = []
-        self.assertEqual(evals.pending(rest)[0]["step"]["drop"], [])
+        self.assertEqual(pending(rest)[0]["step"]["drop"], [])
 
     def test_briefs_skills_and_docs_are_not_measured_and_go_on(self):
         rest = self.fake(commit("a", "Docs\n\nKind: run issue", "CLAUDE.md"),
                          commit("b", "A task alone",
                                 TASKS + "edit-tasks/new-case.json"))
-        choice, why = evals.pending(rest)
+        choice, why = pending(rest)
         self.assertEqual(choice["start"], [])
         self.assertEqual(self.states(choice), [("not measured", "a")])
         self.assertEqual(choice["step"]["drop"], [])
         self.assertTrue(choice["step"]["mark_ready"])
         self.assertEqual(why, "#240: aaaaaaa not measured")
         rest.approve()
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertIsNone(choice["step"])
         # The LGTM said this comment comes.
         _, done = choice["comments"]
@@ -977,7 +984,7 @@ class LifeTest(unittest.TestCase):
         # CI found that both change only the script's text.
         rest.annotations = [{"title": f"text only {sha(name)}",
                              "message": "x"} for name in "bc"]
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual(self.states(choice), [
             ("unproven", "a"), ("unproven", "b"), ("not measured", "c")])
         self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
@@ -987,33 +994,33 @@ class LifeTest(unittest.TestCase):
         # The review's answers are not judged by it.
         rest.approve()
         self.assertEqual({state for state, _ in self.states(
-            evals.pending(rest)[0])}, {"not measured", "proven"})
+            pending(rest)[0])}, {"not measured", "proven"})
 
     def test_what_is_not_measured_takes_none_of_the_three_changes(self):
         rest = self.fake(
             commit("a", "Docs", "CLAUDE.md"),
             *[commit(name, "X\n\nProof: edit-eval mget-null", evals.FIX)
               for name in "bcd"], files=[changed(evals.FIX)])
-        rest.finish(evals.pending(rest)[0]["start"][0],
+        rest.finish(pending(rest)[0]["start"][0],
                     lambda _, label, __: label == "candidate")
-        self.assertEqual(evals.pending(rest)[0]["step"]["drop"], [])
+        self.assertEqual(pending(rest)[0]["step"]["drop"], [])
 
     def test_with_every_unproven_change_gone_the_table_says_so(self):
         rest = self.fake(commit("a", "A test", "autoloop/x_test.py"),
                          commit("b", "No proof named", evals.FIX),
                          files=[changed(evals.FIX)])
-        table = self.table(evals.pending(rest)[0])
+        table = self.table(pending(rest)[0])
         self.assertIn("reverted next", table["body"])
         rest.comments.append({"id": 9, "user": {"login": evals.BOT},
                               "body": table["body"]})
         del rest.commits[1]
         rest.files = []
-        table, = evals.pending(rest)[0]["comments"]
+        table, = pending(rest)[0]["comments"]
         self.assertEqual(table["id"], 9)
         self.assertIn("No change left needs a proof. The review comes next.",
                       table["body"])
         rest.approve()
-        table, done = evals.pending(rest)[0]["comments"]
+        table, done = pending(rest)[0]["comments"]
         self.assertIn("Ready to merge: no change left needs a proof.",
                       table["body"])
         self.assertIsNone(done["id"])
@@ -1031,7 +1038,7 @@ class LifeTest(unittest.TestCase):
                            [{"id": 5, "status": "completed",
                              "conclusion": "failure"}]):
                 rest.checks = checks
-                choice, _ = evals.pending(rest)
+                choice, _ = pending(rest)
                 self.assertEqual(self.states(choice), [(state, "a")])
                 self.assertTrue(choice["holds"])
         # The merge that would bring CI back comes first (coordinator.py).
@@ -1041,11 +1048,51 @@ class LifeTest(unittest.TestCase):
         rest = self.fake(*[commit(name, "X\n\nProof: edit-eval mget-null",
                                   evals.FIX) for name in "abcd"],
                          files=[changed(evals.FIX)])
-        rest.finish(evals.pending(rest)[0]["start"][0],
+        rest.finish(pending(rest)[0]["start"][0],
                     lambda _, label, __: label == "candidate")
-        choice, _ = evals.pending(rest)
+        choice, _ = pending(rest)
         self.assertEqual([drop["sha"][0] for drop in choice["step"]["drop"]],
                          ["d"])
+
+    def test_ideas_come_two_at_a_time(self):
+        rest = self.fake(*[commit(name, "X\n\nProof: edit-eval mget-null",
+                                  evals.FIX) for name in "abc"],
+                         files=[changed(evals.FIX)])
+        rest.item["head"]["ref"] = "improve/ideas-2026-12-20-41"
+        rest.finish(pending(rest)[0]["start"][0],
+                    lambda _, label, __: label == "candidate")
+        choice, _ = pending(rest)
+        self.assertEqual([(drop["sha"][0], drop["why"]) for drop in
+                          choice["step"]["drop"]],
+                         [("c", "more than 2 changes at once")])
+
+    def test_two_open_ones_do_not_start_one_evaluation_twice(self):
+        pulls = [pull(241, "improve/ideas-2026-12-20-41"), pull(240)]
+        rest = unittest.mock.Mock()
+        rest.get_all.return_value = pulls
+        asked = []
+
+        def needs(_, one, busy, waits, *rest):
+            asked.append((one["number"], sorted(busy)))
+            waits()
+            return {"pr": one["number"], "start": [
+                {"workflow": "edit-eval.yml"}]}, f"#{one['number']}: x"
+        waits = unittest.mock.Mock(return_value=None)
+        with unittest.mock.patch.object(evals, "needs", needs):
+            found, why = evals.pending(rest, waits=waits)
+        self.assertEqual(asked, [(240, []), (241, ["edit-eval"])])
+        self.assertEqual([one["pr"] for one in found], [240, 241])
+        self.assertEqual(why, "#240: x; #241: x")
+        waits.assert_called_once()
+        # The one that is busy starts nothing.
+        fake = self.fake(
+            commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
+            files=[changed(evals.FIX)])
+        for busy, count in ((set(), 1), ({"edit-eval"}, 0)):
+            choice, _ = evals.needs(fake, fake.item, busy, lambda: None, {},
+                                    evals.REPOSITORY, evals.models.ROOT,
+                                    False)
+            self.assertEqual(len(choice["start"]), count)
 
     def test_it_starts_nothing_while_claude_waits_or_an_evaluation_is_busy(
             self):
@@ -1053,7 +1100,7 @@ class LifeTest(unittest.TestCase):
             commit("a", "Good\n\nProof: edit-eval mget-null", evals.FIX),
             files=[changed(evals.FIX)])
         waits = unittest.mock.Mock(return_value="a usage limit")
-        choice, why = evals.pending(rest, waits=waits)
+        choice, why = pending(rest, waits=waits)
         self.assertEqual((choice["start"], choice["step"]), ([], None))
         self.assertIn("Claude waits: a usage limit", why)
         # Another run of it queued: a dispatch would cancel that one.
@@ -1061,7 +1108,7 @@ class LifeTest(unittest.TestCase):
                                    "status": "queued"}]
         # With no run to start, nobody asks: it may download a transcript.
         waits.reset_mock()
-        self.assertEqual(evals.pending(rest, waits=waits)[0]["start"], [])
+        self.assertEqual(pending(rest, waits=waits)[0]["start"], [])
         waits.assert_not_called()
 
     def test_nothing_but_the_improve_agents_pull_request(self):
@@ -1069,14 +1116,14 @@ class LifeTest(unittest.TestCase):
                      dict(pull(240), head=dict(pull(240)["head"], repo={
                          "full_name": "someone/erukv"}))):
             rest = FakeRest(item, [], [])
-            self.assertEqual(evals.pending(rest),
+            self.assertEqual(pending(rest),
                              (None, "no improve pull request is open"))
             self.assertEqual(len(rest.paths), 1)
 
     def test_an_answer_github_cannot_give_starts_nothing(self):
         rest = self.fake()
         rest.get = unittest.mock.Mock(side_effect=RestError("HTTP 502"))
-        choice, why = evals.pending(rest)
+        choice, why = pending(rest)
         self.assertEqual((choice["pr"], choice["start"]), (None, []))
         self.assertIn("GitHub could not say", why)
 

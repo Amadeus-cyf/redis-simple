@@ -24,6 +24,7 @@ UTC = datetime.timezone.utc
 SUNDAY = datetime.datetime(2026, 12, 19, 16, 7, tzinfo=UTC)
 TUESDAY = datetime.datetime(2026, 12, 21, 16, 7, tzinfo=UTC)
 REPOSITORY = improve_step.REPOSITORY
+FIXES, IDEAS = improve_step.TRACKS
 BASE = f"repos/{REPOSITORY}"
 MAIN = "c" * 40
 OPEN = f"{BASE}/pulls?state=open"
@@ -254,6 +255,16 @@ class ForbiddenTest(unittest.TestCase):
                          sorted(f"coordinator.{name}"
                                 for name in improve_step.GUARDS))
 
+    def test_every_limit_is_on_the_list(self):
+        # The other tests look only at the names that are there, so one that
+        # is dropped would be the automation's to change.
+        self.assertEqual(set(improve_step.GUARDS), {
+            "PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
+            "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
+            "ALERT_STREAK", "keeps_turn", "capped", "ahead_of_pace", "paced",
+            "protected_paths", "pull_facts", "improve_brief", "TRACK_BRIEFS",
+            "proposals"})
+
     def test_each_guard_is_defined_once_on_main(self):
         # A renamed constant or function would otherwise leave the check
         # comparing nothing with nothing.
@@ -438,7 +449,8 @@ class MergedImprovementsTest(unittest.TestCase):
                   self.merged(228, repository="stranger/erukv")]
         self.assertEqual(improve_step.merged_improvements(closed, log,
                                                           SUNDAY), [{
-            "pr": 231, "title": "Fix retries", "merged": ago(3),
+            "pr": 231, "title": "Fix retries", "track": FIXES,
+            "merged": ago(3),
             "causes": "### Retries\n- Run 99 ended without its report.\n"
                       "✅ Proven: test_a_report fails on main.",
             "guidance": "- Effort, a post of 2026-12-01.\n"
@@ -473,12 +485,11 @@ class MergedImprovementsTest(unittest.TestCase):
 
     def test_the_step_checks_them_against_the_runs(self):
         rest = FakeRest(green(closed=[self.merged(days=8)]))
-        step, why = improve_step.pending(rest, PendingTest.LOG, SUNDAY)
+        step, why = improve_step.pending(rest, PendingTest.LOG, SUNDAY, FIXES)
         self.assertEqual([item["pr"] for item in
                           step["merged_improvements"]], [231])
         self.assertEqual(why, "1 sign since 2026-12-06 that the automation "
-                         "could do better, whether #231's changes held, "
-                         "and the week's agent guidance and models")
+                         "could do better, whether #231's changes held")
 
 
 class PendingTest(unittest.TestCase):
@@ -486,7 +497,7 @@ class PendingTest(unittest.TestCase):
 
     def test_due_on_sunday_with_green_ci_and_something_to_improve(self):
         rest = FakeRest(green())
-        step, why = improve_step.pending(rest, self.LOG, SUNDAY)
+        step, why = improve_step.pending(rest, self.LOG, SUNDAY, FIXES)
         self.assertEqual(step["action"], "improve")
         self.assertIsNone(step["pr"])
         self.assertEqual(step["research_base"], MAIN)
@@ -494,8 +505,9 @@ class PendingTest(unittest.TestCase):
                          ["run"])
         self.assertEqual(why, step["reason"])
         self.assertEqual(why, "1 sign since 2026-12-06 that the automation "
-                         "could do better, and the week's agent guidance "
-                         "and models")
+                         "could do better")
+        self.assertEqual(step["track"], FIXES)
+        self.assertNotIn("own_open", step)
         self.assertEqual(step["changed_by_hand"], [])
         # Its own loop takes it: no field marks it a repair.
         self.assertTrue(coordinator.in_loop(step, "self-improve"))
@@ -518,10 +530,15 @@ class PendingTest(unittest.TestCase):
                 ([line(SUNDAY, "success", action="implement")], True),
                 ([line(SUNDAY, "failure")] * 2, True),
                 ([line(SUNDAY, "failure")] * 3, False)):
-            self.assertIs(improve_step.due(log, TUESDAY), due, log)
+            self.assertIs(improve_step.due(log, TUESDAY, FIXES), due, log)
+            # The other track has a turn of its own.
+            self.assertTrue(improve_step.due(log, TUESDAY, IDEAS), log)
+            log = [dict(row, track=IDEAS) for row in log]
+            self.assertIs(improve_step.due(log, TUESDAY, IDEAS), due, log)
+            self.assertTrue(improve_step.due(log, TUESDAY, FIXES), log)
         # Before 01:00 in Tokyo it is still last week's.
         early = SUNDAY.astimezone(improve_step.TOKYO).replace(hour=0)
-        self.assertFalse(improve_step.due([week], early))
+        self.assertFalse(improve_step.due([week], early, FIXES))
 
     def open_one(self, log=(), days=4, posts=None, **fields):
         """What pending() says while #240 is open, pushed `days` ago."""
@@ -531,19 +548,49 @@ class PendingTest(unittest.TestCase):
             f"repos/{REPOSITORY}/commits/{head}": {
                 "commit": {"committer": {"date": ago(days)}}}},
             **(posts or {})), opened=[opened]))
-        return improve_step.pending(rest, [*self.LOG, *log], SUNDAY)
+        return improve_step.pending(rest, [*self.LOG, *log], SUNDAY, FIXES)
 
     def test_one_at_a_time_and_one_a_week(self):
         self.assertEqual(self.open_one(days=2), (None, "#240 is still open"))
         this_week = pull(241, "improve/2026-12-17-42", state="closed",
                          created=ago(3), closed=ago(2))
         rest = FakeRest(green(closed=[this_week]))
-        self.assertEqual(improve_step.pending(rest, self.LOG, SUNDAY),
-                         (None, "#241 was opened this week"))
+        self.assertEqual(
+            improve_step.pending(rest, self.LOG, SUNDAY, FIXES),
+            (None, "#241 was opened this week"))
         last_week = dict(this_week, created_at=ago(7))
         rest = FakeRest(green(closed=[last_week]))
-        step, _ = improve_step.pending(rest, self.LOG, SUNDAY)
+        step, _ = improve_step.pending(rest, self.LOG, SUNDAY, FIXES)
         self.assertEqual(step["earlier"][0]["pr"], 241)
+
+    def test_neither_track_waits_for_the_other(self):
+        for name, track in (("fixes-", FIXES), ("ideas-", IDEAS), ("", FIXES)):
+            one = pull(240, f"improve/{name}2026-12-17-42", created=ago(2))
+            head = one["head"]["sha"]
+            rest = FakeRest(green({f"{BASE}/commits/{head}": {
+                "commit": {"committer": {"date": ago(2)}}}}, opened=[one]))
+            for asked in improve_step.TRACKS:
+                step, why = improve_step.pending(rest, self.LOG, SUNDAY, asked)
+                if asked == track:
+                    self.assertEqual((step, why),
+                                     (None, "#240 is still open"))
+                else:
+                    self.assertEqual((step["track"], step["stuck"]),
+                                     (asked, []))
+
+    def test_a_turn_for_ideas(self):
+        merged = pull(230, "improve/ideas-2026-12-13-40", state="closed",
+                      created=ago(9), closed=ago(5), merged=ago(5))
+        own = pull(241, "improve-own/2026-12-13-40", created=ago(9))
+        rest = FakeRest(green(opened=[own], closed=[merged]))
+        step, why = improve_step.pending(rest, self.LOG, SUNDAY, IDEAS)
+        self.assertEqual(why, "the week's agent posts and models")
+        self.assertEqual((step["track"], step["own_open"]), (IDEAS, [241]))
+        # It sees what went wrong, and whether a change came from an idea.
+        self.assertEqual([item["kind"] for item in step["evidence"]], ["run"])
+        self.assertEqual([item["track"] for item in
+                          step["merged_improvements"]], [IDEAS])
+        self.assertFalse(improve_step.improves(own))
 
     def test_a_stuck_one_is_the_agents_to_close(self):
         step, why = self.open_one()
@@ -653,13 +700,13 @@ class PendingTest(unittest.TestCase):
             opened=[pull(999, "improve/x", created=ago(1), **fork)],
             closed=[pull(998, "improve/y", state="closed", created=ago(1),
                          closed=ago(1), **fork)]))
-        step, _ = improve_step.pending(rest, self.LOG, SUNDAY)
+        step, _ = improve_step.pending(rest, self.LOG, SUNDAY, FIXES)
         self.assertEqual((step["action"], step["earlier"]), ("improve", []))
         # GitHub gives no repository once the fork is deleted.
         gone = pull(997, "improve/z")
         gone["head"]["repo"] = None
         step, _ = improve_step.pending(FakeRest(green(opened=[gone])),
-                                       self.LOG, SUNDAY)
+                                       self.LOG, SUNDAY, FIXES)
         self.assertEqual(step["action"], "improve")
 
     def test_it_waits_for_green_ci_on_mains_head(self):
@@ -673,19 +720,18 @@ class PendingTest(unittest.TestCase):
                                        "created_at": ago(1),
                                        "head_sha": "d" * 40}]}):
             rest = FakeRest(green({CI: ci}))
-            self.assertEqual(improve_step.pending(rest, self.LOG, SUNDAY),
-                             (None, "waiting for green CI on main"))
+            self.assertEqual(
+                improve_step.pending(rest, self.LOG, SUNDAY, FIXES),
+                (None, "waiting for green CI on main"))
 
-    def test_a_week_with_nothing_wrong_is_due_for_guidance_and_models(self):
+    def test_a_week_with_nothing_wrong_is_due_all_the_same(self):
         rest = FakeRest(green())
-        step, why = improve_step.pending(rest, [], SUNDAY)
+        step, why = improve_step.pending(rest, [], SUNDAY, FIXES)
         self.assertEqual(step["evidence"], [])
         self.assertTrue(why.startswith("nothing went wrong since "), why)
-        self.assertTrue(why.endswith(
-            ", and the week's agent guidance and models"), why)
         # The agents' notes for the owner are no sign of their own.
         notes = [record(left_for_owner="Merge #206: it has an LGTM.")]
-        step, why = improve_step.pending(rest, notes, SUNDAY)
+        step, why = improve_step.pending(rest, notes, SUNDAY, FIXES)
         self.assertEqual([item["kind"] for item in step["evidence"]],
                          ["left-for-owner"])
         self.assertTrue(why.startswith("nothing went wrong since "), why)
@@ -693,8 +739,8 @@ class PendingTest(unittest.TestCase):
     def test_the_guidance_is_the_labs_own_pages(self):
         # A source is where the agent reads text from the web, so only
         # Anthropic's and OpenAI's sites and their tools' release notes.
-        hosts = {"www.anthropic.com", "platform.claude.com", "openai.com",
-                 "developers.openai.com"}
+        hosts = {"www.anthropic.com", "platform.claude.com", "claude.com",
+                 "code.claude.com", "openai.com", "developers.openai.com"}
         for url in improve_step.GUIDANCE:
             parts = urllib.parse.urlsplit(url)
             self.assertEqual(parts.scheme, "https", url)
@@ -707,21 +753,21 @@ class PendingTest(unittest.TestCase):
     def test_what_went_wrong_comes_before_the_notes_that_explain_it(self):
         log = [record(days=1, left_for_owner="Merge #206."),
                record(days=3, outcome="failure", pr=9)]
-        step, _ = improve_step.pending(FakeRest(green()), log, SUNDAY)
+        step, _ = improve_step.pending(FakeRest(green()), log, SUNDAY, FIXES)
         self.assertEqual([item["kind"] for item in step["evidence"]],
                          ["run", "left-for-owner"])
 
     def test_the_newest_evidence_first_and_at_most_its_share(self):
         log = [record(outcome="failure", pr=n, days=n % 13 + 1)
                for n in range(1, 60)]
-        step, _ = improve_step.pending(FakeRest(green()), log, SUNDAY)
+        step, _ = improve_step.pending(FakeRest(green()), log, SUNDAY, FIXES)
         self.assertEqual(len(step["evidence"]), improve_step.ITEMS)
         times = [item["time"] for item in step["evidence"]]
         self.assertEqual(times, sorted(times, reverse=True))
 
     def test_an_answer_github_cannot_give_starts_nothing(self):
         rest = FakeRest({}, error=RestError("gh api: HTTP 502"))
-        step, why = improve_step.pending(rest, self.LOG, SUNDAY)
+        step, why = improve_step.pending(rest, self.LOG, SUNDAY, FIXES)
         self.assertIsNone(step)
         self.assertIn("GitHub could not say", why)
 

@@ -312,8 +312,9 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertIn('["auto-research", "auto-design", '
                       '"auto-design-review", "auto-improve", "auto-fix", '
                       '"smoke"]', workflow)
-        self.assertIn('["auto-fix", "auto-design", "auto-design-review"]\'), '
-                      "needs.decide.outputs.agent_2)", workflow)
+        self.assertIn('["auto-fix", "auto-design", "auto-design-review", '
+                      '"auto-improve"]\'), needs.decide.outputs.agent_2)',
+                      workflow)
         record = workflow.split("\n  record:\n")[1]
         self.assertIn("agent_2, review_input, reviewer, review_post", record)
         self.assertEqual(record.count("needs.review_input.result != 'success'"), 2)

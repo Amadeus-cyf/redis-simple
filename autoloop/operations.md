@@ -204,14 +204,14 @@ the tools before the next live turn.
   brief for the step ([improve_step.py](engine/self-improve/improve_step.py)).
   One that does goes to the owner. What main changed after the branch last
   had it does not count. The check covers the direct routes; the owner's
-  merge decides.
+  merge decides. An `improve-own/` PR may change `auto-improve.md` alone.
 - Its guidance comes only from Anthropic's and OpenAI's own pages
   (`improve_step.GUIDANCE`), read as data.
 - What real runs do not prove is reverted before the owner sees it
   ([Proving an improvement](README.md#proving-an-improvement)), and the
   next turns check its fixes against the runs since it merged.
 - `gh variable set AUTO_IMPROVE --body off --repo Amadeus-cyf/erukv`
-  stops new improvements. `gh workflow run self-improve.yml --repo
+  stops new improvements of both turns. `gh workflow run self-improve.yml --repo
   Amadeus-cyf/erukv` asks for one any day. Its runs are named
   "Self-improve loop", and the run log's lines say `self-improve`.
 

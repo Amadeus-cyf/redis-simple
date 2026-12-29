@@ -130,6 +130,13 @@ class RequestsTest(unittest.TestCase):
         self.assertIn("/workflows/self-improve.yml/runs?",
                       get.call_args_list[0].args[1])
         self.assertEqual(found, [""])
+        # It asks for both tracks, and each answers for itself.
+        rest = FakeRest([dict(asked("x", 5), display_title=
+                              "Self-improve loop: started by hand")], [])
+        log = [row(1, action="improve", loop="self-improve", track="ideas")]
+        for track, left in (("fixes", [""]), ("ideas", [])):
+            self.assertEqual(owed.requests(rest, "o/r", log, NOW,
+                                           owed.SELF_IMPROVE, track), left)
 
     def test_one_asked_twice_is_one(self):
         runs = [asked("design pub/sub", 5), asked("design Pub sub", 9)]

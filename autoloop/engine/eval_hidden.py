@@ -221,8 +221,10 @@ def short(tasks, kept, wanted):
 
 def improvement(rest):
     """The open improve pull request, its changed agents, and whether its
-    LGTM and public evaluations stand on its head, or None."""
+    LGTM and public evaluations stand on its head, or None. Of the two that
+    can be open (improve_step.TRACKS), one that is due goes first."""
     base = f"repos/{REPOSITORY}"
+    first = None
     for pull in rest.get_all(f"{base}/pulls?state=open"):
         if not improve_step.improves(pull, REPOSITORY):
             continue
@@ -241,8 +243,11 @@ def improvement(rest):
         due = due and review_step.lgtm(
             pull, rest.get_all(f"{base}/pulls/{number}/reviews"),
             rest.get_all(f"{base}/pulls/{number}/comments"), comments)
-        return {"pr": number, "head": head, "agents": agents, "due": due}
-    return None
+        found = {"pr": number, "head": head, "agents": agents, "due": due}
+        if due:
+            return found
+        first = first or found
+    return first
 
 
 def definition(ref, agent):

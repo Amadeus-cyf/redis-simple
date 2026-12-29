@@ -297,6 +297,31 @@ class ImprovementTest(unittest.TestCase):
                        {"body": "<!-- improve-evals done abcdef012345 -->"}):
             self.assertFalse(self.found(**change)["due"], change)
 
+    def test_of_two_the_one_that_is_due_goes_first(self):
+        def two(*due):
+            pulls = [{"number": number, "head": {
+                "ref": f"improve/{track}-2026-12-26-1", "sha": self.HEAD,
+                "repo": {"full_name": hidden.REPOSITORY}}}
+                for number, track in ((7, "fixes"), (8, "ideas"))]
+
+            class Rest:
+                @staticmethod
+                def get_all(path):
+                    if path.endswith("state=open"):
+                        return pulls
+                    if path.endswith("/files"):
+                        return [{"filename": ".claude/agents/auto-fix.md"}]
+                    number = int(path.split("/")[-2])
+                    return [{"user": {"login": hidden.BOT}, "body":
+                             f"<!-- improve-evals done {self.HEAD[:12]} -->"
+                             }] if number in due else []
+            with patch.object(hidden.review_step, "lgtm", return_value=True):
+                return hidden.improvement(Rest)
+        for due, number in (((), 7), ((7,), 7), ((8,), 8), ((7, 8), 7)):
+            found = two(*due)
+            self.assertEqual((found["pr"], found["due"]),
+                             (number, bool(due)))
+
     def test_another_pull_request_is_none_of_its(self):
         self.assertIsNone(self.found(branch="auto/x"))
         self.assertIsNone(self.found(files=["CLAUDE.md"]))

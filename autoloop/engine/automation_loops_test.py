@@ -407,7 +407,8 @@ class Coordinator(unittest.TestCase):
         self.assertIn(f"github.event_name == 'workflow_run' && !({same} && "
                       "format('-skipped-{0}', github.run_id) || '' }}", own)
         # The worker takes a run for each event that starts the caller.
-        worker = (Path(c.ROOT) / ".github/workflows/automation.yml").read_text()
+        worker = (Path(c.ROOT) /
+                  ".github/workflows/automation.yml").read_text()
         taken = re.search(r"'\[\"research\", \"self-improve\"\]'\), "
                           r"inputs\.loop\) &&\n\s+contains\("
                           r"fromJSON\('([^']+)'\),\n\s+github\.event_name\)",
@@ -522,7 +523,8 @@ else:
 """
 
     def opened(self, waits, titles):
-        worker = (Path(c.ROOT) / ".github/workflows/automation.yml").read_text()
+        worker = (Path(c.ROOT) /
+                  ".github/workflows/automation.yml").read_text()
         step = worker.split(
             "- name: Tell the owner that a design waits for them\n")[1].split(
                 "\n      - name: ")[0]
@@ -549,6 +551,54 @@ else:
                          [title + b])
         # The owner released a, and b still waits.
         self.assertEqual(self.opened([b], [title + a, title + b]), [])
+
+
+@unittest.skipUnless(shutil.which("jq"), "needs jq")
+class ProposalsTest(unittest.TestCase):
+    """automation.yml's step that opens an issue for each idea that no task
+    can prove."""
+
+    GH = """
+import json, os, sys
+arguments = sys.argv[1:]
+if arguments[:2] == ["issue", "list"]:
+    print(os.environ["GH_TITLES"])
+elif arguments[:2] == ["issue", "create"]:
+    with open(os.environ["GH_CALLS"], "a") as calls:
+        calls.write(json.dumps([arguments[arguments.index("--title") + 1],
+                                sys.stdin.read()]) + "\\n")
+"""
+
+    def test_one_issue_for_each_new_idea(self):
+        worker = (Path(c.ROOT) /
+                  ".github/workflows/automation.yml").read_text()
+        step = worker.split("- name: Hand the owner the ideas that no task "
+                            "can prove\n")[1].split("\n      - name: ")[0]
+        self.assertIn(f"LABEL: '{c.IDEA_LABEL}'", step)
+        script = "\n".join(line[10:] for line in step.split(
+            "        run: |\n")[1].split("\n      # ")[0].splitlines())
+        old, new = "[self-improve: idea] Old", "[self-improve: idea] `a` $(x)"
+        for slot in ("record", "record-2", None):
+            with self.subTest(slot), tempfile.TemporaryDirectory() as folder:
+                gh, calls = Path(folder) / "gh", Path(folder) / "calls"
+                gh.write_text(f"#!{sys.executable}{self.GH}")
+                gh.chmod(0o755)
+                calls.write_text("")
+                for name in ("record", "record-2"):
+                    (Path(folder) / name).mkdir()
+                    (Path(folder) / name / "proposals.jsonl").write_text(
+                        "".join(json.dumps({"title": title, "body": "a\n`b`"})
+                                + "\n" for title in (old, new))
+                        if name == slot else "")
+                subprocess.run(["bash", "-e", "-c", script], check=True, env={
+                    "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}",
+                    "GITHUB_REPOSITORY": "owner/name", "LABEL": c.IDEA_LABEL,
+                    "RUNNER_TEMP": folder, "GH_CALLS": str(calls),
+                    "GH_TITLES": old})
+                self.assertEqual(
+                    [json.loads(line) for line in
+                     calls.read_text().splitlines()],
+                    [[new, "a\n`b`\n"]] if slot else [])
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq stands in for gh's --jq")

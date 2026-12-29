@@ -6,26 +6,29 @@ Once a week the self-improve loop (self-improve.yml) works on the automation
 itself. From Sunday 01:00 in Tokyo until an agent takes it, on whatever day
 that is, or when the owner starts that workflow, the improve agent
 (.claude/agents/auto-improve.md) improves the agents (the research agent,
-the review and fix agents, and those beside them) and what drives them, in
-one pull request on an improve/ branch: it fixes every cause of what went
-wrong in any loop's runs of the last WINDOW; it adopts what Anthropic's and
-OpenAI's latest agent guidance shows they lack (GUIDANCE); and it moves them
-to a newer model (models.json). Each change that needs a proof names the
-test or the evaluation task that main fails. The pull request stays a draft
+the review and fix agents, and those beside them) and what drives them. It
+has two TRACKS, side by side, and neither waits for the other: each has its
+own turn a week, branch, pull request and limit (CHANGES).
+- FIXES: every cause of what went wrong in any loop's runs of the last
+  WINDOW, the improvements merged lately included.
+- IDEAS: what Anthropic's and OpenAI's latest agent posts show the agents
+  lack (GUIDANCE), and a newer model (models.json).
+Each change that needs a proof names the test or the evaluation task that
+main fails. The pull request stays a draft
 until those have run: what they do not prove is reverted (improve_evals.py,
 improve_units.py). Then the review loop reviews and fixes it like any pull
 request labeled auto-loop, the model judge grades it (change_judge.py), the
 evaluations check at the loop's LGTM that nothing got worse, and the owner
 merges it or not.
 
-due() says whether the week's step is still to be done, and owed.py whether
+due() says whether a track's step is still to be done, and owed.py whether
 a dispatch still asks for one. pending() says whether it can start. Both of
 these must hold:
-- no pull request on an improve/ branch is open, unless it is stuck
-  (stuck()), and none was opened in the last SPACING;
+- no pull request of that track is open, unless it is stuck (stuck()), and
+  none was opened in the last SPACING;
 - main's CI passed on main's head.
-A week with nothing gone wrong is still due: the guidance and the
-models change on their own.
+A week with nothing gone wrong is still due: the improvements merged lately
+are to be checked, and the guidance and the models change on their own.
 
 A stuck pull request is one that nothing moved for STUCK: no push, no post
 of the agents or the owner, no run whose agent worked on it, and no release
@@ -62,6 +65,11 @@ The coordinator hands one that does to the owner before any agent takes
 another step on it (coordinator.pull_facts). The check covers the direct
 routes, not every one: the owner's merge decides.
 
+An idea for the improve agent's own definition (OWN) has no proof either. It
+comes alone, in a pull request on an improve-own/ branch with the label
+OWN_LABEL, and only the owner merges that one. An idea that no task can
+prove goes to the owner as an issue (coordinator.proposals).
+
 Usage:
   improve_step.py pending --log FILE   (reads GitHub)
 """
@@ -90,6 +98,12 @@ from gh_rest import Rest, RestError  # noqa: E402
 
 REPOSITORY = review_step.REPOSITORY
 BRANCH_PREFIX = "improve/"
+# When the quota is short, the first goes first.
+TRACKS = FIXES, IDEAS = "fixes", "ideas"
+CHANGES = {FIXES: 3, IDEAS: 2}             # in one pull request
+OWN = ".claude/agents/auto-improve.md"
+OWN_PREFIX = "improve-own/"
+OWN_LABEL = "self-improve: own rules"
 TOKYO = datetime.timezone(datetime.timedelta(hours=9), "Asia/Tokyo")
 WEEKDAY = 6                                # Sunday
 FROM_HOUR = 1                              # in Tokyo
@@ -99,11 +113,17 @@ WINDOW = datetime.timedelta(days=14)
 # has moved, and the release notes of the tools the automation pins.
 GUIDANCE = (
     "https://www.anthropic.com/engineering",
+    "https://www.anthropic.com/research",
     "https://www.anthropic.com/news",
+    "https://claude.com/blog",
+    "https://code.claude.com/docs/en/best-practices",
     "https://platform.claude.com/docs/en/about-claude/models/overview",
     "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md",
     "https://github.com/anthropics/claude-code-action/releases",
-    "https://openai.com/news/",
+    "https://openai.com/news/engineering/",
+    "https://openai.com/research/index/",
+    "https://developers.openai.com/blog",
+    "https://developers.openai.com/cookbook",
     "https://developers.openai.com/api/docs/guides/agents",
     "https://developers.openai.com/api/docs/models",
 )
@@ -131,8 +151,7 @@ POSTED_ON = 15        # driven pull requests whose posts are read
 # What an improve pull request changes: the automation, and docs anywhere.
 ALLOWED = re.compile(r"(?:\.claude/(?:agents|skills)|autoloop)/.+|.+\.md")
 # What it may not change. A path that ends in "/" covers its folder.
-FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
-             ".claude/agents/auto-improve.md",
+FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md", OWN,
              # No evaluation proves a change to these yet: critic-eval.yml
              # shows a rule that breaks the second or the third.
              ".claude/agents/auto-design.md",
@@ -166,7 +185,8 @@ GUARDED = "autoloop/engine/coordinator.py"
 GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
           "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
           "ALERT_STREAK", "keeps_turn", "capped", "ahead_of_pace", "paced",
-          "protected_paths", "pull_facts", "improve_brief")
+          "protected_paths", "pull_facts", "improve_brief", "TRACK_BRIEFS",
+          "proposals")
 
 
 def clip(text, limit=TEXT):
@@ -189,6 +209,18 @@ def improves(pull, repository=REPOSITORY):
     branch of this repository. Anyone may name a fork's branch so."""
     return (pull["head"]["ref"].startswith(BRANCH_PREFIX) and
             (pull["head"].get("repo") or {}).get("full_name") == repository)
+
+
+def track_of(branch):
+    """The track of an improve/ branch. One without a track is older: it
+    held both, and counts as FIXES."""
+    return (IDEAS if branch.startswith(f"{BRANCH_PREFIX}{IDEAS}-") else
+            FIXES)
+
+
+def own_branch(branch):
+    """Where the run whose branch this is puts an idea for OWN."""
+    return OWN_PREFIX + branch.removeprefix(f"{BRANCH_PREFIX}{IDEAS}-")
 
 
 def section(body, heading, limit=SECTION):
@@ -242,6 +274,7 @@ def merged_improvements(closed, log, now, repository=REPOSITORY):
                 not improves(pull, repository)):
             continue
         found.append({"pr": pull["number"], "title": clip(pull["title"]),
+                      "track": track_of(pull["head"]["ref"]),
                       "merged": pull["merged_at"],
                       "causes": section(pull.get("body"), "Causes"),
                       "guidance": section(pull.get("body"),
@@ -483,24 +516,29 @@ def stuck(rest, pull, log, now, repository=REPOSITORY):
              if hours(lost) else ""))
 
 
-def due(log, now):
-    """Whether the week's step is still to be done: from Sunday 01:00 in
-    Tokyo until an agent takes it, on whatever day that is."""
+def due(log, now, track):
+    """Whether the week's step of a track is still to be done: from Sunday
+    01:00 in Tokyo until an agent takes it, on whatever day that is."""
     since = now.astimezone(TOKYO).replace(minute=0, second=0, microsecond=0)
     while (since.weekday(), since.hour) != (WEEKDAY, FROM_HOUR):
         since -= datetime.timedelta(hours=1)
-    return not owed.done([row for row in owed.runs_of(log, owed.SELF_IMPROVE)
+    return not owed.done([row for row in
+                          owed.runs_of(log, owed.SELF_IMPROVE, track)
                           if owed.moment(row["time"]) >= since])
 
 
-def pending(rest, log, now, repository=REPOSITORY):
-    """(The improve step, why) when GitHub has room for it, else (None,
-    why). `log` is the live run log on main."""
+def pending(rest, log, now, track, repository=REPOSITORY):
+    """(The improve step of a track, why) when GitHub has room for it, else
+    (None, why). `log` is the live run log on main."""
+    def ours(pull):
+        return (improves(pull, repository) and
+                track_of(pull["head"]["ref"]) == track)
+
     try:
         opened = rest.get_all(f"repos/{repository}/pulls?state=open")
         left = []
         for pull in opened:
-            if not improves(pull, repository):
+            if not ours(pull):
                 continue
             why = stuck(rest, pull, log, now, repository)
             if not why:
@@ -510,7 +548,7 @@ def pending(rest, log, now, repository=REPOSITORY):
         closed = rest.get(f"repos/{repository}/pulls?state=closed"
                           "&sort=updated&direction=desc&per_page=100")
         recent = [pull["number"] for pull in opened + closed
-                  if improves(pull, repository) and
+                  if ours(pull) and
                   (moment(pull.get("created_at")) or now) > now - SPACING]
         if recent:
             return None, f"#{recent[0]} was opened this week"
@@ -533,30 +571,36 @@ def pending(rest, log, now, repository=REPOSITORY):
     notes = newest(item for item in found if item["kind"] == NOTES)
     merged = merged_improvements(closed, log, now, repository)
     since = (now - WINDOW).astimezone(TOKYO).date().isoformat()
-    if wrong:
+    if track == IDEAS:
+        signs = ""
+    elif wrong:
         count = f"{len(wrong)} sign{'s' if len(wrong) != 1 else ''}"
         signs = f"{count} since {since} that the automation could do better"
     else:
         signs = f"nothing went wrong since {since}"
-    held = ("whether " + " and ".join(f"#{item['pr']}'s" for item in merged)
-            + " changes held, " if merged else "")
-    if left:
-        held = (" and ".join(f"#{item['pr']} is stuck" for item in left) +
-                ", " + held)
-    step = {"action": "improve", "pr": None,
-            "reason": (f"{signs}, {held}and the week's agent guidance and "
-                       "models"),
+    reason = ", ".join(filter(None, (
+        signs,
+        "whether " + " and ".join(f"#{item['pr']}'s" for item in merged) +
+        " changes held" if merged and track == FIXES else "",
+        " and ".join(f"#{item['pr']} is stuck" for item in left),
+        "the week's agent posts and models" if track == IDEAS else "")))
+    step = {"action": "improve", "pr": None, "track": track,
+            "reason": reason,
             "research_base": head, "evidence": (wrong + notes)[:ITEMS],
             "changed_by_hand": by_hand[:BY_HAND],
             "earlier": earlier[:EARLIER], "merged_improvements": merged,
             "stuck": left}
-    return step, step["reason"]
+    if track == IDEAS:
+        # One at a time: while the owner has one to read, no second comes.
+        step["own_open"] = [pull["number"] for pull in opened if
+                            pull["head"]["ref"].startswith(OWN_PREFIX)]
+    return step, reason
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    preview = commands.add_parser("pending", help="the step, if it is due")
+    preview = commands.add_parser("pending", help="each track's step")
     preview.add_argument("--log", required=True,
                          help="a run log (runs.jsonl)")
     arguments = parser.parse_args()
@@ -565,9 +609,10 @@ def main():
     log = [record for record in log
            if (record.get("ref") or "main") == "main"]
     now = datetime.datetime.now(datetime.timezone.utc)
-    step, why = pending(Rest(), log, now)
-    print(json.dumps({"due": due(log, now), "step": step, "why": why},
-                     indent=1, ensure_ascii=False))
+    print(json.dumps({track: dict(
+        zip(("step", "why"), pending(Rest(), log, now, track)),
+        due=due(log, now, track)) for track in TRACKS},
+        indent=1, ensure_ascii=False))
     return 0
 
 
