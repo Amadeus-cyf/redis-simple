@@ -1,0 +1,420 @@
+diff --git a/.claude/agents/auto-design-review.md b/.claude/agents/auto-design-review.md
+index 9760ba78..1a0c132c 100644
+--- a/.claude/agents/auto-design-review.md
++++ b/.claude/agents/auto-design-review.md
+@@ -72,14 +72,18 @@ ## Points
+ ## Rounds
+ 
+ The decision gives `round`, `max_rounds` (three) and `approvable`. The owner
+-is asked only once you and the design agent agree. Without agreement after
+-the final check the design is closed, unless it had an LGTM before: then the
+-owner decides. So the rounds have to converge:
++is asked only once you and the design agent agree. A final check that leaves
++one or two must-fix points gives the design agent one more fix and you one
++more final check, once (`max_rounds` is then four). `next_step.py` counts
++your open must-fix threads for that, so each must-fix needs a thread of its
++own in the final check too. Without agreement after that the design is
++closed, unless it had an LGTM before: then the owner decides. So the rounds
++have to converge:
+ 
+ - **Round 1:** everything, at once.
+ - **Round 2:** the answers to round 1, and what the new commits changed. No
+   new point on text that round 1 could have read, except a must-fix.
+-- **Round 3 and the final check:** must-fix points only. Accept what is left
++- **Round 3 and every final check:** must-fix points only. Accept what is left
+   of the others.
+ - **An answer with evidence counts.** Check it, then accept it or bring
+   stronger evidence. Never accept a must-fix that still holds in order to
+diff --git a/.claude/agents/auto-design.md b/.claude/agents/auto-design.md
+index 1f22a696..ad9ad2be 100644
+--- a/.claude/agents/auto-design.md
++++ b/.claude/agents/auto-design.md
+@@ -126,12 +126,14 @@ ## fix
+   whoever builds the phase reads the document.
+ - **You have to agree.** The owner sees a design only once every point is
+   fixed or accepted (the LGTM). There are at most three rounds, then a final
+-  check, and without agreement the design is closed. So each round has to
+-  leave less to argue about: do not add what no point asked for.
+-- **In the answer to round 3, settle what is still open:** take the
+-  reviewer's way, or move the disputed part to `Left out`, with every phase
+-  that needs it. Never write that you agree when the evidence says
+-  otherwise.
++  check. When it leaves only one or two must-fix points, you get one more
++  fix and it is checked once more. Without agreement the design is closed.
++  So each round has to leave less to argue about: do not add what no point
++  asked for.
++- **In the answer to round 3 and to a final check, settle what is still
++  open:** take the reviewer's way, or move the disputed part to `Left out`,
++  with every phase that needs it. Never write that you agree when the
++  evidence says otherwise.
+ - Rewrite, do not append. The document says what will be built, not how the
+   review went.
+ - Push one commit, post the answers and the programs behind new numbers, run
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 3c68e73a..0a3d2db7 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -845,10 +845,11 @@ ## Project Management
+   `auto-design-review.md` reviews it, and the owner sees it only once they
+   agree. Its `Performance` section and each phase's `Speed` hold measured
+   costs and targets against Redis. It gets three rounds at any length
+-  (`designs.ROUNDS`), and is closed when they end without an LGTM. Merging
+-  it approves it, and `auto-research.md` then builds one phase a pull
+-  request (`designs.py`). A phase that misses its `Speed` after two more
+-  tries opens a correction of the design in place of its code.
++  (`designs.ROUNDS`), one more when the final check leaves only one or two
++  must-fix points (`EXTRA_POINTS`), and is closed when they end without an
++  LGTM. Merging it approves it, and `auto-research.md` then builds one phase
++  a pull request (`designs.py`). A phase that misses its `Speed` after two
++  more tries opens a correction of the design in place of its code.
+   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
+   A title's tag and kind label name the loop that opened the pull
+   request: the review loop's fix agent opens a CI or flaky-test fix as
+diff --git a/autoloop/engine/designs.py b/autoloop/engine/designs.py
+index b400cee0..a3cd70e9 100644
+--- a/autoloop/engine/designs.py
++++ b/autoloop/engine/designs.py
+@@ -5,11 +5,13 @@ A feature too large for one pull request (replication, cluster, a new
+ command family) starts as docs/designs/<name>.md, on a pull request of its
+ own. The design agent (.claude/agents/auto-design.md) writes it and answers
+ its reviews, and the design review agent (auto-design-review.md) reviews it,
+-for at most ROUNDS rounds and a final check. Only a design they agree on, an
+-LGTM, reaches the owner, who approves it by merging it. The design agent
+-closes any other (`close`). The research agent then builds the phases of an
+-approved one, one pull request each, in the document's order. A design that
+-had an LGTM is never closed for a later review: the owner has seen it.
++for at most ROUNDS rounds and a final check, with one more fix and check when
++that one left no more than EXTRA_POINTS must-fix points. Only a design they
++agree on, an LGTM, reaches the owner, who approves it by merging it. The
++design agent closes any other (`close`). The research agent then builds the
++phases of an approved one, one pull request each, in the document's order. A
++design that had an LGTM is never closed for a later review: the owner has
++seen it.
+ 
+ GitHub and main hold all of the state:
+ - An open pull request on a DESIGN_PREFIX branch is a design under review.
+@@ -48,6 +50,7 @@ DESIGN_PREFIX = "auto/design-"
+ PHASE_PREFIX = "auto/phase-"
+ BRANCHES = (DESIGN_PREFIX, PHASE_PREFIX)
+ ROUNDS = 3            # of review, whatever the document's length
++EXTRA_POINTS = 2      # must-fix, that a final check may leave for one more
+ MOST_PHASES = 12
+ # Without a request, a design is proposed at most this often, and only when
+ # no other is open or has a phase left.
+diff --git a/autoloop/engine/next_step_test.py b/autoloop/engine/next_step_test.py
+index 620be9e3..71f31999 100644
+--- a/autoloop/engine/next_step_test.py
++++ b/autoloop/engine/next_step_test.py
+@@ -181,7 +181,8 @@ class NextStepTest(unittest.TestCase):
+ 
+     def review(self, line, commit=HEAD, time="2026-12-01T20:00:00Z",
+                body="Summary."):
+-        self.reviews().append({"user": {"login": "Amadeus-cyf"},
++        self.reviews().append({"id": len(self.reviews()) + 1,
++                               "user": {"login": "Amadeus-cyf"},
+                                "body": line + "\n\n" + body,
+                                "commit_id": commit, "submitted_at": time})
+ 
+@@ -217,9 +218,10 @@ class NextStepTest(unittest.TestCase):
+         return decision["reason"].partition("; the CI scan could not")[0]
+ 
+     def comment(self, body, time="2026-12-01T21:00:00Z"):
+-        self.responses[f"{BASE}/issues/123/comments"].append(
+-            {"user": {"login": "Amadeus-cyf"}, "body": body,
+-             "created_at": time})
++        comments = self.responses[f"{BASE}/issues/123/comments"]
++        comments.append({"id": len(comments) + 1, "body": body,
++                         "user": {"login": "Amadeus-cyf"},
++                         "created_at": time})
+ 
+     def rest(self, verdict_md=None, changing=None):
+         files = ({"verdict_md": verdict_md} if verdict_md else
+@@ -488,6 +490,7 @@ class NextStepTest(unittest.TestCase):
+         decision = self.decide()
+         self.assertEqual((decision["action"], decision["round"]),
+                          ("final-check", "final"))
++        self.must_fix(1, "2026-12-01T23:30:00Z")
+         self.review("🔍 **Review agent** · final check · head 5505e7a · not "
+                     "ready after 1 rounds", time="2026-12-01T23:30:00Z")
+         self.pull()["draft"] = True
+@@ -498,6 +501,96 @@ class NextStepTest(unittest.TestCase):
+         self.comment("Drop that part then.", time="2026-12-01T23:40:00Z")
+         self.assertEqual(self.decide()["action"], "fix")
+ 
++    def must_fix(self, count, time):
++        """Opens so many threads of the review agent; gives their ids."""
++        comments = self.responses[f"{BASE}/pulls/123/comments"]
++        first = max(c["id"] for c in comments) + 1
++        comments += [{"id": first + number, "user": {"login": "Amadeus-cyf"},
++                      "body": "🧭 **Design review agent** · **must-fix**\n\nX",
++                      "created_at": time} for number in range(count)]
++        return range(first, first + count)
++
++    CHECK = ("🧭 **Design review agent** · final check · head 5505e7a · not "
++             "ready after 3 rounds")
++
++    def checked_design(self, left, time="2026-12-02T14:00:00Z"):
++        """A design whose final check left so many must-fix points, one of
++        them open since round 3."""
++        self.design()
++        self.tagged_rounds(3, 3)
++        self.close_threads("2026-12-01T10:10:00Z")
++        old = self.must_fix(2, "2026-12-01T12:00:00Z")
++        self.reply(old[0], "🧭 **Design review agent** · verified in 46ca30a",
++                   "2026-12-01T13:59:00Z")
++        self.must_fix(left - 1, time)
++        self.pull()["draft"] = True
++        self.review(self.CHECK, time=time)
++        return old[1]
++
++    def test_a_final_check_that_leaves_little_gives_one_more_round(self):
++        for left in (1, 2):
++            self.setUp()
++            thread = self.checked_design(left)
++            decision = self.decide()
++            self.assertEqual(
++                (decision["action"], decision["max_rounds"],
++                 decision["mark_ready"], self.own_reason(decision)),
++                ("fix", 4, True, "the final check left a must-fix"))
++            table = review_loop.render(review_loop.gather(
++                self.rest(), REPOSITORY, 123), REPOSITORY, NOW)
++            self.assertIn("what the final check left: one more round", table)
++            self.assertIn("Caps: 3 of 4 rounds used; 4 of 5 reviews, 3 of 4 "
++                          "fixes", table)
++            # The answer brings one more final check.
++            self.comment("📐 **Design agent** · fixed in 5505e7a",
++                         time="2026-12-02T15:00:00Z")
++            self.pull()["draft"] = False
++            decision = self.decide()
++            self.assertEqual((decision["action"], decision["round"]),
++                             ("final-check", "final"))
++            # Whatever it closes and raises then, the round was given, and
++            # there is no second one.
++            self.reply(thread, "🧭 **Design review agent** · verified in "
++                       "46ca30a", "2026-12-02T15:59:00Z")
++            self.must_fix(3 - left, "2026-12-02T16:00:00Z")
++            self.must_fix(1, "2026-12-02T16:00:00Z")
++            self.review(self.CHECK, time="2026-12-02T16:00:00Z")
++            self.pull()["draft"] = True
++            decision = self.decide()
++            self.assertEqual((decision["action"], decision["max_rounds"]),
++                             ("close", 4))
++            table = review_loop.render(review_loop.gather(
++                self.rest(), REPOSITORY, 123), REPOSITORY, NOW)
++            self.assertIn("waiting for the design agent to close it", table)
++
++    def test_a_design_that_agrees_in_the_extra_round_reaches_the_owner(self):
++        self.checked_design(2)
++        self.comment("📐 **Design agent** · fixed in 5505e7a",
++                     time="2026-12-02T15:00:00Z")
++        self.pull()["draft"] = False
++        self.review("🧭 **Design review agent** · LGTM · head 5505e7a",
++                    time="2026-12-02T16:00:00Z")
++        self.comment(f"🧭 **Design review agent: LGTM** — ready to merge\n\n"
++                     f"{HEAD}", time="2026-12-02T16:01:00Z")
++        decision = self.decide()
++        self.assertEqual(decision["action"], "none")
++        self.assertIn("waits for the owner to merge", decision["reason"])
++
++    def test_a_final_check_that_leaves_more_closes_the_design(self):
++        self.checked_design(3)
++        decision = self.decide()
++        self.assertEqual((decision["action"], decision["max_rounds"]),
++                         ("close", 3))
++
++    def test_only_a_design_gets_the_extra_round(self):
++        self.checked_design(2)
++        self.files().append({"filename": "README.md"})
++        for lines, action, rounds in ((200, "none", 3), (600, "ready", 5)):
++            self.pull().update(additions=lines, deletions=0)
++            decision = self.decide()
++            self.assertEqual((decision["action"], decision["max_rounds"]),
++                             (action, rounds))
++
+     def test_a_design_that_used_up_its_reviews_is_closed(self):
+         self.design()
+         self.tagged_rounds(3, 3)
+diff --git a/autoloop/engine/review-fix/review_loop.py b/autoloop/engine/review-fix/review_loop.py
+index 45f8f169..7edb6b25 100755
+--- a/autoloop/engine/review-fix/review_loop.py
++++ b/autoloop/engine/review-fix/review_loop.py
+@@ -776,16 +776,21 @@ class Loop:
+             return (f"{LGTM_VERDICT} at {short}, " +
+                     review_step.next_after_lgtm(pull["head"]["ref"]))
+         if last["kind"] == "final":
++            if self.pr["reviews"][-1].get("extra") and not answered:
++                return ("waiting for the design agent to fix what the final "
++                        "check left: one more round" + draft)
+             if review_step.grown_past(self.pr, self.rounds):
+                 # N grew since the final check ended the rounds: the next
+                 # round comes, answered or not (as next_step.py decides).
+                 used = max(e["round"] for e in self.pr["reviews"]
+                            if e["kind"] == "round")
+                 return due(f"review round {used + 1}")
+-            if last["not_ready"] and review_step.without_agreement(self.pr):
++            if (self.pr["reviews"][-1]["not_ready"] and
++                    review_step.without_agreement(self.pr)):
+                 return ("waiting for the design agent to close it: its "
+                         "rounds ended without agreement" + draft)
+-            if answered and last["not_ready"] and draft:
++            if (answered and draft and
++                    self.pr["reviews"][-1]["not_ready"]):
+                 return "left to the owner, who marks it ready" + draft
+             if answered:
+                 return due("the final check")
+@@ -830,16 +835,22 @@ def facts(data):
+     reads it), its open threads, its posts, its commits, its changed lines
+     and whether it is a design."""
+     pull = data["pull"]
+-    return {"reviews": review_step.review_events(data["reviews"],
+-                                               data["review_comments"]),
++    events = review_step.review_events(data["reviews"],
++                                       data["review_comments"])
++    posted = review_step.posts(data["reviews"], data["issue_comments"],
++                               data["review_comments"])
++    design = designs.is_design(pull["head"]["ref"],
++                               review_step.changed_names(data["files"]))
++    if design:
++        events = review_step.design_events(events, posted,
++                                           data["review_comments"])
++    return {"reviews": events,
+             "open_threads": review_step.open_threads(data["review_comments"]),
+-            "posts": review_step.posts(data["reviews"], data["issue_comments"],
+-                                     data["review_comments"]),
++            "posts": posted,
+             "commits": review_step.branch_commits(data["commits"]),
+             "changed": (pull.get("additions") or 0) + (
+                 pull.get("deletions") or 0),
+-            "design": designs.is_design(
+-                pull["head"]["ref"], review_step.changed_names(data["files"]))}
++            "design": design}
+ 
+ 
+ def counts(data):
+diff --git a/autoloop/engine/review-fix/review_step.py b/autoloop/engine/review-fix/review_step.py
+index 1e796528..bdc586ae 100644
+--- a/autoloop/engine/review-fix/review_step.py
++++ b/autoloop/engine/review-fix/review_step.py
+@@ -251,20 +251,25 @@ def raised_no_points(rest, body, earlier=None):
+     return open_points(body, earlier) == 0
+ 
+ 
+-def open_thread_ids(review_comments):
++def open_thread_ids(review_comments, severities=("must-fix", "should-fix"),
++                    before=None):
+     """Which of the review agent's must-fix and should-fix threads are
+     open: those whose latest reply from the review agent does not close
+     them. Replies from anyone else leave a thread as it is. A thread's
+-    replies name its first comment in in_reply_to_id."""
++    replies name its first comment in in_reply_to_id. `before` leaves out
++    what was posted from that time on."""
+     threads = {}
+     for index, comment in enumerate(sorted(
+             review_comments, key=lambda c: c.get("created_at") or "")):
+         if poster(comment.get("body"), comment["user"]["login"],
+                   comment.get("author_association")) != "review":
+             continue
++        if before and (comment.get("created_at") or "") >= before:
++            break
+         root = comment.get("in_reply_to_id")
+         if root is None:
+-            if _BLOCKING_THREAD.match(first_line(comment["body"])):
++            point = _BLOCKING_THREAD.match(first_line(comment["body"]))
++            if point and point[1].lower() in severities:
+                 threads[comment.get("id", f"#{index}")] = False
+         elif root in threads:
+             threads[root] = bool(_CLOSED.match(first_line(comment["body"])))
+@@ -275,6 +280,29 @@ def open_threads(review_comments):
+     return len(open_thread_ids(review_comments))
+ 
+ 
++def design_events(events, posted, review_comments):
++    """A design's reviews (review_events) with its one extra round: when its
++    first final check left one or two must-fix threads open
++    (designs.EXTRA_POINTS) and it never had an LGTM, that check is marked
++    `extra` and asks for a fix, as a round does, instead of ending the
++    rounds. The threads count as they were before the next review or answer
++    (`posted`: posts())."""
++    first = next((index for index, event in enumerate(events)
++                  if event["kind"] == "final" and event["not_ready"]), None)
++    if first is None or any(e["kind"] == "lgtm" for e in events[:first]):
++        return events
++    check = events[first]
++    later = [event["time"] for event in events[first + 1:]] + [
++        when for when, who in posted
++        if who == "implementation" and when > check["time"]]
++    left = open_thread_ids(review_comments, ("must-fix",),
++                           min(later, default=None))
++    if not 1 <= len(left) <= designs.EXTRA_POINTS:
++        return events
++    return [*events[:first], dict(check, extra=True, not_ready=False,
++                                  out_of_rounds=False), *events[first + 1:]]
++
++
+ def by_review_agent(item):
+     """Whether a review or an inline comment is the review agent's: tagged,
+     and posted by claude[bot] or from the owner's side (poster()). A
+@@ -809,6 +837,11 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
+                      if (c.get("body") or "").startswith(LGTM_COMMENTS)]
+     commits = branch_commits(rest.get_all(f"{base}/pulls/{number}/commits"))
+     branch = pull["head"]["ref"]
++    design = designs.is_design(branch, names)
++    events = review_events(reviews, review_comments)
++    posted = posts(reviews, issue_comments, review_comments)
++    if design:
++        events = design_events(events, posted, review_comments)
+     line = targets[1].strip() if targets else ""
+     benchmark = ({"status": "not-needed"}
+                  if docs_only or server_unchanged(names, root) else
+@@ -829,7 +862,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
+                      ci_failures.opted_in(pull)),
+         # Waits for its proofs, as proving_drafts says.
+         "proving": (improve_draft(pull, repository) and
+-                    not review_events(reviews, review_comments)),
++                    not events),
+         "changed": (pull.get("additions") or 0) + (pull.get("deletions") or 0),
+         "draft": pull["draft"],
+         "head": head,
+@@ -841,12 +874,12 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
+         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
+         "built_code": any(BUILT_CODE.search(n) for n in names),
+         "docs_only": docs_only,
+-        "design": designs.is_design(branch, names),
++        "design": design,
+         "targets": line,
+-        "reviews": review_events(reviews, review_comments),
++        "reviews": events,
+         # Its commits that its base lacks, for merge_only.
+         "commits": commits,
+-        "posts": posts(reviews, issue_comments, review_comments),
++        "posts": posted,
+         "flags": open_flags(issue_comments),
+         "open_threads": open_threads(review_comments),
+         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
+@@ -1062,9 +1095,11 @@ def grown_past(pr, max_rounds):
+     """Whether the last review is a not-ready final check that ended the
+     rounds of a smaller N ("not ready after <k> rounds", once round k of k
+     was posted), and N has grown since (rounds_for): the loop then goes on
+-    with round k + 1, which raises what that check left."""
++    with round k + 1, which raises what that check left. A design's extra
++    round (design_events) is no growth: it ends with its final check."""
+     events = pr["reviews"]
+-    if not events or not events[-1].get("out_of_rounds"):
++    if not events or not events[-1].get("out_of_rounds") or any(
++            event.get("extra") for event in events):
+         return False
+     rounds = [e for e in events if e["kind"] == "round"]
+     if not rounds or not rounds[-1].get("of"):
+@@ -1461,9 +1496,10 @@ def rounds_for(pr):
+     every pull request; once a round is posted, never fewer than the
+     largest N a round was tagged with ("round k of N"): N never shrinks as
+     fixes change the pull request, but grows with it, or with a larger
+-    table. A design gets designs.ROUNDS, whatever its length."""
++    table. A design gets designs.ROUNDS, whatever its length, and one more
++    after a final check that left it little to fix (design_events)."""
+     if pr["design"]:
+-        return designs.ROUNDS
++        return designs.ROUNDS + any(e.get("extra") for e in pr["reviews"])
+     size = next((rounds for most, rounds in ROUNDS_BY_SIZE
+                  if pr["changed"] <= most), MAX_ROUNDS)
+     tagged = max((e["of"] for e in pr["reviews"]

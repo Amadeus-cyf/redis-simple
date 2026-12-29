@@ -65,10 +65,11 @@ RULES = "CLAUDE.md"
 
 def covered(files):
     """Those of a pull request's changed files (as GitHub lists them) that
-    eval_change.SUBJECT covers, under their new name or their old one."""
+    a grading is shown (eval_change.graded), under their new name or their
+    old one."""
     return [file for file in files
-            if eval_change.in_subject(file["filename"]) or
-            eval_change.in_subject(file.get("previous_filename") or "")]
+            if eval_change.graded(file["filename"]) or
+            eval_change.graded(file.get("previous_filename") or "")]
 
 
 def key(files):

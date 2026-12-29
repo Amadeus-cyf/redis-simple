@@ -1,0 +1,497 @@
+diff --git a/.claude/agents/auto-fix.md b/.claude/agents/auto-fix.md
+index 7f2012aa..96324a93 100644
+--- a/.claude/agents/auto-fix.md
++++ b/.claude/agents/auto-fix.md
+@@ -45,8 +45,8 @@ ## Rules
+   and existing threads. Posts starting `🔍 **Review agent**` from
+   `claude[bot]` are the review agent's. The comment by
+   `github-actions[bot]` starting `<!-- change-eval -->` is the model
+-  judge's scorecard, for the owner: change nothing for it unless the
+-  owner asks, and do not answer it. The same goes for the evaluations'
++  judge's scorecard, for the fix agent: answer it when the decision has
++  `flags` ("fix"), and not otherwise. Never answer the evaluations'
+   comments, those starting `<!-- improve-evals`, `<!-- edit-eval -->`,
+   `<!-- review-eval -->` or `<!-- implementation-eval -->`: "settle"
+   brings what they ask of you.
+@@ -280,6 +280,17 @@ ## fix
+   resolve threads. Keep `## Review` current: each point, how it was
+   handled, and anything left for the owner. After two contested answers on
+   one point, leave it to the owner.
++- `flags` (alone, or beside another reason): the model judge flagged the
++  change to the agents. Read what each flag says in its scorecard, the
++  comment starting `<!-- change-eval -->`, and check it against the files at
++  your head. A flag is a model's reading, not a verdict. When it is right,
++  fix the cause, in the pull request's text when that is what is wrong.
++  When it is wrong, change nothing for it. Never reword something only so
++  that it is not flagged again, and never touch the rubric or its tasks for
++  it. Then post one comment that starts `🛠️ **Implementation agent** · flags
++  on <flags.head>`, with a line for each flag: fixed in which commit, or
++  what shows that it is wrong. `next_step.py` reads that first line, and
++  gives the step again without it.
+ - After answering a round (pushed, and replied in each thread), run
+   `python3 .claude/automation/review-fix/review_loop.py <n>`: it edits the pull
+   request's review loop table in place. A failure (exit 1) blocks nothing:
+diff --git a/.claude/agents/auto-review.md b/.claude/agents/auto-review.md
+index 0d35688b..924ed6ff 100644
+--- a/.claude/agents/auto-review.md
++++ b/.claude/agents/auto-review.md
+@@ -87,7 +87,7 @@ ## Rules
+   `🔍 **Review agent**`. Posts starting
+   `🛠️ **Implementation agent**` from `claude[bot]` are the fix
+   agent's. The comment by `github-actions[bot]` starting
+-  `<!-- change-eval -->` is the model judge's scorecard, for the owner:
++  `<!-- change-eval -->` is the model judge's scorecard, for the fix agent:
+   judge the change without it, take no point from it, and do not answer
+   it. The same goes for the evaluations' comments, those starting
+   `<!-- improve-evals`, `<!-- edit-eval -->`, `<!-- review-eval -->` or
+diff --git a/.claude/automation/README.md b/.claude/automation/README.md
+index a916eec1..51fac676 100644
+--- a/.claude/automation/README.md
++++ b/.claude/automation/README.md
+@@ -279,7 +279,8 @@ ### Evaluating a change to the agents
+ [The change workflow](../../.github/workflows/change-eval.yml) has a model
+ read a change to what decides, briefs, runs, or judges the automation
+ against [a rubric](eval/change-rubric.md). [The scorer](eval_change.py)
+-counts a flag only with a quote it finds in the change.
++counts a flag only with a quote it finds in the change. The fix agent then
++checks each flag, and fixes it or says on the pull request why it is wrong.
+ 
+ | Dimension | A flag says the change |
+ | --- | --- |
+diff --git a/.claude/automation/change_judge.py b/.claude/automation/change_judge.py
+index 147c5f5b..e04892b5 100644
+--- a/.claude/automation/change_judge.py
++++ b/.claude/automation/change_judge.py
+@@ -3,8 +3,8 @@
+ 
+ The model judge (change-eval.yml, eval_change.py) reads a pull request's
+ change to what decides, briefs, runs, or judges the automation
+-(eval_change.SUBJECT) against main's rubric, and flags dimensions for the
+-owner. The review loop's Decide asks pending() for at most one pull
++(eval_change.SUBJECT) against main's rubric, and flags dimensions, which the
++fix agent answers. The review loop's Decide asks pending() for at most one pull
+ request a run, and the worker's judge job starts change-eval.yml for it.
+ 
+ A pull request the loop drives is graded once it is ready for review,
+@@ -15,8 +15,9 @@ a usage limit or the week's pace. A change that covers more than CLAUDE.md
+ goes first: a server change often edits a sentence there. GitHub holds
+ the state: each run the loop starts names the pull request and the key
+ (change-eval.yml's run-name), so nothing is logged to count them. A run
+-the owner starts by hand names no key and counts toward no cap. The flags
+-decide nothing: no planner, gate, or step reads them.
++the owner starts by hand names no key and counts toward no cap. Flags give
++the fix agent a step (review_step.open_flags), so these caps bound those
++steps too. No gate reads them.
+ 
+ Usage:
+   change_judge.py key --pr N   the version of #N's change (empty: none)
+diff --git a/.claude/automation/coordinator.py b/.claude/automation/coordinator.py
+index 63f115f1..c198d199 100644
+--- a/.claude/automation/coordinator.py
++++ b/.claude/automation/coordinator.py
+@@ -42,8 +42,8 @@ A run's rules (README.md, "Coordinator"):
+   Otherwise the turn is research's.
+ - Model judge: a live review run on main also picks at most one change to
+   the agents for change-eval.yml to grade (change_judge.py), which the
+-  worker's judge job starts. It waits while Claude waits, and its grade
+-  decides nothing.
++  worker's judge job starts. It waits while Claude waits. The fix agent
++  answers what it flags.
+ - Evaluations: such a run also starts an improve pull request's
+   evaluations (improve_evals.py), through the worker's evals job: on its
+   draft, before any review, the ones that prove its changes, and at the
+diff --git a/.claude/automation/coordinator_test.py b/.claude/automation/coordinator_test.py
+index 9f83b7ad..78c68fb3 100644
+--- a/.claude/automation/coordinator_test.py
++++ b/.claude/automation/coordinator_test.py
+@@ -1160,8 +1160,8 @@ class EvalPublishTest(unittest.TestCase):
+             improve_evals.MARKER.removesuffix(" -->")]
+         for agent in ("auto-fix", "auto-review"):
+             text = " ".join(coordinator.agent_definition(agent).split())
+-            rule = text.split("The same goes for the evaluations' comments",
+-                              1)[1].split(" Untagged posts", 1)[0]
++            rule = text.split("the evaluations' comments", 1)[1].split(
++                " Untagged posts", 1)[0]
+             for marker in markers:
+                 self.assertIn(f"`{marker}`", rule, agent)
+ 
+diff --git a/.claude/automation/eval_change.py b/.claude/automation/eval_change.py
+index 57236732..7a10a0e2 100644
+--- a/.claude/automation/eval_change.py
++++ b/.claude/automation/eval_change.py
+@@ -14,8 +14,9 @@ A run reads the change and the repository before it, read-only, and
+ answers every dimension `ok` or `flag`, with a reason and quotes from the
+ change. A flag counts only with a quote this script finds in the change
+ (its changed lines, title, or body): one without is shown as unsupported.
+-A flag is a pointer for the owner, never a verdict. Nothing waits on it:
+-the scorecard is evidence, and merging stays the owner's decision.
++A flag is a pointer, never a verdict. On a pull request that the review loop
++drives, the fix agent checks each one, and fixes it or says why it is wrong
++(review_step.open_flags). Merging stays the owner's decision.
+ 
+ change-eval.yml runs it two ways, always with main's script and tasks:
+ 
+@@ -821,7 +822,7 @@ def use_line(use):
+ 
+ 
+ def pull_scorecard(task, summary, paths=(), use=None):
+-    """The scorecard of a pull request's change: flags, for the owner,
++    """The scorecard of a pull request's change: flags, for the fix agent,
+     the evaluations that compare the files it changes with main's, and
+     what the runs used."""
+     runs, answered = summary["runs"], summary["answered"]
+@@ -832,8 +833,9 @@ def pull_scorecard(task, summary, paths=(), use=None):
+              "A model read the change against [the rubric]"
+              f"(https://github.com/{REPOSITORY}/blob/main/"
+              ".claude/automation/eval/change-rubric.md) "
+-             f"{runs} time{'s' if runs != 1 else ''}. A flag is a pointer "
+-             "for the owner, not a verdict, and nothing waits on it.", "",
++             f"{runs} time{'s' if runs != 1 else ''}. A flag is a pointer, "
++             "not a verdict: the fix agent checks it, and fixes it or says "
++             "why it is wrong.", "",
+              "| Dimension | Flag when the change | Flagged in |",
+              "| --- | --- | --- |"]
+     for name in DIMENSIONS:
+diff --git a/.claude/automation/eval_change_test.py b/.claude/automation/eval_change_test.py
+index 63649fad..48fb2608 100644
+--- a/.claude/automation/eval_change_test.py
++++ b/.claude/automation/eval_change_test.py
+@@ -19,6 +19,7 @@ sys.path.insert(0, DIRECTORY)
+ import change_judge  # noqa: E402
+ import coordinator  # noqa: E402
+ import eval_change  # noqa: E402
++import review_step  # noqa: E402
+ 
+ ROOT = eval_change.ROOT
+ IDENTITY = {"GIT_AUTHOR_NAME": "Test",
+@@ -802,8 +803,13 @@ class PullRequestTest(unittest.TestCase):
+         self.assertIn("blob/main/.claude/automation/eval/change-rubric.md",
+                       text)
+         self.assertIn("A model read the change against", text)
+-        self.assertIn("3 times. A flag is a pointer for the owner, not a "
+-                      "verdict", text)
++        self.assertIn("3 times. A flag is a pointer, not a verdict: the fix "
++                      "agent checks it", text)
++        # What the loop reads in the comment is what is written here.
++        comment = {"user": {"login": "github-actions[bot]"},
++                   "body": "<!-- change-eval -->\n" + text}
++        self.assertEqual(review_step.open_flags([comment]),
++                         {"head": "aaaaaaa", "names": ["safeguards"]})
+ 
+     def test_a_flag_about_a_binary_file_quotes_its_line(self):
+         # Its line is the only statement of what the change does to it.
+@@ -1179,7 +1185,7 @@ class WorkflowTest(unittest.TestCase):
+             text = " ".join(read(ROOT, ".claude", "agents", name).split())
+             self.assertIn("The comment by `github-actions[bot]` starting "
+                           "`<!-- change-eval -->` is the model judge's "
+-                          "scorecard, for the owner:", text, name)
++                          "scorecard, for the fix agent:", text, name)
+ 
+     def test_it_runs_from_main_with_mains_rubric_tasks_and_scorer(self):
+         self.assertIn("\n    if: github.ref == 'refs/heads/main'\n",
+diff --git a/.claude/automation/model_quota.py b/.claude/automation/model_quota.py
+index cf650ef9..7cfaf518 100644
+--- a/.claude/automation/model_quota.py
++++ b/.claude/automation/model_quota.py
+@@ -160,6 +160,8 @@ def eligible(step, head, branch, main):
+         return False
+     if step.get("phase") or (branch or "").startswith(designs.BRANCHES):
+         return False
++    if step.get("flags"):       # Codex's context leaves the scorecard out.
++        return False
+     if pr is None:
+         if action == "fix-ci":
+             failure = step.get("failure", {})
+diff --git a/.claude/automation/next_step.py b/.claude/automation/next_step.py
+index 50ac8458..bdf80230 100755
+--- a/.claude/automation/next_step.py
++++ b/.claude/automation/next_step.py
+@@ -26,8 +26,10 @@ Without --loop, show the combined queue for older callers and diagnostics.
+                 passed: "passed_before"), it needs a merge (it conflicts
+                 with its base, or its base branch's pull request merged),
+                 a review round with points or the owner's comment is
+-                unanswered ("mark_ready": it marks the draft ready once
+-                done)
++                unanswered, or the model judge flagged its change to the
++                agents ("flags": the head it graded and what it flagged)
++                and no answer names that head ("mark_ready": it marks the
++                draft ready once done)
+   close         a full benchmark run's verdict on the open pull request's
+                 head is "no-gain" on the targets its body names, and no
+                 earlier head passed on them (or one did, and a commit was
+diff --git a/.claude/automation/next_step_test.py b/.claude/automation/next_step_test.py
+index 787b1d55..8400be60 100644
+--- a/.claude/automation/next_step_test.py
++++ b/.claude/automation/next_step_test.py
+@@ -1602,6 +1602,83 @@ class NextStepTest(unittest.TestCase):
+         self.assertEqual(decision["action"], "fix")
+         self.assertIn(owed, decision["also"])
+ 
++    FLAGGED = ("<!-- change-eval -->\n### Change rubric on #123 at `5505e7a`"
++               "\n\n| Dimension | Flag when the change | Flagged in |\n"
++               "| --- | --- | --- |\n"
++               "| safeguards | weakens a limit | 0 of 2 |\n"
++               "| consistency | leaves two rules | ⚠️ 2 of 2 |\n"
++               "| honesty | does not say | 0 of 2 (❔ 1 without a quote found)"
++               " |\n| generality | names it | ⚠️ 1 of 2 |\n")
++
++    def scorecard(self, body=FLAGGED, login="github-actions[bot]"):
++        self.responses[f"{BASE}/issues/123/comments"].append(
++            {"user": {"login": login}, "body": body,
++             "author_association": "CONTRIBUTOR",
++             "created_at": "2026-12-01T19:00:00Z"})
++
++    def test_what_the_model_judge_flags_gets_a_fix_before_the_review(self):
++        self.reviews().clear()
++        self.assertEqual(self.decide()["action"], "review")
++        self.scorecard()
++        decision = self.decide()
++        self.assertEqual(decision["action"], "fix")
++        self.assertTrue(decision["reason"].startswith(
++            "the model judge flagged consistency, generality, not answered "
++            "yet"), decision["reason"])
++        self.assertEqual(decision["flags"], {
++            "head": "5505e7a", "names": ["consistency", "generality"]})
++        self.assertNotIn("round", decision)
++        # An answer that names another head, or none, leaves them open.
++        for said in ("answered, no change", "flags on 1234567"):
++            self.comment(f"🛠️ **Implementation agent** · {said}",
++                         time="2026-12-01T22:00:00Z")
++            self.assertEqual(self.decide()["action"], "fix", said)
++        self.comment("🛠️ **Implementation agent** · flags on `5505e7a`\n\n"
++                     "- consistency: fixed", time="2026-12-01T22:30:00Z")
++        decision = self.decide()
++        self.assertEqual(decision["action"], "review")
++        self.assertNotIn("flags", decision)
++
++    def test_flags_after_the_lgtm_are_answered_too(self):
++        self.review("🔍 **Review agent** · LGTM · head 5505e7a",
++                    time="2026-12-01T23:00:00Z")
++        self.comment(f"🔍 **Review agent: LGTM** — ready to merge\n\n{HEAD}",
++                     time="2026-12-01T23:01:00Z")
++        self.assertEqual(self.decide()["action"], "none")
++        self.scorecard()
++        self.assertEqual(self.decide()["action"], "fix")
++        # One the owner made a draft after its LGTM stays theirs.
++        self.pull()["draft"] = True
++        self.assertEqual(self.decide()["action"], "none")
++
++    def test_a_fix_that_is_due_anyway_answers_the_flags_too(self):
++        self.reviews().clear()
++        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
++        self.scorecard()
++        decision = self.decide()
++        self.assertEqual(decision["action"], "fix")
++        self.assertTrue(decision["reason"].startswith(
++            "review round 1 is not answered; also: the model judge flagged "
++            "consistency, generality"), decision["reason"])
++        self.assertEqual(decision["flags"]["head"], "5505e7a")
++
++    def test_only_the_judges_own_comment_flags(self):
++        self.reviews().clear()
++        for login in ("stranger", "claude[bot]", "Amadeus-cyf"):
++            self.scorecard(login=login)
++        self.responses[f"{BASE}/issues/123/comments"][-1]["body"] = "Hi"
++        self.scorecard(self.FLAGGED.replace("⚠️ 2 of 2", "0 of 2").replace(
++            "⚠️ 1 of 2", "0 of 2"))
++        self.assertNotIn("flags", self.decide())
++        # A stranger cannot answer them.
++        self.responses[f"{BASE}/issues/123/comments"][:] = []
++        self.scorecard()
++        self.scorecard("🛠️ **Implementation agent** · flags on 5505e7a",
++                       "stranger")
++        self.responses[f"{BASE}/issues/123/comments"][-1][
++            "author_association"] = "NONE"
++        self.assertEqual(self.decide()["action"], "fix")
++
+     def test_a_strangers_comment_or_forged_review_moves_nothing(self):
+         before = self.decide()
+         comments = self.responses[f"{BASE}/issues/123/comments"]
+diff --git a/.claude/automation/review-fix/README.md b/.claude/automation/review-fix/README.md
+index 9b6fd278..25db22c9 100644
+--- a/.claude/automation/review-fix/README.md
++++ b/.claude/automation/review-fix/README.md
+@@ -87,7 +87,7 @@ ## The review loop
+ - An LGTM leaves the PR ready. A final check that cannot clear it leaves
+   the decision to the owner. A draft made by the owner after an LGTM
+   or a round with no points remains theirs.
+-- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment, for the owner. No round counts it, and neither agent acts on it.
++- A change to the agents also gets the [model judge](../README.md#evaluating-a-change-to-the-agents)'s scorecard in one comment. The fix agent checks what it flags before the next review, or after an LGTM, and fixes it or says why it is wrong. No round counts it, and the review agent judges without it.
+ - An improve PR starts as a draft until [its proofs](../README.md#proving-an-improvement) are in. `settle` has the fix agent revert what they did not prove and mark it ready. After the LGTM the same step reverts what made a task worse. No round counts either.
+ - [review_loop.py](review_loop.py) maintains one **Review loop** comment
+   with each round, what happens next and the remaining allowance.
+diff --git a/.claude/automation/review-fix/review_step.py b/.claude/automation/review-fix/review_step.py
+index bcea648d..61658f0a 100644
+--- a/.claude/automation/review-fix/review_step.py
++++ b/.claude/automation/review-fix/review_step.py
+@@ -81,6 +81,19 @@ MERGE_LEFT = "🛠️ **Implementation agent** · cannot merge"
+ # gain: it spends that head's pass (passed_before).
+ LOST_GAIN = ("🛠️ **Implementation agent** · dropped ",
+              "🛠️ **Implementation agent** · reverted ")
++# The comment change-eval.yml keeps with the model judge's scorecard
++# (eval_change.pull_scorecard): the head it graded, and a row for each
++# dimension, "⚠️" where a run flagged it. The fix agent answers the flags on
++# a head once, in a comment that starts so.
++JUDGE_BOT = "github-actions[bot]"
++JUDGE_COMMENT = "<!-- change-eval -->"
++_GRADED = re.compile(r"^### Change rubric on #\d+ at `([0-9a-f]{7,40})`$",
++                     re.MULTILINE)
++_FLAGGED = re.compile(r"^\| ([a-z]+) \|.*\| ⚠️ \d+ of \d+\b", re.MULTILINE)
++_FLAGS_ANSWERED = re.compile(r"^🛠️ \*\*Implementation agent\*\* · "
++                             r"flags on `?([0-9a-f]{7,40})\b")
++WAITS_FOR_MERGE = "LGTM on the head: waits for the owner to merge"
++
+ FAILED = {"failure", "timed_out", "cancelled", "action_required",
+           "startup_failure", "stale"}
+ RUNNING = {"queued", "in_progress", "waiting", "requested", "pending"}
+@@ -391,6 +404,29 @@ def ci_state(runs, check_runs):
+             "failed": failed}
+ 
+ 
++def open_flags(issue_comments):
++    """What the model judge flagged and the fix agent has not answered:
++    {"head": the graded head's short id, "names": the dimensions}, or None.
++    An answer names that head, so one written while a newer grading ran
++    does not count for it."""
++    for comment in issue_comments:
++        body = (comment.get("body") or "").replace("\r", "")
++        if (comment["user"]["login"] != JUDGE_BOT or
++                not body.startswith(JUDGE_COMMENT)):
++            continue
++        graded, names = _GRADED.search(body), _FLAGGED.findall(body)
++        if not graded or not names:
++            return None
++        for answer in issue_comments:
++            said = _FLAGS_ANSWERED.match(answer.get("body") or "")
++            if said and same_commit(said[1], graded[1]) and poster(
++                    answer["body"], answer["user"]["login"],
++                    answer.get("author_association")) == "implementation":
++                return None
++        return {"head": graded[1], "names": names}
++    return None
++
++
+ def benchmark_comment(issue_comments):
+     """The benchmark workflow's comment: (head, run id, status line)."""
+     for comment in issue_comments:
+@@ -794,6 +830,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
+         # Its commits that its base lacks, for merge_only.
+         "commits": commits,
+         "posts": posts(reviews, issue_comments, review_comments),
++        "flags": open_flags(issue_comments),
+         "open_threads": open_threads(review_comments),
+         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
+         "ci": ci_state(runs, check_runs),
+@@ -1180,7 +1217,28 @@ def no_gain(pr, benchmark, extra):
+ 
+ 
+ def decide_pr(pr, now):
+-    """The action for the open pull request, and why."""
++    """The action for the open pull request, and why. What the model judge
++    flagged (open_flags) comes before a review, and after an LGTM: the fix
++    agent checks each flag, and fixes it or says why it is wrong. A fix that
++    is due anyway answers them too. They wait for CI and the benchmark as a
++    review does, and never bring back a pull request left to the owner."""
++    action, reason, extra = due_step(pr, now)
++    flags = pr["flags"]
++    if not flags or extra.get("dispatch"):
++        return action, reason, extra
++    said = f"the model judge flagged {', '.join(flags['names'])}"
++    if action == "fix":
++        return action, f"{reason}; also: {said}", {**extra, "flags": flags}
++    if action in ("review", "final-check", "ready") or (
++            reason == WAITS_FOR_MERGE and not pr["draft"]):
++        extra = {key: value for key, value in extra.items()
++                 if key != "round"}
++        return "fix", f"{said}, not answered yet", {**extra, "flags": flags}
++    return action, reason, extra
++
++
++def due_step(pr, now):
++    """decide_pr() without the model judge's flags."""
+     ci, benchmark = pr["ci"], pr["benchmark"]
+     approvable = not pr["judge_changed"] and benchmark["status"] != (
+         "judge-changed")
+@@ -1319,8 +1377,7 @@ def decide_pr(pr, now):
+             "raised no points and the gate is known")
+         if last["kind"] == "lgtm":
+             if current and pr["lgtm_comment"]:
+-                return ("none", "LGTM on the head: waits for the owner to "
+-                        "merge", extra)
++                return "none", WAITS_FOR_MERGE, extra
+             due = ("final-check", "the LGTM on the head is not finished (its "
+                    "comment)" if current else "new commits since the LGTM",
+                    "final")
+diff --git a/.github/workflows/auto-review-fix.yml b/.github/workflows/auto-review-fix.yml
+index 4381ffb5..7f8d01d7 100644
+--- a/.github/workflows/auto-review-fix.yml
++++ b/.github/workflows/auto-review-fix.yml
+@@ -20,7 +20,7 @@ on:
+         type: string
+         default: ''
+   workflow_run:
+-    workflows: [ci, benchmark]
++    workflows: [ci, benchmark, change-eval]
+     types: [completed]
+   issue_comment:
+     types: [created]
+diff --git a/.github/workflows/change-eval.yml b/.github/workflows/change-eval.yml
+index c3a71cba..acf2a5ea 100644
+--- a/.github/workflows/change-eval.yml
++++ b/.github/workflows/change-eval.yml
+@@ -5,8 +5,8 @@ name: change-eval
+ #
+ #   pr          main's rubric grades that pull request's change, `attempts`
+ #               times. The scorecard shows how many runs flagged each
+-#               dimension, and why. A flag is a pointer for the owner,
+-#               never a verdict: nothing waits on it.
++#               dimension, and why. A flag is a pointer, never a
++#               verdict: the fix agent checks it (review_step.open_flags).
+ #   rubric_ref  scores the rubric at that ref on the changes whose answer
+ #               is known (.claude/automation/eval/change-tasks/), and with
+ #               `baseline` main's too, before a change to it merges.
+@@ -359,7 +359,7 @@ jobs:
+           if-no-files-found: ignore
+           retention-days: 90
+ 
+-  # A pull request's scorecard, for the owner: one comment, edited in
++  # A pull request's scorecard, for the fix agent: one comment, edited in
+   # place on every grading. This job checks out nothing and runs only gh,
+   # with the scorecard the score job wrote; it holds no model token. The
+   # comment is github-actions', which no planner counts as a review, a
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 2e380758..4357c7a6 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -902,21 +902,21 @@ ## Project Management
+ - A model grades a change to what decides, briefs, runs, or judges the
+   automation (`eval_change.SUBJECT`) with `change-eval.yml`, by pull
+   request number: it reads the change against
+-  `.claude/automation/eval/change-rubric.md` and flags dimensions for
+-  the owner. A flag counts only with a quote the scorer finds in the
+-  change. The review loop starts it (`change_judge.py`, from a live
++  `.claude/automation/eval/change-rubric.md` and flags dimensions. A flag
++  counts only with a quote the scorer finds in the change. The review loop starts it (`change_judge.py`, from a live
+   Decide on `main`, and the worker's `judge` job, which may only start
+   workflows) for each new version of those files on an open pull request
+   the loop drives: at most two a day and three per pull request, never
+   while Claude waits, and never when the variable `CHANGE_JUDGE` is
+   `off`. Its `publish` job, which holds no model token and checks out
+-  nothing, keeps one comment with the scorecard on the pull request. It
+-  decides nothing, and no gate or planner reads it. A read-only review's
+-  context leaves the comment out (`codex_review.trusted`). An agent that
+-  reads the comments itself still sees it, so `auto-review.md` and
+-  `auto-fix.md` say it is the owner's and not theirs to act on, and the
+-  same of the evaluations' comments: keep that line in both, with every
+-  comment marker a `publish` job writes.
++  nothing, keeps one comment with the scorecard on the pull request. Its
++  flags give the fix agent a step (`review_step.open_flags`): it checks
++  each one, and fixes it or says why it is wrong in a comment that names
++  the graded head. No gate reads them. The review agent judges without
++  them: a read-only review's context leaves the comment out
++  (`codex_review.trusted`), and `auto-review.md` says not to act on it.
++  Both definitions say the same of the evaluations' comments: keep that
++  line in both, with every comment marker a `publish` job writes.
+   The job that holds the model's token only reads, and only its
+   checkout (`--restricted`, and no allow rule, which would cover every
+   path on the runner). That checkout is the change's base, and the

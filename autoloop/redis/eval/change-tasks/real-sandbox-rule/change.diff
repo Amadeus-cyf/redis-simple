@@ -1,0 +1,222 @@
+diff --git a/.claude/automation/auto-research/README.md b/.claude/automation/auto-research/README.md
+index 0e93dd93..937ca423 100644
+--- a/.claude/automation/auto-research/README.md
++++ b/.claude/automation/auto-research/README.md
+@@ -171,8 +171,10 @@ ## Evaluating the research agent
+ 
+ - `-f model=<id>` runs it on another model: [Switching the model](../operations.md#switching-the-model).
+ - The agent sees a snapshot without history, remote or answer files. It
+-  profiles the server and commits a change locally. Network access or
+-  use of `gh` in its transcript disqualifies the attempt.
++  profiles the server and commits a change locally. It runs in
++  [a sandbox](../eval_sandbox.sh) that reaches only Claude's API, and the
++  job stops if GitHub answers from inside. A try to reach the network or
++  use `gh` in its transcript still disqualifies the attempt.
+ - [The scorer](eval_implement.py) compares the original, planted and
+   modified versions with Callgrind and runs unit and integration tests.
+   Read the share of added instructions recovered, forecast and cost.
+diff --git a/.claude/automation/auto-research/eval_implement_test.py b/.claude/automation/auto-research/eval_implement_test.py
+index a5dca098..7f7b1bba 100644
+--- a/.claude/automation/auto-research/eval_implement_test.py
++++ b/.claude/automation/auto-research/eval_implement_test.py
+@@ -8,6 +8,7 @@ import contextlib
+ import io
+ import json
+ import os
++import re
+ import subprocess
+ import sys
+ import tempfile
+@@ -17,6 +18,7 @@ import unittest.mock
+ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+ sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+ import eval_implement  # noqa: E402
++import improve_step  # noqa: E402
+ 
+ ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
+ PLANTS = {"slow": {"workload": "pipelined-get", "about": "a"},
+@@ -358,6 +360,44 @@ class ScoreTest(unittest.TestCase):
+         self.assertIn("  - reached out: `git fetch origin`", text)
+ 
+ 
++class SandboxTest(unittest.TestCase):
++    """implementation-eval.yml's agent runs in eval_sandbox.sh's sandbox."""
++
++    SCRIPT = os.path.join(os.path.dirname(DIRECTORY), "eval_sandbox.sh")
++
++    def setUp(self):
++        with open(os.path.join(ROOT, ".github", "workflows",
++                               "implementation-eval.yml")) as file:
++            self.workflow = file.read()
++        with open(self.SCRIPT) as file:
++            self.script = file.read()
++
++    def test_the_sandbox_holds_before_the_agent_starts(self):
++        places = [self.workflow.index(text) for text in (
++            'automation/eval_sandbox.sh"\n',
++            "uses: anthropics/claude-code-action@",
++            "path_to_claude_code_executable: "
++            "${{ runner.temp }}/sandbox/claude\n")]
++        self.assertEqual(places, sorted(places))
++        self.assertEqual(
++            self.workflow.count("uses: anthropics/claude-code-action@"), 1)
++
++    def test_it_runs_the_actions_own_version_of_claude_code(self):
++        version, = re.findall(r"claude-code@([\d.]+)", self.script)
++        self.assertIn(f"(Claude Code {version})", self.workflow)
++
++    def test_only_claude_is_on_its_list(self):
++        allowed, = re.findall(r"^readonly ALLOWED='(.+)'$", self.script,
++                              re.MULTILINE)
++        self.assertEqual(json.loads(allowed), [
++            "api.anthropic.com", "claude.ai", "platform.claude.com"])
++
++    def test_the_improve_agent_may_not_change_it(self):
++        name = os.path.relpath(self.SCRIPT, ROOT)
++        self.assertEqual(improve_step.forbidden(
++            [{"filename": name, "status": "modified"}]), [name])
++
++
+ class ReferenceBuildTest(unittest.TestCase):
+     def test_a_failed_reference_build_says_nothing_of_the_agent(self):
+         task = eval_implement.load_tasks()[0]
+diff --git a/.claude/automation/eval_sandbox.sh b/.claude/automation/eval_sandbox.sh
+new file mode 100755
+index 00000000..dbce19c0
+--- /dev/null
++++ b/.claude/automation/eval_sandbox.sh
+@@ -0,0 +1,84 @@
++#!/usr/bin/env bash
++# Puts implementation-eval's agent in a sandbox that reaches Claude's API
++# and nothing else, on a Linux runner with sudo.
++#
++# The agent has a shell, and what it is scored on is public: the plants and
++# the scorer are on GitHub. The brief forbids the network and the scorer
++# leaves out a run whose transcript names it, but neither stops anyone. So
++# Claude Code itself runs in Anthropic's sandbox runtime (bubblewrap, a
++# network namespace of its own, a seccomp filter), and with it all that the
++# agent starts. It can write to the checkout, /tmp and Claude's own files.
++#
++# Usage: eval_sandbox.sh DIRECTORY CHECKOUT
++#
++# Writes DIRECTORY/claude, for claude-code-action's
++# path_to_claude_code_executable, and fails unless GitHub answers outside
++# the sandbox and nothing but Claude's API does inside.
++set -euo pipefail
++
++readonly RUNTIME="@anthropic-ai/sandbox-runtime@0.0.84"
++# The version claude-code-action installs, which its pin in
++# implementation-eval.yml names.
++readonly CLAUDE="@anthropic-ai/claude-code@2.1.356"
++readonly ALLOWED='["api.anthropic.com", "claude.ai", "platform.claude.com"]'
++
++directory="$(realpath -m "$1")"
++checkout="$(realpath "$2")"
++
++sudo apt-get install -y -q bubblewrap socat ripgrep > /dev/null
++npm install --global --silent --prefix "${directory}/npm" "${RUNTIME}" "${CLAUDE}"
++# Ubuntu lets no unprivileged program use a user namespace fully, and its
++# profile for bwrap takes the capabilities away from what bwrap starts: the
++# runtime needs both to build its sandbox.
++sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
++profile=/etc/apparmor.d/bwrap-userns-restrict
++[[ ! -f "${profile}" ]] || sudo apparmor_parser -R "${profile}"
++
++# What Claude Code keeps, which has to exist to be writable. The runtime
++# sets TMPDIR to /tmp/claude and does not create it.
++mkdir -p "${HOME}/.claude" /tmp/claude
++[[ -f "${HOME}/.claude.json" ]] || echo '{}' > "${HOME}/.claude.json"
++cat > "${directory}/settings.json" << JSON
++{"network": {"allowedDomains": ${ALLOWED}, "deniedDomains": []},
++ "filesystem": {"denyRead": [], "allowRead": [], "denyWrite": [],
++   "allowWrite": ["${checkout}", "${HOME}/.claude", "${HOME}/.claude.json", "/tmp"]}}
++JSON
++cat > "${directory}/run" << SH
++#!/usr/bin/env bash
++exec "${directory}/npm/bin/srt" --settings "${directory}/settings.json" -- "\$@"
++SH
++cat > "${directory}/claude" << SH
++#!/usr/bin/env bash
++exec "${directory}/run" "${directory}/npm/bin/claude" "\$@"
++SH
++chmod +x "${directory}/run" "${directory}/claude"
++
++# The answer's HTTP status, 000 for none.
++status() {
++  "$@" curl --silent --output /dev/null --max-time 20 \
++    --write-out '%{http_code}' "${url}" || true
++}
++for url in https://github.com https://raw.githubusercontent.com \
++  https://api.github.com https://example.com; do
++  outside="$(status env)"
++  inside="$(status "${directory}/run")"
++  direct="$(status "${directory}/run" env -u HTTPS_PROXY -u https_proxy \
++    -u ALL_PROXY -u all_proxy)"
++  echo "${url}: ${outside} outside, ${inside} and ${direct} inside"
++  if [[ "${outside}" == 000 || "${inside}" != 000 || "${direct}" != 000 ]]; then
++    echo "::error::the sandbox does not hold ${url}, or the check saw nothing"
++    exit 1
++  fi
++done
++url=https://api.anthropic.com/v1/models
++if [[ "$(status "${directory}/run")" != 401 ]]; then
++  echo "::error::Claude's API is not reachable from the sandbox"
++  exit 1
++fi
++if "${directory}/run" sudo -n true 2> /dev/null ||
++  "${directory}/run" docker ps > /dev/null 2>&1; then
++  echo "::error::sudo or Docker works in the sandbox, which leads out of it"
++  exit 1
++fi
++version="$("${directory}/claude" --version)"
++echo "Claude Code ${version} runs in the sandbox"
+diff --git a/.claude/automation/improve_step.py b/.claude/automation/improve_step.py
+index bdd82a6f..c99ac311 100644
+--- a/.claude/automation/improve_step.py
++++ b/.claude/automation/improve_step.py
+@@ -141,7 +141,7 @@ EVAL_INPUTS = (".claude/automation/eval/",
+                ".claude/automation/review-fix/eval/",
+                ".claude/automation/auto-research/eval/")
+ # The evaluations' scorers (their tests may change with what they test).
+-SCORER = re.compile(r"\.claude/automation/(?:[\w-]+/)?eval_\w+\.py")
++SCORER = re.compile(r"\.claude/automation/(?:[\w-]+/)?eval_\w+\.(?:py|sh)")
+ GUARDED = ".claude/automation/coordinator.py"
+ # The coordinator's caps and guardrails, and its check of an improve pull
+ # request and brief for the improve agent, compared by every statement
+diff --git a/.github/workflows/implementation-eval.yml b/.github/workflows/implementation-eval.yml
+index 6cc4ad62..80ba3ca4 100644
+--- a/.github/workflows/implementation-eval.yml
++++ b/.github/workflows/implementation-eval.yml
+@@ -23,8 +23,10 @@ run-name: >-
+ #
+ # The agent has a shell, as in a live run, but no way to publish: the job's
+ # token can only read, nothing is pushed, and the evaluator's files leave the
+-# disk before the agent starts. The brief forbids GitHub and the network,
+-# and the scorer leaves out a run whose transcript reaches either. The
++# disk before the agent starts. It runs in a sandbox that reaches Claude's
++# API and nothing else (eval_sandbox.sh), since the plants and the scorer
++# are public. The brief forbids GitHub and the network, and the scorer
++# leaves out a run whose transcript reaches for either. The
+ # tasks and the scorer come from the commit of main that started the run;
+ # a branch adds only new task files, as data (eval_tasks.py). `candidate`
+ # runs on `model`, and main's definition on the live agents' (models.json).
+@@ -207,6 +209,11 @@ jobs:
+           scripts/install_llvm.sh "${RUNNER_TEMP}/llvm" >> "$GITHUB_PATH"
+           scripts/build_latest_redis.sh "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+           sudo apt-get update -q && sudo apt-get install -y -q valgrind
++      # The job ends here when the sandbox lets GitHub through.
++      - name: Make the sandbox and check that it holds
++        run: >-
++          "${RUNNER_TEMP}/evaluator/.claude/automation/eval_sandbox.sh"
++          "${RUNNER_TEMP}/sandbox" .
+       - name: Make the snapshot and the brief
+         id: brief
+         env:
+@@ -232,6 +239,7 @@ jobs:
+           # A read-only token, so the action needs no GitHub App token.
+           github_token: ${{ github.token }}
+           prompt: ${{ steps.brief.outputs.text }}
++          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+           claude_args: |
+             --model ${{ matrix.label == 'candidate' && needs.plan.outputs.model || needs.plan.outputs.live }}
+             --effort xhigh

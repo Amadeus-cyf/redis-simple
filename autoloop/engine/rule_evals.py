@@ -7,7 +7,9 @@ An improve pull request has to prove its changes, on every task
 small set of that agent's tasks (eval/small-sets.json: the rules' file, the
 evaluation's workflow and its inputs), run once by its rules and once by
 main's. The scorecard is a comment and decides nothing: a set this small
-shows a rule that breaks an agent, not one that is a little worse.
+shows a rule that breaks an agent, not one that is a little worse. The model
+judge's rubric has one too: changes with known answers, which it grades by
+both rubrics while scripts compare (eval_change.against).
 
 Each version of a rules file gets one run, once the pull request is ready for
 review and while Claude does not wait: at most PER_PULL of one evaluation for
@@ -15,13 +17,16 @@ a pull request, and DAILY in all. Changed files that one evaluation scores
 share the run. GitHub holds the state: a run's name
 carries the pull request and the version (`review-eval #250
 small-0123456789ab on ...`).
-A run that a usage limit stopped is the owner's to start again.
+A run that a usage limit stopped is the owner's to start again, but for the
+rubric's: it ends without a failed job, and without a scorecard, so the loop
+starts that version again after the reset.
 
 Usage:
   rule_evals.py pending      what the loop would start now
 """
 
 import datetime
+import functools
 import hashlib
 import json
 import re
@@ -63,7 +68,8 @@ def together(files):
         shared.setdefault(tuple(sorted(inputs.items())), []).append(
             (file, tasks))
     for inputs, changed in shared.items():
-        inputs = dict(inputs, tasks=" ".join(tasks for _, tasks in changed))
+        inputs = dict({"ref": "definition_ref"}, **dict(inputs),
+                      tasks=" ".join(tasks for _, tasks in changed))
         yield [file for file, _ in changed], inputs.pop("workflow"), inputs
 
 
@@ -113,7 +119,7 @@ def choose(pulls, files_of, runs_of, now):
                 return {"pr": number, "head": pull["head"]["sha"],
                         "comments": [], "start": [{
                             "workflow": workflow, "key": version(*changed),
-                            "inputs": {"definition_ref": pull["head"]["sha"],
+                            "inputs": {inputs.pop("ref"): pull["head"]["sha"],
                                        "baseline": "true", "attempts": "1",
                                        **inputs}}]}, (
                     f"a small set for #{number}'s " + " and ".join(
@@ -131,13 +137,25 @@ def pending(rest, now, limit=None, pace=None, repository=REPOSITORY,
         order, _ = review_step.handled(
             rest.get_all(f"repos/{repository}/pulls?state=open"), repository,
             max_auto)
-        choice, why = choose(
-            order, lambda number: change_judge.changed_files(
-                rest, number, repository),
-            lambda workflow: rest.get(
+
+        def over(run):
+            """Whether a usage limit stopped it, which has reset since."""
+            back = change_judge.limited(rest, run, repository) if (
+                TITLE.fullmatch(run.get("display_title") or "")) else None
+            return back is not None and back <= now
+
+        @functools.cache
+        def runs_of(workflow):
+            runs = rest.get(
                 f"repos/{repository}/actions/workflows/{workflow}/runs"
                 "?event=workflow_dispatch&branch=main&per_page=100"
-            )["workflow_runs"], now)
+            )["workflow_runs"]
+            return runs if workflow != change_judge.WORKFLOW else [
+                run for run in runs if not over(run)]
+
+        choice, why = choose(
+            order, lambda number: change_judge.changed_files(
+                rest, number, repository), runs_of, now)
     except (RestError, KeyError, TypeError, ValueError) as error:
         return None, f"GitHub could not say: {error}"
     ahead = pace() if choice and pace else None

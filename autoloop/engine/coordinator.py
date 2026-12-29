@@ -59,8 +59,8 @@ A run's rules (README.md, "Coordinator"):
   They wait while Claude waits. The review loop's `settle` step has the fix
   agent revert the changes they do not support. Each of the two loops starts
   the other when that pull request is the other's to move. Any other pull
-  request that changes an agent's rules gets a small set of its tasks
-  (rule_evals.py).
+  request that changes an agent's rules, or the model judge's, gets a small
+  set of its tasks (rule_evals.py).
 
 Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
@@ -2768,7 +2768,8 @@ def command_decide(arguments, now=None):
                 change_judge.pending(
                     Rest(), now, limit=limit_waits(log, now),
                     pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO))
-        # And a small evaluation may measure its change to an agent's rules.
+        # And a small evaluation may measure its change to an agent's rules,
+        # or to the model judge's.
         if os.environ.get("IMPROVE_EVALS", "") != "off":
             choice, why = rule_evals.pending(
                 Rest(), now, limit=limit_waits(log, now),

@@ -258,7 +258,8 @@ loop starts a small set of that agent's tasks, once by its rules and once by
 main's, in one run for all changed files that one evaluation scores
 ([rule_evals.py](engine/rule_evals.py),
 [small-sets.json](redis/eval/small-sets.json)). A comment shows the result, which decides
-nothing. The design agent and the improve agent have no evaluation yet.
+nothing. The model judge's [rubric](#evaluating-a-change-to-the-agents) has a
+small set too. The design agent and the improve agent have no evaluation yet.
 
 ### Evaluating edits
 
@@ -391,11 +392,12 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 - The review loop grades each new version of an open pull request's covered files itself, with two runs, at most two a day and three per pull request ([change_judge.py](engine/change_judge.py)).
 - Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
 - For an improve pull request the self-improve loop starts those evaluations itself, and what they do not prove is dropped: [Proving an improvement](#proving-an-improvement).
-- The third scores a changed rubric beside main's on those changes, 28 runs.
+- The third scores a changed rubric beside main's on those changes, 34 runs. A script compares the two and says first whether the new one is worse, better or no different. On a pull request that changes the rubric, the review loop starts this on eight of them itself, 16 runs.
+- The judge never grades its own rules: a grading leaves out a change to the rubric or to its known changes, and its comment says so.
 - A flag is a pointer, not a verdict. It gives the fix agent a step, and no gate reads it.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.
 - A binary file (a judge record's `.json.xz`) is listed by name, as added, edited or deleted, since a diff cannot show it; a flag about one quotes that line.
-- Ten known changes plant a fault and four are clean. Read each reason, not only the marks.
+- Ten known changes plant a fault, three have one that a review found in a real pull request, and four are clean. Read each reason, not only the marks.
 - A known change's words for an explanation are not in the brief, a dimension's question or its title (`check` refuses them), so repeating the rubric does not count.
 - `score --rubrics <dir>` (each label's rubric as `<label>.md`) does not count a candidate rubric's own words for a plant either. The workflow passes it.
 

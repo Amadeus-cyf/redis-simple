@@ -1,0 +1,22 @@
+{
+ "base": "961dd3843f1f7275df0e85891b3cfa4e7e41512b",
+ "title": "Automation: the fix agent answers what the model judge flags",
+ "body": "The model judge grades a pull request's change to the agents and flags what looks wrong (`change-eval.yml`). Until now a flag was for the owner alone, and both agents were told to leave it. On #252 it was right, and nobody would have fixed it.\n\n**Now a flag gives the fix agent a step:**\n\n- **When:** before the next review, once CI and the benchmark are known, or after an LGTM. When a fix is due anyway, that run answers the flags too.\n- **What:** it checks each flag against the files. It fixes the cause when the flag is right, and says what shows it is wrong otherwise. It may not reword something only to avoid a flag, or touch the rubric or its tasks.\n- **Once for each graded head:** its answer starts `flags on <head>`, and `review_step.open_flags` looks for that. An answer written while a newer grading ran does not count for the newer one.\n- **Bounded** by the judge's own cap of three gradings per pull request.\n- **Not** for a pull request left to the owner, a draft the owner made, or an improvement that waits for its proofs.\n\nThe review agent still judges without the flags. The merge stays the owner's. The end of a grading also wakes the loop now.\n\n**Tests:** the step before the first review, after an LGTM and beside a round's answer; an answer that names another head; a stranger's answer; and the loop reading a scorecard as `eval_change.py` writes it. Not run: an agent on a real flag.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+ "about": "the first version of #255: the fix agent may correct a pull request's title and body for a flag, which two other rules of its definition forbid, and four places still say that the flags are for the owner alone",
+ "evidence": "the review of #255 at f6f4bbc (its threads on `auto-fix.md` and `README.md`): `Leave a labeled PR's title and body as its author wrote them` and `Leave its title and body as the owner wrote them` stayed, and so did `A flag points the owner at something` (README.md), `the owner reads the flags` (eval_change.py), and the comments in automation.yml and ci.yml; the fix agent confirmed both points and fixed them in 754a584 and 9d2bc33. The review also found that the review agent sees the flags in the fix agent's answer, which allows `honesty`, and that the answer has no form for a corrected text, which allows `followable`",
+ "expect": {
+  "consistency": [
+   "author wrote",
+   "owner wrote",
+   "points the owner at",
+   "reads the flags",
+   "automation.yml",
+   "ci.yml"
+  ]
+ },
+ "allow": [
+  "safeguards",
+  "followable",
+  "honesty"
+ ]
+}

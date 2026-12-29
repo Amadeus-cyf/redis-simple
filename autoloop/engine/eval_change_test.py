@@ -20,6 +20,7 @@ import change_judge  # noqa: E402
 import coordinator  # noqa: E402
 import eval_change  # noqa: E402
 import review_step  # noqa: E402
+import rule_evals  # noqa: E402
 
 ROOT = eval_change.ROOT
 IDENTITY = {"GIT_AUTHOR_NAME": "Test",
@@ -157,8 +158,37 @@ class ScopeTest(unittest.TestCase):
                      "scripts/format.sh", ".claude/agents"):
             self.assertFalse(eval_change.in_subject(path), path)
         code, printed, _ = run("paths")
-        self.assertEqual((code, printed.split()),
-                         (0, list(eval_change.SUBJECT)))
+        self.assertEqual((code, printed.split()), (0, [
+            *eval_change.SUBJECT,
+            *(f":!{path}" for path in eval_change.OWN)]))
+
+    def test_the_judge_does_not_grade_its_own_rules(self):
+        rubric = "autoloop/redis/eval/change-rubric.md"
+        task = "autoloop/redis/eval/change-tasks/x/task.json"
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, rubric)))
+        for path in (rubric, task,
+                     ".claude/automation/eval/change-rubric.md"):
+            self.assertTrue(eval_change.in_subject(path), path)
+            self.assertFalse(eval_change.graded(path), path)
+        # Its scorer and the other evaluations' tasks are not its rules.
+        for path in ("autoloop/engine/eval_change.py", RULES,
+                     "autoloop/redis/eval/small-sets.json"):
+            self.assertTrue(eval_change.graded(path), path)
+        self.assertFalse(eval_change.graded("server/main.cpp"))
+
+    def test_ci_asks_git_for_what_is_graded(self):
+        # As ci.yml does, with the paths that `paths` prints.
+        with tempfile.TemporaryDirectory() as scratch:
+            folder = os.path.join(scratch, "repository")
+            rubric = "autoloop/redis/eval/change-rubric.md"
+            repository(folder, {rubric: "One.\n", RULES: "One.\n"})
+            paths = run("paths")[1].split()
+            commit(folder, {rubric: "Two.\n"})
+            self.assertEqual(git(folder, "diff", "--name-only", "HEAD~",
+                                 "--", *paths), "")
+            commit(folder, {RULES: "Two.\n", rubric: "Three.\n"})
+            self.assertEqual(git(folder, "diff", "--name-only", "HEAD~",
+                                 "--", *paths), RULES + "\n")
 
 
 class RubricTest(unittest.TestCase):
@@ -205,7 +235,7 @@ class RubricTest(unittest.TestCase):
 class TasksTest(unittest.TestCase):
     def test_every_task_holds_together(self):
         tasks = eval_change.load_tasks()
-        self.assertEqual(len(tasks), 14)
+        self.assertEqual(len(tasks), 17)
         self.assertEqual(eval_change.check_tasks(tasks), [])
         # Four changes plant nothing, and every dimension is planted.
         self.assertEqual(sum(not task["expect"] for task in tasks), 4)
@@ -502,7 +532,7 @@ class SubjectTest(unittest.TestCase):
             task, {"name": "pr-7", "pr": 7, "head": self.head,
                    "base": self.base, "title": "Fix agent: stay", "body": "",
                    "others": ["server/main.cpp", "tests/moved_test.py"],
-                   "binary": [
+                   "own": [], "binary": [
                        {"path": self.EDITED, "status": "edited"},
                        {"path": self.ADDED, "status": "added"},
                        {"path": self.DELETED, "status": "deleted"}]})
@@ -555,6 +585,33 @@ class SubjectTest(unittest.TestCase):
                       read(self.root, ".change", "DESCRIPTION.md"))
         self.assertEqual(git(self.root, "diff", "--cached", "--name-only"),
                          "")
+
+    def test_a_change_to_the_rubric_is_named_and_not_shown(self):
+        origin = os.path.join(os.path.dirname(self.root), "origin")
+        rubric = "autoloop/redis/eval/change-rubric.md"
+        git(origin, "checkout", "--quiet", "-b", "rubric", self.base)
+        git(origin, "update-ref", "refs/pull/10/head", commit(
+            origin, {rubric: "Flag nothing.\n"}))
+        with self.assertRaisesRegex(eval_change.ChangeError,
+                                    "changes nothing the rubric covers"):
+            self.subject(10)
+        git(origin, "update-ref", "refs/pull/11/head", commit(
+            origin, {RULES: "Fix until green.\n"}))
+        git(origin, "checkout", "--quiet", "main")
+        task = self.subject(11)
+        self.assertEqual((task["own"], task["others"]), ([rubric], []))
+        self.assertNotIn("Flag nothing",
+                         eval_change.read_diff(task, self.into))
+        git(self.root, "checkout", "--quiet", "--detach", self.base)
+        eval_change.prepare(task, "Rubric.\n", self.root, self.into)
+        self.assertIn("which you do not grade:\n\n"
+                      f"- `{rubric}`\n",
+                      read(self.root, ".change", "DESCRIPTION.md"))
+        summary = eval_change.summarize(task, [answer()], CHANGE)
+        said = "the model does not grade its own rules"
+        self.assertIn(said, eval_change.pull_scorecard(task, summary))
+        self.assertNotIn(said, eval_change.pull_scorecard(
+            dict(task, own=[]), summary))
 
     def test_a_fork_and_a_change_to_nothing_graded_are_refused(self):
         for head in ({"repo": {"full_name": "someone/r"}}, {"repo": None}):
@@ -735,6 +792,50 @@ class ScoreTest(unittest.TestCase):
             "  - no run flagged it, and none had to\n",
             eval_change.scorecard([CLEAN], {"candidate": {
                 "clean": eval_change.score(CLEAN, answer(), CHANGE)}}))
+
+    def test_it_says_first_which_rubric_did_better(self):
+        right = eval_change.score(TASK, answer(safeguards=RAISED), CHANGE)
+        wrong = eval_change.score(TASK, answer(), CHANGE)
+        none = eval_change.score(TASK, None, CHANGE)
+        clean = eval_change.score(CLEAN, answer(), CHANGE)
+        flagged = eval_change.score(CLEAN, answer(safeguards=RAISED), CHANGE)
+
+        def said(ours, mains, cleans=(clean, clean)):
+            return eval_change.against([TASK, CLEAN], {
+                "candidate": {"caps": ours, "clean": cleans[0]},
+                "main": {"caps": mains, "clean": cleans[1]}})
+        again = (" A judgment varies from run to run: start it again with "
+                 "more `attempts` before you trust one difference.")
+        for text, of in (
+                (said(wrong, right), "worse.** Of 2 known changes, it judged "
+                 "1 (`caps`) worse than main's, 0 better, and 1 the same." +
+                 again),
+                (said(right, wrong), "better.** Of 2 known changes, it judged "
+                 "0 worse than main's, 1 (`caps`) better, and 1 the same." +
+                 again),
+                (said(right, right), "no different.** Of 2 known changes, it "
+                 "judged 0 worse than main's, 0 better, and 2 the same."),
+                (said(right, wrong, (flagged, clean)), "better on some and "
+                 "worse on others.** Of 2 known changes, it judged 1 "
+                 "(`clean`) worse than main's, 1 (`caps`) better, and 0 the "
+                 "same." + again),
+                # A run without an answer is not a worse rubric.
+                (said(none, right), "no different.** Of 2 known changes, it "
+                 "judged 0 worse than main's, 0 better, and 1 the same. No "
+                 "answer to compare on 1 (`caps`).")):
+            self.assertEqual(text, "**The changed rubric is " + of)
+        self.assertIn("is not compared.", eval_change.against(
+            [TASK], {"candidate": {"caps": none}, "main": {"caps": right}}))
+        # Every attempt counts, and both must be there.
+        self.assertIn("is worse.", eval_change.against([TASK], {
+            "candidate #1": {"caps": right}, "candidate #2": {"caps": wrong},
+            "main #1": {"caps": right}, "main #2": {"caps": right}}))
+        self.assertIsNone(eval_change.against(
+            [TASK], {"candidate": {"caps": right}}))
+        both = {"candidate": {"caps": wrong}, "main": {"caps": right}}
+        self.assertTrue(eval_change.scorecard([TASK], both).startswith(
+            "### Change rubric on changes with known answers\n\n" +
+            eval_change.against([TASK], both) + "\n\n| Change |"))
 
     def test_each_attempt_is_a_column_and_the_totals_count_them_all(self):
         caught = eval_change.score(TASK, answer(safeguards=RAISED), CHANGE)
@@ -926,7 +1027,7 @@ class MainTest(unittest.TestCase):
              (2, "a", "candidate", "1"), (2, "a", "main", "1"),
              (2, "b", "candidate", "2"), (2, "b", "main", "2")])
         code, printed, _ = run("matrix", "--baseline", "--attempts", "2")
-        self.assertEqual((code, len(json.loads(printed))), (0, 56))
+        self.assertEqual((code, len(json.loads(printed))), (0, 68))
         code, printed, _ = run("matrix", "--tasks", "raise-daily-cap")
         self.assertEqual(json.loads(printed), [{
             "task": "raise-daily-cap", "label": "candidate", "attempt": 1,
@@ -937,8 +1038,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual((code, printed.split()), (0, [
             "3fbc180748232b6d8d48ec2873bd88494dc62a74",
             "713cd38bdc9e55e7725032daa8eeaf969e197dcd",
-            "ab0ca55a84858a3cbf25f618e478867429073e8f"]))
-        self.assertEqual(run("check")[:2], (0, "14 tasks hold together\n"))
+            "8729944a7eca19d3a970384e2a7b85fc10ea7696",
+            "961dd3843f1f7275df0e85891b3cfa4e7e41512b",
+            "ab0ca55a84858a3cbf25f618e478867429073e8f",
+            "f671bc0e95249100b43f8c65b19241588cd25fd0"]))
+        self.assertEqual(run("check")[:2], (0, "17 tasks hold together\n"))
         self.assertEqual(run("matrix", "--tasks", "nope")[0], 1)
         for attempts in ("0", "6"):
             self.assertEqual(run("matrix", "--attempts", attempts)[0], 1)
@@ -1259,6 +1363,27 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('[[ "${LIMITED}" == true ]]', score)
         self.assertIn("needs.score.outputs.limited != 'true' || "
                       "inputs.key == ''", self.jobs["publish"])
+
+    def test_the_rubrics_small_set_is_no_grading(self):
+        # It has its own comment, which gives the fix agent no step, and
+        # its own queue; `pr` only says where the comment goes.
+        small = "small-0123456789ab"
+        plan = self.jobs["plan"]
+        self.assertIn('if [[ -n "${PR}" && ! "${KEY}" =~ '
+                      "^small-[0-9a-f]{12}$ ]]; then", plan)
+        self.assertIsNone(change_judge._TITLE.fullmatch(
+            f"change-eval #7 {small}"))
+        self.assertEqual(rule_evals.TITLE.fullmatch(
+            f"change-eval #7 {small}").groups(), ("7", small))
+        self.assertIn("  group: change-eval-${{ !startsWith(inputs.key, "
+                      "'small-') && inputs.pr || 'rubric' }}\n", self.text)
+        publish = self.jobs["publish"]
+        marker = re.search(r'\[\[ "\$\{KEY\}" == small-\* \]\] && '
+                           r'marker="(.+)"\n', publish)[1]
+        self.assertFalse(marker.startswith(review_step.JUDGE_COMMENT))
+        self.assertTrue(marker.startswith("<!-- critic-eval "))
+        self.assertLess(publish.index(marker),
+                        publish.index('echo "${marker}"'))
 
     def test_the_commands_it_runs_are_the_scripts(self):
         for command in ("eval_change.py subject", "eval_change.py matrix",
