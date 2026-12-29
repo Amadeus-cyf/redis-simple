@@ -44,8 +44,9 @@ Project management files are checked in:
   `auto-design-review` (the [designs](designs/README.md) of large Redis
   features). `autoloop/` holds the code they run: `engine/` for any repository and
   `redis/` for this one ([automation guide](../autoloop/README.md)).
-  The [research guide](../autoloop/engine/auto-research/README.md) and
-  [review and fix guide](../autoloop/engine/review-fix/README.md) cover
+  The [research guide](../autoloop/engine/auto-research/README.md), the
+  [review and fix guide](../autoloop/engine/review-fix/README.md) and the
+  [self-improve guide](../autoloop/engine/self-improve/README.md) cover
   each loop's decisions, tests and evaluation tasks.
 
 The root `CMakeLists.txt` is target-based. Production, test, and benchmark

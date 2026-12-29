@@ -1,6 +1,6 @@
 name: Automation worker
 
-# Only the two callers choose a loop. Each job narrows the caller's token.
+# Only the three callers choose a loop. Each job narrows the caller's token.
 # Environment secrets stay on the main-only jobs that use them. A branch
 # can plan or request an owner-approved smoke test in agents-test.
 #
@@ -8,7 +8,7 @@ name: Automation worker
 # passes the ones below by name; a job here that names the environment
 # then gets that environment's value. One a caller leaves out is empty
 # here, with no error (run 51129037010: the agent started without its
-# token). coordinator_test.py's WorkflowTest keeps the three files in step.
+# token). coordinator_test.py's WorkflowTest keeps the files in step.
 on:
   workflow_call:
     secrets:
@@ -33,10 +33,10 @@ on:
         type: string
         default: ''
 
-# Both loops use the same Claude quota and state branch. Each
+# All loops use the same Claude quota and state branch. Each
 # caller runs its loop one run at a time. Decide and Record serialize
 # access to the log. Claude agents run side by side and count toward the
-# shared caps from Record, so the other loop can start one agent over a
+# shared caps from Record, so another loop can start one agent over a
 # cap.
 
 permissions: {}
@@ -46,7 +46,8 @@ jobs:
     name: Decide
     if: >-
       contains(fromJSON('["dry-run", "live"]'), inputs.mode) &&
-      (inputs.loop == 'review' || (inputs.loop == 'research' &&
+      (inputs.loop == 'review' || (contains(
+      fromJSON('["research", "self-improve"]'), inputs.loop) &&
       contains(fromJSON('["schedule", "workflow_run", "workflow_dispatch"]'),
       github.event_name)))
     concurrency:
@@ -85,6 +86,7 @@ jobs:
       judge_attempts: ${{ steps.plan.outputs.judge_attempts }}
       evals: ${{ steps.plan.outputs.evals }}
       waits_for_owner: ${{ steps.plan.outputs.waits_for_owner }}
+      wake: ${{ steps.plan.outputs.wake }}
       model: ${{ steps.plan.outputs.model }}
 
     steps:
@@ -166,15 +168,17 @@ jobs:
           --ref main -f "pr=${NUMBER}" -f "key=${KEY}"
           -f "attempts=${ATTEMPTS}"
 
-  # The evaluations prove an improve pull request's changes before its
-  # review, and check at the loop's LGTM that nothing got worse
-  # (improve_evals.py). This job only starts them and posts what they say
-  # so far; their own jobs hold the model's token.
+  # In the self-improve loop, the evaluations that prove an improve pull
+  # request's changes before its review, and check at the review loop's LGTM
+  # that nothing got worse (improve_evals.py). In the review loop, a small
+  # set for any other pull request that changes an agent's rules
+  # (rule_evals.py). This job only starts them and posts what they say so
+  # far; their own jobs hold the model's token.
   evals:
     name: Start and report the evaluations
     needs: decide
     if: >-
-      inputs.loop == 'review' && needs.decide.outputs.evals == 'true' &&
+      inputs.loop != 'research' && needs.decide.outputs.evals == 'true' &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -989,11 +993,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 autoloop/engine/design_progress.py --plan "${RUNNER_TEMP}/plan/plan.json" --line "${RUNNER_TEMP}/record/line.json"
-      - name: Go on with what else research owes
-        if: inputs.loop == 'research' && steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
+      - name: Go on with what else the loop owes
+        if: inputs.loop != 'review' && steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 autoloop/engine/restart.py now --plan "${RUNNER_TEMP}/plan/plan.json"
+      # Its proofs are to start (self-improve), or are in (review).
+      - name: Start the loop whose turn it is with an improvement
+        if: needs.decide.outputs.wake != '' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOOP: ${{ needs.decide.outputs.wake }}
+        run: python3 autoloop/engine/restart.py now --loop "${LOOP}"
       # GitHub's schedule alone would find the reset hours late.
       - name: Have the loop started again when the quota is back
         if: (steps.record.outputs.quota_back != '' || steps.record_2.outputs.quota_back != '') && github.ref == 'refs/heads/main'

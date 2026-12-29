@@ -9,6 +9,7 @@ import datetime
 import os
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(
     __file__))))
@@ -104,15 +105,31 @@ class RequestsTest(unittest.TestCase):
 
     def test_the_other_kinds_are_told_apart(self):
         runs = [asked("started by hand", 5), asked("design a", 6),
-                asked("improve the automation", 7), asked("goes on", 4),
+                asked("goes on", 4),
                 asked("the hourly check", 3),
                 asked("design old", 24 * 31),
                 {"id": 9, "display_title": "auto-research",
                  "created_at": at(2), "conclusion": "success"}]
-        self.assertEqual(self.open(runs), ["improve", "design:a", ""])
-        self.assertEqual(self.open(runs, [
-            row(1, action="improve", agent="auto-improve"), row(1)]),
-            ["design:a"])
+        self.assertEqual(self.open(runs), ["design:a", ""])
+        self.assertEqual(self.open(runs, [row(1)]), ["design:a"])
+        # An improvement answers none of them, also one of the older lines,
+        # which name the research loop.
+        for loop in ("research", "self-improve"):
+            self.assertEqual(self.open(runs, [row(
+                1, action="improve", agent="auto-improve", loop=loop)]),
+                ["design:a", ""])
+
+    def test_the_self_improve_loops_own_are_its_workflows(self):
+        log = [row(1), row(9, action="improve", loop="self-improve")]
+        with unittest.mock.patch.object(FakeRest, "get", autospec=True,
+                                        side_effect=FakeRest.get) as get:
+            found = owed.requests(
+                FakeRest([dict(asked("x", 5), display_title=
+                               "Self-improve loop: started by hand")], []),
+                "o/r", log, NOW, owed.SELF_IMPROVE)
+        self.assertIn("/workflows/self-improve.yml/runs?",
+                      get.call_args_list[0].args[1])
+        self.assertEqual(found, [""])
 
     def test_one_asked_twice_is_one(self):
         runs = [asked("design pub/sub", 5), asked("design Pub sub", 9)]
@@ -160,7 +177,7 @@ class LogTest(unittest.TestCase):
             self.assertEqual(owed.cut_short(log), ["design:a-b"])
         self.assertEqual(owed.cut_short([row(5, "refused")]), [""])
         self.assertEqual(owed.cut_short([row(5, "refused",
-                                             action="improve")]), ["improve"])
+                                             action="improve")]), [])
         for log in ([], [row(5, "failure")],
                     [row(5, "refused"), row(4, "success")]):
             self.assertEqual(owed.cut_short(log), [])

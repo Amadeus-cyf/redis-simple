@@ -344,7 +344,7 @@ def activity(rest, limit):
                        ideas=eval_idea.recorded(record.get("ideas")))
             if type(record.get("opened")) is int:
                 row["opened"] = record["opened"]
-        if record.get("loop") in ("research", "review"):
+        if record.get("loop") in ("research", "self-improve", "review"):
             row["loop"] = record["loop"]
         result.append(row)
     return result

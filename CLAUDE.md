@@ -803,8 +803,8 @@ Before committing, run the relevant build and tests.
 - GitHub's schedule is hours late, so a step that waits for the quota has
   `restart.py` start `resume.yml`, which sleeps until the reset and starts
   the loop again. It never calls Claude. No run passes work on in a message,
-  which red CI or a replaced run would lose: research finds what it owes on
-  every wake (`auto-research/owed.py`). A usage limit leaves the agent's
+  which red CI or a replaced run would lose: research and self-improve find
+  what they owe on every wake (`owed.py`). A usage limit leaves the agent's
   job green; any other failure must still fail it.
 - A fix, design or research agent (`unfinished.AGENTS`) that stops before
   it is done loses no work. The job keeps what it had not pushed, committed
@@ -973,22 +973,22 @@ Before committing, run the relevant build and tests.
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
   step.
-- Once a week the research loop improves the automation's agents. The
-  improvement is due from Sunday 01:00 in Tokyo until an agent takes it, on
-  whatever day that is, or when a research dispatch asks with `improve`. It
-  goes to the improve agent once
-  `autoloop/engine/self-improve/improve_step.py` finds room for it: no
+- Once a week the self-improve loop (`self-improve.yml`) improves the
+  automation's agents; research is for the server. The improvement is due
+  from Sunday 01:00 in Tokyo until an agent takes it, on whatever day that
+  is, or when the owner starts the workflow. It goes to the improve agent
+  once `autoloop/engine/self-improve/improve_step.py` finds room for it: no
   `improve/` pull request open or opened in the last six days, and green CI
-  on main. An open one that nothing moved for 72 hours
-  (a push, a post of the agents or the owner, an agent's run, the owner's
-  release), without the loop's LGTM, is stuck: the improve agent closes it
-  and takes its causes again. Hours in which Claude waited do not count. Its
-  evidence is what went wrong in the last two weeks
+  on main. An open one that nothing moved for 72 hours (a push, a post of
+  the agents or the owner, an agent's run, the owner's release), without the
+  loop's LGTM, is stuck: the improve agent closes it and takes its causes
+  again. Hours in which Claude waited do not count. Its evidence is what
+  went wrong in the last two weeks
   (failed or held runs, repeated usage limits, the owner's posts on
   driven pull requests, and driven ones closed unmerged), with the
   agents' notes for the owner and the pull requests merged by hand that
   changed the automation. It opens one draft pull request on an
-  `improve/` branch, in either loop's agents or what drives them
+  `improve/` branch, in any loop's agents or what drives them
   (definitions, briefs, skills, the scripts that plan and check their
   steps, and the model in `autoloop/engine/models.json`), with at
   most three changes, a commit each: fixes for causes it finds,
@@ -1064,8 +1064,8 @@ Before committing, run the relevant build and tests.
   sandbox or existing inputs, or the coordinator's caps, guardrails,
   check of it and brief for it (`improve_step.forbidden`, which
   `coordinator.pull_facts` applies at every step: one that does goes to
-  the owner). The variable `AUTO_IMPROVE` set to `off` leaves every turn
-  to research. Keep
+  the owner). The variable `AUTO_IMPROVE` set to `off` stops the
+  improvements. Keep
   `improve_step.ALLOWED`, `FORBIDDEN` and `GUARDS`,
   `coordinator.improve_brief`, and `auto-improve.md` in step.
 - Score a change to the review agent's instructions before merging it:

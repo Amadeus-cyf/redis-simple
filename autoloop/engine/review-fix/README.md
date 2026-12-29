@@ -1,6 +1,6 @@
 # PR review and fixes
 
-[Automation overview](../../README.md) · [Research](../auto-research/README.md) · [Operator guide](../../operations.md)
+[Automation overview](../../README.md) · [Research](../auto-research/README.md) · [Self-improve](../self-improve/README.md) · [Operator guide](../../operations.md)
 
 [auto-review-fix.yml](../../../.github/workflows/auto-review-fix.yml)
 handles existing PRs and CI failures. It can assign a review and a repair
@@ -27,8 +27,7 @@ research. Only the owner merges, except for
 - On a labeled PR, the fixer keeps the author's title, body and branch.
   It can merge the base into the branch, but never force-push, rebase or
   replace it. Closure requires a confirmed `no-gain` verdict.
-- A [weekly improvement](../auto-research/README.md#weekly-improvement)
-  PR is labeled like others, once its proofs mark it ready. Before that the
+- A [self-improve](../self-improve/README.md) PR is labeled like others, once its proofs mark it ready. Before that the
   loop only merges its base into it. One that changes what it may not goes
   to the owner before any agent's next step.
 - **CI-only exception.** An unlabeled same-repository PR may receive a

@@ -38,27 +38,28 @@ A run's rules (README.md, "Coordinator"):
   owner until the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
   judges the automation (PROTECTED). One that does goes to the owner.
-- Owed: a research run that the owner did not dispatch does what is still
-  owed (owed.py), whatever ended the runs that were to do it. An ordinary
-  turn becomes due on Sunday, Tuesday, and Thursday at 01:00 Asia/Tokyo, and
-  stays due until an agent takes it.
-- Improvement: from Sunday, or for a research dispatch with `improve`, a
-  turn goes to the improve agent when a week's improvement is due
-  (improve_step.py): one pull request on an improve/ branch that
-  improves the agents and what drives them, from either loop's recent
+- Owed: a run of the research or the self-improve loop that the owner did
+  not dispatch does what is still owed (owed.py), whatever ended the runs
+  that were to do it. An ordinary research turn becomes due on Sunday,
+  Tuesday, and Thursday at 01:00 Asia/Tokyo, and stays due until an agent
+  takes it.
+- Improvement: the self-improve loop has the improve agent open one pull
+  request a week, due from Sunday (improve_step.py), on an improve/ branch:
+  it improves the agents and what drives them, from every loop's recent
   runs, Anthropic's and OpenAI's latest agent guidance, and newer models.
-  Otherwise the turn is research's.
 - Model judge: a live review run on main also picks at most one change to
   the agents for change-eval.yml to grade (change_judge.py), which the
   worker's judge job starts. It waits while Claude waits. The fix agent
   answers what it flags.
-- Evaluations: such a run also starts an improve pull request's
+- Evaluations: a self-improve run also starts an improve pull request's
   evaluations (improve_evals.py), through the worker's evals job: on its
   draft, before any review, the ones that prove its changes, and at the
   review loop's LGTM those of each definition it changes against main's.
-  They wait while Claude waits. The `settle` step has the fix agent revert
-  the changes they do not support. Any other pull request that changes an
-  agent's rules gets a small set of its tasks (rule_evals.py).
+  They wait while Claude waits. The review loop's `settle` step has the fix
+  agent revert the changes they do not support. Each of the two loops starts
+  the other when that pull request is the other's to move. Any other pull
+  request that changes an agent's rules gets a small set of its tasks
+  (rule_evals.py).
 
 Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
@@ -170,7 +171,7 @@ AGENTS = {
 CODE_AGENTS = frozenset({"auto-research", "auto-improve", "auto-fix",
                          designs.AGENT})
 REVIEW_AGENTS = frozenset({"auto-review", designs.REVIEWER})
-# The research loop's steps open new pull requests: research, the design of
+# These steps open new pull requests: research, the design of
 # a large feature (designs.py), or the week's improvement to the automation
 # (improve_step.py).
 RESEARCH_ACTIONS = frozenset(
@@ -189,6 +190,7 @@ ALL_STEPS = 100
 # the implementation evaluation's snapshots still have.
 PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
              ".github/workflows/auto-research.yml",
+             ".github/workflows/self-improve.yml",
              ".github/workflows/auto-review-fix.yml",
              ".github/workflows/auto-loop.yml",
              ".github/workflows/automation.yml",
@@ -379,7 +381,8 @@ HARD_RULES = """\
   reason.
 - An `auto/` pull request never changes what decides, runs, or judges this
   automation: `.claude/agents/`, `autoloop/` (formerly `.claude/automation/`),
-  `.github/workflows/auto-research.yml`, `.github/workflows/auto-review-fix.yml`,
+  `.github/workflows/auto-research.yml`, `.github/workflows/self-improve.yml`,
+  `.github/workflows/auto-review-fix.yml`,
   `.github/workflows/edit-eval.yml`, `.github/workflows/change-eval.yml`,
   `.github/workflows/review-eval.yml`,
   `.github/workflows/implementation-eval.yml`,
@@ -574,6 +577,7 @@ def scheduled_due(now, log):
             if record.get("kind") == "scheduled" and
             record.get("loop") != "review" and
             record.get("agent") and
+            record.get("action") != "improve" and
             not designs.requested(record.get("asked")) and
             parse_time(record["time"]) >= since]
     return (all(record.get("outcome") in RETRIED for record in rows) and
@@ -591,9 +595,10 @@ def run_kind(now, event, requested, log, loop=None):
         if requested == "smoke" and event == "workflow_dispatch":
             return "smoke"
         return "hourly" if event == "schedule" else "event"
-    if loop == "research":
-        return ("scheduled" if asks(event, requested) or
-                scheduled_due(now, log) else "hourly")
+    if loop in owed.WORKFLOWS:
+        due = (improve_step.due(log, now) if loop == owed.SELF_IMPROVE else
+               scheduled_due(now, log))
+        return "scheduled" if asks(event, requested) or due else "hourly"
     if requested in ("scheduled", "smoke"):
         return requested
     if event == "schedule":
@@ -602,8 +607,8 @@ def run_kind(now, event, requested, log, loop=None):
 
 
 def asks(event, requested):
-    """Whether a run of the research loop is the owner's dispatch, which
-    names its work. restart.py's (`resume`) only wakes the loop."""
+    """Whether a run of a loop that opens new work is the owner's dispatch,
+    which names it. restart.py's (`resume`) only wakes the loop."""
     return event == "workflow_dispatch" and requested != "resume"
 
 
@@ -614,7 +619,8 @@ def in_loop(step, loop):
         return True
     if loop == "review":
         return action in EVENT_ACTIONS
-    return (loop == "research" and action in RESEARCH_ACTIONS and
+    return (loop in owed.WORKFLOWS and action in RESEARCH_ACTIONS and
+            (action == "improve") == (loop == owed.SELF_IMPROVE) and
             step.get("pr") is None and not any(step.get(field) for field in
             ("dispatch", "fix_branch", "main_ci", "failure", "merge", "branch")))
 
@@ -1085,13 +1091,14 @@ to change the automation, so the hard rule that an `auto/` pull request
 never changes what decides, runs, or judges it does not apply. These do:
 - Open at most one pull request, a draft, with at most
   {improve_evals.CHANGES} changes: fixes for the costliest causes in the
-  decision's `evidence`, in either loop, a practice from the guidance, or
+  decision's `evidence`, in any loop, a practice from the guidance, or
   a newer model. Each is one commit with its proof. Stop after opening it,
-  and leave it a draft: the review loop runs the proofs, has what they do
-  not show reverted, and marks it ready. Never review, repair, close, or
-  otherwise change an existing pull request, with one exception: first
-  close each one the decision lists as `stuck`, with a comment that says
-  why (its `why`) and that this turn takes its causes again.
+  and leave it a draft: the proofs run next, and the review loop has what
+  they do not show reverted, and marks it ready. Never review, repair,
+  close, or otherwise change an existing pull request, with one
+  exception: first close each one the decision lists as `stuck`, with a
+  comment that says why (its `why`) and that this turn takes its causes
+  again.
 - Name what each commit is for. Guidance (`Kind: agent knowledge`) goes
   in an agent's definition, with a task main fails: without that proof the
   loop reverts it, wherever it is.
@@ -1134,8 +1141,9 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
                    agent_for(decision) != plan_["agent"]
                    or not in_loop(decision, plan_.get("loop"))):
         raise ValueError("the assigned agent or loop does not match the step")
-    caller = {"research": "`auto-research.yml`", "review": "`auto-review-fix.yml`"}.get(
-        plan_.get("loop"), "the coordinator")
+    caller = {"review": "auto-review-fix.yml", **owed.WORKFLOWS}.get(
+        plan_.get("loop"))
+    caller = f"`{caller}`" if caller else "the coordinator"
     attribution = "\n".join(f"  {line}" for line in ATTRIBUTION)
     # The review agent never commits, and reads no ledger.
     push = "- Push nothing: this step needs no commit."
@@ -1252,7 +1260,7 @@ def rejection_evidence(plan_, report):
     measured experiment, or an improvement that found nothing in its
     evidence still to change or a design turn that found no feature worth
     one, with what it checked as ledger lines."""
-    if (plan_.get("loop") == "research" and
+    if (plan_.get("loop") in owed.WORKFLOWS and
             plan_.get("action") in ("improve", "design") and
             plan_.get("agent") == AGENTS[plan_["action"]] and
             plan_.get("pr") is None and
@@ -1358,7 +1366,7 @@ def log_line(plan_, outcome, *, run, report, after):
         "agent", "dispatch", "why", "needs_owner")}
     if plan_.get("loop"):
         line["loop"] = plan_["loop"]
-        if plan_["loop"] == "research":
+        if plan_["loop"] in owed.WORKFLOWS:
             line["asked"] = plan_.get("hint", "")
             if plan_["action"] == "none":
                 line["research_wait"] = True
@@ -1434,8 +1442,9 @@ def should_chain(plan_, outcome, after_decision):
     the next fire. A step relayed (relay) always starts one."""
     if outcome in GOES_ON:
         return plan_["mode"] == "live"
-    if plan_.get("loop") == "research":
-        # What else is owed. After a failure the next event or hour asks.
+    if plan_.get("loop") in owed.WORKFLOWS:
+        # What else is owed, such as an improvement's proofs. After a
+        # failure the next event or hour asks.
         return plan_["mode"] == "live" and outcome in COMPLETED
     if plan_.get("relayed"):
         return plan_["mode"] == "live"
@@ -1648,7 +1657,7 @@ TRANSCRIPT_BYTES = 32 * 1024 * 1024
 def transcript(rest, run, slot, repository=REPOSITORY):
     """The events of the transcript that agent `slot` of workflow run `run`
     uploaded (automation.yml names them `transcript` and `transcript-2`,
-    for either loop), or None."""
+    for every loop), or None."""
     name = "transcript" if slot == 1 else f"transcript-{slot}"
     try:
         artifacts = rest.get_all(
@@ -1738,8 +1747,6 @@ def summary_markdown(plan_, outcome=None, line=None):
     if plan_.get("retry"):
         rows.append(("Released", f"#{plan_['retry']}'s hold (retry): its "
                      "step's tries count from this run"))
-    if plan_.get("improve_why"):
-        rows.append(("Improvement", plan_["improve_why"]))
     if plan_.get("judge"):
         judge = plan_["judge"]
         rows.append(("Model judge", f"grades #{judge['pr']} (change "
@@ -1764,7 +1771,8 @@ def summary_markdown(plan_, outcome=None, line=None):
         rows.append(("Next step", line["next"]))
     table = "\n".join(f"| {name} | {str(value).replace('|', '/')} |"
                       for name, value in rows)
-    title = "Auto-review and fix" if plan_.get("loop") == "review" else "Auto-research"
+    title = {"review": "Auto-review and fix", owed.SELF_IMPROVE:
+             "Self-improve"}.get(plan_.get("loop"), "Auto-research")
     return f"### {title}\n\n| | |\n| --- | --- |\n{table}\n"
 
 
@@ -2029,7 +2037,7 @@ def plan_second(steps, first_step, first, *, kind, env, log, now):
     """The other agent's plan and step, or None: beside the run's first
     plan `first`, on another pull request, counted with it against the
     day's caps, and only when it may start an agent."""
-    if (first.get("loop") == "research" or
+    if (first.get("loop") in owed.WORKFLOWS or
             not first["agent"] or first["agent"] == "smoke" or
             first.get("dispatch") or env["mode"] == "off"):
         return None
@@ -2183,28 +2191,19 @@ def research_turns(env, log, now):
     a design goes on, one reason a design, and the names of the designs that
     the owner asked for and no agent has answered. The owner's dispatch has
     named its own. Any other run looks for all that is owed, so that nothing
-    is lost with the run that was to do it. While the owner has AUTO_IMPROVE
-    off, nothing asks for an improvement, their own requests included."""
-    off = os.environ.get("AUTO_IMPROVE", "") == "off"
-
+    is lost with the run that was to do it."""
     def each(*hints):
         found = {}
         for hint in hints:
-            if not (off and hint == owed.IMPROVE):
-                found.setdefault(owed.name_of(hint), hint)
+            found.setdefault(owed.name_of(hint), hint)
         return list(found.values())
 
     def named(hints):
         return {owed.name_of(hint) for hint in hints
                 if designs.requested(hint)}
 
-    improve = [owed.IMPROVE] if improve_step.due(log, now) else []
     if asks(env["event"], env["requested"]):
-        hint = env["hint"]
-        if hint == owed.IMPROVE:
-            return each(hint, owed.TURN), [], set()
-        return (each(hint) if hint else each(*improve, owed.TURN)), [], (
-            named([hint]))
+        return [env["hint"]], [], named([env["hint"]])
     rest, asked, found = Rest(), [], {}
     try:
         asked = owed.requests(rest, REPOSITORY, log, now)
@@ -2215,19 +2214,37 @@ def research_turns(env, log, now):
     # has its turn while a phase's pull request is open: one at a time is.
     return each(*owed.cut_short(log), *asked,
                 *([f"design:{found['phase']['design']}"]
-                  if found.get("phase") else []), *improve,
+                  if found.get("phase") else []),
                 *([owed.TURN] if scheduled_due(now, log) else [])), (
                     found.get("held", [])), named(asked)
 
 
-def research_steps(hint, decisions, everything, log, now):
+def improvement(env, kind, everything, log, now):
+    """The step of a self-improve run: the week's improvement when it is due
+    or the owner asks for one (improve_step.py), else why there is none."""
+    def none(why):
+        return {"action": "none", "pr": None, "reason": why}
+    if env["mode"] == "off":
+        return none("the automation is off")
+    if os.environ.get("AUTO_IMPROVE", "") == "off":
+        return none("off (the AUTO_IMPROVE variable)")
+    rest = Rest()
+    if kind != "scheduled":
+        try:
+            if not owed.requests(rest, REPOSITORY, log, now,
+                                 owed.SELF_IMPROVE):
+                return none("this week's improvement is done")
+        except (RestError, KeyError, TypeError, ValueError) as error:
+            return none(f"GitHub could not say what was asked: {error}")
+    # From the live agents' log on main.
+    step, why = improve_step.pending(
+        rest, own_log(everything, "live", "main"), now)
+    return step or none(why)
+
+
+def research_steps(hint, decisions, log, now):
     """(The steps of the research turn that `hint` asks for, whether
     next_step.py failed). `decisions` gives next_decisions()'s answer."""
-    if hint == owed.IMPROVE:
-        # From the live agents' log on main.
-        step, why = improve_step.pending(
-            Rest(), own_log(everything, "live", "main"), now)
-        return [step or {"action": "none", "reason": why}], False
     steps, failed = decisions()
     steps = [step for step in steps if in_loop(step, "research")] or [
         {"action": "none", "reason": "no eligible step in this loop"}]
@@ -2237,27 +2254,24 @@ def research_steps(hint, decisions, everything, log, now):
     return steps, failed
 
 
-def first_that_starts(turns, decisions, everything, log, now, main):
+def first_that_starts(turns, decisions, log, now, main):
     """(The hint of the first of `turns` whose step can start, its steps,
-    whether next_step.py failed, why the improvement among them waits or
-    starts, or ""). One that waits, or that STEP_ATTEMPTS agents left where
-    it was, holds up no other: the next run finds it again. When none can
-    start, it is the first that agents left, which plan() hands to the
-    owner, or else the most urgent one, with the reason of each. What holds
-    back every agent, such as the quota, is plan()'s to say."""
-    waits, first, left, improve_why = {}, None, None, ""
+    whether next_step.py failed). One that waits, or that STEP_ATTEMPTS agents
+    left where it was, holds up no other: the next run finds it again. When
+    none can start, it is the first that agents left, which plan() hands to
+    the owner, or else the most urgent one, with the reason of each. What
+    holds back every agent, such as the quota, is plan()'s to say."""
+    waits, first, left = {}, None, None
     for hint in turns:
-        steps, failed = research_steps(hint, decisions, everything, log, now)
+        steps, failed = research_steps(hint, decisions, log, now)
         step = steps[0]
         stalled = tries(log, step_key(step["action"], step.get("pr"), main),
                         step["action"], hint)
         why = (f"{stalled} agents left it where it was"
                if stalled >= STEP_ATTEMPTS else step.get("reason", ""))
-        if hint == owed.IMPROVE:
-            improve_why = why
         if failed or (step["action"] != "none" and
                       stalled < STEP_ATTEMPTS):
-            return hint, steps, failed, improve_why
+            return hint, steps, failed
         first = first or (hint, step)
         if stalled >= STEP_ATTEMPTS:
             left = left or (hint, step)
@@ -2265,7 +2279,7 @@ def first_that_starts(turns, decisions, everything, log, now, main):
     hint, step = left or first
     return hint, [dict(step, reason="; ".join(
         f"{', '.join(names)}: {why}" for why, names in waits.items()))
-        ], False, improve_why
+        ], False
 
 
 def command_decide(arguments, now=None):
@@ -2281,10 +2295,12 @@ def command_decide(arguments, now=None):
         mode = "dry-run"
     log = own_log(everything, mode, env["ref"])
     loop = os.environ.get("AUTOMATION_LOOP")
-    if loop not in (None, "research", "review"):
+    if loop not in (None, "review", *owed.WORKFLOWS):
         raise ValueError("unknown automation loop")
-    research = loop == "research"
-    if research:
+    # Whether this loop opens new work: it then drives no pull request.
+    opens = loop in owed.WORKFLOWS
+    improving = loop == owed.SELF_IMPROVE
+    if opens:
         env.update(retry=None, retry_text="")
     kind = run_kind(now, env["event"], env["requested"], log, loop)
     retry, refuse = env["retry"], None
@@ -2299,29 +2315,31 @@ def command_decide(arguments, now=None):
     # Without a retry input, main's runs honor the label. A branch's run
     # keeps a log of its own, so it leaves the label for main's.
     label = None
-    if (not research and retry is None and refuse is None and env["mode"] != "off" and
-            kind != "smoke" and env["ref"] == "main"):
+    if (not opens and retry is None and refuse is None and
+            env["mode"] != "off" and kind != "smoke" and
+            env["ref"] == "main"):
         try:
             label = labeled_retry(Rest(), REPOSITORY)
         except (RestError, KeyError, TypeError):
             label = None
         retry = label
     upstream = None
-    if (kind == "scheduled" and env["mode"] != "off" and not research and
+    if (kind == "scheduled" and env["mode"] != "off" and not opens and
             not arguments.decision):
         upstream = upstream_check(arguments.out)
     retried = [{"retry": retry}] if retry else []
-    skip = [] if research else held_prs(log + retried)
-    # Why the week's improvement did not go first (improve_step.py), and why
-    # an approved design waits for the owner.
-    improve_why, waits_for_owner, by_name = "", [], set()
+    skip = [] if opens else held_prs(log + retried)
+    # Why an approved design waits for the owner, and those they asked for by
+    # name (research_turns).
+    waits_for_owner, by_name = [], set()
     current_main = main_sha()
-    if research:
+    if improving:
+        steps, failed = [improvement(env, kind, everything, log, now)], False
+        kind = "hourly" if steps[0]["action"] == "none" else "scheduled"
+    elif opens:
         turns = []
         if env["mode"] != "off":
             turns, waits_for_owner, by_name = research_turns(env, log, now)
-            if os.environ.get("AUTO_IMPROVE", "") == "off":
-                improve_why = "off (the AUTO_IMPROVE variable)"
         kind = "scheduled" if turns else "hourly"
         steps, failed = [{"action": "none", "reason": "no research turn due" +
                           (f"; designs: {'; '.join(waits_for_owner)}"
@@ -2331,9 +2349,8 @@ def command_decide(arguments, now=None):
         decisions = functools.cache(lambda: next_decisions(
             upstream, arguments.decision, loop=loop))
         if turns:
-            env["hint"], steps, failed, why = first_that_starts(
-                turns, decisions, everything, log, now, current_main)
-            improve_why = why or improve_why
+            env["hint"], steps, failed = first_that_starts(
+                turns, decisions, log, now, current_main)
     else:
         # The pull request that goes first may be behind any number of others.
         steps, failed = next_decisions(
@@ -2361,19 +2378,20 @@ def command_decide(arguments, now=None):
             # request stays held, if it was.
             retry = label = None
             skip = held_prs(log)
-    if (research and env["ref"] == "main" and
+    if (opens and env["ref"] == "main" and
             steps[0].get("research_base", current_main) != current_main):
         steps = [{"action": "none", "reason": "main moved since this run started"}]
     # The live agents' transcripts on main hold the reading, so a dry run
     # and a branch's run plan as main's live run would.
     weekly = functools.cache(lambda: weekly_reading(
         Rest(), own_log(everything, "live", "main"), now))
-    # On main's live review runs, the evaluations prove an improve pull
-    # request's changes, and what they say of it comes before the loop's
-    # other steps (improve_evals.py).
-    beside = (loop == "review" and env["mode"] == "live" and
+    # The evaluations prove an improve pull request's changes
+    # (improve_evals.py). The self-improve loop starts them, on main's live
+    # runs. In the review loop, what they say of it comes before the other
+    # steps.
+    beside = ((improving or loop == "review") and env["mode"] == "live" and
               env["ref"] == "main" and kind != "smoke")
-    evals, evals_why, paused = None, "", False
+    evals, evals_why, paused, wake = None, "", False, ""
     if beside and os.environ.get("IMPROVE_EVALS", "") != "off":
         released = {row["retry"]: parse_time(row["time"])
                     for row in log if row.get("retry")}
@@ -2385,9 +2403,19 @@ def command_decide(arguments, now=None):
             hidden=os.environ.get("HIDDEN_CHECK", "") == "on")
         settle = (evals or {}).pop("step", None)
         holds = (evals or {}).pop("holds", False)
-        paused = bool((evals or {}).pop("waits", None))
+        waits = (evals or {}).pop("waits", None)
         if evals and not evals["pr"]:
             evals = None                       # GitHub could not say
+        # The loop whose turn it is with that pull request, when it is not
+        # this one's. At most one of the two holds, so neither wakes the
+        # other in turns.
+        start = bool(evals and evals["start"])
+        if improving:
+            wake = "review" if settle and not start else ""
+            settle, holds, paused = None, False, bool(waits)
+        else:
+            wake = owed.SELF_IMPROVE if start else ""
+            evals = None
         if holds and not failed:
             # The proofs come before its reviews and fixes, but not before
             # a merge of main: a conflict stops the CI they wait for.
@@ -2431,8 +2459,8 @@ def command_decide(arguments, now=None):
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse, weekly=weekly,
-                  hint=env["hint"] if research else None,
-                  asked=research and owed.name_of(env["hint"]) in by_name)
+                  hint=env["hint"] if opens and not improving else None,
+                  asked=owed.name_of(env["hint"]) in by_name)
     paused = paused or bool(result.get("paused"))
     # A paused agent cannot use slot one, the only slot that dispatches
     # benchmarks. Consider the other due steps with all normal checks.
@@ -2463,13 +2491,13 @@ def command_decide(arguments, now=None):
     result["hint"] = env["hint"][:300]
     if waits_for_owner:
         result["waits_for_owner"] = waits_for_owner
-    if improve_why:
-        result["improve_why"] = improve_why
+    if wake:
+        result["wake"] = wake
     result["retry_label"] = label
     result["capped"] = waiting
     result["notify"] = bool(first_notice(result, log))
     result["streak"] = failure_streak(log)[-10:]
-    result["notice_pending"] = (None if research or result["notify"] or
+    result["notice_pending"] = (None if opens or result["notify"] or
                                 env["mode"] == "off" else unsent_notice(log))
     second = None if failed else plan_second(
         steps, decision, result, kind=kind, env=env, log=log, now=now)
@@ -2493,13 +2521,14 @@ def command_decide(arguments, now=None):
     if beside:
         if evals_why:
             result["evals"], result["evals_why"] = evals, evals_why
+    if beside and not improving:
         if os.environ.get("CHANGE_JUDGE", "") != "off":
             result["judge"], result["judge_why"], judge_back = (
                 change_judge.pending(
                     Rest(), now, limit=limit_waits(log, now),
                     pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO))
         # And a small evaluation may measure its change to an agent's rules.
-        if not evals and os.environ.get("IMPROVE_EVALS", "") != "off":
+        if os.environ.get("IMPROVE_EVALS", "") != "off":
             evals, why = rule_evals.pending(
                 Rest(), now, limit=limit_waits(log, now),
                 pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO)
@@ -2579,6 +2608,7 @@ def command_decide(arguments, now=None):
     # One line for each design: the Record job opens an issue for each.
     write_output("waits_for_owner",
                  "\n".join(result.get("waits_for_owner", [])))
+    write_output("wake", result.get("wake", ""))
     write_output("model", models.live())
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     plan_2 = second[0] if second else None
@@ -2603,8 +2633,8 @@ def command_record(arguments):
     ran = runs_agent(plan_) and (plan_["mode"] == "live" or
                                         plan_["agent"] == "smoke")
     after_decision, after_key = None, None
-    if ran and plan_.get("loop") == "research":
-        # Research ends at handoff. Do not plan a review or dispatch a fix.
+    if ran and plan_.get("loop") in owed.WORKFLOWS:
+        # New work ends at handoff. Do not plan a review or dispatch a fix.
         after_key = opened_key(Rest(), plan_)
     elif ran and plan_["action"] == "settle":
         try:

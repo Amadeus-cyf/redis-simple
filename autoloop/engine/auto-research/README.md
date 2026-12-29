@@ -1,6 +1,6 @@
 # Auto-research
 
-[Automation overview](../../README.md) · [Review and fix](../review-fix/README.md) · [Operator guide](../../operations.md)
+[Automation overview](../../README.md) · [Review and fix](../review-fix/README.md) · [Self-improve](../self-improve/README.md) · [Operator guide](../../operations.md)
 
 [auto-research.yml](../../../.github/workflows/auto-research.yml) assigns
 one step to [auto-research](../../../.claude/agents/auto-research.md). The agent
@@ -99,13 +99,12 @@ history. Three stalls on the same step still trigger a hold. See
 
 No run hands its work to the next one, since a message is lost with the run
 that carries it. Each run works out what is owed from GitHub, `main` and the
-run log ([owed.py](owed.py)), and takes the first that can start:
+run log ([owed.py](../owed.py)), and takes the first that can start:
 
 1. What the last run left half done, with its saved work.
 2. The owner's dispatches that no agent has answered, for 30 days.
 3. The next phase of an approved design.
-4. [The week's improvement](#weekly-improvement).
-5. The newest turn of the schedule.
+4. The newest turn of the schedule.
 
 - **Nothing is lost** to red CI, a usage limit, the day's failure limit, an
   error of GitHub's or a cancelled wait: the work is still owed at the next
@@ -194,48 +193,6 @@ gh workflow run auto-research.yml -f design=replication
 ```
 
 Preview the next phase with `python3 autoloop/engine/designs.py next`.
-
-## Weekly improvement
-
-From Sunday 01:00 Tokyo time, [auto-improve](../../../.claude/agents/auto-improve.md)
-takes the first turn that
-[improve_step.py](../self-improve/improve_step.py) finds room for. A dispatch with `improve` asks for one any day.
-
-- **Due:** no `improve/` PR is open or was opened in the last six days,
-  and main's CI passed on its head.
-- **A stuck PR:** one without the LGTM that nothing moved for 72 hours: no
-  push, no post of the agents or the owner, no agent's run on it, no release
-  by the owner. The improve agent closes it with a comment and takes its
-  causes first. Hours in which Claude waited (a usage limit, the week's
-  pace) do not count.
-- **What went wrong:** failed or held runs, repeated usage limits, the
-  owner's posts on driven PRs, and driven PRs closed unmerged, over 14
-  days. The agents' notes for the owner and the PRs merged by hand come
-  with it.
-- **Aim:** better agents in both loops (research, review, fix, and the
-  reviewers beside them), through their definitions, briefs and scripts.
-- **The PR:** a draft on an `improve/` branch with at most three changes,
-  a commit each. Its title and labels name why: `run issue`,
-  `agent knowledge`, `model`.
-- **Guidance:** what Anthropic's and OpenAI's latest agent posts show the
-  agents lack, each change citing its post (`improve_step.GUIDANCE`).
-- **Models:** a newer Claude model, by changing [models.json](../models.json).
-- **Proof:** real runs decide which changes stay, before the review and
-  again after it: [Proving an improvement](../../README.md#proving-an-improvement).
-- **Real runs:** the next turns check each merged one's causes against
-  the runs since its merge whose agent did its work: `held`, `recurred`
-  (first in line), `too early`.
-- **Nothing left to change:** the turn completes as `rejected`, with a
-  ledger line per cause, one for the guidance and one for the models. The
-  next turn's brief carries those lines.
-- **Limits and the off switch:** [Safeguards](../../operations.md#safeguards).
-
-```sh
-log=$(mktemp)
-git fetch origin auto-research-state && git show FETCH_HEAD:runs.jsonl > "$log"
-python3 autoloop/engine/self-improve/improve_step.py pending --log "$log"
-python3 autoloop/engine/self-improve/improve_evals.py pending
-```
 
 ## Evaluating the research agent
 

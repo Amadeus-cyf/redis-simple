@@ -2,22 +2,21 @@
 """The weekly improve step: whether it is due, what it works from, and
 what its pull request may not change.
 
-Once a week the research loop can spend its turn on the automation
+Once a week the self-improve loop (self-improve.yml) works on the automation
 itself. From Sunday 01:00 in Tokyo until an agent takes it, on whatever day
-that is, or for a research dispatch with `improve`, the improve agent
+that is, or when the owner starts that workflow, the improve agent
 (.claude/agents/auto-improve.md) improves the agents (the research agent,
 the review and fix agents, and those beside them) and what drives them, in
 one pull request on an improve/ branch: it fixes every cause of what went
-wrong in either loop's runs of the last WINDOW; it adopts what
-Anthropic's and OpenAI's latest agent guidance shows they lack (GUIDANCE);
-and it moves them to a newer model (models.json). Each change that needs a
-proof names the test or the evaluation task that main fails. The pull
-request stays a draft until those have run: what they do not prove is
-reverted (improve_evals.py, improve_units.py). Then the review loop reviews
-and fixes it like any pull request labeled auto-loop, the model judge grades it
-(change_judge.py), the evaluations check at the loop's LGTM that nothing
-got worse, and the owner merges it or not. When the step is not due or
-cannot start, the turn is research's.
+wrong in any loop's runs of the last WINDOW; it adopts what Anthropic's and
+OpenAI's latest agent guidance shows they lack (GUIDANCE); and it moves them
+to a newer model (models.json). Each change that needs a proof names the
+test or the evaluation task that main fails. The pull request stays a draft
+until those have run: what they do not prove is reverted (improve_evals.py,
+improve_units.py). Then the review loop reviews and fixes it like any pull
+request labeled auto-loop, the model judge grades it (change_judge.py), the
+evaluations check at the loop's LGTM that nothing got worse, and the owner
+merges it or not.
 
 due() says whether the week's step is still to be done, and owed.py whether
 a dispatch still asks for one. pending() says whether it can start. Both of
@@ -151,7 +150,7 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              "autoloop/engine/merge_phase.py",
              "autoloop/engine/models.py",
              "autoloop/engine/restart.py",
-             "autoloop/engine/auto-research/owed.py",
+             "autoloop/engine/owed.py",
              loop_paths.PROJECT_PATH + "project.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.
@@ -490,9 +489,8 @@ def due(log, now):
     since = now.astimezone(TOKYO).replace(minute=0, second=0, microsecond=0)
     while (since.weekday(), since.hour) != (WEEKDAY, FROM_HOUR):
         since -= datetime.timedelta(hours=1)
-    return not owed.done([row for row in owed.runs_of(log)
-                          if row["action"] == "improve" and
-                          owed.moment(row["time"]) >= since])
+    return not owed.done([row for row in owed.runs_of(log, owed.SELF_IMPROVE)
+                          if owed.moment(row["time"]) >= since])
 
 
 def pending(rest, log, now, repository=REPOSITORY):

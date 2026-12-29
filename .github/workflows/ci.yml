@@ -528,7 +528,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Start both loops once this run has ended
+      - name: Start the loops once this run has ended
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

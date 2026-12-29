@@ -22,7 +22,7 @@ to count an optimization gain.
 Profiling and idea scoring (`hot_functions.py`, `eval_idea.py`) and every
 evaluation's tasks are in `autoloop/redis/`. The scorers are in
 `autoloop/engine/`: planted slowdowns in `auto-research/`, reviews and CI
-repairs in `review-fix/`. For routing changes, test both loops and review
+repairs in `review-fix/`. For routing changes, test every loop and review
 publication.
 
 ```sh

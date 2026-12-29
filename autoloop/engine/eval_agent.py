@@ -133,7 +133,7 @@ def costs(pulls, activity, rates):
                 lines.append(f"| {label} | {successes}/{len(rows)} |")
     if any(r.get("loop") for r in activity):
         lines += ["", "| Loop | Completed steps |", "| --- | ---: |"]
-        for loop in ("research", "review", "unclassified"):
+        for loop in ("research", "self-improve", "review", "unclassified"):
             rows = [r for r in activity if r.get("loop", "unclassified") == loop]
             if rows:
                 successes = sum(r["outcome"] in coordinator.COMPLETED for r in rows)

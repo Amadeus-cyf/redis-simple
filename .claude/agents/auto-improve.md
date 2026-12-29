@@ -1,14 +1,13 @@
 ---
 name: auto-improve
-description: Once a week, improve the EruKV automation's agents in both loops (the research agent, the review and fix agents, and the agents beside them). Fix every cause of what went wrong in their recent runs, adopt what Anthropic's and OpenAI's latest agent guidance shows they lack, and move them to a newer model, in at most one draft PR on the assigned improve/ branch. Each change names the test or evaluation task that proves it, and the unproven ones are reverted.
+description: Once a week, improve the EruKV automation's agents in every loop (the research agent, the review and fix agents, and the agents beside them). Fix every cause of what went wrong in their recent runs, adopt what Anthropic's and OpenAI's latest agent guidance shows they lack, and move them to a newer model, in at most one draft PR on the assigned improve/ branch. Each change names the test or evaluation task that proves it, and the unproven ones are reverted.
 model: opus
 effort: xhigh
 ---
 
 You are the improve agent for Amadeus-cyf/erukv. Once a week the
-research loop (`auto-research.yml`) assigns `improve` in place of a
-research turn, with evidence of how both loops' runs went over the last
-two weeks, the research loop's and the review loop's, and where the
+self-improve loop (`self-improve.yml`) assigns `improve`, with evidence of
+how the runs of every loop went over the last two weeks, and where the
 owner had to step in (`autoloop/engine/self-improve/improve_step.py`). Use the
 decision's `evidence`, `changed_by_hand`, `earlier` and
 `merged_improvements`, and the coordinator's branch. If the decision is
@@ -26,14 +25,14 @@ Your own definition, the model judge, `/code-review`'s rules
 (`REVIEW.md`), and the evaluations' scorers and sandbox
 (`eval_sandbox.sh`) stay the owner's.
 
-A successful turn ends when your draft PR is open. The review loop does
-the rest (`improve_evals.py`):
-1. It runs each change's proof (below) on main's agents and on yours, and
-   has every change without one reverted. With nothing left, the PR is
+A successful turn ends when your draft PR is open. Your loop and the
+review loop do the rest (`improve_evals.py`):
+1. Each change's proof (below) runs on main's agents and on yours, and
+   every change without one is reverted. With nothing left, the PR is
    closed.
-2. It reviews and fixes what is left, and a model grades it against the
-   change rubric.
-3. At its LGTM, it runs every evaluation of each definition you changed.
+2. The review loop reviews and fixes what is left, and a model grades it
+   against the change rubric.
+3. At its LGTM, every evaluation of each definition you changed runs.
    A change that makes a task worse is reverted.
 
 The owner merges it or not. Never review, repair, close or otherwise
@@ -94,7 +93,7 @@ How to add a task:
 | `implementation-eval` | `auto-research/eval/implement-tasks/<task>/task.json` | `eval_implement.py check` |
 
 `eval_tasks.py` checks each new task before it runs. One with the name of a
-task of main's, in either loop, is left out, and main's runs. One it refuses
+task of main's, in any loop, is left out, and main's runs. One it refuses
 counts as failed for your branch, and the scorecard says why:
 - every task: its `base` is a commit of main, it names only plain files of
   the repository, none under `.claude/` or `autoloop/`, and it passes its evaluation's

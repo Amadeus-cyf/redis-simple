@@ -8,13 +8,15 @@ reset. Record asks this script for the next run instead:
 
   now    after a run whose work was saved because GitHub refused its token
          or a push, or because its time was over (coordinator.GOES_ON), and
-         after a research turn, since more may be owed: starts the loop.
+         after a turn that opens new work, since more may be owed: starts
+         the loop. The review and the self-improve loop also start each
+         other when an improvement is the other's to move.
   later  while the quota makes a step wait: starts resume.yml, which sleeps
          until then and starts the loop. One waits for each loop, and
          another time replaces it (resume.yml's concurrency group).
   main-ci  at the end of a ci run of main that merge_phase.py started: the
          end of such a run wakes nothing, so a minute later, when GitHub
-         calls the run finished, both loops start.
+         calls the run finished, each loop starts.
   wait   resume.yml's own command. A GitHub job ends after six hours, so it
          sleeps at most LONGEST. When the quota is still away then, the run
          it starts holds its step, and its Record asks for the next wait.
@@ -23,10 +25,10 @@ None of it calls Claude. The run that starts plans again with every limit,
 so a wrong or an extra start costs a planning run and nothing else. It is
 told nothing: what a run was asked for would be lost with the next one that
 ends without a start. The loops find what is due on GitHub and in the run log
-(auto-research/owed.py for research).
+(owed.py).
 
 Usage:
-  restart.py now --plan FILE
+  restart.py now (--plan FILE | --loop LOOP)
   restart.py later --plan FILE --until SECONDS
   restart.py main-ci
   restart.py wait --until SECONDS --loop LOOP
@@ -40,10 +42,11 @@ import sys
 import time
 from pathlib import Path
 
+import owed
 from gh_rest import Rest, RestError
 
 WORKFLOW = "resume.yml"
-LOOPS = {"review": "auto-review-fix.yml", "research": "auto-research.yml"}
+LOOPS = {"review": "auto-review-fix.yml", **owed.WORKFLOWS}
 # resume.yml's run-name, by which a wait that already runs is found.
 TITLE = "resume {loop} at {at}"
 TOKYO = datetime.timezone(datetime.timedelta(hours=9), "Asia/Tokyo")
@@ -98,10 +101,11 @@ def main(argv=None):
     commands.add_parser("main-ci")
     for name in ("now", "later", "wait"):
         command = commands.add_parser(name)
-        if name == "wait":
-            command.add_argument("--loop", required=True, choices=LOOPS)
-        else:
-            command.add_argument("--plan", required=True)
+        which = command.add_mutually_exclusive_group(required=True)
+        if name != "later":
+            which.add_argument("--loop", choices=LOOPS)
+        if name != "wait":
+            which.add_argument("--plan")
         if name != "now":
             command.add_argument("--until", required=True, type=int)
     arguments = parser.parse_args(argv)
@@ -122,6 +126,9 @@ def main(argv=None):
             wanted = later(Rest(), REPOSITORY, loop, time.time())
             if wanted:
                 gh(wanted)
+        return 0
+    if arguments.command == "now" and arguments.loop:
+        gh(start(arguments.loop))
         return 0
     plan = json.loads(Path(arguments.plan).read_text())
     # Without a loop of its own, a plan is the review loop's to go on with.

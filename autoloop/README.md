@@ -6,9 +6,9 @@
 | --- | --- | --- |
 | [Research guide](engine/auto-research/README.md) | [auto-research.yml](../.github/workflows/auto-research.yml) | Find and test an optimization, Redis feature or upgrade. Open at most one new PR. |
 | [Review and fix guide](engine/review-fix/README.md) | [auto-review-fix.yml](../.github/workflows/auto-review-fix.yml) | Review existing PRs, address findings, repair CI and follow up on benchmarks. |
-| [Large features](engine/auto-research/README.md#large-features) | both | Design a Redis feature too large for one PR, review the design until its agents agree, then build it in phases once the owner approves. |
-| [Weekly improvement](engine/auto-research/README.md#weekly-improvement) | [auto-research.yml](../.github/workflows/auto-research.yml) | Once a week, improve both loops' agents from their recent runs, the latest agent guidance, and new models. |
-| [Operator guide](operations.md) | [automation.yml](../.github/workflows/automation.yml) | Configure both loops, monitor the shared budget and recover from failures. |
+| [Self-improve guide](engine/self-improve/README.md) | [self-improve.yml](../.github/workflows/self-improve.yml) | Once a week, improve every loop's agents from their recent runs, the latest agent guidance, and new models. |
+| [Large features](engine/auto-research/README.md#large-features) | research, review and fix | Design a Redis feature too large for one PR, review the design until its agents agree, then build it in phases once the owner approves. |
+| [Operator guide](operations.md) | [automation.yml](../.github/workflows/automation.yml) | Configure the loops, monitor the shared budget and recover from failures. |
 
 **Where the code is.** The agents and skills are in
 [.claude](../.claude/agents/), and everything they run is here:
@@ -32,7 +32,7 @@ The engine imports `project.py` and nothing else from `redis/`.
 | `[self-improve: model]` | `self-improve: model` | the agents: a newer Claude model |
 | `[auto-fix]` | `auto-fix: ci fix` | failing CI on main or a flaky test |
 
-A weekly improvement with changes of several kinds names each. A PR without a
+An improvement with changes of several kinds names each. A PR without a
 tag was opened by hand.
 
 **Only the owner merges**, with one exception: the phases of
@@ -66,7 +66,7 @@ flowchart LR
 3. **Record** checks the resulting GitHub state. A single writer appends
    the outcome to `runs.jsonl` on `auto-research-state`. Only research
    receives the ledger and rejected ideas, and the improve agent its own
-   ledger lines. Both loops share limits.
+   ledger lines. The loops share limits.
 
 ### What each agent does
 
@@ -90,7 +90,9 @@ Each definition in [.claude/agents](../.claude/agents/) is the full rule. In sho
   `main` commit and fewer than two open research PRs. A new turn is due on
   Sunday, Tuesday and Thursday from 01:00 Tokyo time. A manual dispatch
   requests one directly.
-- **Weekly improvement** is [due from Sunday](engine/auto-research/README.md#weekly-improvement).
+- **Self-improve** has [one improvement a week](engine/self-improve/README.md#when-it-runs),
+  due from Sunday 01:00 Tokyo time. It wakes hourly at minute 22, and when an
+  evaluation or the improvement's CI ends.
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
   completion, main pushes, relevant PR events and manual dispatch.
 
@@ -126,7 +128,9 @@ cover conflicts, retries, full benchmark runs and when to close a PR.
 [Configure the GitHub environment and run a smoke test](operations.md#coordinator-setup).
 Each mode accepts `off`, `dry-run` or `live`. `AUTO_REVIEW_MODE` inherits
 `AUTO_RESEARCH_MODE` when unset. For research alone, explicitly set review
-to `off`. To stop both Actions loops, set both modes to `off`.
+to `off`. Self-improve follows
+`AUTO_RESEARCH_MODE`, and `AUTO_IMPROVE` set to `off` stops it alone. To stop
+all Actions loops, set both modes to `off`.
 
 The [optional cloud routine](operations.md#owner-setup) has its own schedule
 and token. Pause it before enabling live Actions runs.
@@ -296,7 +300,7 @@ tests cover code changes. They cannot verify end-to-end autonomy.
 
 ### Proving an improvement
 
-A change the [weekly improvement](engine/auto-research/README.md#weekly-improvement)
+A change of the [self-improve loop](engine/self-improve/README.md)
 proposes stays only if it passes its own test in real runs.
 [improve_evals.py](engine/self-improve/improve_evals.py) decides, and one comment on the PR shows
 every verdict. The improve agent writes these tests, so a pass does not say
@@ -311,7 +315,7 @@ that a change is good: the review and the owner judge that.
 
 1. The improve agent opens a draft: at most three changes, a commit each,
    with a `Proof: <evaluation> <task>` line.
-2. The review loop starts the runs. One without a full result runs again
+2. The self-improve loop starts the runs. One without a full result runs again
    five hours later, up to three times. Until every result is in, the
    loop's other steps on the PR wait, except a merge of main.
 3. The fix agent reverts what is not shown and marks the draft ready. With
@@ -383,7 +387,7 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 - The second grades a pull request with main's rubric, one model run per attempt.
 - The review loop grades each new version of an open pull request's covered files itself, with two runs, at most two a day and three per pull request ([change_judge.py](engine/change_judge.py)).
 - Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
-- For an improve pull request the review loop starts those evaluations itself and drops what they do not prove: [Proving an improvement](#proving-an-improvement).
+- For an improve pull request the self-improve loop starts those evaluations itself, and what they do not prove is dropped: [Proving an improvement](#proving-an-improvement).
 - The third scores a changed rubric beside main's on those changes, 28 runs.
 - A flag is a pointer, not a verdict. It gives the fix agent a step, and no gate reads it.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.
@@ -398,7 +402,8 @@ CI runs the offline suites and checks fixture integrity. The
 [benchmark replay](operations.md#evaluating-the-automation) compares
 judge changes with main. Model evaluations are manual, except the
 review loop's [model judge](#evaluating-a-change-to-the-agents) and its
-evaluations of an [improve PR](engine/auto-research/README.md#weekly-improvement).
+small sets, and the self-improve loop's
+evaluations of [its PR](#proving-an-improvement).
 
 ## Scripts
 

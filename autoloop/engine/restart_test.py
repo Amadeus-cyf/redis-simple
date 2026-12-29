@@ -118,6 +118,12 @@ class LaterTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
+    def test_one_loop_starts_another(self):
+        with unittest.mock.patch.object(restart, "gh") as gh:
+            for loop in restart.LOOPS:
+                restart.main(["now", "--loop", loop])
+                gh.assert_called_with(restart.start(loop))
+
     def main(self, *arguments, plan=None):
         with tempfile.TemporaryDirectory() as folder, \
                 unittest.mock.patch.object(restart, "gh") as gh, \
@@ -157,7 +163,7 @@ class MainCiTest(unittest.TestCase):
     """The end of a ci run that a workflow's own token started wakes nothing,
     so its last job does."""
 
-    def test_both_loops_start_once_it_has_ended(self):
+    def test_each_loop_starts_once_it_has_ended(self):
         calls = []
         with unittest.mock.patch.object(restart, "Rest") as rest, \
                 unittest.mock.patch.object(restart, "gh", calls.append), \
@@ -166,7 +172,7 @@ class MainCiTest(unittest.TestCase):
             rest.return_value.get.return_value = {"workflow_runs": []}
             self.assertEqual(restart.main(["main-ci"]), 0)
         self.assertEqual([call[6] for call in calls],
-                         ["loop=review", "loop=research"])
+                         ["loop=review", "loop=research", "loop=self-improve"])
         for call in calls:
             # resume.yml adds SPARE, by when the run has ended.
             self.assertEqual(call[:5], ["workflow", "run", "resume.yml",
@@ -202,8 +208,17 @@ class RecordTest(unittest.TestCase):
                      "github.ref == 'refs/heads/main'",
                      "continue-on-error: true", "restart.py later"):
             self.assertIn(part, wait)
-        turn = steps["Go on with what else research owes"]
-        for part in ("inputs.loop == 'research'", "restart.py now",
+        turn = steps["Go on with what else the loop owes"]
+        for part in ("inputs.loop != 'review'", "restart.py now",
+                     "--plan"):
+            self.assertIn(part, turn)
+        other = steps["Start the loop whose turn it is with an improvement"]
+        for part in ("needs.decide.outputs.wake != ''",
+                     "github.ref == 'refs/heads/main'",
+                     'restart.py now --loop "${LOOP}"'):
+            self.assertIn(part, other)
+        self.assertIn("      wake: ${{ steps.plan.outputs.wake }}\n", text)
+        for part in ("restart.py now",
                      "steps.record.outputs.chain == 'true'"):
             self.assertIn(part, turn)
         # The run log has the run by then: the next one reads it.
