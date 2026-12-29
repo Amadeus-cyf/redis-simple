@@ -348,8 +348,12 @@ bool Aof::ShouldAutoRewrite() {
 
 bool Aof::Cron(db::RedisDb* const db, bool may_fork) {
   other_child_running_ = !may_fork;
-  // A write postponed behind a sync, or a failed one, is retried here too.
-  if (!Flush()) {
+  // As Redis' serverCron does, retry a write postponed behind a sync, or a
+  // failed one, and leave the rest to the flush before the loop sleeps.
+  // Syncing this iteration's commands here would not send their replies,
+  // which would then wait for the next sync as well: that of the clients
+  // the I/O threads handed over meanwhile.
+  if ((flush_postponed_start_.has_value() || write_failed_) && !Flush()) {
     return false;
   }
   if (may_fork && rewrite_child_ <= 0 && rewrite_scheduled_ &&

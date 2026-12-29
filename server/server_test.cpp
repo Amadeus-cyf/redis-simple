@@ -483,6 +483,37 @@ TEST_F(ServerTest, HoldsRepliesOfALargeHandoffUntilTheAofSyncs) {
   EXPECT_TRUE(JoinedServerSucceeded());
 }
 
+TEST_F(ServerTest, RepliesAfterTheSyncOfAWriteThatRanRightBeforeTheCron) {
+  // One I/O thread, so that each client's write is a handoff of its own.
+  StartServer(2);
+  const std::vector<TestClient> clients = ConnectClients(3);
+  ASSERT_EQ(clients.size(), 3);
+
+  HoldNextSync();
+  clients[0].Send("SET first 1\r\n");
+  ASSERT_TRUE(WaitForHeldSync());
+  clients[1].Send("SET second 1\r\n");
+  // Longer than the cron's interval, so the cron is due in the iteration
+  // that runs the second client's write once this sync ends.
+  std::this_thread::sleep_for(kArrivalTime);
+  HoldNextSync();
+  ReleaseSync();
+  ASSERT_TRUE(WaitForHeldSync());
+  clients[2].Send("SET third 1\r\n");
+  std::this_thread::sleep_for(kArrivalTime);
+  // The sync held now persists the second client's write, so its reply
+  // comes once that ends, while the third client's sync is held.
+  HoldNextSync();
+  ReleaseSync();
+  EXPECT_EQ(clients[1].Receive(kOkReply.size()), kOkReply);
+  ASSERT_TRUE(WaitForHeldSync());
+  EXPECT_FALSE(clients[2].HasReply());
+  ReleaseSync();
+  EXPECT_EQ(clients[2].Receive(kOkReply.size()), kOkReply);
+  StopServer();
+  EXPECT_TRUE(JoinedServerSucceeded());
+}
+
 TEST_F(ServerTest, RepliesThroughAnIoThreadBeforeTheAofWriteWithEverysec) {
   // One I/O thread. Unless the AOF syncs every write, a handed-over client's
   // reply does not wait for the write, as in Redis 8.

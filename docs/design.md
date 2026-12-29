@@ -320,6 +320,12 @@ since on Linux the write would block behind it. With `always` it syncs on the
 event-loop thread. After a write, a buffer that grew past 1 MiB is released,
 so one huge command does not keep its size in memory.
 
+The server cron flushes only to retry a write that was postponed or failed
+(`Aof::Cron`), as Redis' `serverCron` does. A sync there would not send the
+replies of the commands it covers, so with threaded I/O and `always` they
+would also wait for the next one, which covers the clients handed over
+meanwhile.
+
 A failed write cuts any partial write back off the file and keeps the buffer
 to retry, and write commands and `PING` get `-MISCONF` until a write succeeds
 (`Client::WritesRefused`, which checks a failed background save first, as

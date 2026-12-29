@@ -1101,7 +1101,49 @@ TEST(AofTest, HoldsSyncsBackWhileABackgroundSaveRuns) {
 
   // Once the save is over, the next flush syncs what was held back.
   ASSERT_TRUE(writer->Cron(source.get(), true));
+  ASSERT_TRUE(writer->Flush());
   EXPECT_EQ(file_ops->SyncCount(), syncs_before + 1);
+}
+
+TEST(AofTest, TheCronLeavesNewCommandsToTheNextFlush) {
+  // As in Redis' serverCron: the server replies after the flush before its
+  // loop sleeps, so a sync in the cron would only make those replies wait
+  // for another one.
+  TemporaryAof file;
+  auto file_ops = std::make_shared<TestFileOps>();
+  auto source = db::RedisDb::Create();
+  auto writer = Aof::Open(Always(file, file_ops), source.get());
+  ASSERT_NE(writer, nullptr);
+  ASSERT_TRUE(writer->Append("SET", {"key", "value"}, source.get()));
+  const off_t size = file.Size();
+  const int syncs_before = file_ops->SyncCount();
+
+  ASSERT_TRUE(writer->Cron(source.get()));
+  EXPECT_EQ(file.Size(), size);
+  EXPECT_EQ(file_ops->SyncCount(), syncs_before);
+
+  ASSERT_TRUE(writer->Flush());
+  EXPECT_GT(file.Size(), size);
+  EXPECT_EQ(file_ops->SyncCount(), syncs_before + 1);
+}
+
+TEST(AofTest, TheCronRetriesAFailedWrite) {
+  TemporaryAof file;
+  auto file_ops = std::make_shared<TestFileOps>();
+  auto source = db::RedisDb::Create();
+  Options options = file.MakeOptions(FsyncPolicy::kEverySecond);
+  options.file_ops = file_ops;
+  auto writer = Aof::Open(options, source.get());
+  ASSERT_NE(writer, nullptr);
+  file_ops->FailWrites();
+  ASSERT_TRUE(writer->Append("SET", {"key", "value"}, source.get()));
+  ASSERT_TRUE(writer->Flush());
+  ASSERT_FALSE(writer->AcceptingWrites());
+
+  file_ops->RestoreWrites();
+  ASSERT_TRUE(writer->Cron(source.get()));
+  EXPECT_TRUE(writer->AcceptingWrites());
+  EXPECT_EQ(writer->State().buffer_length, 0);
 }
 
 TEST(AofTest, SyncsEverySecondUnderSustainedWrites) {
