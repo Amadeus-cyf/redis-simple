@@ -154,7 +154,7 @@ up to twice for the same head. An unresolved dispatch goes to the owner.
 
 | Evidence | Next step |
 | --- | --- |
-| Missing, narrowed (`none`), `incomplete`, `pass-partial` or mismatched targets | Dispatch a full run. One that lacks only jobs no runner took waits up to 20 minutes for their repeat ([rerun.yml](../../../.github/workflows/rerun.yml)). |
+| Missing, narrowed (`none`), `incomplete`, `pass-partial` or mismatched targets | Dispatch a full run. One whose missing jobs [rerun.yml](../../../.github/workflows/rerun.yml) is about to repeat waits up to 20 minutes for that, unless the run's branch has moved on. |
 | `unclear` | Remeasure. If a dispatched run is still unclear, investigate the rows and tolerances. |
 | `regression` | Investigate and attempt a repair, at most twice. |
 | Linux-only `no-gain` | Request a full run before acting. |

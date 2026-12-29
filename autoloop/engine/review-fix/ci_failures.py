@@ -67,6 +67,7 @@ read is listed in "ci_errors", and that part of the scan is skipped.
 import datetime
 import os
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import loop_paths  # noqa: E402
@@ -226,6 +227,23 @@ def failed_run(run, failed):
     if run.get("conclusion") == "cancelled":
         return any(failure.get("timed_out") for failure in failed)
     return run.get("conclusion") in FAILED_RUN
+
+
+def head_is_current(rest, base, run):
+    """Whether the run's branch still points at its head. A rerun of an
+    older head would cancel the branch's newer run in its concurrency
+    group, and a fix for it is out of date. A run dispatched from main has
+    main's commit as its head, so it stops being current once main moves."""
+    branch = run.get("head_branch")
+    if not branch:
+        return False
+    try:
+        ref = rest.get(f"{base}/git/ref/heads/"
+                       f"{urllib.parse.quote(branch, safe='/')}")
+    except RestError:
+        return False
+    return isinstance(ref, dict) and (ref.get("object") or {}).get(
+        "sha") == run["head_sha"]
 
 
 def step_failures(failed):
@@ -534,16 +552,23 @@ def repeat_coming(rest, repository, run, now=None):
     """Why a finished benchmark run whose verdict is incomplete is about to
     be run again, or None. A job that no runner took leaves the verdict
     incomplete. A whole new benchmark would then stop the repeat of that one
-    job, since both are for one pull request and the newer run wins."""
+    job, since both are for one pull request and the newer run wins. Its
+    answer has to be that of rerun_unacquired_jobs.sh and routine_fire.py,
+    which do the rerun, or the gate waits for a repeat that does not come."""
     now = now or utc_now()
+    base = f"repos/{repository}"
     target = run_facts(run)
     if minutes_since(target["finished"], now) >= RERUN_GRACE_MINUTES:
         return None
-    jobs = rest.get_all(f"repos/{repository}/actions/runs/{run['id']}/"
+    jobs = rest.get_all(f"{base}/actions/runs/{run['id']}/"
                         f"attempts/{target['attempt']}/jobs", key="jobs")
-    failed = [failure for failure in run_failures(run, jobs)
-              if failure["kind"] != "verdict"]
-    return rerun_coming({**target, "failed": failed}, now) if failed else None
+    failed = run_failures(run, jobs, timeouts(jobs, lambda job: rest.get_all(
+        f"{base}/check-runs/{job}/annotations")))
+    if not failed_run(run, failed) or all(
+            failure["kind"] == "verdict" for failure in failed):
+        return None
+    coming = rerun_coming({**target, "failed": failed}, now)
+    return coming if coming and head_is_current(rest, base, run) else None
 
 
 def quiet_left(target, now):

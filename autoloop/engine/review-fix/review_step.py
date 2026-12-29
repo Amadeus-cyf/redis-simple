@@ -647,9 +647,10 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                     issue_comments):
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
-    pending (also while a job that no runner took is about to be repeated),
-    or missing. A pull_request run that benchmark.yml skipped (on
-    a branch that is not this repository's auto/ one) is no verdict."""
+    pending (also while a job that no runner took, or that ran out of time,
+    is about to be repeated), or missing. A pull_request run that
+    benchmark.yml skipped (on a branch that is not this repository's auto/
+    one) is no verdict."""
     # The pull_request run on the head. A dispatch on the head's commit
     # (from the pull request's branch) is not one: it judges with the
     # branch's scripts.

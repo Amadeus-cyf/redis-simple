@@ -1011,41 +1011,141 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["benchmark"]["status"], "pending")
         self.assertEqual(decision["action"], "none")
 
+    MEASURED = {"id": 1, "name": "Measure (Linux)", "conclusion": "success",
+                "steps": [{"name": "Measure", "conclusion": "success"}]}
+    UNTAKEN = {"id": 2, "name": "Measure (macOS arm64, memory)",
+               "conclusion": "failure", "steps": []}
+    LATE = {"id": 3, "name": "Measure (macOS arm64, cpu)",
+            "conclusion": "cancelled",
+            "steps": [{"name": "Measure", "conclusion": "cancelled"}]}
+    REPORT = {"id": 4, "name": "Report", "conclusion": "failure",
+              "steps": [{"name": ci_failures.VERDICT_STEP,
+                         "conclusion": "failure"}]}
+
+    def decide_after(self, minutes, run, *failed, attempt=1,
+                     conclusion="failure"):
+        """The step that many minutes after the benchmark run ended without
+        the jobs in failed."""
+        run.update(run_attempt=attempt, status="completed",
+                   conclusion=conclusion, updated_at="2026-12-01T22:00:00Z")
+        self.responses[f"{BASE}/actions/runs/{run['id']}/attempts/{attempt}"
+                       "/jobs"] = {"jobs": [self.MEASURED, *failed,
+                                            self.REPORT]}
+        now = ci_failures.parse_time(run["updated_at"]) + (
+            datetime.timedelta(minutes=minutes))
+        with unittest.mock.patch.object(ci_failures, "utc_now",
+                                        return_value=now):
+            state = next_step.gather(self.rest(), REPOSITORY,
+                                     sleep=self.fail)
+            return next_step.decide(state, now)
+
+    def own_run(self):
+        """The head's own benchmark run, with its branch still at the
+        head."""
+        run = self.benchmark_run()
+        run["head_branch"] = self.pull()["head"]["ref"]
+        self.branch_at(run["head_branch"], HEAD)
+        return run
+
+    def branch_at(self, branch, sha):
+        self.responses[f"{BASE}/git/ref/heads/{branch}"] = {
+            "object": {"sha": sha}}
+
+    def dispatched_run(self, run_id):
+        """A finished full run dispatched for #123 from main's commit
+        "a" * 40, which the benchmark comment names."""
+        comment = self.benchmark_comment()
+        comment["body"] = comment["body"].replace(str(BENCHMARK_RUN),
+                                                  str(run_id))
+        self.responses[f"{BASE}/actions/runs/{run_id}/artifacts"] = (
+            self.responses[f"{BASE}/actions/runs/{BENCHMARK_RUN}/artifacts"])
+        return {"id": run_id, "path": review_step.BENCHMARK_WORKFLOW,
+                "event": "workflow_dispatch", "status": "completed",
+                "created_at": "2026-12-01T20:00:00Z", "head_branch": "main",
+                "head_sha": "a" * 40,
+                "display_title": "Benchmark pull request #123"}
+
+    def assert_waits(self, decision, why):
+        self.assertEqual((decision["action"], decision["benchmark"]["status"]),
+                         ("none", "pending"))
+        self.assertIn(why, decision["reason"])
+
+    def assert_full_run(self, decision):
+        """The pull request's own step, which a fix-ci for the job that did
+        not run (ci_failures.decide) can come before."""
+        step = decision.get("step") or decision
+        self.assertEqual(step["action"], "fix")
+        self.assertIn("incomplete: dispatch a full run", step["reason"])
+
     def test_a_verdict_that_lacks_an_untaken_job_waits_for_its_repeat(self):
         # A whole new benchmark would cancel the repeat (#281, 2026-12-29).
         self.build_code()
         self.verdict["status"] = "incomplete"
-        run = self.benchmark_run()
-        jobs = [{"id": 1, "name": "Measure (Linux)", "conclusion": "success",
-                 "steps": [{"name": "Measure", "conclusion": "success"}]},
-                {"id": 2, "name": "Measure (macOS arm64, memory)",
-                 "conclusion": "failure", "steps": []},
-                {"id": 3, "name": "Report", "conclusion": "failure",
-                 "steps": [{"name": ci_failures.VERDICT_STEP,
-                            "conclusion": "failure"}]}]
-        run["updated_at"] = "2026-12-01T22:00:00Z"
-        ended = ci_failures.parse_time(run["updated_at"])
-
-        def decide(minutes, attempt=1, left_out=None):
-            run["run_attempt"] = attempt
-            self.responses[f"{BASE}/actions/runs/{run['id']}/attempts/"
-                           f"{attempt}/jobs"] = {"jobs": [
-                               job for job in jobs if job["id"] != left_out]}
-            with unittest.mock.patch.object(
-                    ci_failures, "utc_now", return_value=ended +
-                    datetime.timedelta(minutes=minutes)):
-                return self.decide()
-
-        waits = decide(2)
-        self.assertEqual((waits["action"], waits["benchmark"]["status"]),
-                         ("none", "pending"))
-        self.assertIn("reruns the jobs no runner took", waits["reason"])
-        self.assertEqual(decide(2, attempt=3)["action"], "none")
+        run = self.own_run()
+        for attempt in (1, 3):
+            self.assert_waits(
+                self.decide_after(2, run, self.UNTAKEN, attempt=attempt),
+                "reruns the jobs no runner took")
         # The repeat did not come, its attempts are used up, or every job
         # ran and something else is missing.
-        for late in (decide(21), decide(2, attempt=4), decide(2, left_out=2)):
-            self.assertEqual((late["action"], late["dispatch"]),
-                             ("fix", "benchmark"))
+        self.assert_full_run(self.decide_after(21, run, self.UNTAKEN))
+        self.assert_full_run(self.decide_after(2, run, self.UNTAKEN,
+                                               attempt=4))
+        self.assert_full_run(self.decide_after(2, run))
+
+    def test_a_dispatched_run_is_repeated_only_while_main_stays(self):
+        # Its head is main's commit, and rerun_unacquired_jobs.sh reruns no
+        # run whose branch has moved on.
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        run = self.dispatched_run(5)
+        self.dispatched().insert(0, run)
+        self.branch_at("main", "a" * 40)
+        self.assert_waits(self.decide_after(2, run, self.UNTAKEN),
+                          "reruns the jobs no runner took")
+        self.branch_at("main", "b" * 40)
+        for minutes in (2, 19):
+            self.assert_full_run(self.decide_after(minutes, run,
+                                                   self.UNTAKEN))
+
+    def test_a_benchmark_job_that_ran_out_of_time_is_repeated_once(self):
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        run = self.own_run()
+        notes = f"{BASE}/check-runs/{self.LATE['id']}/annotations"
+        self.responses[notes] = [{"message": "The job "
+                                  f"{ci_failures.TIMEOUT_NOTE} of 1h15m0s"}]
+        # Its run ends "cancelled", or "failure" beside a job that failed.
+        self.assert_waits(self.decide_after(2, run, self.LATE,
+                                            conclusion="cancelled"),
+                          "reruns it once")
+        self.assert_waits(self.decide_after(2, run, self.UNTAKEN, self.LATE),
+                          "reruns it once")
+        # routine_fire.py reruns only a first attempt, and the script
+        # nothing beside a job that failed by itself.
+        self.assert_full_run(self.decide_after(2, run, self.UNTAKEN,
+                                               self.LATE, attempt=2))
+        # A run that was cancelled is not repeated.
+        self.responses[notes] = [{"message": "The operation was canceled."}]
+        self.assert_full_run(self.decide_after(
+            2, run, self.UNTAKEN, self.LATE, conclusion="cancelled"))
+
+    def test_only_an_incomplete_verdict_waits_for_a_repeat(self):
+        self.build_code()
+        run = self.own_run()
+        for status in ("judge-changed", "error", "pass"):
+            self.verdict["status"] = status
+            decision = self.decide_after(2, run, self.UNTAKEN)
+            self.assertEqual(decision["benchmark"]["status"], status)
+
+    def test_an_unlisted_dispatched_run_is_not_waited_for(self):
+        # Older than the dispatched runs listed, so its repeat is long over.
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        run = self.dispatched_run(777)
+        self.responses[f"{BASE}/actions/runs/777"] = run
+        self.branch_at("main", "a" * 40)
+        self.assert_full_run(self.decide_after(2, run, self.UNTAKEN))
 
     def test_newest_verdict_artifact_is_read(self):
         # A rerun adds a second verdict artifact to the run and keeps the
