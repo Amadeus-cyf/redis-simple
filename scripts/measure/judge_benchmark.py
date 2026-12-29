@@ -35,21 +35,22 @@ unclear. The measure job measures that row's workload again on the same
 runner (benchmark.yml's "Confirm" step, which takes the workloads from
 --suspects) and writes PLATFORM--PART--confirm.json, and the row is judged
 again on both measurements' rounds together: within its tolerance, it is
-cleared; with the whole interval beyond it, or a change that counts, it is a
-regression; otherwise it stays unclear, unless it is a throughput or latency
-row whose workload's server CPU row is within its tolerance, whose metric,
-across all the platform's rows, moved by at most half its tolerance, and
-whose slowdown does not repeat in each of its two measurements beyond 3.5
-times its tolerance (corroborate). Those rows are timed at the client, where
-a shared runner's other work moves a lone row's tail far more than it moves
-the server's own CPU time: ten of thirteen benchmark runs of an unchanged
-commit were unclear on such rows alone. A slowdown the CPU does not show,
-such as a stall, stays unclear when it moves the metric's rows together, or
-repeats in both of a row's measurements beyond that limit; a stall confined
-to one workload that stays within the limit in one of the two passes. A row
-with no tolerance (macOS p99 latency, whose shared runners' tails move too
-much to bound) is shown, and only a change that counts fails it
-(scripts/measure/README.md, "Tolerances").
+cleared; with the median round's whole interval beyond it (not the widened
+one, whose better end one stalled base round can move), or a change that
+counts, it is a regression; otherwise it stays unclear, unless it is a
+throughput or latency row whose workload's server CPU row is within its
+tolerance, whose metric, across all the platform's rows, moved by at most
+half its tolerance, and whose slowdown does not repeat in each of its two
+measurements beyond 3.5 times its tolerance (corroborate). Those rows are
+timed at the client, where a shared runner's other work moves a lone row's
+tail far more than it moves the server's own CPU time: twelve of thirteen
+benchmark runs of an unchanged commit were unclear on such rows alone. A
+slowdown the CPU does not show, such as a stall, stays unclear when it moves
+the metric's rows together, or repeats in both of a row's measurements beyond
+that limit; a stall confined to one workload that stays within the limit in
+one of the two passes. A row with no tolerance (macOS p99 latency, whose
+shared runners' tails move too much to bound) is shown, and only a change
+that counts fails it (scripts/measure/README.md, "Tolerances").
 
 Statuses, the first that applies:
   judge-changed  the pull request edits the measurement scripts or workflow,
@@ -101,8 +102,8 @@ SHIFT_SHARE = 0.5
 # runner's noise in one measurement seldom repeats in the next, and a
 # slowdown the change causes does. In 27 recorded runs without a slowdown,
 # the smaller of a corroborated row's two slowdowns reached 2.9 times its
-# tolerance; on the p99 rows a stall planted in one round of five showed in,
-# 4.3 to 18.3 times, but for one row at 1.2 (scripts/measure/README.md,
+# tolerance; on 30 p99 rows a stall planted in one round of five showed in,
+# 4.0 to 23.1 times, and on 6 others 1.1 to 2.7 (scripts/measure/README.md,
 # step 6).
 REPEAT_LIMIT = 3.5
 # Every job the workflow runs, and the tools whose rows each must report.
@@ -262,13 +263,10 @@ def pooled(row):
         for name in ("base", "head", "again")}
 
 
-def change_interval(row):
-    """The interval of the row's log change: of the median of its rounds'
-    changes, and for a latency row widened to its pooled percentile's change
-    against each base run, so it never leaves out the change the row
-    reports. None when it cannot be told."""
-    values = round_values(row)
-    interval = median_interval(round_changes(values)) if values else None
+def holding_the_change(interval, row):
+    """The median round's interval of log changes, widened for a latency row
+    to its pooled percentile's change against each base run, so it never
+    leaves out the change the row reports. None when it cannot be told."""
     whole = pooled(row)
     if interval is None or whole is None:
         return interval
@@ -306,22 +304,32 @@ def judge_row(bands, tolerances, platform, row):
     return judged
 
 
+def slowdown_ends(tool, interval):
+    """An interval of log changes as slowdowns in percent (positive when
+    worse): its better end, then its worse one."""
+    return sorted(slowdown(tool, (math.exp(end) - 1) * 100)
+                  for end in interval)
+
+
 def equivalence(row, tolerance):
-    """The interval of the row's change in percent (change_interval), its
-    worse and better ends as slowdowns (positive when worse), and whether
-    the worse end is within the tolerance (None without one)."""
-    interval = change_interval(row)
+    """The interval of the row's change in percent, its worse end as a
+    slowdown (positive when worse), whether that end is within the tolerance
+    (None without one), and the better end of the median round's interval
+    alone. Only that end shows a slowdown that most rounds repeat: a latency
+    row's widened interval can reach a faster change, or none, because one
+    round of a base run stalled."""
+    values = round_values(row)
+    rounds = median_interval(round_changes(values)) if values else None
+    interval = holding_the_change(rounds, row)
     found = {"tolerance": tolerance, "interval": None, "worse_bound": None,
              "better_bound": None, "within": None}
     if interval is not None:
-        low, high = ((math.exp(end) - 1) * 100 for end in interval)
-        found["interval"] = [round(low, 2), round(high, 2)]
-        if row["tool"] in HIGHER_IS_BETTER:
-            found["worse_bound"], found["better_bound"] = -low, -high
-        else:
-            found["worse_bound"], found["better_bound"] = high, low
-        found["worse_bound"] = round(found["worse_bound"], 2)
-        found["better_bound"] = round(found["better_bound"], 2)
+        found["interval"] = [round((math.exp(end) - 1) * 100, 2)
+                             for end in interval]
+        found["worse_bound"] = round(
+            slowdown_ends(row["tool"], interval)[1], 2)
+        found["better_bound"] = round(
+            slowdown_ends(row["tool"], rounds)[0], 2)
     if tolerance is not None:
         found["within"] = (found["worse_bound"] is not None and
                            found["worse_bound"] <= tolerance)
@@ -373,9 +381,9 @@ def together(first, second):
 def settle(rows, sources, confirms, bands, tolerances):
     """Judges each unclear row again on both measurements' rounds, if its
     job measured it again: within its tolerance, it is cleared; with a
-    change that counts, or the whole interval beyond the tolerance, it is a
-    regression (repeated); otherwise it stays unclear. It keeps the second
-    measurement's own change too ("second")."""
+    change that counts, or the median round's whole interval beyond the
+    tolerance, it is a regression (repeated); otherwise it stays unclear. It
+    keeps the second measurement's own change too ("second")."""
     for row, (part, source) in zip(rows, sources):
         if not row["unclear"]:
             continue
@@ -390,7 +398,7 @@ def settle(rows, sources, confirms, bands, tolerances):
             continue
         both = judge_row(bands, tolerances, row["platform"], joined)
         row["both"] = {key: both[key] for key in (
-            "change", "interval", "worse_bound", "within")}
+            "change", "interval", "worse_bound", "better_bound", "within")}
         row["both"]["second"] = judge_row(bands, tolerances,
                                           row["platform"], again)["change"]
         row["repeated"] = is_regression(both) or (

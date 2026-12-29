@@ -297,9 +297,13 @@ How a row shows it:
    that often and the next pair in).
    - A latency row's interval is widened to hold the change of its pooled
      percentile, the one the row reports, against each of the two base runs
-     (`change_interval`). A stall in one round moves that percentile, but not
-     the median round. It is then not a true 90% interval of the pooled
+     (`holding_the_change`). A stall in one round moves that percentile, but
+     not the median round. It is then not a true 90% interval of the pooled
      percentile, only one that never leaves out the change seen.
+   - Steps 3 and 5 read the widened interval's worse end, and the verdict shows
+     both its ends. A regression (step 5) is read from the median round's
+     interval alone: one stalled round of a base build would otherwise hide a
+     slowdown in every head round.
    - A latency row that lacks some rounds' distributions has no interval and
      stays unclear.
 3. The row is within its tolerance when the interval's worse end is: a
@@ -312,9 +316,9 @@ How a row shows it:
 5. The verdict judges the row on both measurements' rounds together, which
    doubles them and makes the median robust to one stray round: within its
    tolerance it is cleared ("Within its tolerance when measured again"); a
-   change that counts, or the whole interval beyond the tolerance, is a
-   `regression`; otherwise it stays `unclear`, and `next_step.py` dispatches a
-   full run.
+   change that counts, or the median round's whole interval beyond the
+   tolerance (not widened, step 2), is a `regression`; otherwise it stays
+   `unclear`, and `next_step.py` dispatches a full run.
 6. A throughput or latency row still unclear on both measurements is
    **corroborated** instead ("Not shown within its tolerance, but its
    workload's server CPU is") when all three hold:
@@ -339,10 +343,10 @@ How a row shows it:
 
    | Runs | Without step 6 | With it |
    | --- | --- | --- |
-   | 13 of a commit against itself (2026-12-17) | 10 unclear | none unclear |
+   | 13 of a commit against itself (2026-12-17) | 12 unclear | none unclear |
    | Planted stall (`stall-round-3-dense`) | unclear | unclear |
-   | That stall in one workload only | unclear in 8 workloads | in 7 of them |
-   | `eval_judge.py` corpus, gains | 2 false alarms | none |
+   | That stall in one workload only, of 20 | unclear in 19 workloads | in 15 of them |
+   | `eval_judge.py` corpus, gains | 3 false alarms | none |
    | `eval_judge.py` corpus, slowdowns | 4 of 5 caught | the same 4 |
 
    - **The 13 runs:** `main` and `experiment/pin-cpus` against themselves,
@@ -352,11 +356,16 @@ How a row shows it:
    - **The metric's shift:** across 22 runs without a slowdown, each
      metric's median slowdown on each platform stayed within 4.4%. The
      stall's p99 moved +206% (x86_64) and +305% (arm64).
-   - **One workload:** each workload's rows from the stall, swapped into
-     `no-change-2026-12-16-1` and `-2`. Of the 8 workloads whose p99 it
-     moved on both measurements, 7 stay `unclear`, their p99 up 141% to
-     467%, 4.3 to 18.3 times their tolerance in each measurement. x86_64
-     `AOF everysec, pipeline 16`, up 32%, passes.
+   - **One workload:** each of the 10 workloads' rows on each Linux platform
+     from the stall, swapped into `no-change-2026-12-16-1` and `-2`, with the
+     same result in both. 15 stay `unclear`, their p99 up 104% to 580% on
+     both measurements together, 4.0 to 23.1 times their tolerance in the
+     smaller of the two.
+   - **The 5 it passes:** four p99 `SET` rows within the repeat limit, x86_64
+     `AOF always, no pipeline` (+67%) and `AOF everysec, pipeline 16` (+32%),
+     and arm64 `AOF always, pipeline 16` (+75%) and `AOF everysec, pipeline
+     16` (+48%); and x86_64 `AOF always, pipeline 16`, whose p99 has no
+     tolerance.
    - **The repeat limit:** in 27 runs without a slowdown (the 13, the
      corpus' 5 no-change runs and 3 gains, and runs 49499633177,
      49812388378, 49873496301, 49880424235, 49907667215, and 50973665844,
@@ -402,6 +411,9 @@ Where the tolerances come from:
   measured again, every one cleared, and no regression; the half-band rule
   this replaces found one in the third, a p99 row that moved +9.8% and then
   +13.9% with nothing changed.
+- **Since the latency interval is widened** (step 2), the three runs have 3,
+  7, and 2, and one of the third's, a p99 row, needs its workload's server
+  CPU (step 6).
 - **The interval** holds the median 89% to 90% of the time on simulated
   normal, heavy-tailed, and skewed noise for 5 to 20 rounds (the judge's tests
   check it); without the interpolation, five rounds' interval would be their

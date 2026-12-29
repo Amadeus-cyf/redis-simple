@@ -660,6 +660,36 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(found["both"]["change"], 195.0)
         self.assertEqual(found["both"]["interval"], [0.0, 195.0])
 
+    def test_a_stalled_base_round_does_not_hide_a_regression(self):
+        # Every head round's p99 is twice the base's. One base round of the
+        # first measurement stalls, so its pooled p99 is above the head's:
+        # the interval holds that change, but most rounds are slower.
+        platform = "Linux x86_64"
+        fast, slow = [[[1.0, 1000]]] * 5, [[[1.0, 1], [2.0, 1000]]] * 5
+        stall = [[1.0, 800], [3.0, 1000]]
+        self.set_row(platform, "cpu", latency_row(
+            "latency-p99", fast[:4] + [stall], slow, fast))
+        self.confirm(platform, "cpu",
+                     latency_row("latency-p99", fast, slow, fast))
+        self.add_cpu_row(platform, row("cpu", "pipeline 16"))
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(verdict["status"], "regression")
+        self.assertEqual(verdict["corroborated"], [])
+        [found] = verdict["regressions"]
+        self.assertTrue(found["repeated"])
+        both = found["both"]
+        self.assertLess(both["interval"][0], 0)
+        self.assertGreater(both["better_bound"], found["tolerance"])
+
+    def test_a_percentile_of_zero_has_no_interval(self):
+        # Half of the head's rounds are at 0, and so is the percentile of
+        # all its requests; the other five would still give an interval.
+        normal, zero = [[[1.0, 1000]]] * 10, [[[0.0, 9000]]] * 5
+        found = self.judged(latency_row("latency-p50", normal,
+                                        normal[:5] + zero, normal))
+        self.assertIsNone(found["interval"])
+        self.assertTrue(found["unclear"])
+
     def test_latency_interval_holds_the_change_against_both_bases(self):
         # The head is as fast as the first base run and half as fast as
         # the second: each round's change against both is only 41%.
