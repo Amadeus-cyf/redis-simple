@@ -709,3 +709,8 @@
 - 2026-12-30 · #285 · the widened latency interval flags the planted stall far more often · 36 of 38 rows (main 9); one workload at a time 15 of 20 (main 7)
 - 2026-12-30 · #285 · cost of the widened interval on runs without a slowdown · same verdict on 25 of 25 runs, at most 2 more rows a run cleared by server CPU
 - 2026-12-30 · #285 · nit: the verdict comment leaves out better_bound, so a regression can read +8.68% to +95.91% against a 25% tolerance · deciding end +79.78%, only in verdict.json
+- 2026-12-30 · #291 · pub-sub phase 1 built: output for a client its I/O thread owns · 29.8 main and 420 to 422 I/O instructions a delivery (targets 80 and 560), flat for a full socket up to 20,000 messages
+- 2026-12-30 · #291 · SET and GET with --io-threads 4 against main · main thread -0.3%, I/O threads +1.0%, server +0.2% instructions; throughput and CPU within the spread of 5 rounds
+- 2026-12-30 · #291 · two mistakes of the pub-sub prototype not to copy in later phases: Assign sent the output batch before an always flush; a listed client closed on a read reported no progress, so only the 1 ms timer woke a waiting main thread · found while building, no numbers
+- 2026-12-30 · benchmarks · Google Benchmark restarts itself without ASLR, so callgrind writes an empty file; run it under setarch -R · empty output before, one file per thread after
+- 2026-12-30 · #291 · mutation check of the new tests · 25 of 27 broken versions caught, one of them only under ThreadSanitizer; of the 2 missed, one changes nothing and one depends on timing no test forces
