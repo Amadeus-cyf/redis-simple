@@ -105,7 +105,7 @@ Only Read, Grep and Glob are available. The reviewer has no shell, branch
 credentials or publishing token. It cannot run a build or Redis parity
 tests. A check without evidence must be reported as blocked.
 
-[The publisher](codex_review.py) repeats the decision, checks the plan,
+[The publisher](review_publish.py) repeats the decision, checks the plan,
 head, base and discussion, validates the body and posts a comment review.
 It can return the PR to draft and update its own review table. A changed
 judge goes to the owner. It cannot approve or merge. Changed context or
@@ -119,7 +119,7 @@ trusted root. [The publisher](review_threads.py) maps the comment IDs
 to the current PR, replies to verified or accepted points, resolves
 those threads and repeats the gates. An open finding blocks an LGTM.
 For body-only findings the reviewer must check each outstanding label
-and give evidence. The Codex fallback waits for inline threads to close.
+and give evidence.
 
 Fixes still use `claude[bot]`. Reviews are comments. Retain the
 original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for

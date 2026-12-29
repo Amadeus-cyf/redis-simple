@@ -121,21 +121,6 @@ def costs(pulls, activity, rates):
     if spend:
         lines.append(f"- The model reported an estimated ${sum(spend):,.2f} "
                      f"across {len(spend)} slots. Billing may differ.")
-    fallback = sum(r.get("provider") == "codex" for r in activity)
-    if fallback:
-        lines.append(f"- {fallback} Codex fallback attempts. Check OpenAI API "
-                     "billing separately. The token totals exclude Codex.")
-        lines += ["", "| Provider | Completed steps | Selected ideas | PRs opened |",
-                  "| --- | ---: | ---: | ---: |"]
-        for provider in ("claude", "codex"):
-            rows = [r for r in activity if r.get("provider", "claude") == provider]
-            if rows:
-                successes = sum(r["outcome"] in coordinator.COMPLETED for r in rows)
-                selected = sum(any(c["selected"] for c in r.get("ideas", []))
-                               for r in rows)
-                opened = sum(bool(r.get("opened")) for r in rows)
-                lines.append(f"| {provider} | {successes}/{len(rows)} | "
-                             f"{selected} | {opened} |")
     if any(r.get("agent") for r in activity):
         lines += ["", "| Agent | Completed steps |", "| --- | ---: |"]
         for agent in ("auto-research", "auto-design", "auto-improve",
@@ -256,8 +241,7 @@ def forecasts(activity, pulls):
                                        for g in gains.values()))
         shown = "none" if forecast is None else f"{forecast:+.2f}%"
         pr = "—" if number is None else f"#{number}"
-        provider = " (Codex)" if run.get("provider") == "codex" else ""
-        lines.append(f"| {run['run']}{provider} | {pr} | `{target}` | {shown} | "
+        lines.append(f"| {run['run']} | {pr} | `{target}` | {shown} | "
                      f"{measured} | {result} |")
     if not lines:
         return []

@@ -28,13 +28,6 @@ JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
 # What the compilers build.
 BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
                         r"|^CMakePresets\.json$|^cmake/|^third_party/)")
-# What an agent without a shell may change (codex_implement.py).
-SOURCE = re.compile(
-    r"(?:benchmarks|cli|connection|containers|data_types|event_loop|fuzz|"
-    r"integration|logging|server|tcp|utils)/(?:[\w-]+/)*[\w-]+\.(?:cpp|h|md)\Z",
-    re.ASCII)
-EXTRA = {"README.md", "CMakeLists.txt", "scripts/compare_with_redis.py",
-         "scripts/compare_side_effects.py", "docs/design.md"}
 
 # CI's job that runs compare_with_redis.py, compare_side_effects.py, and the
 # AOF and RDB interoperability checks against the latest Redis.

@@ -160,5 +160,5 @@ handles reviews, CI repairs and benchmark follow-up. Only the owner merges.
 [Evaluate Eru Research](autoloop/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use. Compare agent
 definitions with [known fixes, Redis features and upgrades](autoloop/README.md#evaluating-edits).
-The [optional Codex fallback](autoloop/README.md#codex-fallback)
-can continue work during a Claude quota pause.
+When Claude reaches its quota, both loops [wait for the reset](autoloop/operations.md#recovery-and-alerts).
+Benchmark runs can continue during the wait.

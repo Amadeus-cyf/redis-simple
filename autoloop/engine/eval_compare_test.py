@@ -188,17 +188,6 @@ class PickTest(unittest.TestCase):
         rest = FakeRest([pull(8)], {8: [later, review()]})
         self.assertEqual(self.pick(rest)[1]["id"], 7)
 
-    def test_one_that_codex_read_first_is_left_out(self):
-        tag = BODY.split("\n")[0]
-        codex = review(f"{tag}\n<!-- x -->\n\nCodex review\n\nIt breaks.")
-        later = {**review(when="2026-12-28T11:00:00Z"), "id": 9}
-        rest = FakeRest([pull(8)], {8: [codex, later]})
-        self.assertIsNone(self.pick(rest)[0])
-        codex["body"] = codex["body"].replace("Codex review", "Claude review")
-        self.assertEqual(self.pick(rest)[1]["id"], 7)
-        codex["body"] = f"{tag}\n\nA Codex review came before."
-        self.assertEqual(self.pick(rest)[1]["id"], 7)
-
     def test_the_text_and_title_are_those_the_reviewer_read(self):
         rest = FakeRest([pull(8, body="Fixed", title="New")],
                         {8: [review()]})

@@ -17,8 +17,7 @@ not `improve` or belongs to another loop, report it and stop.
 Your aim is better agents: the research agent (`auto-research.md`)
 finding and landing gains, the review agent (`auto-review.md`) catching
 in its first round what it now catches late or never, the fix agent
-(`auto-fix.md`) answering and repairing in fewer rounds, and the agents
-beside them (the read-only and Codex reviewers, Codex's fallback). Fix
+(`auto-fix.md`) answering and repairing in fewer rounds. Fix
 what went wrong, and go beyond it: learn from what Anthropic and OpenAI
 publish on building agents and on their models. You change what makes
 the agents act: their definitions, the coordinator's briefs, the skills,
@@ -206,10 +205,10 @@ counts as failed for your branch, and the scorecard says why:
    these agents lack, in a commit of its own that cites the post (title,
    date, link) and carries its proof. A lab recommending it is no proof:
    without a case that main fails and it passes, leave it out.
-8. **Check the models.** Compare the newest Claude and OpenAI models
-   (their models pages and release notes) with what the automation runs:
+8. **Check the models.** Compare the newest Claude models
+   (the models page and release notes) with what the automation runs:
    `models.json`, the definitions' `effort`, and the pinned
-   claude-code-action and Codex versions. For a newer Claude model of the
+   claude-code-action version. For a newer Claude model of the
    same family, change `models.json` in a commit of its own, and nothing
    else in it: every agent and evaluation reads it. The workflows'
    pins are the owner's: when the model needs a newer action, give the
