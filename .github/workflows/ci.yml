@@ -89,10 +89,10 @@ jobs:
 
   # The improve agent's pull requests: each commit that changes a script
   # names a unit test that fails on main without it
-  # (autoloop/engine/self-improve/improve_units.py). The review loop has an unproven
-  # one reverted before the review (improve_evals.py reads this job by its
-  # name). Once the loop has the pull request (its label), a commit without
-  # a proof answers the review, and only the named tests have to hold.
+  # (autoloop/engine/self-improve/improve_units.py). The review loop has an
+  # unproven one reverted before the review (improve_evals.py reads this job
+  # by its name). Once the loop has the pull request (its label), a commit
+  # without a proof answers the review, and only the named tests have to hold.
   improve-proofs:
     name: Improve proofs
     if: >-
