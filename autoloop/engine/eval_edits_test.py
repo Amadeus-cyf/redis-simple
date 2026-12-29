@@ -49,8 +49,8 @@ class EditEvaluation(unittest.TestCase):
     def test_a_broken_task_file_is_named(self):
         good = edits.task("rename-ttl")
         for change, text in (
-                (dict(checks=[]), "checks or exact"),
-                (dict(exact=True), "checks or exact"),
+                (dict(checks=[]), "one of checks, unit and exact"),
+                (dict(exact=True), "one of checks, unit and exact"),
                 (dict(checks=[{"send": ["PING"]}]), "wants one reply"),
                 (dict(checks=[{"send": ["PING"], "is": "", "has": ""}]), "wants one reply"),
                 (dict(checks=[{"send": ["\u4e00"], "is": ""}]), "wants one reply"),
@@ -65,6 +65,70 @@ class EditEvaluation(unittest.TestCase):
                  "do not match")):
             found = edits.problems(dict(good, **change))
             self.assertIn(text, "; ".join(found), change)
+
+    def scripts(self):
+        """A repository with a script at two commits, a clone of it, and a
+        task on each commit that a unit test grades."""
+        repo, clone = self.folder / "repo", self.folder / "clone"
+
+        def git(*arguments, cwd=repo):
+            return subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                 "-c", "user.email=t@example.invalid", *arguments], cwd=cwd,
+                check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "--quiet", "-b", "main", str(repo), cwd=self.folder)
+        cases = []
+        for name in ("one", "two"):         # each has a script of its own
+            folder = repo / "autoloop/engine"
+            if folder.exists():
+                git("rm", "--quiet", "-r", "autoloop")
+            folder.mkdir(parents=True)
+            (folder / f"{name}.py").write_text("RIGHT = 1\n")
+            git("add", "--all")
+            git("commit", "--quiet", "--message", name)
+            cases.append(edits.case_of(name, "review-fix", {
+                "base": git("rev-parse", "HEAD"), "plant": [{
+                    "path": f"autoloop/engine/{name}.py",
+                    "before": "RIGHT = 1", "after": "RIGHT = 2"}],
+                "unit": {"run": "T.test", "test":
+                         "import unittest\nclass T(unittest.TestCase):\n"
+                         f"  def test(self):\n    import {name}\n"
+                         f"    self.assertEqual({name}.RIGHT, 1)\n"}}))
+        git("clone", "--quiet", str(repo), str(clone), cwd=self.folder)
+        here = patch.object(edits, "HERE", repo)
+        here.start()
+        self.addCleanup(here.stop)
+        return cases, clone
+
+    def test_each_task_is_verified_at_its_own_base(self):
+        cases, clone = self.scripts()
+        with patch.object(edits.time, "sleep"):
+            for case in cases:
+                self.assertTrue(edits.verify(case, clone), case["name"])
+                blind = dict(case, unit=dict(case["unit"], test=case["unit"][
+                    "test"].replace(
+                        "RIGHT, 1", f"RIGHT, {case['name']}.RIGHT")))
+                self.assertFalse(edits.verify(blind, clone), case["name"])
+
+    def test_a_test_that_hangs_does_not_pass_and_stays_nowhere(self):
+        (case, _), clone = self.scripts()
+        case["unit"]["test"] = case["unit"]["test"].replace(
+            "    import one", "    import time; time.sleep(60)")
+        with patch.object(edits.time, "sleep"), \
+                patch.object(edits, "UNIT_SECONDS", 0.5):
+            self.assertFalse(edits.verify(case, clone))
+        self.assertEqual([path.name for path in (
+            clone / "autoloop/engine").iterdir()], ["one.py"])
+
+    def test_verify_never_checks_out_in_the_repository_itself(self):
+        for source in ([], ["--source", str(edits.HERE.parent)]):
+            with patch.object(sys, "argv", ["x", "verify", *source]), \
+                    patch.object(edits, "verify") as ran, \
+                    contextlib.redirect_stderr(io.StringIO()) as said, \
+                    self.assertRaises(SystemExit):
+                edits.main()
+            ran.assert_not_called()
+            self.assertIn("a clone of its own", said.getvalue())
 
     def test_isolated_plan_uses_the_right_definition_for_each_task(self):
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=edits.HERE,

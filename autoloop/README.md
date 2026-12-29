@@ -214,15 +214,22 @@ review too ([eval_compare.py](engine/eval_compare.py)).
 
 [The edit workflow](../.github/workflows/edit-eval.yml) compares the
 candidate agent definitions against main using nine [fixes](engine/review-fix/README.md#evaluating-fixes)
-and two [research tasks](redis/README.md#features-and-upgrades).
+and two [research tasks](redis/README.md#features-and-upgrades). Up to six
+real fixes and four real features (`real-*`) join them, which
+[real-cases.yml](../.github/workflows/real-cases.yml) proposes each week.
 [The grader](engine/eval_edits.py) checks actual changes against each task's
-pinned snapshot. Run the first command offline. The second builds every
-task's broken and good versions and checks that the replies tell them
-apart. The third uses model allowance. Set `CANDIDATE` to a commit.
+pinned snapshot.
+
+- `check` runs offline.
+- `verify` builds every task's broken and good versions, and checks that the
+  replies or the unit test tell them apart. It checks out each task's `base`
+  in `$CLONE`, so give it a clone of its own.
+- The last command uses model allowance. Set `CANDIDATE` to a commit.
 
 ```sh
 python3 autoloop/engine/eval_edits.py check
-python3 autoloop/engine/eval_edits.py verify --source "$CHECKOUT_OF_THE_SNAPSHOT"
+git clone --recurse-submodules . "$CLONE"
+python3 autoloop/engine/eval_edits.py verify --source "$CLONE"
 gh workflow run edit-eval.yml --ref main -f definition_ref="$CANDIDATE" -f baseline=true -f attempts=1
 ```
 
@@ -240,9 +247,9 @@ the score files. The server never holds the replies it should give:
 | Checker | The commands and the expected replies | Sends the commands over the server's loopback, the one thing they share |
 
 Only the runner records the exit status. One baseline and one candidate cost
-22 calls across all tasks. Inspect failures and invalid responses. Missing
-jobs or artifacts are unavailable. These small tests cover code changes. They
-cannot verify end-to-end autonomy.
+22 calls across all tasks, and 42 with ten real ones. Inspect failures and
+invalid responses. Missing jobs or artifacts are unavailable. These small
+tests cover code changes. They cannot verify end-to-end autonomy.
 
 ### Proving an improvement
 

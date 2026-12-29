@@ -145,15 +145,18 @@ the code around it, and the earlier rounds and their threads.
 ### Evaluation cases
 
 A pull request on a `cases/` branch (label `self-improve: cases`) adds tasks
-that measure you: real changes of this repository, each with its answer
-(`eval_cases.py`). Check these instead of the list above:
+from what really happened here (`eval_cases.py`). `review-tasks/` measure
+you, `edit-tasks/` the fix and research agents. Check these instead of the
+list above:
 
 | Check | How | Else |
 | --- | --- | --- |
-| Nothing else changed | Only `task.json` and `change.diff` in `review-fix/eval/review-tasks/real-*/`, and a removed task is named as replaced or no longer clean | must-fix |
-| The change is the real one | CI's Quality job compares `change.diff` with the diff from `base` to `source.head` (`RealTasksTest` in `eval_cases_test.py`), so green CI on the head shows it | must-fix |
+| Nothing else changed | Only `task.json` and `change.diff` in `review-tasks/real-*/`, and `real-*.json` in `edit-tasks/`. A removed task is named as replaced or no longer clean | must-fix |
+| It is the real one | CI's Quality job compares each with its pull request (`RealTasksTest` in `eval_cases_test.py`): a `change.diff` is the diff from `base` to `source.head`, and a `plant` puts back only what `source.head` took out of that file, and takes out what it added there, in order and as indented. Green CI on the head shows it | must-fix |
+| A `plant` breaks nothing else | CI lets one line in five through that the pull request never had, and does not see where in the file the lines are. Read them: such a line only joins the others, and all are where the pull request changed them | must-fix |
 | The answer is right | Read the change before `about`, as in any review. A bug goes wrong as `about` says, at `locations`, and is worth a must-fix. A clean one has no must-fix point, and a bug no second one | must-fix |
-| Nothing gives it away | The name, title and body do not tell of the defect, its fix or a review | must-fix |
+| The grader is fair | `checks` or `unit` accept every right answer to `brief`, and ask for nothing that it or Redis' documented behavior does not | must-fix |
+| Nothing gives it away | The name, title and body do not tell of the defect, its fix or a review. A `brief` does not say how | must-fix |
 | The signs tell | A right explanation in your own words uses one of `signs`. A point on something else in that file uses none. `same` is this bug, and `other` is not | should-fix |
 | It measures something new | No other task has the same defect | should-fix |
 

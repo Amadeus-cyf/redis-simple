@@ -1060,12 +1060,13 @@ Before committing, run the relevant build and tests.
   shown against a running server or failing tests), whether CI catches it
   (unit, integration, and the Redis comparison scripts), and the words that
   explain it (`signs`). Never edit one so a review passes.
-- `real-cases.yml` adds such tasks from this repository's own pull requests
-  each week (`eval_cases.py`): bugs that reached `main` or that a review
-  found, and clean changes. At most 12 (`MOST`) are kept, and a clean one
-  goes once `main` has corrected its change. No run starts while a `cases/`
-  pull request is open: its tasks are not counted on `main` yet. CI compares
-  each `change.diff` with its pull request's. Three agents stay
+- `real-cases.yml` adds tasks from this repository's own pull requests each
+  week (`eval_cases.py`): for the review agent bugs that reached `main` or
+  that a review found, and clean changes, at most 12; for the fix agent
+  repairs, and for the research agent commands that were added (`MOST`). A
+  clean one goes once `main` has corrected its change. No run starts while a
+  `cases/` pull request is open: its tasks are not counted on `main` yet. CI
+  compares each task with its pull request (`real`). Three agents stay
   apart: one writes the answers, one tries to prove them wrong, and the
   review agent checks the pull request by its rules for cases. Only the
   owner merges it. No automatic merge may take a `cases/` branch or the

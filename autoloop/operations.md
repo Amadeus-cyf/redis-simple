@@ -327,19 +327,22 @@ the diff, expected rows and controls where available.
   App's access, Claude's too (choose "Only select repositories" in the App's
   settings): a cloud session could read it through the App, and the check of
   its collaborators does not see Apps.
-- **Real cases for the review agent:** once a week
+- **Real cases for the review, fix and research agents:** once a week
   [real-cases.yml](../.github/workflows/real-cases.yml) proposes them in a
   pull request that only the owner merges ([eval_cases.py](engine/eval_cases.py)).
-  It costs two agent runs a week, of up to five hours each, and none while
-  Claude waits or an earlier one is open.
+  It costs up to six agent runs a week, of up to five hours each: one that
+  writes and one that doubts for each of the three agents with candidates.
+  None starts while Claude waits or an earlier one is open.
   `gh variable set REAL_CASES --body off --repo Amadeus-cyf/erukv`
   stops it.
 - **To cancel a run of it,** set `REAL_CASES` to `off` first: the next fire
   starts a cancelled run again, as it does one that a limit stopped.
-- **What they add:** each task is one more review for each attempt and
+- **What they add:** each task is one more run for each attempt and
   definition. With 12 real ones, `review-eval.yml` with a baseline runs 36
-  reviews an attempt where the planted six took 12, also when the loop
-  starts it for an improve PR.
+  reviews an attempt where the planted six took 12. With six real ones for
+  the fix agent and four for the research agent, `edit-eval.yml` runs 42
+  calls where the other eleven take 22. Both also when the loop starts them
+  for an improve PR.
 - **`/code-review` against the review agent** is off until
   `gh variable set REVIEW_COMPARE --body on --repo Amadeus-cyf/erukv`.
   Each pull request costs one more review and one run that tries to prove

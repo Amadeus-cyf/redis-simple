@@ -64,8 +64,11 @@ def tests(run, tree, log):
 
 
 def again(source):
-    """Builds the server in a configured checkout, and its path."""
+    """Builds the server in a checkout, and its path. It configures first:
+    the last build there may have been of another commit."""
     server = server_name(source)
+    subprocess.run(["cmake", "-S", source, "-B", source / "build"],
+                   check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["cmake", "--build", source / "build", "--target", server,
                     "-j", "8"], check=True, stdout=subprocess.DEVNULL)
     return source / "build" / server
