@@ -743,3 +743,7 @@
 - 2026-12-30 · #293 · an ideas turn's ledger now has one `read` line per GUIDANCE page, kept beside LEDGER_LINES' 20 others, so a long report no longer loses how far the posts were read · 14 pages and 45 posts: every page kept
 - 2026-12-30 · #293 · waking per pull request alone would let the self-improve and review loops start each other in turns when one PR's settle step is held and the other's evaluation fails to start; settles_next() wakes the review loop only for a step it would take · found by reading the code, held and capped cases tested
 - 2026-12-30 · #293 · a correction to an agent's definition after merging main into an improve/ branch belongs in the merge commit: improve_evals.parts() skips merges, but a separate commit without a proof would be reverted · read from the code
+- 2026-12-30 · #293 · CLAUDE.md:1070 still asks for a ledger line per post read, so a report of 45 posts and the models line keeps 20 of 46 lines and loses the models line · should-fix
+- 2026-12-30 · #293 · opened_key counts an improve-own/ PR however the run ended: refused, failure and cancelled all became success, which ends the week's turn for ideas · should-fix
+- 2026-12-30 · #293 · auto-improve.md step 7 has no rule for good practices beyond the turn's two, nor for a PR that an earlier turn closed as stuck · should-fix
+- 2026-12-30 · #293 · round 1's 5 points verified in 28bd081; 16 of 16 broken lines caught by the tests; 1,218 engine and 81 redis automation tests pass · verified
