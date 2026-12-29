@@ -687,3 +687,8 @@
 - 2026-12-30 · #288 · a PR that changes both auto-fix.md and auto-research.md keeps only the second edit-eval scorecard and uses up both of its runs · should-fix
 - 2026-12-30 · #288 · the design judge's prompt is estimated at 156 to 187 kB with 3 attempts and a baseline, over Linux's 128 KiB for one environment variable · should-fix
 - 2026-12-30 · #288 · the hand-made sound design pub-sub-merged stays sound after main corrects it, since standing() reads only real-* · should-fix
+- 2026-12-30 · #287 · a phase that adds .claude/settings.json or changes .claude/skills/ or .mcp.json merges without the owner: neither PROTECTED nor CI_GATE lists them, and the pinned action loads project settings by default · should-fix
+- 2026-12-30 · #287 · no test covers --no-renames in designs.approved · 1 of 19 mutations of the new rules survived · nit
+- 2026-12-30 · #287 · designs.performance compares only the first ## Performance section, so an appended second one passes · nit
+- 2026-12-30 · #287 · with READ_ONLY_REVIEWS on, a blocked verdict posts nothing and counts as a failed run, up to STEP_ATTEMPTS (3) · nit
+- 2026-12-30 · #287 · round 1's 3 must-fix, 2 should-fix and 3 inline nits verified in 165099d · 1,104 + 81 tests pass on the head, 1,122 + 81 merged with main at 255cdc0
