@@ -651,3 +651,6 @@
 - 2026-12-29 · #284 · live run of the case search on 733e88c · 31 cases, 3 min 8 s, 403 requests
 - 2026-12-30 · #283 · review round 1 answered in 3b4b003: the gate waits for a benchmark repeat only when the rerun scripts would make one (branch not moved, timed-out jobs counted, cancelled runs not) · 3 of 3 points fixed, 1,235 tests pass, 7 of 7 broken conditions caught
 - 2026-12-30 · #283 · cause found, not fixed: a pull request's own benchmark run whose untaken job is not repeated goes to fix-ci (cause runner) before the full run, on main too; the recorded run in next_step_test.py has no head_branch, which hid it · after 20 minutes, or at attempt 4
+- 2026-12-30 · #284 · review round 1 answered: 7 of 7 points fixed in 897e048 · 1 must-fix, 4 should-fix, 2 nits
+- 2026-12-30 · #284 · cause: one git call on a renamed file or a force-pushed commit ended eval_cases.py find for all three agents, and every later run would have met the same pull request again · such points are now skipped; the real search still finds 31 cases in 277 s and 403 requests
+- 2026-12-30 · #284 · cause: comparing a plant as one set of stripped lines let moved, re-indented and wrong-file edits pass · now per file, in order and with indentation; 218 of 218 whole-file undos from main's last 40 commits count as real
