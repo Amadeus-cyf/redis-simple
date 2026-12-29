@@ -589,3 +589,8 @@
 - 2026-12-26 · #269 · the file table in autoloop/redis/README.md leaves out testdata/ · nit
 - 2026-12-26 · #270 · merge of main not needed: the owner's account pushed it (fd81a50) before this run read the pull request · decision's head 371734c, new head mergeable, 2 conflicted files (README.md, autoloop/redis/README.md), nothing pushed
 - 2026-12-26 · #270 · overlap left by the merge with #269: the moved guide autoloop/engine/auto-research/README.md is still titled "Auto-research", not "Eru Research" · 1 line, reported to the owner
+- 2026-12-29 · main CI 01ebd17 · NetBSD 11.1 debug and release failed at package install: cdn.NetBSD.org returned 503 for pkg_summary.gz, an outside outage and not #276; #277 already repairs it, so no second PR · 4 of 4 jobs over 2 attempts (14:26 and 14:42 UTC on 2026-12-28), CDN back to 200 at about 04:02 UTC on 2026-12-29
+- 2026-12-29 · #277 · JAIST mirror first, CDN as the retry: both NetBSD jobs installed from JAIST, the CDN retry not exercised in a VM · 72 unit and 25 integration entries passed in each job
+- 2026-12-29 · #277 · pkgin has had no default download timeout since 20.11.0, so a stalled first mirror holds the NetBSD job to its 90-minute limit and never reaches the CDN retry · nit
+- 2026-12-29 · #277 · workflow comment gives an incomplete reason for one mirror per attempt: pkgin exits at the first PKG_REPOS repository it cannot read, so listing both would not fall back · nit
+- 2026-12-29 · #277 · LGTM at 07e1293 in round 1 · NetBSD install step 45 s from JAIST in both jobs, against 18 to 36 s from the CDN in the last three green main runs; the CDN retry checked by stubs and pkgin source, not in a VM
