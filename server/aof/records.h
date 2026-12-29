@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_AOF_RECORDS_H_
-#define REDIS_SIMPLE_SERVER_AOF_RECORDS_H_
+#ifndef ERUKV_SERVER_AOF_RECORDS_H_
+#define ERUKV_SERVER_AOF_RECORDS_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -8,11 +8,11 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 }
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 // AOF records are commands in RESP, as a client would send them.
 
 inline constexpr std::string_view kMultiRecord = "*1\r\n$5\r\nMULTI\r\n";
@@ -50,6 +50,6 @@ size_t RespBulkSize(std::string_view value);
 size_t RespArrayHeaderSize(size_t element_count);
 // Adds `value` to `*total`; false, leaving it unchanged, on overflow.
 bool AddSize(size_t value, size_t* total);
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
 
-#endif  // REDIS_SIMPLE_SERVER_AOF_RECORDS_H_
+#endif  // ERUKV_SERVER_AOF_RECORDS_H_

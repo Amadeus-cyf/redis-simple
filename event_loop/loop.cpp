@@ -29,7 +29,7 @@
 #error "Unsupported event loop platform"
 #endif
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 namespace {
 constexpr int kIoEventMask =
     ToInt(EventFlag::kReadable) | ToInt(EventFlag::kWritable);
@@ -328,4 +328,4 @@ void Loop::ProcessTimeEvents() {
     ++it;
   }
 }
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop

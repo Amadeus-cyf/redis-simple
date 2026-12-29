@@ -13,7 +13,7 @@
 // Active expiration: what a cron tick costs when nothing has expired, and how
 // long back-to-back slow cycles take to reclaim a keyspace whose keys have
 // all expired.
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr int64_t kHourInMilliseconds = 3'600'000;
 
@@ -61,4 +61,4 @@ BENCHMARK(ActiveExpireReclaimExpiredKeys)
     ->Unit(benchmark::kMillisecond);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
 }  // namespace
-}  // namespace redis_simple
+}  // namespace erukv

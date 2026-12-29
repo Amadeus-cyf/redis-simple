@@ -13,7 +13,7 @@
 #include "fuzz/sequence_model.h"
 #include "utils/strings.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 using containers::ListEnd;
 using containers::Listpack;
@@ -253,17 +253,17 @@ void CheckBacklenWidening(FuzzInput* input) {
   }
 }
 }  // namespace
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  redis_simple::fuzz::FuzzInput input(data, size);
+  erukv::fuzz::FuzzInput input(data, size);
   // One input in 16 checks backlen widening, whose 16 KB elements would
   // slow the operations below.
   if (size > 0 && data[0] % 16 == 0) {
     input.ReadByte();
-    redis_simple::fuzz::CheckBacklenWidening(&input);
+    erukv::fuzz::CheckBacklenWidening(&input);
     return 0;
   }
-  redis_simple::fuzz::RunOperations(&input);
+  erukv::fuzz::RunOperations(&input);
   return 0;
 }

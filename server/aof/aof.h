@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_AOF_AOF_H_
-#define REDIS_SIMPLE_SERVER_AOF_AOF_H_
+#ifndef ERUKV_SERVER_AOF_AOF_H_
+#define ERUKV_SERVER_AOF_AOF_H_
 
 #include <sys/types.h>
 
@@ -19,11 +19,11 @@
 #include "server/aof/manifest.h"
 #include "server/aof/snapshot.h"
 
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 }
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 enum class FsyncPolicy {
   kAlways,
   kEverySecond,
@@ -361,6 +361,6 @@ class Aof {
   std::function<void()> before_fork_;
   std::function<void(bool forked)> after_fork_;
 };
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
 
-#endif  // REDIS_SIMPLE_SERVER_AOF_AOF_H_
+#endif  // ERUKV_SERVER_AOF_AOF_H_

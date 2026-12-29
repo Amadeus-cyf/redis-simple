@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_SERVER_SERVER_CONTEXT_H_
-#define REDIS_SIMPLE_SERVER_SERVER_CONTEXT_H_
+#ifndef ERUKV_SERVER_SERVER_CONTEXT_H_
+#define ERUKV_SERVER_SERVER_CONTEXT_H_
 
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string_view>
 
-namespace redis_simple {
+namespace erukv {
 namespace aof {
 class Aof;
 }
@@ -46,6 +46,6 @@ struct ServerContext {
   // Null only for contexts tests and AOF replay build.
   const ForkStats* forks{nullptr};
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_SERVER_CONTEXT_H_
+#endif  // ERUKV_SERVER_SERVER_CONTEXT_H_

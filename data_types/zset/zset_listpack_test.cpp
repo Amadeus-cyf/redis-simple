@@ -16,7 +16,7 @@
 #include "containers/listpack.h"
 #include "data_types/zset/zset_storage_test_util.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 TEST(ZSetListpackTest, Add) { zset_storage_test::TestAdd<ZSetListpack>(); }
 
 TEST(ZSetListpackTest, AddRulesForNewMember) {
@@ -286,4 +286,4 @@ TEST(ZSetListpackTest, Count) { zset_storage_test::TestCount<ZSetListpack>(); }
 TEST(ZSetListpackTest, Delete) {
   zset_storage_test::TestDelete<ZSetListpack>();
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

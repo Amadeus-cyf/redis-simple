@@ -30,7 +30,7 @@ import ci_failures  # noqa: E402
 import next_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = "Amadeus-cyf/erukv"
 BASE = f"repos/{REPOSITORY}"
 ROOT = os.path.abspath(os.path.join(DIRECTORY, "../../.."))
 NOW = datetime.datetime(2026, 12, 3, 13, 30, tzinfo=datetime.timezone.utc)
@@ -551,7 +551,7 @@ class RerunUnacquiredJobsTest(unittest.TestCase):
         del self.responses[self.BRANCH]
         self.assertEqual(self.rerun(dry_run=False), (
             "The branch has moved on; not rerunning", []))
-        run["head_repository"]["full_name"] = "someone/redis-simple"
+        run["head_repository"]["full_name"] = "someone/erukv"
         self.assertEqual(self.rerun()[0], "Run 7 is a fork's")
         run.update(conclusion="cancelled")
         self.assertEqual(self.rerun()[0], "Run 7 did not fail")
@@ -842,7 +842,7 @@ class PullRequestTest(CiCase):
                          "it needs a merge, which is left to the owner")
 
     def test_a_forks_pull_request_is_never_a_target(self):
-        pull = self.pull(142, "feature", repository="someone/redis-simple")
+        pull = self.pull(142, "feature", repository="someone/erukv")
         self.run_on(pull, self.jobs(OPENBSD_RUN))
         ci = self.gather()
         self.assertEqual(ci["pulls"], [])
@@ -1129,7 +1129,7 @@ class NextStepTest(CiCase):
         # It is not an auto/ pull request: #123 is still the only one.
         self.assertNotIn("others", decision)
         # A fork's, labeled or not, never is.
-        pull["head"]["repo"] = {"full_name": "someone/redis-simple"}
+        pull["head"]["repo"] = {"full_name": "someone/erukv"}
         self.assertEqual(self.next_step()["pr"], 123)
 
     def test_a_merge_comes_before_the_other_pull_requests_steps(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares redis_simple's side effects with a reference redis-server.
+"""Compares erukv's side effects with a reference redis-server.
 
 compare_with_redis.py compares replies. Two commands can reply alike and
 still differ in what they change, so for each case this script also
@@ -16,7 +16,7 @@ Each case starts from the same small keyspace. Exits nonzero and prints the
 cases that differ.
 
 Usage:
-  scripts/compare_side_effects.py build/debug/redis_simple
+  scripts/compare_side_effects.py build/debug/erukv
       [--redis-server PATH]
 """
 
@@ -229,10 +229,10 @@ def run_case(port, case):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Compare redis_simple's change counts, WATCH behavior, "
+        description="Compare erukv's change counts, WATCH behavior, "
         "and keyspace after each command with a reference redis-server."
     )
-    parser.add_argument("binary", help="the redis_simple binary")
+    parser.add_argument("binary", help="the erukv binary")
     parser.add_argument("--redis-server", default="redis-server")
     parser.add_argument("--reference-port", type=int, default=6390)
     parser.add_argument("--test-port", type=int, default=8090)
@@ -242,7 +242,7 @@ def main():
         servers = []
         for name, binary, port in (
             ("redis", args.redis_server, args.reference_port),
-            ("simple", args.binary, args.test_port),
+            ("erukv", args.binary, args.test_port),
         ):
             server_directory = os.path.join(directory, name)
             os.mkdir(server_directory)
@@ -256,8 +256,8 @@ def main():
                 if reference != test:
                     differences += 1
                     print(f"{case}")
-                    print(f"  redis:  {reference}")
-                    print(f"  simple: {test}")
+                    print(f"  redis: {reference}")
+                    print(f"  erukv: {test}")
             print(f"{len(CASES)} cases, {differences} differences")
             print("columns: replies, change count, WATCH failed, keyspace")
         finally:

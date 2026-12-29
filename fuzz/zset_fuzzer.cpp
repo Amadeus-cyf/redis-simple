@@ -13,7 +13,7 @@
 #include "data_types/zset/zset.h"
 #include "fuzz/fuzz_input.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 using ScoreMap = std::unordered_map<std::string, double>;
 using Entry = std::pair<std::string, double>;
@@ -147,10 +147,10 @@ void RunOperations(FuzzInput* input) {
   }
 }
 }  // namespace
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  redis_simple::fuzz::FuzzInput input(data, size);
-  redis_simple::fuzz::RunOperations(&input);
+  erukv::fuzz::FuzzInput input(data, size);
+  erukv::fuzz::RunOperations(&input);
   return 0;
 }

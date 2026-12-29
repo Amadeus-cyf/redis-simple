@@ -5,14 +5,14 @@ root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 case "$(uname -s)" in
   Darwin)
-    test_binary="${1:-$root_dir/build/debug/redis_simple_tests}"
+    test_binary="${1:-$root_dir/build/debug/erukv_tests}"
     if [ ! -x "$test_binary" ]; then
       echo "unit test binary not found: $test_binary" >&2
       echo "run cmake --preset debug and cmake --build --preset debug first" >&2
       exit 1
     fi
 
-    output_file=$(mktemp "${TMPDIR:-/tmp}/redis_simple_leaks.XXXXXX")
+    output_file=$(mktemp "${TMPDIR:-/tmp}/erukv_leaks.XXXXXX")
     trap 'rm -f "$output_file"' EXIT INT TERM
     # A forked child stalls under `leaks`: death tests fork children that
     # abort on purpose, AofTest rewrites fork the snapshot writer,

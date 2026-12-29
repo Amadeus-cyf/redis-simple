@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_SKIPLIST_H_
-#define REDIS_SIMPLE_CONTAINERS_SKIPLIST_H_
+#ifndef ERUKV_CONTAINERS_SKIPLIST_H_
+#define ERUKV_CONTAINERS_SKIPLIST_H_
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 
 #include "utils/check.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // Redis skiplists begin with one level and promote at a probability of 0.25.
 inline constexpr size_t kInitSkiplistLevel = 1;
 
@@ -647,6 +647,6 @@ class Skiplist<Key, Compare>::Iterator {
   explicit Iterator(const Node* node) : node_(node) {}
   const Node* node_;
 };
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_SKIPLIST_H_
+#endif  // ERUKV_CONTAINERS_SKIPLIST_H_

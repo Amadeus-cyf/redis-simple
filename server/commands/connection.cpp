@@ -13,7 +13,7 @@
 #include "server/version.h"
 #include "utils/strings.h"
 
-namespace redis_simple::commands::connection {
+namespace erukv::commands::connection {
 namespace {
 constexpr std::string_view kWrongPass =
     "WRONGPASS invalid username-password pair or user is disabled.";
@@ -23,7 +23,7 @@ std::string EncodeHello(const Client& client) {
   const reply::ProtocolVersion protocol = client.Protocol();
   std::string encoded = reply::FromMapHeader(kFieldCount, protocol);
   reply::AppendBulkString("server", &encoded);
-  reply::AppendBulkString("redis_simple", &encoded);
+  reply::AppendBulkString("erukv", &encoded);
   reply::AppendBulkString("version", &encoded);
   reply::AppendBulkString(kServerVersion, &encoded);
   reply::AppendBulkString("proto", &encoded);
@@ -250,4 +250,4 @@ void HandleQuit(Client* const client) {
   client->AddReply(reply::kOk);
   client->CloseAfterReply();
 }
-}  // namespace redis_simple::commands::connection
+}  // namespace erukv::commands::connection

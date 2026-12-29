@@ -23,7 +23,7 @@ How the server saves and loads RDB files. They follow Redis 8.12's
 Save points start background saves on their own, as Redis' `save` does:
 
 ```sh
-./build/debug/redis_simple --dir /var/lib/redis_simple --dbfilename dump.rdb \
+./build/debug/erukv --dir /var/lib/erukv --dbfilename dump.rdb \
   --save "900 1 300 10"
 ```
 

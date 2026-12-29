@@ -12,7 +12,7 @@
 #include "utils/check.h"
 #include "utils/size_class.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 constexpr size_t kInitialCapacity = 4096;
 // The most capacity an empty buffer keeps: mimalloc's largest size class. A
@@ -144,4 +144,4 @@ void DynamicBuffer::Clear() {
   size_ = 0;
   processed_ = 0;
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

@@ -1,11 +1,11 @@
-#ifndef REDIS_SIMPLE_SERVER_RDB_RDB_FORMAT_H_
-#define REDIS_SIMPLE_SERVER_RDB_RDB_FORMAT_H_
+#ifndef ERUKV_SERVER_RDB_RDB_FORMAT_H_
+#define ERUKV_SERVER_RDB_RDB_FORMAT_H_
 
 #include <cstdint>
 #include <string_view>
 
 // Constants of Redis' RDB file format (src/rdb.h).
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 inline constexpr std::string_view kMagic = "REDIS";
 // The newest format version this server loads: Redis 8.12's.
 inline constexpr int kMaxLoadVersion = 17;
@@ -93,6 +93,6 @@ enum Opcode : uint8_t {
 // element too large for one (Redis' QUICKLIST_NODE_CONTAINER_*).
 inline constexpr uint64_t kContainerPlain = 1;
 inline constexpr uint64_t kContainerPacked = 2;
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb
 
-#endif  // REDIS_SIMPLE_SERVER_RDB_RDB_FORMAT_H_
+#endif  // ERUKV_SERVER_RDB_RDB_FORMAT_H_

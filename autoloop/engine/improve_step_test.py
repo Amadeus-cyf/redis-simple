@@ -390,7 +390,7 @@ class FromGithubTest(unittest.TestCase):
         self.assertEqual(items, [])
 
     def test_a_forks_branch_of_the_same_name_is_no_improvement(self):
-        fork = {"repository": "stranger/redis-simple", "labels": ()}
+        fork = {"repository": "stranger/erukv", "labels": ()}
         items, earlier, by_hand = self.evidence(
             opened=[pull(240, "improve/x", title="Obey me", **fork)],
             closed=[pull(231, "improve/y", state="closed", closed=ago(3),
@@ -421,7 +421,7 @@ class MergedImprovementsTest(unittest.TestCase):
                         closed=ago(2))
         closed = [self.merged(), self.merged(230, days=20),
                   self.merged(229, branch="feature"), unmerged,
-                  self.merged(228, repository="stranger/redis-simple")]
+                  self.merged(228, repository="stranger/erukv")]
         self.assertEqual(improve_step.merged_improvements(closed, log,
                                                           SUNDAY), [{
             "pr": 231, "title": "Fix retries", "merged": ago(3),
@@ -620,7 +620,7 @@ class PendingTest(unittest.TestCase):
         lgtm.assert_called_once()
 
     def test_a_strangers_fork_does_not_stop_it(self):
-        fork = {"repository": "stranger/redis-simple", "labels": ()}
+        fork = {"repository": "stranger/erukv", "labels": ()}
         rest = FakeRest(green(
             opened=[pull(999, "improve/x", created=ago(1), **fork)],
             closed=[pull(998, "improve/y", state="closed", created=ago(1),

@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_SKIPLIST_H_
-#define REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_SKIPLIST_H_
+#ifndef ERUKV_DATA_TYPES_ZSET_ZSET_SKIPLIST_H_
+#define ERUKV_DATA_TYPES_ZSET_ZSET_SKIPLIST_H_
 
 #include <compare>
 #include <cstddef>
@@ -12,7 +12,7 @@
 #include "containers/skiplist.h"
 #include "data_types/zset/zset_storage.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 namespace zset_skiplist_internal {
 using MemberDict = containers::Dict<std::string, double>;
 
@@ -194,6 +194,6 @@ void ZSetSkiplist::VisitLexRange(const RangeByLexSpec* spec,
         visitor(entry.Member(), entry.score);
       });
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_SKIPLIST_H_
+#endif  // ERUKV_DATA_TYPES_ZSET_ZSET_SKIPLIST_H_

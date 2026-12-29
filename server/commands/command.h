@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_COMMANDS_COMMAND_H_
-#define REDIS_SIMPLE_SERVER_COMMANDS_COMMAND_H_
+#ifndef ERUKV_SERVER_COMMANDS_COMMAND_H_
+#define ERUKV_SERVER_COMMANDS_COMMAND_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -7,11 +7,11 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple {
+namespace erukv {
 class Client;
-}  // namespace redis_simple
+}  // namespace erukv
 
-namespace redis_simple::commands {
+namespace erukv::commands {
 using CommandArgs = std::vector<std::string_view>;
 using CommandCallback = void (*)(Client* client);
 
@@ -68,6 +68,6 @@ struct Command {
 // Looks a command up by name, ignoring ASCII case. Returns nullptr if there
 // is none.
 const Command* Find(std::string_view name);
-}  // namespace redis_simple::commands
+}  // namespace erukv::commands
 
-#endif  // REDIS_SIMPLE_SERVER_COMMANDS_COMMAND_H_
+#endif  // ERUKV_SERVER_COMMANDS_COMMAND_H_

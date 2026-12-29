@@ -48,7 +48,7 @@ Set up as Redis sets up its own:
 Off by default, like Redis 8's `io-threads`:
 
 ```sh
-./build/release/redis_simple --io-threads 4
+./build/release/erukv --io-threads 4
 ```
 
 The count includes the main thread, from 1 (the default) to 128, so

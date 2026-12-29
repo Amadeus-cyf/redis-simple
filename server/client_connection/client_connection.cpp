@@ -9,7 +9,7 @@
 #include "server/client_connection/io_callbacks.h"
 #include "server/server.h"
 
-namespace redis_simple::client_connection {
+namespace erukv::client_connection {
 namespace {
 // Accept a bounded burst per readable event, like Redis'
 // MAX_ACCEPTS_PER_CALL, so a connection storm cannot starve other clients.
@@ -87,4 +87,4 @@ event_loop::CallbackStatus AcceptConnectionCallback(event_loop::Loop* /*loop*/,
   }
   return event_loop::CallbackStatus::kOk;
 }
-}  // namespace redis_simple::client_connection
+}  // namespace erukv::client_connection

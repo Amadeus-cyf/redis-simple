@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  echo "usage: $0 <redis_simple_binary>" >&2
+  echo "usage: $0 <erukv_binary>" >&2
   exit 1
 fi
 
@@ -11,11 +11,11 @@ server_binary="$1"
 redis_cli="${REDIS_CLI_BIN:-redis-cli}"
 reference_host="${REDIS_REFERENCE_HOST:-127.0.0.1}"
 reference_port="${REDIS_REFERENCE_PORT:-6379}"
-server_port="${REDIS_SIMPLE_PORT:-8080}"
-server_log="$(mktemp "${TMPDIR:-/tmp}/redis_simple_compat.XXXXXX")"
+server_port="${ERUKV_PORT:-8080}"
+server_log="$(mktemp "${TMPDIR:-/tmp}/erukv_compat.XXXXXX")"
 # The server saves an RDB file at shutdown and loads it at startup, so it
 # runs in a directory of its own.
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/redis_simple_compat_dir.XXXXXX")"
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/erukv_compat_dir.XXXXXX")"
 
 cleanup() {
   if [[ -n "${server_pid:-}" ]] && kill -0 "${server_pid}" 2>/dev/null; then

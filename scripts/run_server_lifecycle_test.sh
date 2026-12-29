@@ -20,7 +20,7 @@ if "$server" --dbfilename sub/dump.rdb >/dev/null 2>&1; then
   echo "server accepted a dbfilename with a directory" >&2
   exit 1
 fi
-if "$server" --port "$port" --dir /nonexistent/redis_simple >/dev/null 2>&1; then
+if "$server" --port "$port" --dir /nonexistent/erukv >/dev/null 2>&1; then
   echo "server started in a missing dir" >&2
   exit 1
 fi
@@ -46,7 +46,7 @@ fi
 
 # The server saves an RDB file at shutdown, so it runs in a directory of its
 # own.
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/redis_simple_lifecycle.XXXXXX")"
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/erukv_lifecycle.XXXXXX")"
 "$server" --bind 127.0.0.1 --port "$port" --dir "$work_dir" &
 server_pid=$!
 

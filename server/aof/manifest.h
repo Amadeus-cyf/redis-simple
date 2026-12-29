@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_AOF_MANIFEST_H_
-#define REDIS_SIMPLE_SERVER_AOF_MANIFEST_H_
+#ifndef ERUKV_SERVER_AOF_MANIFEST_H_
+#define ERUKV_SERVER_AOF_MANIFEST_H_
 
 #include <cstdint>
 #include <optional>
@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 // One file of a multi-part AOF, as listed in its manifest.
 struct ManifestFile {
   enum class Type {
@@ -64,6 +64,6 @@ inline constexpr std::string_view kTemporaryPrefix = "temp-";
 // A name without a directory part, as Redis' pathIsBaseName requires of
 // appendfilename.
 bool ValidFileName(std::string_view name);
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
 
-#endif  // REDIS_SIMPLE_SERVER_AOF_MANIFEST_H_
+#endif  // ERUKV_SERVER_AOF_MANIFEST_H_

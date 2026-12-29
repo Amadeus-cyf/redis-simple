@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONNECTION_CONNECTION_H_
-#define REDIS_SIMPLE_CONNECTION_CONNECTION_H_
+#ifndef ERUKV_CONNECTION_CONNECTION_H_
+#define ERUKV_CONNECTION_CONNECTION_H_
 
 #include <sys/types.h>
 #include <sys/uio.h>
@@ -18,7 +18,7 @@
 #include "connection/connection_callback.h"
 #include "event_loop/loop.h"
 
-namespace redis_simple::connection {
+namespace erukv::connection {
 enum class ConnectionStatus {
   kOk = 0,
   kError = -1,
@@ -107,6 +107,6 @@ class Connection {
   ConnectionCallback read_callback_;
   ConnectionCallback write_callback_;
 };
-}  // namespace redis_simple::connection
+}  // namespace erukv::connection
 
-#endif  // REDIS_SIMPLE_CONNECTION_CONNECTION_H_
+#endif  // ERUKV_CONNECTION_CONNECTION_H_

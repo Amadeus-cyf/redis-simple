@@ -234,7 +234,7 @@ class PendingTest(unittest.TestCase):
         # Fixes first, then opted-in pull requests, then the oldest auto/
         # ones: review_step.handled's order. A fork's is never driven.
         fork = pull(1)
-        fork["head"]["repo"]["full_name"] = "someone/redis-simple"
+        fork["head"]["repo"]["full_name"] = "someone/erukv"
         pulls = [fork, pull(5, "auto/2026-12-14-implement-1", labels=()),
                  pull(6), pull(4, "auto/fix-ci-cb27a00", labels=())]
         rest = FakeRest(self.responses(pulls))

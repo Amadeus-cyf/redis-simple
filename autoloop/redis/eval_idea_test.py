@@ -50,7 +50,7 @@ class ScreenTest(unittest.TestCase):
     def test_untracked_calls_are_not_a_prediction(self):
         profiles = hot_functions.load([str(DATA / "aarch64-collections.cg")])
         idea = dict(PROPOSAL, target="instructions/aarch64-collections",
-                    function="redis_simple::event_loop::Loop::Run()",
+                    function="erukv::event_loop::Loop::Run()",
                     basis="inclusive", cut_pct=50)
         self.assertIsNone(eval_idea.estimate(idea, profiles)["forecast_pct"])
         idea["basis"] = "self"
@@ -103,7 +103,7 @@ class ScreenTest(unittest.TestCase):
 
     def test_long_template_names_keep_their_numbers(self):
         # callgrind names templated code in full: hot ones pass 400 characters.
-        name = ("redis_simple::containers::Dict<" + ", ".join(
+        name = ("erukv::containers::Dict<" + ", ".join(
             ["std::__cxx11::basic_string<char, std::char_traits<char>, "
              "std::allocator<char> >"] * 6) + ">::Find() const")
         self.assertGreater(len(name), eval_idea.MAX_CALCULATION)
@@ -118,7 +118,7 @@ class ScreenTest(unittest.TestCase):
         result = json.loads(stdout.getvalue())
         self.assertEqual(result["decision"], "try")
         calculation = result["idea"]["calculation"]
-        self.assertTrue(calculation.startswith("450/1000 × 10% (self): redis_simple::"))
+        self.assertTrue(calculation.startswith("450/1000 × 10% (self): erukv::"))
         self.assertEqual(len(calculation), eval_idea.MAX_CALCULATION)
         line = coordinator.log_line(ChoiceTest.plan, "no-progress",
                                     run={"run": 7, "attempt": 1}, after=None,

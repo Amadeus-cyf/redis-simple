@@ -34,8 +34,8 @@ least. Throughput and latency still vary by a few percent between runs:
 trust the CPU column for small differences, and repeat a run before
 reporting one.
 
-  scripts/measure/compare_builds.py path/to/baseline/redis_simple \\
-      build/release/redis_simple --runs 5
+  scripts/measure/compare_builds.py path/to/baseline/erukv \\
+      build/release/erukv --runs 5
   scripts/measure/compare_builds.py BASELINE BINARY --only memory --case "sorted set"
 
 Works on macOS and Linux. Needs redis-benchmark on PATH, and on macOS

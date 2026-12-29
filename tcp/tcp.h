@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_TCP_TCP_H_
-#define REDIS_SIMPLE_TCP_TCP_H_
+#ifndef ERUKV_TCP_TCP_H_
+#define ERUKV_TCP_TCP_H_
 
 #include <sys/socket.h>
 
@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace redis_simple::tcp {
+namespace erukv::tcp {
 enum class TcpStatusCode {
   kError = -1,
   kOk = 0,
@@ -57,6 +57,6 @@ int NonBlock(int fd);
 int SocketError(int fd);
 // Whether the socket has a pending error (SO_ERROR), or cannot be asked.
 bool IsSocketError(int fd);
-}  // namespace redis_simple::tcp
+}  // namespace erukv::tcp
 
-#endif  // REDIS_SIMPLE_TCP_TCP_H_
+#endif  // ERUKV_TCP_TCP_H_

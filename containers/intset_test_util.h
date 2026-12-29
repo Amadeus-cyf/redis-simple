@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_INTSET_TEST_UTIL_H_
-#define REDIS_SIMPLE_CONTAINERS_INTSET_TEST_UTIL_H_
+#ifndef ERUKV_CONTAINERS_INTSET_TEST_UTIL_H_
+#define ERUKV_CONTAINERS_INTSET_TEST_UTIL_H_
 
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::containers::intset_test {
+namespace erukv::containers::intset_test {
 // An intset in Redis' layout whose header gives `width` and `length`, each
 // as a 32-bit integer, followed by `values` as they are. A test can pass a
 // header that does not match the values.
@@ -34,6 +34,6 @@ inline std::string Blob(uint32_t width, const std::vector<int64_t>& values) {
   }
   return RawBlob(width, static_cast<uint32_t>(values.size()), bytes);
 }
-}  // namespace redis_simple::containers::intset_test
+}  // namespace erukv::containers::intset_test
 
-#endif  // REDIS_SIMPLE_CONTAINERS_INTSET_TEST_UTIL_H_
+#endif  // ERUKV_CONTAINERS_INTSET_TEST_UTIL_H_

@@ -18,7 +18,7 @@
 #include "server/db/redis_object.h"
 #include "utils/time.h"
 
-namespace redis_simple::db {
+namespace erukv::db {
 TEST(RedisDbTest, SetLookupAndDeleteKey) {
   auto redis_db = RedisDb::Create();
 
@@ -880,4 +880,4 @@ TEST(RedisDbTest, UnwatchingOneClientKeepsOtherWatchers) {
   EXPECT_FALSE(second.Dirty());
   EXPECT_FALSE(redis_db->HasWatchedKeys());
 }
-}  // namespace redis_simple::db
+}  // namespace erukv::db

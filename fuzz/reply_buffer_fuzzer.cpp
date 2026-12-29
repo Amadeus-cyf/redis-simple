@@ -10,7 +10,7 @@
 #include "containers/reply_buffer.h"
 #include "fuzz/fuzz_input.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 void Verify(containers::ReplyBuffer* buffer, const std::string& model) {
   Require(buffer->PendingBytes() == model.size());
@@ -110,10 +110,10 @@ void RunOperations(FuzzInput* input) {
   }
 }
 }  // namespace
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  redis_simple::fuzz::FuzzInput input(data, size);
-  redis_simple::fuzz::RunOperations(&input);
+  erukv::fuzz::FuzzInput input(data, size);
+  erukv::fuzz::RunOperations(&input);
   return 0;
 }

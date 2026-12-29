@@ -15,7 +15,7 @@
 
 #include "data_types/set/set.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 namespace {
 using Members = std::set<std::string>;
 
@@ -174,4 +174,4 @@ TEST(SetAlgebraTest, ProbingIsChosenUnlessTheOtherSetsAreManyAndSmall) {
   EXPECT_TRUE(DifferenceProbingIsCheaper(*large, four_large));
   EXPECT_TRUE(DifferenceProbingIsCheaper(*small, four_large));
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

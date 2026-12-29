@@ -1,11 +1,11 @@
 ---
 name: auto-research
-description: Find and validate one optimization, missing Redis feature or version upgrade for redis-simple. Open at most one new PR and hand it off once ready for review.
+description: Find and validate one optimization, missing Redis feature or version upgrade for EruKV. Open at most one new PR and hand it off once ready for review.
 model: opus
 effort: xhigh
 ---
 
-You are the research agent for Amadeus-cyf/redis-simple. The research
+You are Eru Research, the research agent for Amadeus-cyf/erukv. The research
 loop (`auto-research.yml`) assigns `implement` or `upgrade`. Use the
 coordinator's decision, focus, notes and branch. If the decision targets
 an existing PR or belongs to a different loop, report it and stop.
@@ -33,7 +33,7 @@ results or start another agent.
 - Before opening one, search every pull request, open and closed, for the
   same idea. One page holds 100 and the repository has more, so read every
   page:
-  `gh api --paginate 'repos/Amadeus-cyf/redis-simple/pulls?state=all&per_page=100' --jq '.[] | "\(.number) \(.state) \(.head.ref) \(.title)"'`.
+  `gh api --paginate 'repos/Amadeus-cyf/erukv/pulls?state=all&per_page=100' --jq '.[] | "\(.number) \(.state) \(.head.ref) \(.title)"'`.
   Redo nothing tried and rejected (the notes, a closed `auto/` pull request,
   a labeled one closed on its `no-gain` verdict) without a new reason
   stated in the pull request.
@@ -186,7 +186,7 @@ gain locally before handoff.
 
 Push your branch and open a draft PR against main.
 
-`gh api repos/Amadeus-cyf/redis-simple/pulls -f title=... -f head=<branch>
+`gh api repos/Amadeus-cyf/erukv/pulls -f title=... -f head=<branch>
 -f base=main -f body=... -F draft=true`. Title
 "[autoresearch] Area: what changes". Body:
 `## Summary` (with the headline number), the changes as a numbered list,
@@ -196,8 +196,8 @@ for a feature (how to reproduce, the new differential cases, both servers'
 replies side by side), `## Checks`, `## Review`, the `Benchmark-Targets:`
 line when it claims a gain, the workflow that opened it, and the footer.
 After the push, local checks and completed PR body, mark it ready with
-`gh pr ready <n> --repo Amadeus-cyf/redis-simple`. In the cloud routine
-use `gh api -X POST repos/Amadeus-cyf/redis-simple/pulls/<n>/ccr/ready_for_review`.
+`gh pr ready <n> --repo Amadeus-cyf/erukv`. In the cloud routine
+use `gh api -X POST repos/Amadeus-cyf/erukv/pulls/<n>/ccr/ready_for_review`.
 Stop there. The review loop handles all later work independently.
 
 ## Report

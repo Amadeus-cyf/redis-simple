@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_UTILS_LZF_H_
-#define REDIS_SIMPLE_UTILS_LZF_H_
+#ifndef ERUKV_UTILS_LZF_H_
+#define ERUKV_UTILS_LZF_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 // LZF, the compression RDB files use for strings (Redis' lzf_compress and
 // lzf_decompress). The format is a sequence of literal runs (a control byte
 // below 32, then that many bytes plus one) and back references (the top
@@ -32,6 +32,6 @@ class LzfCompressor {
 // size. Returns false if the input is malformed, refers outside the data, or
 // does not decompress to exactly `output.size()` bytes.
 bool LzfDecompress(std::string_view input, std::span<char> output);
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_LZF_H_
+#endif  // ERUKV_UTILS_LZF_H_

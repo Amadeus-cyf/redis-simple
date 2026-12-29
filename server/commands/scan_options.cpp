@@ -17,7 +17,7 @@
 #include "utils/check.h"
 #include "utils/strings.h"
 
-namespace redis_simple::commands {
+namespace erukv::commands {
 bool ParseScanCursor(Client* const client, std::string_view text,
                      size_t* const cursor) {
   const std::optional<uint64_t> value = utils::ToUint64(text);
@@ -131,4 +131,4 @@ void ScanReply::Send(Client* const client, size_t cursor) && {
   reply::AppendArrayHeader(count_, &header);
   client->AddReply(std::move(header), std::move(elements_));
 }
-}  // namespace redis_simple::commands
+}  // namespace erukv::commands

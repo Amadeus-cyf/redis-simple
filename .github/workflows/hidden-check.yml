@@ -22,14 +22,14 @@ on:
         type: string
         default: ''
       ref:
-        description: 'The branch of redis-simple with these scripts'
+        description: 'The branch of erukv with these scripts'
         type: string
         default: main
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
       REDIS_SIMPLE_STATUS_TOKEN:
-        description: 'Writes commit statuses on redis-simple, and nothing else'
+        description: 'Writes commit statuses on erukv, and nothing else'
         required: true
 
 permissions: {}
@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           path: public
           fetch-depth: 0
@@ -115,7 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ matrix.base }}
           fetch-depth: 1
           persist-credentials: false
@@ -125,7 +125,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           path: hidden/public
           sparse-checkout: autoloop
@@ -298,7 +298,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           path: public
           fetch-depth: 0
@@ -398,7 +398,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/checkout@v7
         with:
-          repository: Amadeus-cyf/redis-simple
+          repository: Amadeus-cyf/erukv
           ref: ${{ inputs.ref }}
           path: public
           fetch-depth: 0

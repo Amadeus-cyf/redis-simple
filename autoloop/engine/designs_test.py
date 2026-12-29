@@ -20,7 +20,7 @@ loop_paths.include(loop_paths.REVIEW)
 import review_step  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 24, 6, tzinfo=datetime.timezone.utc)
-HOME = "Amadeus-cyf/redis-simple"
+HOME = "Amadeus-cyf/erukv"
 FEATURE = {"action": "implement", "pr": None, "reason": "room"}
 
 
@@ -184,7 +184,7 @@ class NextTest(unittest.TestCase):
         self.assertIn("phase", state(texts, ["auto/design-2026-12-24-5"]))
         # A fork may name its branch as it likes.
         self.assertEqual(designs.state(
-            {}, [pull("auto/design-x", repository="else/redis-simple")], [],
+            {}, [pull("auto/design-x", repository="else/erukv")], [],
             HOME), {"design": True})
 
     def test_a_phase_closed_unmerged_waits_for_the_owner(self):

@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_EVENT_LOOP_TIME_EVENT_H_
-#define REDIS_SIMPLE_EVENT_LOOP_TIME_EVENT_H_
+#ifndef ERUKV_EVENT_LOOP_TIME_EVENT_H_
+#define ERUKV_EVENT_LOOP_TIME_EVENT_H_
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <utility>
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 class TimeEvent {
  public:
   // Returns the delay in milliseconds until the next run, or kNoMore to
@@ -51,6 +51,6 @@ class TimeEvent {
   TimeCallback time_callback_;
   FinalizeCallback finalize_callback_;
 };
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop
 
-#endif  // REDIS_SIMPLE_EVENT_LOOP_TIME_EVENT_H_
+#endif  // ERUKV_EVENT_LOOP_TIME_EVENT_H_

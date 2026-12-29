@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_HASH_HASH_H_
-#define REDIS_SIMPLE_DATA_TYPES_HASH_HASH_H_
+#ifndef ERUKV_DATA_TYPES_HASH_HASH_H_
+#define ERUKV_DATA_TYPES_HASH_HASH_H_
 
 #include <cstddef>
 #include <memory>
@@ -13,7 +13,7 @@
 #include "containers/listpack.h"
 #include "utils/check.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // A Redis hash: field and value pairs in one listpack while they are few
 // and short, and in a dict once they pass either limit below. It never
 // converts back to a listpack.
@@ -194,6 +194,6 @@ bool Hash::ForEachValue(Visitor&& visitor) const {
         return visitor(value);
       });
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_HASH_HASH_H_
+#endif  // ERUKV_DATA_TYPES_HASH_HASH_H_

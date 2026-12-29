@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 // A comparison tree rather than a loop: no division for values below 10^12,
 // which is nearly every value formatted.
 uint32_t Digits10(uint64_t value) {
@@ -32,4 +32,4 @@ uint32_t Digits10(uint64_t value) {
   }
   return 12 + Digits10(value / 1000000000000ULL);
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

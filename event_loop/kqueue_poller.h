@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_EVENT_LOOP_KQUEUE_POLLER_H_
-#define REDIS_SIMPLE_EVENT_LOOP_KQUEUE_POLLER_H_
+#ifndef ERUKV_EVENT_LOOP_KQUEUE_POLLER_H_
+#define ERUKV_EVENT_LOOP_KQUEUE_POLLER_H_
 
 // OpenBSD's <sys/event.h> uses types from <sys/types.h> without including
 // it, so that comes first, as in Redis' ae_kqueue.c.
@@ -13,7 +13,7 @@
 
 #include "event_loop/event_poller.h"
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 class KqueuePoller final : public EventPoller {
  public:
   static std::unique_ptr<KqueuePoller> Create(int nevents);
@@ -32,6 +32,6 @@ class KqueuePoller final : public EventPoller {
   // none. Descriptors are small and dense, so this needs no hashing.
   std::vector<int> masks_;
 };
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop
 
-#endif  // REDIS_SIMPLE_EVENT_LOOP_KQUEUE_POLLER_H_
+#endif  // ERUKV_EVENT_LOOP_KQUEUE_POLLER_H_

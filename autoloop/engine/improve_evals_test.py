@@ -1067,7 +1067,7 @@ class LifeTest(unittest.TestCase):
     def test_nothing_but_the_improve_agents_pull_request(self):
         for item in (pull(240, "feature", draft=True), pull(240, "auto/x"),
                      dict(pull(240), head=dict(pull(240)["head"], repo={
-                         "full_name": "someone/redis-simple"}))):
+                         "full_name": "someone/erukv"}))):
             rest = FakeRest(item, [], [])
             self.assertEqual(evals.pending(rest),
                              (None, "no improve pull request is open"))

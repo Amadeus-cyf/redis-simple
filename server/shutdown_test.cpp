@@ -4,7 +4,7 @@
 
 #include <csignal>
 
-namespace redis_simple::shutdown {
+namespace erukv::shutdown {
 TEST(ShutdownTest, RecordsTerminationSignal) {
   ASSERT_TRUE(InstallSignalHandlers());
   ASSERT_EQ(std::raise(SIGTERM), 0);
@@ -12,4 +12,4 @@ TEST(ShutdownTest, RecordsTerminationSignal) {
   EXPECT_TRUE(InstallSignalHandlers());
   EXPECT_FALSE(StopRequested());
 }
-}  // namespace redis_simple::shutdown
+}  // namespace erukv::shutdown

@@ -12,7 +12,7 @@
 
 #include "utils/integers.h"
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 struct GlobToken {
   size_t next{};
@@ -258,4 +258,4 @@ int Uint64ToString(std::span<char> destination, uint64_t value) {
   }
   return static_cast<int>(length);
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 struct Argument {
   std::string value;
@@ -74,4 +74,4 @@ TEST(SplitArgsTest, StopsAtNul) {
   EXPECT_EQ(Split(std::string_view("\"a\0\"", 4)), std::nullopt);
 }
 }  // namespace
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

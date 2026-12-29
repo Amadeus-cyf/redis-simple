@@ -2,13 +2,13 @@
 
 #include <random>
 
-#ifdef REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT
+#ifdef ERUKV_HASH_SEED_FROM_ENVIRONMENT
 #include <charconv>
 #include <cstdlib>
 #include <string_view>
 #endif
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 SipHashKey RandomKey() {
   std::random_device device;
@@ -22,13 +22,13 @@ SipHashKey RandomKey() {
   return key;
 }
 
-#ifdef REDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT
-// Two builds started with the same REDIS_SIMPLE_HASH_SEED put every key in
+#ifdef ERUKV_HASH_SEED_FROM_ENVIRONMENT
+// Two builds started with the same ERUKV_HASH_SEED put every key in
 // the same bucket, so a comparison of their instruction counts holds no
 // difference from hash placement. Only measurement builds compile this in: a
 // server whose seed is known is open to hash flooding.
 SipHashKey GenerateKey() {
-  const char* text = std::getenv("REDIS_SIMPLE_HASH_SEED");
+  const char* text = std::getenv("ERUKV_HASH_SEED");
   if (text == nullptr) {
     return RandomKey();
   }
@@ -62,4 +62,4 @@ const SipHashKey& HashSeed() {
   static const SipHashKey kSeed = GenerateKey();
   return kSeed;
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

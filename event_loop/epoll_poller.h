@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_EVENT_LOOP_EPOLL_POLLER_H_
-#define REDIS_SIMPLE_EVENT_LOOP_EPOLL_POLLER_H_
+#ifndef ERUKV_EVENT_LOOP_EPOLL_POLLER_H_
+#define ERUKV_EVENT_LOOP_EPOLL_POLLER_H_
 
 #include <sys/epoll.h>
 
@@ -8,7 +8,7 @@
 
 #include "event_loop/event_poller.h"
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 class EpollPoller final : public EventPoller {
  public:
   static std::unique_ptr<EpollPoller> Create(int nevents);
@@ -27,6 +27,6 @@ class EpollPoller final : public EventPoller {
   // none. Descriptors are small and dense, so this needs no hashing.
   std::vector<int> masks_;
 };
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop
 
-#endif  // REDIS_SIMPLE_EVENT_LOOP_EPOLL_POLLER_H_
+#endif  // ERUKV_EVENT_LOOP_EPOLL_POLLER_H_

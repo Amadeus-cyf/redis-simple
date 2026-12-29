@@ -10,7 +10,7 @@
 #include "server/client_connection/io_callbacks.h"
 #include "server/server.h"
 
-namespace redis_simple::client_connection {
+namespace erukv::client_connection {
 namespace {
 // Bounds the bytes written to one client per event so a large reply cannot
 // starve other clients, like Redis' NET_MAX_WRITES_PER_EVENT.
@@ -76,4 +76,4 @@ connection::ConnectionCallback CreateWriteReplyCallback(Server* const server,
     WriteToClient(server, client);
   };
 }
-}  // namespace redis_simple::client_connection
+}  // namespace erukv::client_connection

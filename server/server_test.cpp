@@ -35,7 +35,7 @@
 #include "server/server_options.h"
 #include "utils/check.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr std::chrono::seconds kTimeout{10};
 // How long one attempt to connect may take before the client gives up on it
@@ -301,7 +301,7 @@ class ServerTest : public testing::Test {
  protected:
   void StartServer(int io_threads,
                    aof::FsyncPolicy fsync = aof::FsyncPolicy::kAlways) {
-    constexpr std::string_view kTemplate = "/tmp/redis_simple_server_XXXXXX";
+    constexpr std::string_view kTemplate = "/tmp/erukv_server_XXXXXX";
     std::array<char, kTemplate.size() + 1> path{};
     std::ranges::copy(kTemplate, path.begin());
     RS_CHECK(mkdtemp(path.data()) != nullptr);
@@ -545,4 +545,4 @@ TEST_F(ServerTest, RepliesToALargeHandoffBeforeTheAofWriteWithEverysec) {
   EXPECT_TRUE(JoinedServerSucceeded());
 }
 }  // namespace
-}  // namespace redis_simple
+}  // namespace erukv

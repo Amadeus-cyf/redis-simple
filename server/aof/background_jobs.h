@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_AOF_BACKGROUND_JOBS_H_
-#define REDIS_SIMPLE_SERVER_AOF_BACKGROUND_JOBS_H_
+#ifndef ERUKV_SERVER_AOF_BACKGROUND_JOBS_H_
+#define ERUKV_SERVER_AOF_BACKGROUND_JOBS_H_
 
 #include <array>
 #include <atomic>
@@ -10,7 +10,7 @@
 #include <thread>
 #include <vector>
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 class FileOps;
 
 // The background threads for file work, like Redis' bio threads, so the
@@ -114,6 +114,6 @@ class BackgroundJobs {
   std::thread sync_thread_;
   std::thread file_thread_;
 };
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
 
-#endif  // REDIS_SIMPLE_SERVER_AOF_BACKGROUND_JOBS_H_
+#endif  // ERUKV_SERVER_AOF_BACKGROUND_JOBS_H_

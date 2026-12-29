@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_EVENT_LOOP_FILE_EVENT_H_
-#define REDIS_SIMPLE_EVENT_LOOP_FILE_EVENT_H_
+#ifndef ERUKV_EVENT_LOOP_FILE_EVENT_H_
+#define ERUKV_EVENT_LOOP_FILE_EVENT_H_
 
 #include <cstddef>
 #include <functional>
 #include <memory>
 #include <utility>
 
-namespace redis_simple::event_loop {
+namespace erukv::event_loop {
 class Loop;
 enum class Status;
 // File event callbacks report success or failure with the loop's Status.
@@ -106,6 +106,6 @@ class FileEvent {
   Callback write_callback_;
   bool has_separate_callbacks_;
 };
-}  // namespace redis_simple::event_loop
+}  // namespace erukv::event_loop
 
-#endif  // REDIS_SIMPLE_EVENT_LOOP_FILE_EVENT_H_
+#endif  // ERUKV_EVENT_LOOP_FILE_EVENT_H_

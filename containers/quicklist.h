@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_QUICKLIST_H_
-#define REDIS_SIMPLE_CONTAINERS_QUICKLIST_H_
+#ifndef ERUKV_CONTAINERS_QUICKLIST_H_
+#define ERUKV_CONTAINERS_QUICKLIST_H_
 
 #include <algorithm>
 #include <cstddef>
@@ -11,7 +11,7 @@
 
 #include "containers/listpack.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // A list stored as a doubly linked chain of Listpack nodes, each kept within
 // `node_max_bytes`, like Redis' quicklist. No node is empty. Unlike Redis, a
 // node that elements were removed from or replaced in is merged with a
@@ -198,6 +198,6 @@ bool Quicklist::ForEachReverse(size_t start, size_t stop,
     node_start -= node->count;
   }
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_QUICKLIST_H_
+#endif  // ERUKV_CONTAINERS_QUICKLIST_H_

@@ -6,7 +6,7 @@
 #include <string_view>
 #include <utility>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 TEST(CompactStringTest, HoldsEmptyInlineAndHeapValues) {
   const CompactString empty;
@@ -82,4 +82,4 @@ TEST(CompactStringTest, CopiesAndMoves) {
   EXPECT_EQ(assigned.View(), long_value);
 }
 }  // namespace
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

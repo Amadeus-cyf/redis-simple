@@ -18,7 +18,7 @@
 #include "server/reply.h"
 #include "tcp/tcp.h"
 
-namespace redis_simple::cli {
+namespace erukv::cli {
 namespace {
 // How long connecting may wait. The kernel completes the handshake with a
 // listening socket by itself, so a busy server does not slow it.
@@ -150,4 +150,4 @@ resp_parser::ParseStatus RedisCli::ProcessReply(
   }
   return result.status;
 }
-}  // namespace redis_simple::cli
+}  // namespace erukv::cli

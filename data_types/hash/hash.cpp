@@ -10,7 +10,7 @@
 
 #include "utils/check.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 namespace {
 bool CanStoreInListpack(std::string_view field, std::string_view value) {
   return field.size() <= Hash::kListpackMaxElementLength &&
@@ -178,4 +178,4 @@ std::optional<size_t> Hash::FindListpackField(std::string_view field) const {
   RS_CHECK(encoding_ == Encoding::kListpack);
   return ListpackStorage().FindAndSkip(field, 1);
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

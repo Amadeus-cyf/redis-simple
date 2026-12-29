@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_LISTPACK_READER_H_
-#define REDIS_SIMPLE_CONTAINERS_LISTPACK_READER_H_
+#ifndef ERUKV_CONTAINERS_LISTPACK_READER_H_
+#define ERUKV_CONTAINERS_LISTPACK_READER_H_
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // Reads a listpack from untrusted bytes, such as an RDB file, checking every
 // entry as Redis' lpValidateIntegrity does with deep validation: the header's
 // total size, each entry's encoding and size within the buffer, its backlen,
@@ -54,6 +54,6 @@ class ListpackReader {
 // whether it changed anything. Bytes that do not read as a listpack
 // throughout are left as they are, for ListpackReader to reject.
 bool WidenCompactBacklens(std::string* listpack);
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_LISTPACK_READER_H_
+#endif  // ERUKV_CONTAINERS_LISTPACK_READER_H_

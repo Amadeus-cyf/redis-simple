@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 TEST(StringsTest, ConstantTimeEquals) {
   EXPECT_TRUE(ConstantTimeEquals("", ""));
   EXPECT_TRUE(ConstantTimeEquals("secret", "secret"));
@@ -234,4 +234,4 @@ TEST(StringsTest, Uint64ToString) {
   ASSERT_EQ(Uint64ToString(dst5, 10000000), 0);
   ASSERT_EQ(dst5[0], '\0');
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

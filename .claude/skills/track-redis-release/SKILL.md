@@ -23,7 +23,7 @@ RDB version the loader did not accept yet (see section 3).
 ```sh
 scripts/build_latest_redis.sh --print-version
 PATH="$(scripts/build_latest_redis.sh build/reference-redis):${PATH}"
-cmake --preset debug && cmake --build --preset debug --target redis_simple
+cmake --preset debug && cmake --build --preset debug --target erukv
 ```
 
 Then run every script in the `redis-differential-check` skill and collect

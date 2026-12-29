@@ -12,7 +12,7 @@
 
 #include "containers/intset.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 TEST(SetTest, ClearsALargeSetInSteps) {
   auto small = Set::Create();
   ASSERT_TRUE(small->Add("a"));
@@ -284,4 +284,4 @@ TEST(SetTest, CreateFromIntsetConvertsALargeIntsetToADict) {
 TEST(SetDeathTest, CreateFromIntsetRejectsNull) {
   EXPECT_DEATH(Set::CreateFromIntset(nullptr), "Check failed");
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

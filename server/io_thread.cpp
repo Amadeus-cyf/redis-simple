@@ -23,7 +23,7 @@
 #include "server/client_connection/write_reply.h"
 #include "utils/check.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 bool SetNonBlockingCloseOnExec(int fd) {
   const int status_flags = fcntl(fd, F_GETFL);
@@ -449,4 +449,4 @@ bool IoThread::TakeHandoffs() {
   ready_.clear();
   return true;
 }
-}  // namespace redis_simple
+}  // namespace erukv

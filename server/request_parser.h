@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_REQUEST_PARSER_H_
-#define REDIS_SIMPLE_SERVER_REQUEST_PARSER_H_
+#ifndef ERUKV_SERVER_REQUEST_PARSER_H_
+#define ERUKV_SERVER_REQUEST_PARSER_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +11,7 @@
 
 #include "server/commands/command.h"
 
-namespace redis_simple::request_parser {
+namespace erukv::request_parser {
 enum class ParseStatus : std::uint8_t {
   kComplete,
   kIncomplete,
@@ -105,6 +105,6 @@ ParseResult Parse(std::string_view input, ParseState* state,
 // call. Inline requests are invalid here.
 ParseResult Parse(std::string_view input, std::string_view* command,
                   commands::CommandArgs* args);
-}  // namespace redis_simple::request_parser
+}  // namespace erukv::request_parser
 
-#endif  // REDIS_SIMPLE_SERVER_REQUEST_PARSER_H_
+#endif  // ERUKV_SERVER_REQUEST_PARSER_H_

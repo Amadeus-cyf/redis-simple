@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_LISTPACK_H_
-#define REDIS_SIMPLE_CONTAINERS_LISTPACK_H_
+#ifndef ERUKV_CONTAINERS_LISTPACK_H_
+#define ERUKV_CONTAINERS_LISTPACK_H_
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // The end of a list that an operation works from.
 enum class ListEnd : std::uint8_t {
   kHead,
@@ -431,6 +431,6 @@ bool Listpack::ForEachPair(Visitor&& visitor) const {
   }
   return true;
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_LISTPACK_H_
+#endif  // ERUKV_CONTAINERS_LISTPACK_H_

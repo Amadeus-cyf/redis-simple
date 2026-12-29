@@ -9,7 +9,7 @@
 
 #include "server/commands/handlers.h"
 
-namespace redis_simple::commands {
+namespace erukv::commands {
 namespace {
 constexpr auto kUnlimited = std::numeric_limits<size_t>::max();
 
@@ -326,4 +326,4 @@ const Command* Find(std::string_view name) {
     }
   }
 }
-}  // namespace redis_simple::commands
+}  // namespace erukv::commands

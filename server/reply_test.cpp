@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::reply {
+namespace erukv::reply {
 namespace {
 std::string EncodedInt64(int64_t value) {
   IntegerBuffer buffer;
@@ -226,4 +226,4 @@ TEST(ReplyDeathTest, FromArrayRequiresEncodedElements) {
       FromArray({":123\r\n", "+hello world\r\n", "$13\r\nhello world"}),
       "Check failed");
 }
-}  // namespace redis_simple::reply
+}  // namespace erukv::reply

@@ -11,7 +11,7 @@
 // lands in WritableTail and is committed, parsed bytes are consumed, and the
 // buffer is compacted after each batch. Each benchmark owns its buffer, so
 // memory stays bounded and results do not depend on the run order.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // A read of `read_size` bytes, fully consumed, then compacted: the cycle of
 // a client whose requests each arrive in one read.
@@ -54,4 +54,4 @@ void DynamicBufferReadWithLeftover(benchmark::State& state) {
 BENCHMARK(DynamicBufferReadConsume)->Arg(64)->Arg(4096)->ArgName("bytes");
 BENCHMARK(DynamicBufferReadWithLeftover);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

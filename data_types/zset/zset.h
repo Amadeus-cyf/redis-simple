@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_H_
-#define REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_H_
+#ifndef ERUKV_DATA_TYPES_ZSET_ZSET_H_
+#define ERUKV_DATA_TYPES_ZSET_ZSET_H_
 
 #include <cstddef>
 #include <functional>
@@ -17,7 +17,7 @@
 #include "data_types/zset/zset_storage.h"
 #include "utils/check.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // A Redis sorted set: members ordered by (score, member). It is a listpack
 // of member and score pairs while they are few and short, and a skiplist
 // with a member dict past the limits below; it never converts back.
@@ -170,6 +170,6 @@ class ZSet {
   ZSetListpack listpack_;
   std::unique_ptr<ZSetSkiplist> skiplist_;
 };
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_H_
+#endif  // ERUKV_DATA_TYPES_ZSET_ZSET_H_

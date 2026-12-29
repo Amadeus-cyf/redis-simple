@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_LOGGING_LOGGER_H_
-#define REDIS_SIMPLE_LOGGING_LOGGER_H_
+#ifndef ERUKV_LOGGING_LOGGER_H_
+#define ERUKV_LOGGING_LOGGER_H_
 
 #include <array>
 #include <chrono>
@@ -12,11 +12,11 @@
 #include <string>
 #include <vector>
 
-#ifdef REDIS_SIMPLE_USE_SPDLOG
+#ifdef ERUKV_USE_SPDLOG
 #include <spdlog/spdlog.h>
 #endif
 
-namespace redis_simple::logging {
+namespace erukv::logging {
 
 enum class Level { kDebug = 0, kInfo = 1, kWarn = 2, kError = 3, kOff = 4 };
 
@@ -65,10 +65,10 @@ inline Level ParseLevel(const char* value) {
   return Level::kInfo;
 }
 
-// The lowest level that is logged, first read from REDIS_SIMPLE_LOG_LEVEL.
+// The lowest level that is logged, first read from ERUKV_LOG_LEVEL.
 // It is not synchronized: call SetLevel before other threads start logging.
 inline Level& MinLevel() {
-  static Level level = ParseLevel(std::getenv("REDIS_SIMPLE_LOG_LEVEL"));
+  static Level level = ParseLevel(std::getenv("ERUKV_LOG_LEVEL"));
   return level;
 }
 
@@ -85,7 +85,7 @@ inline std::mutex& LogMutex() {
   return mutex;
 }
 
-#ifdef REDIS_SIMPLE_USE_SPDLOG
+#ifdef ERUKV_USE_SPDLOG
 inline spdlog::level::level_enum ToSpdlogLevel(Level level) {
   switch (level) {
     case Level::kDebug:
@@ -128,7 +128,7 @@ inline void VLogf(Level level, const char* file, int line, const char* fmt,
     rendered.assign(large.data(), static_cast<size_t>(n));
   }
 
-#ifdef REDIS_SIMPLE_USE_SPDLOG
+#ifdef ERUKV_USE_SPDLOG
   // Enabled() already filters by level, so spdlog only needs configuring once.
   static const bool kSpdlogConfigured =
       (spdlog::set_level(spdlog::level::trace), true);
@@ -164,22 +164,22 @@ inline void Logf(Level level, const char* file, int line, const char* fmt,
   va_end(args);
 }
 
-}  // namespace redis_simple::logging
+}  // namespace erukv::logging
 
 // Arguments are evaluated only when the level is enabled, so a disabled log
 // statement on a hot path costs a single branch.
-#define RS_LOG_AT_LEVEL(level, ...)                                            \
-  (::redis_simple::logging::Enabled(level)                                     \
-       ? ::redis_simple::logging::Logf(level, __FILE__, __LINE__, __VA_ARGS__) \
+#define RS_LOG_AT_LEVEL(level, ...)                                     \
+  (::erukv::logging::Enabled(level)                                     \
+       ? ::erukv::logging::Logf(level, __FILE__, __LINE__, __VA_ARGS__) \
        : static_cast<void>(0))
 
 #define RS_LOG_DEBUG(...) \
-  RS_LOG_AT_LEVEL(::redis_simple::logging::Level::kDebug, __VA_ARGS__)
+  RS_LOG_AT_LEVEL(::erukv::logging::Level::kDebug, __VA_ARGS__)
 #define RS_LOG_INFO(...) \
-  RS_LOG_AT_LEVEL(::redis_simple::logging::Level::kInfo, __VA_ARGS__)
+  RS_LOG_AT_LEVEL(::erukv::logging::Level::kInfo, __VA_ARGS__)
 #define RS_LOG_WARN(...) \
-  RS_LOG_AT_LEVEL(::redis_simple::logging::Level::kWarn, __VA_ARGS__)
+  RS_LOG_AT_LEVEL(::erukv::logging::Level::kWarn, __VA_ARGS__)
 #define RS_LOG_ERROR(...) \
-  RS_LOG_AT_LEVEL(::redis_simple::logging::Level::kError, __VA_ARGS__)
+  RS_LOG_AT_LEVEL(::erukv::logging::Level::kError, __VA_ARGS__)
 
-#endif  // REDIS_SIMPLE_LOGGING_LOGGER_H_
+#endif  // ERUKV_LOGGING_LOGGER_H_

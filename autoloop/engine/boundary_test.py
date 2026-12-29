@@ -46,7 +46,7 @@ class BoundaryTest(unittest.TestCase):
                 continue
             with self.subTest(path=path.name):
                 self.assertNotRegex(path.read_text(encoding="utf-8"),
-                                    re.compile("redis|amadeus", re.I))
+                                    re.compile("redis|erukv|amadeus", re.I))
 
     def test_every_script_and_test_loads_alone(self):
         # One run of the tests shares its import path, which hides a missing

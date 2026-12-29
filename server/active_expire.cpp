@@ -7,7 +7,7 @@
 #include "server/db/db.h"
 #include "utils/time.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr size_t kSamplesPerRound = 20;
 // A round is repeated while more than this share of its sample was expired.
@@ -86,4 +86,4 @@ void ActiveExpire::RunCycle(db::RedisDb* const db,
   stale_share_ = (cycle_share * kStaleShareWeight) +
                  (stale_share_ * (1.0 - kStaleShareWeight));
 }
-}  // namespace redis_simple
+}  // namespace erukv

@@ -13,7 +13,7 @@
 #include "integration/client_helpers.h"
 #include "logging/logger.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 using integration::Case;
 using integration::NonEmptyLines;
@@ -333,11 +333,11 @@ int Run(std::string_view mode) {
   return EXIT_FAILURE;
 }
 }  // namespace
-}  // namespace redis_simple
+}  // namespace erukv
 
 int main(int argc, char* argv[]) {
   try {
-    return argc == 2 ? redis_simple::Run(argv[1]) : EXIT_FAILURE;
+    return argc == 2 ? erukv::Run(argv[1]) : EXIT_FAILURE;
   } catch (...) {
     return EXIT_FAILURE;
   }

@@ -20,7 +20,7 @@
 #include "server/aof/file_ops.h"
 #include "utils/posix.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 // Real system calls, except that closes and deletions can be held back the
 // way a slow disk holds them.
@@ -343,4 +343,4 @@ TEST(BackgroundJobsForkTest, ChildForkedRightAfterStartDoesNotHang) {
   EXPECT_EQ(WEXITSTATUS(wait_status), 0);
 }
 }  // namespace
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

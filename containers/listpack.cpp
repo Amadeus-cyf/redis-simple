@@ -19,7 +19,7 @@
 #include "utils/size_class.h"
 #include "utils/strings.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 // A string's encoding adds at most this much: five header bytes and five of
 // backlen. A string must leave room for it in the 32-bit total size.
@@ -1083,4 +1083,4 @@ void Listpack::ResizeGap(size_t offset, size_t removed_bytes,
   capacity_ = new_capacity;
   SetTotalBytes(new_bytes);
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

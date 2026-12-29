@@ -14,7 +14,7 @@
 // Reply encoding benchmarks: collection replies such as LRANGE, HGETALL, and
 // ZRANGE WITHSCORES, which encode one bulk string or score per element, and
 // the single integer and float replies of commands such as INCR and ZSCORE.
-namespace redis_simple {
+namespace erukv {
 namespace {
 std::vector<std::string> Values(size_t count) {
   std::vector<std::string> values;
@@ -146,4 +146,4 @@ BENCHMARK(FloatReply)
     ->ArgsProduct({{0, 1}, {2, 3}})
     ->ArgNames({"fractional", "protocol"});
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_SET_SET_H_
-#define REDIS_SIMPLE_DATA_TYPES_SET_SET_H_
+#ifndef ERUKV_DATA_TYPES_SET_SET_H_
+#define ERUKV_DATA_TYPES_SET_SET_H_
 
 #include <array>
 #include <charconv>
@@ -18,7 +18,7 @@
 #include "containers/listpack.h"
 #include "utils/check.h"
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // A Redis set: an intset while every member is an integer, a listpack
 // while the members are few and short, and a dict past the limits below.
 // It only converts toward the dict, never back.
@@ -200,6 +200,6 @@ bool Set::ForEachMemberWithHash(Visitor&& visitor) const {
   }
   return true;
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_SET_SET_H_
+#endif  // ERUKV_DATA_TYPES_SET_SET_H_

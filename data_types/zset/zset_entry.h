@@ -1,10 +1,10 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_ENTRY_H_
-#define REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_ENTRY_H_
+#ifndef ERUKV_DATA_TYPES_ZSET_ZSET_ENTRY_H_
+#define ERUKV_DATA_TYPES_ZSET_ZSET_ENTRY_H_
 
 #include <string>
 #include <string_view>
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // A sorted set member and its score, owning a copy of the member.
 struct ZSetEntry {
   ZSetEntry() = default;
@@ -15,6 +15,6 @@ struct ZSetEntry {
   std::string member;
   double score{};
 };
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_ENTRY_H_
+#endif  // ERUKV_DATA_TYPES_ZSET_ZSET_ENTRY_H_

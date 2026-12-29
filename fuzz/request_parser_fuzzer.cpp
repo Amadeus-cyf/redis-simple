@@ -8,7 +8,7 @@
 #include "server/commands/command.h"
 #include "server/request_parser.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 bool IsBorrowed(std::string_view value, std::string_view input) {
   if (value.empty()) {
@@ -96,14 +96,14 @@ void ParseSequence(std::string_view input) {
   }
 }
 }  // namespace
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   const char* bytes = size == 0 ? "" : reinterpret_cast<const char*>(data);
   const std::string_view input(bytes, size);
-  redis_simple::fuzz::ParseOne(input);
-  redis_simple::fuzz::ParseOne(input.substr(0, size / 2));
-  redis_simple::fuzz::ParseSequence(input);
-  redis_simple::fuzz::ParseWithState(input);
+  erukv::fuzz::ParseOne(input);
+  erukv::fuzz::ParseOne(input.substr(0, size / 2));
+  erukv::fuzz::ParseSequence(input);
+  erukv::fuzz::ParseWithState(input);
   return 0;
 }

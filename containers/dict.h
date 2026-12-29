@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_DICT_H_
-#define REDIS_SIMPLE_CONTAINERS_DICT_H_
+#ifndef ERUKV_CONTAINERS_DICT_H_
+#define ERUKV_CONTAINERS_DICT_H_
 
 #include <algorithm>
 #include <array>
@@ -24,7 +24,7 @@
 #include "utils/check.h"
 #include "utils/siphash.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // Whether Dicts may resize and rehash, for the whole process, as Redis'
 // dict_can_resize is. Rehashing writes to every entry it moves, and while a
 // forked child shares the parent's memory each written page is copied. So
@@ -1088,6 +1088,6 @@ size_t Dict<K, V, Hash, KeyEqual>::ReverseBits(size_t value) {
   }
   return value;
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_DICT_H_
+#endif  // ERUKV_CONTAINERS_DICT_H_

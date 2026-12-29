@@ -3,7 +3,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace redis_simple {
+namespace erukv {
 void MemoryPurger::Tick(const bool did_work) {
   if (shared_ == nullptr || shared_->purge == nullptr) {
     return;
@@ -25,4 +25,4 @@ void MemoryPurger::Tick(const bool did_work) {
   purged_at_ = work_ticks;
   shared_->purge();
 }
-}  // namespace redis_simple
+}  // namespace erukv

@@ -28,7 +28,7 @@ import review_loop  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
-REPOSITORY = "Amadeus-cyf/redis-simple"
+REPOSITORY = "Amadeus-cyf/erukv"
 BASE = f"repos/{REPOSITORY}"
 HEAD = "5505e7a95b77bf3657d794910ce6a542378b62e9"
 # The commits the recorded reviews are on, before HEAD.
@@ -1528,7 +1528,7 @@ class NextStepTest(unittest.TestCase):
         self.assertIsNone(self.decide_review()["pr"])
         # A fork's never counts, whatever its branch is called.
         self.pull()["head"].update(ref="improve/x", repo={
-            "full_name": "stranger/redis-simple"})
+            "full_name": "stranger/erukv"})
         self.assertIsNone(self.decide_review()["pr"])
         # Marked ready, it is labeled, and the loop drives it.
         self.improve_draft(**conflict)

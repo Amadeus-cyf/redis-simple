@@ -665,7 +665,7 @@ class MeasureTest(unittest.TestCase):
                                           capture_output=True).returncode \
                         == 0, ""
                 if command[0].endswith("profile_server.sh"):
-                    self.assertEqual(env["REDIS_SIMPLE_HASH_SEED"], "1")
+                    self.assertEqual(env["ERUKV_HASH_SEED"], "1")
                     return True, {"original": "pipelined-get 1000\n",
                                   "planted": "pipelined-get 1200\n",
                                   "agent": "pipelined-get 1010\n"}[

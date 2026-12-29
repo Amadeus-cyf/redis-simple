@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_RDB_RDB_H_
-#define REDIS_SIMPLE_SERVER_RDB_RDB_H_
+#ifndef ERUKV_SERVER_RDB_RDB_H_
+#define ERUKV_SERVER_RDB_RDB_H_
 
 #include <sys/types.h>
 
@@ -11,16 +11,16 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 class BackgroundJobs;
 class FileOps;
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
 
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 }
 
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 // One of Redis' save points: a background save starts once `changes` changes
 // have been made and more than `seconds` seconds have passed since the last
 // save.
@@ -195,6 +195,6 @@ class Rdb {
   size_t last_load_keys_expired_{};
   size_t last_load_keys_loaded_{};
 };
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb
 
-#endif  // REDIS_SIMPLE_SERVER_RDB_RDB_H_
+#endif  // ERUKV_SERVER_RDB_RDB_H_

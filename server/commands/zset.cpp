@@ -19,7 +19,7 @@
 #include "utils/floats.h"
 #include "utils/strings.h"
 
-namespace redis_simple::commands::zset {
+namespace erukv::commands::zset {
 namespace {
 struct AddOptions {
   data_types::ZSetAddRules rules;
@@ -199,9 +199,9 @@ void HandleZCard(Client* const client) {
 }
 
 namespace {
-using ::redis_simple::data_types::LimitSpec;
-using ::redis_simple::data_types::RangeByRankSpec;
-using ::redis_simple::data_types::RangeByScoreSpec;
+using ::erukv::data_types::LimitSpec;
+using ::erukv::data_types::RangeByRankSpec;
+using ::erukv::data_types::RangeByScoreSpec;
 
 constexpr std::string_view kFlagByLex = "BYLEX";
 constexpr std::string_view kFlagByScore = "BYSCORE";
@@ -727,4 +727,4 @@ void HandleZScore(Client* const client) {
     client->AddReply(reply::NullView(client->Protocol()));
   }
 }
-}  // namespace redis_simple::commands::zset
+}  // namespace erukv::commands::zset

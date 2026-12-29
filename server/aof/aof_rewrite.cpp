@@ -29,7 +29,7 @@
 
 // The Aof's rewrite: a forked child writes a snapshot as the next base file,
 // and the parent installs it with a new manifest once the child exits.
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 // After this many failed rewrites in a row, automatic rewrites back off, up
 // to an hour apart (Redis' AOF_REWRITE_LIMITE_THRESHOLD and
@@ -363,4 +363,4 @@ bool Aof::Cron(db::RedisDb* const db, bool may_fork) {
   }
   return true;
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

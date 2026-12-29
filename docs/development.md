@@ -125,7 +125,7 @@ request runs only the debug build and its tests on macOS, and a push to
 So a pull request's CI never builds the release or sanitizer preset on
 macOS, whatever `CI_MACOS` says, and Linux and the BSDs do not catch what
 only Apple's toolchain does: LTO with Apple's linker (which once dropped
-mimalloc 3's `operator delete`; see `redis_simple_export_new_and_delete` in
+mimalloc 3's `operator delete`; see `erukv_export_new_and_delete` in
 `CMakeLists.txt`) or macOS's ASan. A pull request that changes Apple-specific
 release or sanitizer behavior (LTO with Apple's linker, the `APPLE` branches
 in `CMakeLists.txt`, the mimalloc pin) says so, and that change is checked

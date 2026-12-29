@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 List::List(size_t list_max_listpack_bytes)
     : list_max_listpack_bytes_(list_max_listpack_bytes) {}
 
@@ -182,4 +182,4 @@ void List::TryConvertQuicklistToListpack() {
   listpack_ = quicklist_->ExtractListpack();
   quicklist_.reset();
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types

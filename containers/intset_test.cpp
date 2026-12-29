@@ -13,7 +13,7 @@
 
 #include "containers/intset_test_util.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 using intset_test::Blob;
 using intset_test::RawBlob;
@@ -342,4 +342,4 @@ TEST(IntsetTest, RejectsInvalidRedisBlobs) {
     EXPECT_EQ(Intset::CreateFromRedisBlob(blob), nullptr) << name;
   }
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

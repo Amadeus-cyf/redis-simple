@@ -1,11 +1,11 @@
-#ifndef REDIS_SIMPLE_SERVER_IDLE_CLIENT_SWEEPER_H_
-#define REDIS_SIMPLE_SERVER_IDLE_CLIENT_SWEEPER_H_
+#ifndef ERUKV_SERVER_IDLE_CLIENT_SWEEPER_H_
+#define ERUKV_SERVER_IDLE_CLIENT_SWEEPER_H_
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-namespace redis_simple {
+namespace erukv {
 class Client;
 
 // Releases the buffers of idle clients, a few clients at a time, as Redis'
@@ -40,6 +40,6 @@ class IdleClientSweeper {
   size_t next_{};
   size_t sweeps_left_{};
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_IDLE_CLIENT_SWEEPER_H_
+#endif  // ERUKV_SERVER_IDLE_CLIENT_SWEEPER_H_

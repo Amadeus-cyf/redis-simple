@@ -11,7 +11,7 @@
 
 #include "utils/check.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 Quicklist::Quicklist() : Quicklist(kDefaultNodeMaxBytes) {}
 
 Quicklist::Quicklist(size_t node_max_bytes)
@@ -406,4 +406,4 @@ void Quicklist::Clear() {
   size_ = 0;
   node_count_ = 0;
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

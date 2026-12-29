@@ -10,7 +10,7 @@
 
 // MULTI queueing benchmarks: the copy every command inside a transaction
 // pays, and the memory a client keeps once the transaction ends.
-namespace redis_simple {
+namespace erukv {
 namespace {
 // Queues commands as a client does between MULTI and EXEC, then ends the
 // transaction. The arguments are the number of commands and the value size:
@@ -63,4 +63,4 @@ BENCHMARK(MultiQueue)
     ->Args({10'000, 4'096})
     ->Unit(benchmark::kMicrosecond);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

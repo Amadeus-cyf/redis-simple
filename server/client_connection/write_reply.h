@@ -1,16 +1,16 @@
-#ifndef REDIS_SIMPLE_SERVER_CLIENT_CONNECTION_WRITE_REPLY_H_
-#define REDIS_SIMPLE_SERVER_CLIENT_CONNECTION_WRITE_REPLY_H_
+#ifndef ERUKV_SERVER_CLIENT_CONNECTION_WRITE_REPLY_H_
+#define ERUKV_SERVER_CLIENT_CONNECTION_WRITE_REPLY_H_
 
 #include <sys/types.h>
 
 #include "connection/connection_callback.h"
 
-namespace redis_simple {
+namespace erukv {
 class Client;
 class Server;
-}  // namespace redis_simple
+}  // namespace erukv
 
-namespace redis_simple::client_connection {
+namespace erukv::client_connection {
 connection::ConnectionCallback CreateWriteReplyCallback(Server* server,
                                                         Client* client);
 
@@ -22,6 +22,6 @@ void WriteToClient(Server* server, Client* client);
 // failure changes the connection's state). It touches only the client's
 // socket and output, so a client's I/O thread uses it too.
 ssize_t WritePendingReplies(Client* client);
-}  // namespace redis_simple::client_connection
+}  // namespace erukv::client_connection
 
-#endif  // REDIS_SIMPLE_SERVER_CLIENT_CONNECTION_WRITE_REPLY_H_
+#endif  // ERUKV_SERVER_CLIENT_CONNECTION_WRITE_REPLY_H_

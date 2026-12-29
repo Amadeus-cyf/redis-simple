@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_UTILS_STRINGS_H_
-#define REDIS_SIMPLE_UTILS_STRINGS_H_
+#ifndef ERUKV_UTILS_STRINGS_H_
+#define ERUKV_UTILS_STRINGS_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -7,7 +7,7 @@
 #include <span>
 #include <string_view>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 // Compare ASCII text without allocating normalized copies.
 bool EqualsIgnoreCase(std::string_view left, std::string_view right);
 // Compare secrets in time that depends only on their lengths, not on where
@@ -37,6 +37,6 @@ int Int64ToString(std::span<char> destination, int64_t value);
 // The same for an unsigned value. It writes two digits per step, as in
 // https://engineering.fb.com/2013/03/15/developer-tools/three-optimization-tips-for-c/
 int Uint64ToString(std::span<char> destination, uint64_t value);
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_STRINGS_H_
+#endif  // ERUKV_UTILS_STRINGS_H_

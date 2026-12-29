@@ -5,7 +5,7 @@
 #include "server/server.h"
 #include "server/server_options.h"
 
-#ifdef REDIS_SIMPLE_USE_MIMALLOC
+#ifdef ERUKV_USE_MIMALLOC
 // Replaces the global operator new and delete, which every container and
 // object allocation in the server goes through, with mimalloc. Include it
 // in exactly one translation unit.
@@ -14,32 +14,29 @@
 #endif
 
 namespace {
-#ifdef REDIS_SIMPLE_USE_MIMALLOC
+#ifdef ERUKV_USE_MIMALLOC
 // Collects the calling thread's heap, returning its free pages to the
 // system. mimalloc keeps freed pages for reuse for its purge delay, and
 // returns them only when the thread allocates or frees near them again; the
 // server calls this on each thread once a second while there is work
 // (MemoryPurger).
 void PurgeFreeMemory() { mi_collect(/*force=*/true); }
-constexpr redis_simple::MemoryPurger::PurgeFunction kPurgeMemory =
-    &PurgeFreeMemory;
+constexpr erukv::MemoryPurger::PurgeFunction kPurgeMemory = &PurgeFreeMemory;
 #else
-constexpr redis_simple::MemoryPurger::PurgeFunction kPurgeMemory = nullptr;
+constexpr erukv::MemoryPurger::PurgeFunction kPurgeMemory = nullptr;
 #endif
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  const redis_simple::OptionsResult result =
-      redis_simple::ParseServerOptions(argc, argv);
-  if (result.status == redis_simple::OptionsStatus::kHelp) {
-    std::cout << redis_simple::ServerUsage();
+  const erukv::OptionsResult result = erukv::ParseServerOptions(argc, argv);
+  if (result.status == erukv::OptionsStatus::kHelp) {
+    std::cout << erukv::ServerUsage();
     return EXIT_SUCCESS;
   }
-  if (result.status == redis_simple::OptionsStatus::kError) {
-    std::cerr << "redis_simple: " << result.error << '\n'
-              << redis_simple::ServerUsage();
+  if (result.status == erukv::OptionsStatus::kError) {
+    std::cerr << "erukv: " << result.error << '\n' << erukv::ServerUsage();
     return EXIT_FAILURE;
   }
-  const auto server = redis_simple::Server::Create(kPurgeMemory);
+  const auto server = erukv::Server::Create(kPurgeMemory);
   return server->Run(result.options) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

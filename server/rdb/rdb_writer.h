@@ -1,18 +1,18 @@
-#ifndef REDIS_SIMPLE_SERVER_RDB_RDB_WRITER_H_
-#define REDIS_SIMPLE_SERVER_RDB_RDB_WRITER_H_
+#ifndef ERUKV_SERVER_RDB_RDB_WRITER_H_
+#define ERUKV_SERVER_RDB_RDB_WRITER_H_
 
 #include <cstdint>
 #include <string>
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 class FileOps;
 }
 
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 }
 
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 struct WriteOptions {
   // Redis' rdbcompression: LZF-compress strings longer than 20 bytes when
   // that saves at least four bytes.
@@ -48,6 +48,6 @@ enum class WriteStatus : uint8_t {
 // It takes no locks and does not log, so a forked child can run it.
 WriteStatus WriteRdbFile(db::RedisDb* db, const std::string& path,
                          const WriteOptions& options, aof::FileOps* file_ops);
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb
 
-#endif  // REDIS_SIMPLE_SERVER_RDB_RDB_WRITER_H_
+#endif  // ERUKV_SERVER_RDB_RDB_WRITER_H_

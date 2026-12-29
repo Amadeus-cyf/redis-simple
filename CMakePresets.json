@@ -35,7 +35,7 @@
       "cacheVariables": {
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
-        "REDIS_SIMPLE_WARNINGS_AS_ERRORS": "ON"
+        "ERUKV_WARNINGS_AS_ERRORS": "ON"
       }
     },
     {
@@ -46,7 +46,7 @@
       "cacheVariables": {
         "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
-        "REDIS_SIMPLE_WARNINGS_AS_ERRORS": "ON"
+        "ERUKV_WARNINGS_AS_ERRORS": "ON"
       }
     },
     {
@@ -57,8 +57,8 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
-        "REDIS_SIMPLE_BUILD_FUZZERS": "ON",
-        "REDIS_SIMPLE_WARNINGS_AS_ERRORS": "ON"
+        "ERUKV_BUILD_FUZZERS": "ON",
+        "ERUKV_WARNINGS_AS_ERRORS": "ON"
       }
     }
   ],

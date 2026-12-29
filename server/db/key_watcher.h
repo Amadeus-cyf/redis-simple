@@ -1,10 +1,10 @@
-#ifndef REDIS_SIMPLE_SERVER_DB_KEY_WATCHER_H_
-#define REDIS_SIMPLE_SERVER_DB_KEY_WATCHER_H_
+#ifndef ERUKV_SERVER_DB_KEY_WATCHER_H_
+#define ERUKV_SERVER_DB_KEY_WATCHER_H_
 
 #include <string>
 #include <vector>
 
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 
 // One connection's WATCH state. The database marks the watcher dirty when any
@@ -25,6 +25,6 @@ class KeyWatcher {
   std::vector<std::string> keys_;
   bool dirty_{};
 };
-}  // namespace redis_simple::db
+}  // namespace erukv::db
 
-#endif  // REDIS_SIMPLE_SERVER_DB_KEY_WATCHER_H_
+#endif  // ERUKV_SERVER_DB_KEY_WATCHER_H_

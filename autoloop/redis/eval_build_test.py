@@ -5,7 +5,10 @@ Run with: python3 -m unittest discover -s autoloop/redis -p '*_test.py'
 """
 
 import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import eval_build
 
@@ -21,10 +24,10 @@ class ReadingTest(unittest.TestCase):
         ctest = ("90% tests passed, 2 tests failed out of 20\n"
                  "The following tests FAILED:\n"
                  "\t  4 - ListpackTest (Failed)\n"
-                 "\t 17 - redis_simple_integration_key (Timeout)\n")
+                 "\t 17 - erukv_integration_key (Timeout)\n")
         self.assertEqual(eval_build.ctest_failures(ctest),
                          ["ListpackTest (Failed)",
-                          "redis_simple_integration_key (Timeout)"])
+                          "erukv_integration_key (Timeout)"])
 
 
 class BuildTest(unittest.TestCase):
@@ -47,8 +50,28 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(command, [
             os.path.join("main", "scripts", "measure", "profile_server.sh"),
             "-w", "collections,aof-writes",
-            os.path.join("tree", "build", "release", eval_build.SERVER)])
+            os.path.join("tree", "build", "release", "erukv")])
+        self.assertEqual(env["ERUKV_HASH_SEED"], "1")
+
+    def test_a_commit_from_before_the_rename_builds_under_its_name(self):
+        run, ran = self.run_as()
+        with tempfile.TemporaryDirectory() as tree:
+            Path(tree, "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.21)\n"
+                "project(redis_simple LANGUAGES C CXX)\n", encoding="utf-8")
+            self.assertTrue(eval_build.release(run, tree, "log"))
+            eval_build.count(run, "main", tree, "log", ["collections"])
+            with patch.object(eval_build.subprocess, "run") as built:
+                server = eval_build.again(Path(tree))
+        (configure, _), (build, _), (measure, env) = ran
+        self.assertIn("-DREDIS_SIMPLE_HASH_SEED_FROM_ENVIRONMENT=ON",
+                      configure)
+        self.assertEqual(build[build.index("--target") + 1], "redis_simple")
+        self.assertEqual(measure[-1], os.path.join(
+            tree, "build", "release", "redis_simple"))
         self.assertEqual(env["REDIS_SIMPLE_HASH_SEED"], "1")
+        self.assertIn("redis_simple", built.call_args.args[0])
+        self.assertEqual(server.name, "redis_simple")
 
     def test_what_does_not_build_or_run_counts_nothing(self):
         run, ran = self.run_as("--build")

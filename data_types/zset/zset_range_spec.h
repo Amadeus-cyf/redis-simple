@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_RANGE_SPEC_H_
-#define REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_RANGE_SPEC_H_
+#ifndef ERUKV_DATA_TYPES_ZSET_ZSET_RANGE_SPEC_H_
+#define ERUKV_DATA_TYPES_ZSET_ZSET_RANGE_SPEC_H_
 
 #include <compare>
 #include <cstddef>
@@ -7,7 +7,7 @@
 #include <optional>
 #include <string_view>
 
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // A LIMIT option: skip `offset` members of the range, then take `count`.
 struct LimitSpec {
   // How many members to skip.
@@ -133,6 +133,6 @@ struct RangeByLexSpec {
 // nullopt when the range holds no member.
 std::optional<RangeByRankSpec> NormalizeRankRange(const RangeByRankSpec& spec,
                                                   size_t size);
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_ZSET_ZSET_RANGE_SPEC_H_
+#endif  // ERUKV_DATA_TYPES_ZSET_ZSET_RANGE_SPEC_H_

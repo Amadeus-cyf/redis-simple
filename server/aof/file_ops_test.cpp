@@ -20,7 +20,7 @@
 #include "server/db/redis_object.h"
 #include "server/rdb/rdb_writer.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 constexpr size_t kInterval = IncrementalSync::kIntervalBytes;
 
@@ -186,7 +186,7 @@ class SnapshotSyncTest : public testing::Test {
  protected:
   void SetUp() override {
     directory_ = std::filesystem::temp_directory_path() /
-                 ("redis_simple_snapshot_sync_" + std::to_string(getpid()));
+                 ("erukv_snapshot_sync_" + std::to_string(getpid()));
     std::filesystem::remove_all(directory_);
     std::filesystem::create_directories(directory_);
     path_ = (directory_ / "snapshot").string();
@@ -296,4 +296,4 @@ TEST_F(SnapshotSyncTest, SystemFileOperationsWriteALoadableSnapshot) {
   EXPECT_GT(PathSize(Path()).value_or(0), size_t{9} * 1024 * 1024);
 }
 }  // namespace
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

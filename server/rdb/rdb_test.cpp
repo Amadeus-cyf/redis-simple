@@ -39,7 +39,7 @@
 #include "utils/crc64.h"
 #include "utils/floats.h"
 
-namespace redis_simple::rdb {
+namespace erukv::rdb {
 namespace {
 using containers::listpack_test::HashListpack;
 using db::RedisObject;
@@ -982,4 +982,4 @@ TEST_F(RdbBackgroundSaveTest, SavesBeforeShutdownOnlyWithSavePoints) {
   EXPECT_FALSE(rdb->SaveBeforeShutdown(Db()));
 }
 }  // namespace
-}  // namespace redis_simple::rdb
+}  // namespace erukv::rdb

@@ -3,7 +3,7 @@
 #include "server/client_connection/read_query.h"
 #include "server/client_connection/write_reply.h"
 
-namespace redis_simple::client_connection {
+namespace erukv::client_connection {
 connection::ConnectionCallback CreateCallback(CallbackType type,
                                               Server* const server,
                                               Client* const client) {
@@ -15,4 +15,4 @@ connection::ConnectionCallback CreateCallback(CallbackType type,
   }
   return nullptr;
 }
-}  // namespace redis_simple::client_connection
+}  // namespace erukv::client_connection

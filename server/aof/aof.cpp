@@ -26,7 +26,7 @@
 
 // The Aof's appends, flushing, and manifest updates. Startup and loading are
 // in aof_load.cpp, and rewriting in aof_rewrite.cpp.
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 // Redis' AOF timing: `everysec` syncs once a second, a write waits at most
 // two seconds for a running sync, and write errors are logged at most every
@@ -510,4 +510,4 @@ SnapshotOptions Aof::SnapshotSettings() const {
           .incremental_fsync = rewrite_incremental_fsync_};
 }
 
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

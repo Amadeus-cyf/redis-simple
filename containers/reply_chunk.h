@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_CONTAINERS_REPLY_CHUNK_H_
-#define REDIS_SIMPLE_CONTAINERS_REPLY_CHUNK_H_
+#ifndef ERUKV_CONTAINERS_REPLY_CHUNK_H_
+#define ERUKV_CONTAINERS_REPLY_CHUNK_H_
 
 #include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 // One chunk of a reply list: writable fixed-size storage, a moved std::string,
 // or a string shared with its owner. The last two are sent without copying.
 struct ReplyChunk {
@@ -55,6 +55,6 @@ struct ReplyChunk {
   size_t capacity{};
   std::unique_ptr<ReplyChunk> next;
 };
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers
 
-#endif  // REDIS_SIMPLE_CONTAINERS_REPLY_CHUNK_H_
+#endif  // ERUKV_CONTAINERS_REPLY_CHUNK_H_

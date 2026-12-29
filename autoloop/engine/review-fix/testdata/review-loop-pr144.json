@@ -1,5 +1,5 @@
 {
- "repos/Amadeus-cyf/redis-simple/pulls/144": {
+ "repos/Amadeus-cyf/erukv/pulls/144": {
   "state": "open",
   "draft": false,
   "merged": false,
@@ -9,7 +9,7 @@
    "ref": "automation-upstream-checks"
   }
  },
- "repos/Amadeus-cyf/redis-simple/pulls/144/reviews": [
+ "repos/Amadeus-cyf/erukv/pulls/144/reviews": [
   {
    "id": 6170295755,
    "user": {
@@ -17,7 +17,7 @@
    },
    "body": "🔍 **Review agent** · round 1 of 4 · head c4c1369\n\nI reviewed the whole diff at c4c1369: `check_upstream.py`, its test, `auto-implement.md` and the automation README. It is approvable, since it touches neither the benchmark judge nor its workflow.\n\n**What I checked**\n- Gate: CI is green on c4c1369 (all 22 CI jobs pass). The benchmark workflow was skipped, which is right for a change with no built code.\n- Tests: `python3 -m unittest discover -s .claude/automation -p '*_test.py'`: 45 pass (Python 3.15.2, git 2.55). The new test file run against main's `check_upstream.py` gives 3 failures and 4 errors of 18, as the body says. I seeded mistakes in a scratch copy (never pushed) and tests caught each one: the scratch repository without `--object-format=sha1`, a timeout's bytes stderr left undecoded, and `check_all`'s list without `ValueError`/`KeyError`. One seeded mistake was not caught (see the fixture thread).\n- Live and read-only: over the API, 10 items, only mimalloc behind (v3.7.2), and every item but redis names its `repository`. With the API refused (a bad `GH_TOKEN`, as in the cloud), the git path gives the same `current`, `latest` and `behind` for all 10, and the nine read over git carry the git-tags detail.\n- With #142: `git merge-tree` against `origin/automation-defects` (265f933) is clean. The merged tree's 71 tests pass, and the merged README and upgrade step agree (`unchecked` carries these `error`s). Before #142 the `rejected_by` rule reads as before.\n- `released_after` (non-bare, sha1 scratch), `command_error` (a timeout leaves bytes stderr even in text mode, now decoded), `error_text`, `tags_over_git`, the `repository` field: correct.\n\n**Points** (inline)\n- **should-fix** `check_upstream_test.py`: the LLVM fixture's rc tag is now below the release, so no test checks that a suffixed tag does not count over git.\n- **should-fix** `auto-implement.md`: \"newer than `current`\" is undefined for a submodule, whose `current` is a commit, and it is unclear whether that upgrade comes before the age rule. A wrong reading moves a submodule back.\n- **nit** `check_all`: `AttributeError` (a non-object release entry) still escapes, though the README says \"whatever stops one item's check\".\n- **nit** `auto-implement.md`: the mimalloc example does not hold (its releases are all v3); the Actions are the real case.\n- **nit** `auto-implement.md`: \"no `rejected_by`\" against the `[]` every item carries after #142.\n- **nit** docstring and README: the two-minute limit covers git and `build_latest_redis.sh`, not `gh api` (until #142).\n\nThe PR body's table repeats the mimalloc point (\"publishes v1, v2 and v3 side by side\").",
    "submitted_at": "2026-12-03T13:00:42Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170295755"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170295755"
   },
   {
    "id": 6170405893,
@@ -26,7 +26,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:08:00Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170405893"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170405893"
   },
   {
    "id": 6170406343,
@@ -35,7 +35,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:08:02Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170406343"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170406343"
   },
   {
    "id": 6170406746,
@@ -44,7 +44,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:08:04Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170406746"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170406746"
   },
   {
    "id": 6170407150,
@@ -53,7 +53,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:08:06Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170407150"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170407150"
   },
   {
    "id": 6170407490,
@@ -62,7 +62,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:08:07Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170407490"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170407490"
   },
   {
    "id": 6170407947,
@@ -71,7 +71,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:08:09Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170407947"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170407947"
   },
   {
    "id": 6170562209,
@@ -80,7 +80,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:18:56Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170562209"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170562209"
   },
   {
    "id": 6170562578,
@@ -89,7 +89,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:18:57Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170562578"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170562578"
   },
   {
    "id": 6170563003,
@@ -98,7 +98,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:18:59Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170563003"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170563003"
   },
   {
    "id": 6170563438,
@@ -107,7 +107,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:19:01Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170563438"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170563438"
   },
   {
    "id": 6170563857,
@@ -116,7 +116,7 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:19:02Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170563857"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170563857"
   },
   {
    "id": 6170564263,
@@ -125,10 +125,10 @@
    },
    "body": "",
    "submitted_at": "2026-12-03T13:19:04Z",
-   "html_url": "https://github.com/Amadeus-cyf/redis-simple/pull/144#pullrequestreview-6170564263"
+   "html_url": "https://github.com/Amadeus-cyf/erukv/pull/144#pullrequestreview-6170564263"
   }
  ],
- "repos/Amadeus-cyf/redis-simple/pulls/144/comments": [
+ "repos/Amadeus-cyf/erukv/pulls/144/comments": [
   {
    "id": 4785037905,
    "user": {
@@ -310,8 +310,8 @@
    "created_at": "2026-12-03T13:19:04Z"
   }
  ],
- "repos/Amadeus-cyf/redis-simple/issues/144/comments": [],
- "repos/Amadeus-cyf/redis-simple/pulls/144/commits": [
+ "repos/Amadeus-cyf/erukv/issues/144/comments": [],
+ "repos/Amadeus-cyf/erukv/pulls/144/commits": [
   {
    "sha": "c4c1369e275edcc2390ae3446bcce93b81628c27"
   },

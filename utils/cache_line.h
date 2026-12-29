@@ -1,9 +1,9 @@
-#ifndef REDIS_SIMPLE_UTILS_CACHE_LINE_H_
-#define REDIS_SIMPLE_UTILS_CACHE_LINE_H_
+#ifndef ERUKV_UTILS_CACHE_LINE_H_
+#define ERUKV_UTILS_CACHE_LINE_H_
 
 #include <cstddef>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 // The alignment, and size, that keeps a variable off the cache lines of its
 // neighbours. It is for a variable one thread reads often while another
 // thread keeps writing what would otherwise sit beside it: each such write
@@ -16,6 +16,6 @@ namespace redis_simple::utils {
 // it in a header (-Winterference-size), because its value follows the
 // tuning flags.
 inline constexpr size_t kCacheLineBytes = 128;
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils
 
-#endif  // REDIS_SIMPLE_UTILS_CACHE_LINE_H_
+#endif  // ERUKV_UTILS_CACHE_LINE_H_

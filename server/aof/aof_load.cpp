@@ -33,7 +33,7 @@
 
 // The Aof's startup: reading the manifest, upgrading a single-file AOF,
 // replaying the files, and opening the file appends go to.
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 constexpr size_t kReadChunkSize = size_t{64} * 1024;
 // The longest "#..." annotation line loading accepts (Redis'
@@ -555,4 +555,4 @@ bool Aof::OpenLastIncrement() {
               created ? "Creating" : "Opening", name.c_str());
   return true;
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

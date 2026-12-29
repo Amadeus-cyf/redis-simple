@@ -19,7 +19,7 @@
 #include "tcp/tcp.h"
 #include "utils/posix.h"
 
-namespace redis_simple::connection {
+namespace erukv::connection {
 namespace {
 class ScopedFd {
  public:
@@ -422,4 +422,4 @@ int Connection::Wait(event_loop::EventFlag flag, int64_t timeout_ms) const {
   }
   return ready;
 }
-}  // namespace redis_simple::connection
+}  // namespace erukv::connection

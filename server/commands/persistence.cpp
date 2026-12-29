@@ -5,7 +5,7 @@
 #include "server/reply.h"
 #include "utils/strings.h"
 
-namespace redis_simple::commands::persistence {
+namespace erukv::commands::persistence {
 void HandleBgRewriteAof(Client* const client) {
   auto* const aof = client->Aof();
   if (aof == nullptr) {
@@ -98,4 +98,4 @@ void HandleLastSave(Client* const client) {
   const rdb::Rdb* const rdb = client->Server().rdb;
   client->AddIntegerReply(rdb == nullptr ? 0 : rdb->LastSaveTime());
 }
-}  // namespace redis_simple::commands::persistence
+}  // namespace erukv::commands::persistence

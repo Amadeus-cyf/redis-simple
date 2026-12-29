@@ -14,7 +14,7 @@
 // Keyspace benchmarks: lookups of keys with and without a TTL, string SETs
 // by value size, as new keys and as overwrites, and the SET command's lookup
 // followed by its store.
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr size_t kKeyCount = 100'000;
 
@@ -150,4 +150,4 @@ BENCHMARK(DbSetCommand)
     ->ArgsProduct({{0, 1}, {0, 1}})
     ->ArgNames({"overwrite", "with_ttl"});
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
-}  // namespace redis_simple
+}  // namespace erukv

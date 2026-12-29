@@ -2,7 +2,7 @@
 version: 1
 creator: callgrind-3.25.1
 pid: 4242
-cmd:  build/release/redis_simple --port 8200 --save
+cmd:  build/release/erukv --port 8200 --save
 part: 1
 
 
@@ -23,7 +23,7 @@ fl=(1) ???
 fn=(1) _dl_start
 0 97000
 
-ob=(2) /work/build/release/redis_simple
+ob=(2) /work/build/release/erukv
 fl=(2) /work/server/main.cpp
 fn=(2) main
 12 1000

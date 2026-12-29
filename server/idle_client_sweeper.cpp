@@ -5,7 +5,7 @@
 
 #include "server/client.h"
 
-namespace redis_simple {
+namespace erukv {
 void IdleClientSweeper::Add(Client* const client) {
   client->SetSweepIndex(clients_.size());
   clients_.push_back(client);
@@ -48,4 +48,4 @@ bool IdleClientSweeper::Sweep() {
   }
   return released;
 }
-}  // namespace redis_simple
+}  // namespace erukv

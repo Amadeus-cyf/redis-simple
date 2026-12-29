@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_TCP_TCP_TEST_UTIL_H_
-#define REDIS_SIMPLE_TCP_TCP_TEST_UTIL_H_
+#ifndef ERUKV_TCP_TCP_TEST_UTIL_H_
+#define ERUKV_TCP_TCP_TEST_UTIL_H_
 
 #include <poll.h>
 
@@ -7,7 +7,7 @@
 
 // For the tests that open their own sockets: TcpTest and the TCP
 // integration client and server.
-namespace redis_simple::tcp::tcp_test {
+namespace erukv::tcp::tcp_test {
 // How long a test waits for a socket before it fails.
 inline constexpr std::chrono::seconds kTimeout{10};
 // How often a waiting test reads the socket's state again.
@@ -29,6 +29,6 @@ inline bool BecomesReady(int fd, decltype(pollfd::events) events) {
   }
   return false;
 }
-}  // namespace redis_simple::tcp::tcp_test
+}  // namespace erukv::tcp::tcp_test
 
-#endif  // REDIS_SIMPLE_TCP_TCP_TEST_UTIL_H_
+#endif  // ERUKV_TCP_TCP_TEST_UTIL_H_

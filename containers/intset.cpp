@@ -16,7 +16,7 @@
 #include "utils/check.h"
 #include "utils/size_class.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 // Storage whose bytes are all written before they are read, so it is not
 // zero-filled.
@@ -295,4 +295,4 @@ void Intset::Set(uint32_t index, int64_t value) {
     std::memcpy(destination, &value16, sizeof(value16));
   }
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

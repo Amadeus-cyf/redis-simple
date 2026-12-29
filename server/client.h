@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_CLIENT_H_
-#define REDIS_SIMPLE_SERVER_CLIENT_H_
+#ifndef ERUKV_SERVER_CLIENT_H_
+#define ERUKV_SERVER_CLIENT_H_
 
 #include <sys/types.h>
 
@@ -23,11 +23,11 @@
 #include "server/request_parser.h"
 #include "server/server_context.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 class FileReplayer;
 }
 
-namespace redis_simple {
+namespace erukv {
 enum class ClientStatus {
   kOk = 0,
   kError = -1,
@@ -249,6 +249,6 @@ class Client {
 
   static uint64_t NextId();
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_CLIENT_H_
+#endif  // ERUKV_SERVER_CLIENT_H_

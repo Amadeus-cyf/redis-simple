@@ -1,12 +1,12 @@
-#ifndef REDIS_SIMPLE_CLI_RESP_PARSER_H_
-#define REDIS_SIMPLE_CLI_RESP_PARSER_H_
+#ifndef ERUKV_CLI_RESP_PARSER_H_
+#define ERUKV_CLI_RESP_PARSER_H_
 
 #include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace redis_simple::cli::resp_parser {
+namespace erukv::cli::resp_parser {
 enum class ParseStatus {
   kComplete,
   kIncomplete,
@@ -23,6 +23,6 @@ struct ParseResult {
 // string per scalar, "(nil)" for a null, and a "\n" after each array, map,
 // or set. Leaves `reply` unchanged unless the response is complete.
 ParseResult Parse(std::string_view input, std::vector<std::string>& reply);
-}  // namespace redis_simple::cli::resp_parser
+}  // namespace erukv::cli::resp_parser
 
-#endif  // REDIS_SIMPLE_CLI_RESP_PARSER_H_
+#endif  // ERUKV_CLI_RESP_PARSER_H_

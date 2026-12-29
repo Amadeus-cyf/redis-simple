@@ -9,7 +9,7 @@
 #include "containers/dynamic_buffer.h"
 #include "fuzz/fuzz_input.h"
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 namespace {
 std::optional<std::string> ReadModelLine(std::string* model) {
   const size_t newline = model->find('\n');
@@ -88,10 +88,10 @@ void RunOperations(FuzzInput* input) {
   }
 }
 }  // namespace
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  redis_simple::fuzz::FuzzInput input(data, size);
-  redis_simple::fuzz::RunOperations(&input);
+  erukv::fuzz::FuzzInput input(data, size);
+  erukv::fuzz::RunOperations(&input);
   return 0;
 }

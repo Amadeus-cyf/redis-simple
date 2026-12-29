@@ -9,7 +9,7 @@
 #include <string_view>
 #include <utility>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 constexpr size_t kHeaderBytes = 6;
 constexpr unsigned char kEnd = 0xff;
@@ -298,4 +298,4 @@ ListpackReader::Status ListpackReader::Next(Element* const element) {
   ++count_;
   return Status::kElement;
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

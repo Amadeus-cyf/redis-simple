@@ -17,9 +17,9 @@
 #include "server/reply.h"
 #include "utils/strings.h"
 
-namespace redis_simple::commands::hash {
+namespace erukv::commands::hash {
 namespace {
-using ::redis_simple::data_types::Hash;
+using ::erukv::data_types::Hash;
 constexpr auto kHash = db::RedisObject::ObjectType::kHash;
 
 // Looks up the hash at `key`, replying WRONGTYPE when another type is there.
@@ -300,4 +300,4 @@ void HandleHIncrBy(Client* const client) {
   client->MarkModified();
   client->AddIntegerReply(next);
 }
-}  // namespace redis_simple::commands::hash
+}  // namespace erukv::commands::hash

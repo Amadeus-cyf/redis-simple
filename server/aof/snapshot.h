@@ -1,15 +1,15 @@
-#ifndef REDIS_SIMPLE_SERVER_AOF_SNAPSHOT_H_
-#define REDIS_SIMPLE_SERVER_AOF_SNAPSHOT_H_
+#ifndef ERUKV_SERVER_AOF_SNAPSHOT_H_
+#define ERUKV_SERVER_AOF_SNAPSHOT_H_
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
-namespace redis_simple::db {
+namespace erukv::db {
 class RedisDb;
 }
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 class FileOps;
 
 // Bounds snapshot memory and the size of each replayed command together, so
@@ -52,6 +52,6 @@ enum class SnapshotStatus : uint8_t {
 SnapshotStatus WriteSnapshotFile(db::RedisDb* db, const std::string& path,
                                  const SnapshotOptions& options,
                                  FileOps* file_ops);
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
 
-#endif  // REDIS_SIMPLE_SERVER_AOF_SNAPSHOT_H_
+#endif  // ERUKV_SERVER_AOF_SNAPSHOT_H_

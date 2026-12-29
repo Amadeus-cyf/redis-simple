@@ -12,7 +12,7 @@
 
 #include "tcp/tcp_test_util.h"
 
-namespace redis_simple::tcp {
+namespace erukv::tcp {
 TEST(TcpTest, CreatedSocketIsNonblockingAndCloseOnExec) {
   const int fd = TcpCreateSocket(AF_INET, true);
   ASSERT_GE(fd, 0);
@@ -133,4 +133,4 @@ TEST(TcpTest, AcceptedSocketSendsAtOnceAndProbesSilentPeers) {
   close(client);
   close(listener);
 }
-}  // namespace redis_simple::tcp
+}  // namespace erukv::tcp

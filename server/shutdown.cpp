@@ -2,7 +2,7 @@
 
 #include <csignal>
 
-namespace redis_simple::shutdown {
+namespace erukv::shutdown {
 namespace {
 // Signal handlers may only update signal-safe state.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
@@ -21,4 +21,4 @@ bool InstallSignalHandlers() {
 bool StopRequested() { return stop_requested != 0; }
 
 void ClearStopRequest() { stop_requested = 0; }
-}  // namespace redis_simple::shutdown
+}  // namespace erukv::shutdown

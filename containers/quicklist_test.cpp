@@ -13,7 +13,7 @@
 
 #include "fuzz/sequence_model.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 // The size in bytes of each node's listpack, head to tail.
 std::vector<size_t> NodeBytes(const Quicklist& quicklist) {
@@ -623,4 +623,4 @@ TEST(QuicklistTest, RandomOperationsMatchAModel) {
     }
   }
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

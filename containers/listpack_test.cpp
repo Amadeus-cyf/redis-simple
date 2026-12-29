@@ -16,7 +16,7 @@
 #include "containers/listpack_test_util.h"
 #include "utils/crc64.h"
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 size_t RequireIndex(std::optional<size_t> index) {
   EXPECT_TRUE(index.has_value());
@@ -1350,4 +1350,4 @@ TEST(ListpackTest, EncodesStringsAndBacklensLikeRedis) {
   EXPECT_EQ(large.Bytes().size(), 5014);
   EXPECT_EQ(utils::Crc64(0, large.Bytes()), 0xa1e049c1b7ab3714ULL);
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

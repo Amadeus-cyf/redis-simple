@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_DB_REDIS_OBJECT_H_
-#define REDIS_SIMPLE_SERVER_DB_REDIS_OBJECT_H_
+#ifndef ERUKV_SERVER_DB_REDIS_OBJECT_H_
+#define ERUKV_SERVER_DB_REDIS_OBJECT_H_
 
 #include <array>
 #include <cstddef>
@@ -19,7 +19,7 @@
 #include "data_types/set/set.h"
 #include "data_types/zset/zset.h"
 
-namespace redis_simple::db {
+namespace erukv::db {
 // Read-only view of a string object's bytes. Integer-encoded strings are
 // formatted into an inline buffer, so the view is safe to copy and needs no
 // allocation. It stays valid until the object is mutated or destroyed.
@@ -388,6 +388,6 @@ using RedisObjectPtr = std::unique_ptr<RedisObject>;
 std::string_view TypeName(RedisObject::ObjectType type);
 // The type with that name, ignoring case; nullopt for any other name.
 std::optional<RedisObject::ObjectType> TypeFromName(std::string_view name);
-}  // namespace redis_simple::db
+}  // namespace erukv::db
 
-#endif  // REDIS_SIMPLE_SERVER_DB_REDIS_OBJECT_H_
+#endif  // ERUKV_SERVER_DB_REDIS_OBJECT_H_

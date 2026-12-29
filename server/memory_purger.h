@@ -1,10 +1,10 @@
-#ifndef REDIS_SIMPLE_SERVER_MEMORY_PURGER_H_
-#define REDIS_SIMPLE_SERVER_MEMORY_PURGER_H_
+#ifndef ERUKV_SERVER_MEMORY_PURGER_H_
+#define ERUKV_SERVER_MEMORY_PURGER_H_
 
 #include <atomic>
 #include <cstdint>
 
-namespace redis_simple {
+namespace erukv {
 // Hands the memory a thread's allocator keeps for reuse back to the
 // operating system at most once a second, after any thread did work.
 //
@@ -49,6 +49,6 @@ class MemoryPurger {
   uint64_t purged_at_{0};
   int ticks_{0};
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_MEMORY_PURGER_H_
+#endif  // ERUKV_SERVER_MEMORY_PURGER_H_

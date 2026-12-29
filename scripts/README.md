@@ -60,7 +60,7 @@ When a reference Redis server is available on port 6379, run the focused
 differential protocol and command check with:
 
 ```sh
-scripts/run_redis_compatibility_check.sh build/debug/redis_simple
+scripts/run_redis_compatibility_check.sh build/debug/erukv
 ```
 
 The script uses `redis-cli` against both servers and covers RESP requests,
@@ -71,7 +71,7 @@ To compare every supported command's replies, edge cases and seeded random
 operations included, in RESP2 and RESP3 (the script starts both servers):
 
 ```sh
-scripts/compare_with_redis.py build/debug/redis_simple
+scripts/compare_with_redis.py build/debug/erukv
 ```
 
 To compare what replies do not show, each write command's change count,
@@ -79,14 +79,14 @@ whether it fails another client's `WATCH`, and the keyspace it leaves
 behind (so a failed command that leaves an empty key shows up):
 
 ```sh
-scripts/compare_side_effects.py build/debug/redis_simple
+scripts/compare_side_effects.py build/debug/erukv
 ```
 
 With `redis-server` 7 or later installed, check that each server loads the
 other's AOF directory:
 
 ```sh
-scripts/check_aof_interop.sh build/debug/redis_simple
+scripts/check_aof_interop.sh build/debug/erukv
 ```
 
 It runs every write command this server supports, with a rewrite in
@@ -97,7 +97,7 @@ With `redis-server` 7.2 or later, check that each server loads the other's
 RDB file:
 
 ```sh
-scripts/check_rdb_interop.py build/debug/redis_simple
+scripts/check_rdb_interop.py build/debug/erukv
 ```
 
 It fills one server with every type in each of its encodings, with edge

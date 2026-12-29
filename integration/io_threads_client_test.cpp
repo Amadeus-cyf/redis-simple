@@ -17,7 +17,7 @@
 #include "cli/cli.h"
 #include "logging/logger.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr int kPort = 8080;
 constexpr size_t kClients = 32;
@@ -177,19 +177,19 @@ int Run(bool expect_threads) {
   }
   return ExpectReply(&cli, {"FLUSHDB"}, "OK\n") ? EXIT_SUCCESS : EXIT_FAILURE;
 }
-}  // namespace redis_simple
+}  // namespace erukv
 
 int main() {
   // The runner script passes server flags through this variable, so the
   // test knows whether the server has I/O threads to use.
   // NOLINTNEXTLINE(concurrency-mt-unsafe): read before any thread starts.
-  const char* const server_args = std::getenv("REDIS_SIMPLE_SERVER_ARGS");
+  const char* const server_args = std::getenv("ERUKV_SERVER_ARGS");
   const bool expect_threads =
       server_args != nullptr &&
       std::string_view(server_args).contains("--io-threads") &&
       !std::string_view(server_args).contains("--io-threads 1");
   try {
-    return redis_simple::Run(expect_threads);
+    return erukv::Run(expect_threads);
   } catch (...) {
     return EXIT_FAILURE;
   }

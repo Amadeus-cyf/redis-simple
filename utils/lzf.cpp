@@ -10,7 +10,7 @@
 #include <string_view>
 #include <utility>
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 constexpr size_t kMaxLiteral = 32;
 // Back references cover 3 to 264 bytes, up to 8192 bytes back.
@@ -203,4 +203,4 @@ bool LzfDecompress(std::string_view input, std::span<char> output) {
   }
   return size == capacity;
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

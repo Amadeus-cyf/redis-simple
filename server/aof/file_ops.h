@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_SERVER_AOF_FILE_OPS_H_
-#define REDIS_SIMPLE_SERVER_AOF_FILE_OPS_H_
+#ifndef ERUKV_SERVER_AOF_FILE_OPS_H_
+#define ERUKV_SERVER_AOF_FILE_OPS_H_
 
 #include <sys/types.h>
 #include <sys/uio.h>
@@ -15,7 +15,7 @@
 
 #include "utils/posix.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 // The file system calls the AOF makes where tests inject failures.
 class FileOps {
  public:
@@ -161,6 +161,6 @@ bool WriteBlocks(FileOps* const file_ops, int fd, Blocks& blocks) {
   }
   return true;
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof
 
-#endif  // REDIS_SIMPLE_SERVER_AOF_FILE_OPS_H_
+#endif  // ERUKV_SERVER_AOF_FILE_OPS_H_

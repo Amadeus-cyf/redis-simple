@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_FUZZ_SEQUENCE_MODEL_H_
-#define REDIS_SIMPLE_FUZZ_SEQUENCE_MODEL_H_
+#ifndef ERUKV_FUZZ_SEQUENCE_MODEL_H_
+#define ERUKV_FUZZ_SEQUENCE_MODEL_H_
 
 #include <algorithm>
 #include <cstddef>
@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::fuzz {
+namespace erukv::fuzz {
 // Reference models of list operations on a vector, which the list harnesses
 // and unit tests compare the real containers against.
 
@@ -56,6 +56,6 @@ inline size_t RemoveMatchesFromModel(std::vector<std::string>* model,
   }
   return removed;
 }
-}  // namespace redis_simple::fuzz
+}  // namespace erukv::fuzz
 
-#endif  // REDIS_SIMPLE_FUZZ_SEQUENCE_MODEL_H_
+#endif  // ERUKV_FUZZ_SEQUENCE_MODEL_H_

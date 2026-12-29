@@ -13,7 +13,7 @@
 
 #include "utils/strings.h"
 
-namespace redis_simple {
+namespace erukv {
 namespace {
 constexpr int kMinPort = 1;
 constexpr int kMaxPort = 65535;
@@ -317,7 +317,7 @@ OptionsResult ParseServerOptions(int argc, const char* const* argv) {
 }
 
 std::string_view ServerUsage() {
-  return "Usage: redis_simple [--bind <address>] [--port <port>] "
+  return "Usage: erukv [--bind <address>] [--port <port>] "
          "[--dir <directory>] [--dbfilename <name>] "
          "[--rdbcompression <yes|no>] [--rdbchecksum <yes|no>] "
          "[--save <\"seconds changes ...\">] "
@@ -336,4 +336,4 @@ std::string_view ServerUsage() {
          "[--requirepass <password>] [--protected-mode <yes|no>] "
          "[--io-threads <count>]\n";
 }
-}  // namespace redis_simple
+}  // namespace erukv

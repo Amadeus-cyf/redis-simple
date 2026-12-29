@@ -17,7 +17,7 @@
 
 #include "utils/strings.h"
 
-namespace redis_simple::utils {
+namespace erukv::utils {
 namespace {
 constexpr int kMaxFastDecimals = 6;
 // Powers of ten that are exact doubles, shared by the fast formatting and
@@ -343,4 +343,4 @@ std::optional<double> ToRangeDouble(std::string_view value) {
   }
   return parsed.value;
 }
-}  // namespace redis_simple::utils
+}  // namespace erukv::utils

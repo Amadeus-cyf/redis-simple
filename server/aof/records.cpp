@@ -13,7 +13,7 @@
 #include "server/db/db.h"
 #include "server/reply.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 // The records below are built with reply::AppendBulkString, which grows
 // `output` geometrically, so a batch of records costs a few allocations
@@ -133,4 +133,4 @@ bool AddSize(size_t value, size_t* const total) {
   *total += value;
   return true;
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

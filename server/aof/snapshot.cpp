@@ -21,7 +21,7 @@
 #include "server/reply.h"
 #include "utils/floats.h"
 
-namespace redis_simple::aof {
+namespace erukv::aof {
 namespace {
 // Items per batched command, at most.
 constexpr size_t kSnapshotBatchSize = 64;
@@ -283,4 +283,4 @@ SnapshotStatus WriteSnapshotFile(db::RedisDb* const db, const std::string& path,
   }
   return status;
 }
-}  // namespace redis_simple::aof
+}  // namespace erukv::aof

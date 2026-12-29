@@ -1,5 +1,5 @@
-#ifndef REDIS_SIMPLE_DATA_TYPES_SET_SET_ALGEBRA_H_
-#define REDIS_SIMPLE_DATA_TYPES_SET_SET_ALGEBRA_H_
+#ifndef ERUKV_DATA_TYPES_SET_SET_ALGEBRA_H_
+#define ERUKV_DATA_TYPES_SET_SET_ALGEBRA_H_
 
 #include <algorithm>
 #include <cstddef>
@@ -15,7 +15,7 @@
 // Intersection and difference of sets, as SINTER and SDIFF compute them. The
 // visitors take each result member as a std::string_view that is valid only
 // during the call, in no particular order.
-namespace redis_simple::data_types {
+namespace erukv::data_types {
 // Visits the members every set of `sets` holds. `sets` must not be empty; it
 // is reordered.
 //
@@ -139,6 +139,6 @@ void ForEachDifferenceMember(const Set& first, std::span<const Set*> others,
     ForEachDifferenceMemberBySubtracting(first, others, visitor);
   }
 }
-}  // namespace redis_simple::data_types
+}  // namespace erukv::data_types
 
-#endif  // REDIS_SIMPLE_DATA_TYPES_SET_SET_ALGEBRA_H_
+#endif  // ERUKV_DATA_TYPES_SET_SET_ALGEBRA_H_

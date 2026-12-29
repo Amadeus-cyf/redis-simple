@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace redis_simple::containers {
+namespace erukv::containers {
 namespace {
 constexpr size_t kExpectedSentAfterConsume = 5000 - (4096 - 2047) - 2000;
 
@@ -503,4 +503,4 @@ TEST(ReplyBufferDeathTest, RejectsReleasingUnsentReplies) {
   buffer.Append("+OK\r\n", 5);
   EXPECT_DEATH(buffer.ReleaseBuffer(), "Check failed");
 }
-}  // namespace redis_simple::containers
+}  // namespace erukv::containers

@@ -1,10 +1,10 @@
-#ifndef REDIS_SIMPLE_SERVER_ACTIVE_EXPIRE_H_
-#define REDIS_SIMPLE_SERVER_ACTIVE_EXPIRE_H_
+#ifndef ERUKV_SERVER_ACTIVE_EXPIRE_H_
+#define ERUKV_SERVER_ACTIVE_EXPIRE_H_
 
 #include <cstdint>
 #include <functional>
 
-namespace redis_simple {
+namespace erukv {
 namespace db {
 class RedisDb;
 }  // namespace db
@@ -49,6 +49,6 @@ class ActiveExpire {
   double stale_share_{0.0};
   int64_t last_fast_cycle_microseconds_{0};
 };
-}  // namespace redis_simple
+}  // namespace erukv
 
-#endif  // REDIS_SIMPLE_SERVER_ACTIVE_EXPIRE_H_
+#endif  // ERUKV_SERVER_ACTIVE_EXPIRE_H_
