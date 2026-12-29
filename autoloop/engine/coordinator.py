@@ -2505,8 +2505,9 @@ def command_decide(arguments, now=None):
     # The evals job reads what to start and to post from plan.json.
     write_output("evals", "true" if evals and (
         evals["start"] or evals["comments"]) else "")
+    # One line for each design: the Record job opens an issue for each.
     write_output("waits_for_owner",
-                 "; ".join(result.get("waits_for_owner", [])))
+                 "\n".join(result.get("waits_for_owner", [])))
     write_output("model", models.live())
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     plan_2 = second[0] if second else None

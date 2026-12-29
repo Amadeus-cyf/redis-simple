@@ -957,7 +957,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run auto-review-fix.yml --ref main -f kind=auto -f "hint=after run ${GITHUB_RUN_ID}"
       # A design whose next phase only the owner can release (designs.py):
-      # one issue for each reason, which the title names.
+      # one issue for each design and reason, which the title names.
       - name: Tell the owner that a design waits for them
         if: >-
           inputs.loop == 'research' && inputs.mode == 'live' &&
@@ -968,11 +968,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WAITS: ${{ needs.decide.outputs.waits_for_owner }}
         run: |
-          title="A design waits for you: ${WAITS:0:200}"
           told="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state all --limit 200 --json title --jq '.[].title')"
-          grep -Fxq -- "${title}" <<< "${told}" ||
-            gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --body \
-              "Everything else goes on. To build the phase again, run the auto-research workflow with the design's name as \`design\`. To leave the design as it is, close this issue. cc @${GITHUB_REPOSITORY_OWNER}"
+          while IFS= read -r reason; do
+            title="A design waits for you: ${reason:0:200}"
+            grep -Fxq -- "${title}" <<< "${told}" ||
+              gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --body \
+                "Everything else goes on. To build the phase again, run the auto-research workflow with the design's name as \`design\`. To leave the design as it is, close this issue. cc @${GITHUB_REPOSITORY_OWNER}"
+          done <<< "${WAITS}"
       - name: Go on with what else research owes
         if: inputs.loop == 'research' && steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
         env:

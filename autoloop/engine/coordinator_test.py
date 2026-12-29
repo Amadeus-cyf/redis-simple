@@ -3227,8 +3227,9 @@ class OwedTest(unittest.TestCase):
         plan_ = self.wake()
         self.assertIn("no research turn due; designs: pub-sub: its phase 2 "
                       "was closed; cluster: 2 runs", plan_["why"])
-        self.assertIn(f"waits_for_owner={'; '.join(held)}\n",
-                      self.cmd.outputs())
+        # The Record job reads a line for each design.
+        self.assertRegex(self.cmd.outputs(), "waits_for_owner<<(EOF_.*)\n"
+                         + "\n".join(held) + "\n\\1\n")
         coordinator.design_state.return_value = {"waits": "one is open"}
         self.assertNotIn("waits_for_owner", self.wake())
 

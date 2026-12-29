@@ -41,9 +41,17 @@ on:
         default: false
 
 # One research run at a time; a newer fire replaces one waiting, and each
-# plans again from GitHub. The review loop runs beside it (automation.yml).
+# plans again from GitHub. A CI run that the job below skips would plan
+# nothing, so it gets a group of its own and replaces none. The review loop
+# runs beside it (automation.yml).
 concurrency:
-  group: auto-research-loop-${{ github.ref }}
+  group: >-
+    auto-research-loop-${{ github.ref }}${{
+    github.event_name == 'workflow_run' &&
+    !(github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.head_repository.full_name ==
+    github.repository) && format('-skipped-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 permissions: {}
