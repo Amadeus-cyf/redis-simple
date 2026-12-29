@@ -663,3 +663,7 @@
 - 2026-12-30 · #284 · no test covers `count > 0` in eval_cases.py undoes(), so a plant of blank lines only is refused but untested · nit
 - 2026-12-30 · #286 · LGTM at 2562714 in the first review: hidden check's token renamed to ERUKV_STATUS_TOKEN, old name still accepted · 0 must-fix, 0 should-fix, 1 nit; 1,230 tests pass
 - 2026-12-30 · #286 · eval_hidden_test.py:1284 does not notice a status token in hidden-check.yml's workflow-level env · nit; 4 of 5 planted breaks caught
+- 2026-12-30 · #285 · widening the better end of a latency row's interval lets one stalled base round turn a regression into a corroborated pass · 15 scaled p99 cases that main fails pass here; taking better_bound from the median interval restores all 15 · must-fix
+- 2026-12-30 · #285 · README step 6 and the judge's docstring still give evidence measured with main's interval · no-change runs unclear without step 6: 10 to 12 of 13; one-workload stall: 8 and 7 to 19 and 15 of 20 workloads · should-fix
+- 2026-12-30 · #285 · no test covers the guard for a pooled percentile of 0 · all 73 judge tests pass without it · nit
+- 2026-12-30 · #285 · the widened latency interval catches stalls without new false alarms · stall record 9 to 36 of 38 rows flagged; 0 new unclear rows on 16 more saved no-change runs · confirmed
