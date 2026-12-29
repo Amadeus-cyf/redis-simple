@@ -530,6 +530,22 @@ def rerun_coming(target, now):
     return None
 
 
+def repeat_coming(rest, repository, run, now=None):
+    """Why a finished benchmark run whose verdict is incomplete is about to
+    be run again, or None. A job that no runner took leaves the verdict
+    incomplete. A whole new benchmark would then stop the repeat of that one
+    job, since both are for one pull request and the newer run wins."""
+    now = now or utc_now()
+    target = run_facts(run)
+    if minutes_since(target["finished"], now) >= RERUN_GRACE_MINUTES:
+        return None
+    jobs = rest.get_all(f"repos/{repository}/actions/runs/{run['id']}/"
+                        f"attempts/{target['attempt']}/jobs", key="jobs")
+    failed = [failure for failure in run_failures(run, jobs)
+              if failure["kind"] != "verdict"]
+    return rerun_coming({**target, "failed": failed}, now) if failed else None
+
+
 def quiet_left(target, now):
     """The minutes before another pull request's head has been quiet for
     QUIET_MINUTES (0 for main and the pull requests the automation

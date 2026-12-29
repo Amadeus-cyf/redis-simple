@@ -23,6 +23,7 @@ import zipfile
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import next_step  # noqa: E402
+import ci_failures  # noqa: E402 (next_step finds its folder)
 import research_step  # noqa: E402
 import review_loop  # noqa: E402
 import review_step  # noqa: E402
@@ -1009,6 +1010,42 @@ class NextStepTest(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision["benchmark"]["status"], "pending")
         self.assertEqual(decision["action"], "none")
+
+    def test_a_verdict_that_lacks_an_untaken_job_waits_for_its_repeat(self):
+        # A whole new benchmark would cancel the repeat (#281, 2026-12-29).
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        run = self.benchmark_run()
+        jobs = [{"id": 1, "name": "Measure (Linux)", "conclusion": "success",
+                 "steps": [{"name": "Measure", "conclusion": "success"}]},
+                {"id": 2, "name": "Measure (macOS arm64, memory)",
+                 "conclusion": "failure", "steps": []},
+                {"id": 3, "name": "Report", "conclusion": "failure",
+                 "steps": [{"name": ci_failures.VERDICT_STEP,
+                            "conclusion": "failure"}]}]
+        run["updated_at"] = "2026-12-01T22:00:00Z"
+        ended = ci_failures.parse_time(run["updated_at"])
+
+        def decide(minutes, attempt=1, left_out=None):
+            run["run_attempt"] = attempt
+            self.responses[f"{BASE}/actions/runs/{run['id']}/attempts/"
+                           f"{attempt}/jobs"] = {"jobs": [
+                               job for job in jobs if job["id"] != left_out]}
+            with unittest.mock.patch.object(
+                    ci_failures, "utc_now", return_value=ended +
+                    datetime.timedelta(minutes=minutes)):
+                return self.decide()
+
+        waits = decide(2)
+        self.assertEqual((waits["action"], waits["benchmark"]["status"]),
+                         ("none", "pending"))
+        self.assertIn("reruns the jobs no runner took", waits["reason"])
+        self.assertEqual(decide(2, attempt=3)["action"], "none")
+        # The repeat did not come, its attempts are used up, or every job
+        # ran and something else is missing.
+        for late in (decide(21), decide(2, attempt=4), decide(2, left_out=2)):
+            self.assertEqual((late["action"], late["dispatch"]),
+                             ("fix", "benchmark"))
 
     def test_newest_verdict_artifact_is_read(self):
         # A rerun adds a second verdict artifact to the run and keeps the

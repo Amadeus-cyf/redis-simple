@@ -8,7 +8,9 @@
 #
 # usage: rerun_unacquired_jobs.sh RUN_ID
 # Environment: GITHUB_REPOSITORY, GH_TOKEN; DRY_RUN=1 only says what it would
-# do; RERUN_DELAY is the seconds to wait before rerunning (default 300).
+# do; RERUN_DELAY is the seconds to wait before rerunning (default 60: the
+# job already waited 15 minutes for a runner, and a pull request's benchmark
+# waits for this one).
 
 set -euo pipefail
 
@@ -89,7 +91,7 @@ if [[ "${DRY_RUN:-}" == 1 ]]; then
   echo "Would rerun ${unacquired} job(s) of run ${run_id}, attempt ${attempt}"
   exit 0
 fi
-sleep "${RERUN_DELAY:-300}"
+sleep "${RERUN_DELAY:-60}"
 if ! is_current_head; then
   echo "The branch has moved on; not rerunning"
   exit 0
