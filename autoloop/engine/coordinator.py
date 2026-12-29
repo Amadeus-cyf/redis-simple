@@ -2403,7 +2403,10 @@ def command_decide(arguments, now=None):
             hidden=os.environ.get("HIDDEN_CHECK", "") == "on")
         settle = (evals or {}).pop("step", None)
         holds = (evals or {}).pop("holds", False)
-        waits = (evals or {}).pop("waits", None)
+        # Both loops' lines say so: the next line of any loop ends a wait
+        # (improve_step.waited), and the hours of this one make no
+        # improvement stuck.
+        paused = bool((evals or {}).pop("waits", None))
         if evals and not evals["pr"]:
             evals = None                       # GitHub could not say
         # The loop whose turn it is with that pull request, when it is not
@@ -2412,7 +2415,7 @@ def command_decide(arguments, now=None):
         start = bool(evals and evals["start"])
         if improving:
             wake = "review" if settle and not start else ""
-            settle, holds, paused = None, False, bool(waits)
+            settle, holds = None, False
         else:
             wake = owed.SELF_IMPROVE if start else ""
             evals = None

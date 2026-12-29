@@ -2806,7 +2806,7 @@ class CommandsTest(unittest.TestCase):
         for waits, paused in (("a usage limit, until 05:00", True),
                               ("the week's quota runs ahead of an even pace",
                                True), (None, False)):
-            for loop, held in (("self-improve", paused), ("review", False)):
+            for loop in ("self-improve", "review"):
                 self.evals.return_value = (dict(self.improvement(),
                                                 waits=waits), "#240: running")
                 with unittest.mock.patch.dict(os.environ,
@@ -2814,7 +2814,42 @@ class CommandsTest(unittest.TestCase):
                     plan_, _ = self.decide({"action": "none", "reason": "x"})
                 self.assertNotIn("waits", plan_["evals"] or {})
                 line, _ = self.record(plan_, REVIEW)
-                self.assertEqual(line.get("paused", False), held, waits)
+                self.assertEqual(line.get("paused", False), paused, waits)
+
+    def test_an_improvement_that_waits_for_claude_is_not_stuck(self):
+        # The next line of any loop ends a wait, so every loop that finds
+        # Claude waiting with its proofs to start has to say so.
+        lines = {}
+        for waits in ("the week's quota runs ahead of an even pace", None):
+            for loop in ("review", "research", "self-improve"):
+                self.evals.return_value = (dict(self.improvement(),
+                                                waits=waits), "#240: running")
+                with unittest.mock.patch.dict(os.environ,
+                                              {"AUTOMATION_LOOP": loop}):
+                    plan_, _ = self.decide({"action": "none", "reason": "x"})
+                lines[waits, loop], _ = self.record(plan_, {})
+        start = MONDAY_1500 - datetime.timedelta(days=5)
+        pull = {"number": 240, "head": {"sha": "e" * 40}, "draft": True,
+                "created_at": start.isoformat()}
+        rest = unittest.mock.Mock()
+        rest.get_all.return_value = []
+        rest.get.return_value = {"commit": {"committer": {
+            "date": start.isoformat()}}}
+
+        def stuck(waits):
+            # Five quiet days, as the run log of 2026-12 has them: a loop
+            # wakes a few times in six hours.
+            log = [dict(lines[waits, loop], time=(
+                start + datetime.timedelta(hours=6 * turn + hours)
+            ).isoformat()) for turn in range(20) for hours, loop in (
+                (0, "review"), (2, "review"), (3, "research"),
+                (3.25, "self-improve"), (5, "review"))]
+            return coordinator.improve_step.stuck(rest, pull, log,
+                                                  MONDAY_1500)
+        self.assertIsNone(stuck("the week's quota runs ahead of an even "
+                                "pace"))
+        # Without the wait, nothing moved it for as long.
+        self.assertEqual(stuck(None), "nothing moved it for 120 hours")
 
     def test_the_review_of_an_improvement_waits_for_its_proofs(self):
         early = {"action": "review", "pr": 240, "round": 1, "reason": "r",
