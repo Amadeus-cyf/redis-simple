@@ -667,3 +667,8 @@
 - 2026-12-30 · #285 · README step 6 and the judge's docstring still give evidence measured with main's interval · no-change runs unclear without step 6: 10 to 12 of 13; one-workload stall: 8 and 7 to 19 and 15 of 20 workloads · should-fix
 - 2026-12-30 · #285 · no test covers the guard for a pooled percentile of 0 · all 73 judge tests pass without it · nit
 - 2026-12-30 · #285 · the widened latency interval catches stalls without new false alarms · stall record 9 to 36 of 38 rows flagged; 0 new unclear rows on 16 more saved no-change runs · confirmed
+- 2026-12-30 · #287 · a phase that edits ci.yml or CI's scripts merges by itself, since neither is in PROTECTED and the approval check is a step of ci.yml · must-fix
+- 2026-12-30 · #287 · an owner's comment after the LGTM stops a phase's merge only until the fix agent replies · must-fix
+- 2026-12-30 · #287 · designs.kept() misses the design's Targets section, which the Speed of pub-sub phases 4, 5 and 9 refers to: exit 0 with the targets lowered, exit 1 with Speed changed · must-fix
+- 2026-12-30 · #287 · a flaky or timed-out job in the main CI run started by merge_phase.py is never rerun, and after 20 minutes a fix-ci agent is due · should-fix
+- 2026-12-30 · #287 · the phase review brief and auto-review.md do not say that an LGTM merges a phase with nobody in between · should-fix
