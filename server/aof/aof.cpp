@@ -171,6 +171,9 @@ bool Aof::Flush(bool force) {
   // is scheduled, so a transaction's records are never split.
   RS_CHECK(!in_transaction_);
   LogSyncFailure();
+  if (always_sync_failed_) {
+    return false;
+  }
   if (batch_.empty() && increment_fsync_offset_ == increment_size_) {
     // Nothing to write or sync: the common case for a batch of reads.
     return true;
@@ -252,6 +255,7 @@ bool Aof::SyncAfterFlush(std::chrono::steady_clock::time_point now,
           "Can't persist AOF for fsync error when the AOF fsync policy is "
           "'always': %s. Exiting...\n",
           std::strerror(errno));
+      always_sync_failed_ = true;
       return false;
     }
     increment_fsync_offset_ = increment_size_;

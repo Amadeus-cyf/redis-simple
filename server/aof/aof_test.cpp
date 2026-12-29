@@ -1146,6 +1146,44 @@ TEST(AofTest, TheCronRetriesAFailedWrite) {
   EXPECT_EQ(writer->State().buffer_length, 0);
 }
 
+TEST(AofTest, ASyncThatFailsBeforeARewriteStopsTheServer) {
+  // A rewrite flushes before it switches files. When that sync fails with
+  // `always`, no later flush may report success, or the server would reply
+  // to a write that is not on disk.
+  enum class Start : uint8_t { kAutomatic, kScheduled, kCommand };
+  for (const Start start :
+       {Start::kAutomatic, Start::kScheduled, Start::kCommand}) {
+    SCOPED_TRACE(static_cast<int>(start));
+    TemporaryAof file;
+    auto file_ops = std::make_shared<TestFileOps>();
+    auto source = db::RedisDb::Create();
+    Options options = Always(file, file_ops);
+    options.auto_rewrite_min_bytes = 0;
+    options.auto_rewrite_percentage = start == Start::kAutomatic ? 1 : 0;
+    auto writer = Aof::Open(options, source.get());
+    ASSERT_NE(writer, nullptr);
+    // Written and synced, so that an automatic rewrite is due.
+    ASSERT_TRUE(writer->Append("SET", {"key", "value"}, source.get()));
+    ASSERT_TRUE(writer->Flush());
+    ASSERT_EQ(writer->ShouldAutoRewrite(), start == Start::kAutomatic);
+
+    ASSERT_TRUE(writer->Append("SET", {"key", "value"}, source.get()));
+    file_ops->FailNextSync();
+    if (start == Start::kCommand) {
+      EXPECT_EQ(writer->StartRewrite(source.get()), RewriteResult::kError);
+    } else {
+      if (start == Start::kScheduled) {
+        writer->ScheduleRewrite();
+      }
+      EXPECT_FALSE(writer->Cron(source.get()));
+    }
+    EXPECT_FALSE(writer->RewriteInProgress());
+    EXPECT_EQ(writer->CurrentManifest().increments.size(), 1);
+    // Later syncs would succeed, but the server must still stop.
+    EXPECT_FALSE(writer->Flush());
+  }
+}
+
 TEST(AofTest, SyncsEverySecondUnderSustainedWrites) {
   TemporaryAof file;
   auto file_ops = std::make_shared<TestFileOps>();
@@ -1615,7 +1653,18 @@ TEST(AofTest, WaitsForARunningSyncBeforeWriting) {
   EXPECT_EQ(file.Size(), size);
   EXPECT_GT(writer->State().buffer_length, 0);
   ASSERT_TRUE(writer->Flush(true));
-  EXPECT_GT(file.Size(), size);
+  const off_t forced_size = file.Size();
+  EXPECT_GT(forced_size, size);
+  EXPECT_EQ(writer->State().buffer_length, 0);
+
+  // Once the sync ends, the cron writes what still waits for it.
+  ASSERT_EQ(writer->State().pending_fsyncs, 1);
+  ASSERT_TRUE(writer->Append("SET", {"key", "value"}, source.get()));
+  ASSERT_TRUE(writer->Flush());
+  ASSERT_GT(writer->State().buffer_length, 0);
+  writer->WaitForBackgroundJobs();
+  ASSERT_TRUE(writer->Cron(source.get()));
+  EXPECT_GT(file.Size(), forced_size);
   EXPECT_EQ(writer->State().buffer_length, 0);
   file_ops->SlowSyncs(std::chrono::milliseconds(0));
 }

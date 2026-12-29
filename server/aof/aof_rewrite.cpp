@@ -76,9 +76,9 @@ RewriteResult Aof::StartRewrite(db::RedisDb* const db) {
   // not, or replay would apply them twice. So a rewrite does not start while
   // a failed write leaves them in the buffer, and counts as a failure, which
   // backs automatic rewrites off, as in Redis 8.12's
-  // rewriteAppendOnlyFileBackground.
-  Flush(true);
-  if (!batch_.empty()) {
+  // rewriteAppendOnlyFileBackground. Nor does it start after a sync that
+  // failed with `always`: the server is about to stop.
+  if (!Flush(true) || !batch_.empty()) {
     RS_LOG_ERROR(
         "Can't flush the AOF buffer to disk. Background AOF rewrite "
         "aborted.\n");
@@ -349,7 +349,8 @@ bool Aof::ShouldAutoRewrite() {
 bool Aof::Cron(db::RedisDb* const db, bool may_fork) {
   other_child_running_ = !may_fork;
   // As Redis' serverCron does, retry a write postponed behind a sync, or a
-  // failed one, and leave the rest to the flush before the loop sleeps.
+  // failed one, and leave the rest to the flush before the loop sleeps, or
+  // to a rewrite started below, which flushes first.
   // Syncing this iteration's commands here would not send their replies,
   // which would then wait for the next sync as well: that of the clients
   // the I/O threads handed over meanwhile.
@@ -365,6 +366,7 @@ bool Aof::Cron(db::RedisDb* const db, bool may_fork) {
     RS_LOG_INFO("Starting automatic rewriting of AOF on growth\n");
     StartRewrite(db);
   }
-  return true;
+  // A rewrite's flush can fail to sync too.
+  return !always_sync_failed_;
 }
 }  // namespace redis_simple::aof
