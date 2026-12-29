@@ -140,6 +140,15 @@ jobs:
         run: scripts/run_clang_tidy.sh
       - name: Check the READMEs
         run: python3 scripts/check_docs_test.py && scripts/check_docs.py
+      # The owner approved a design's phases together, targets included. The
+      # merge commit's first parent is the main it is compared with.
+      - name: Keep a phase to its approved design
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'auto/phase-')
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          git fetch --quiet --depth=2 origin "${GITHUB_SHA}"
+          python3 autoloop/engine/designs.py approved --base HEAD^1 --branch "${BRANCH}"
       # CI cannot run an agent: the owner scores a change to the review
       # agent with review-eval.yml before merging it.
       - name: Point a change to an agent at its evaluation

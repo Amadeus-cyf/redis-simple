@@ -137,10 +137,12 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   as after a limit. Decide reads it from the newest agent transcript,
   only when an agent or a model judge's grading would start. The run's
   summary and log line show it (`weekly`) for an agent. No reading holds
-  nothing. A PR the owner released (`retry`) does not wait, and neither
-  does the next phase of a design that the owner asks for by name:
-  `gh workflow run auto-research.yml -f design="pub/sub"`. One request
-  covers one phase, also when the run that was to do it is lost.
+  nothing. What the owner decided on does not wait:
+  - a PR they released (`retry`), and a design they ask for by name;
+  - the phases of an approved design, until 80% of the week's quota is used
+    (`APPROVED_SHARE`). The rest is for reviews and fixes;
+  - the reviews and fixes of a phase's PR, and the repair of `main`'s CI,
+    without which no phase starts.
 
 ## Review publisher
 
@@ -179,6 +181,9 @@ cover both callers and the agent assignments.
 | [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The Claude reviewer runs in a read-only GitHub job. A separate publisher revalidates the plan and PR context. Claude code jobs still have write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
 | [Model grading beside code grading](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | A model flags a [change to the agents](README.md#evaluating-a-change-to-the-agents) against a rubric. It only reads, a flag needs a quote from the change, and no gate reads the flags. |
+| [Approval bound to what was approved](https://developers.openai.com/api/docs/guides/agents/guardrails-approvals) | One merge approves a design with all its phases. CI fails a phase that changes the approved phases or targets. A correction is a new decision. |
+| [The most important unfinished work first, one piece a run](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents) | Approved phases go before the loop's own ideas. The design on `main` says what is built. |
+| [Limits on retries, then a person](https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/) | Two runs without a phase's PR hold its design, and an issue asks the owner. |
 | [Outcome verification](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Local rejection evidence is agent-reported. A published gain requires independent checks on the same commit. |
 
 [Protected paths](engine/coordinator.py) include agents, automation scripts,

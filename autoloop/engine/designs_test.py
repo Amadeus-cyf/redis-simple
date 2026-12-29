@@ -5,9 +5,11 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -293,6 +295,107 @@ class NextTest(unittest.TestCase):
                 self.assertFalse(designs.is_design(branch, names))
         for branch in ("docs", None):
             self.assertFalse(designs.is_design(branch, only))
+
+
+class ApprovedTest(unittest.TestCase):
+    """The owner approves a design with all of its phases, so a phase's pull
+    request may not change what they approved."""
+
+    def problems(self, after, before=None):
+        return designs.kept(designs.parse(before or document(
+            "built", "planned", "planned")), designs.parse(after), 2)
+
+    def test_what_a_phase_may_change(self):
+        good = document("built", "built", "planned")
+        self.assertEqual(self.problems(good), [])
+        # A detail it found wrong, for its review to judge.
+        self.assertEqual(self.problems(good.replace(
+            "**Adds:** a thing", "**Adds:** another thing")), [])
+        phases = good.split("### Phase ")
+        for after, said in (
+                (document("built", "planned", "planned"),
+                 "phase 2's `Status` is not `built`"),
+                (document("built", "built", "built"),
+                 "it changes phase 3's `Status`"),
+                (document("built", "built"), "it adds or removes a phase"),
+                (document("built", "built", "planned", "planned"),
+                 "it adds or removes a phase"),
+                (document("built", "built", "planned",
+                          needs=["none", "1", "1"]),
+                 "it changes phase 3's `Needs`"),
+                (good.replace("Phase 3: Part 3", "Phase 3: Less"),
+                 "it changes phase 3's `Title`"),
+                # Its own target too.
+                ("### Phase ".join([*phases[:2], phases[2].replace(
+                    "a target", "half the target"), phases[3]]),
+                 "it changes phase 2's `Speed`")):
+            self.assertEqual(self.problems(after), [said])
+
+    def test_the_command_compares_a_branch_with_its_base(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / designs.FOLDER).mkdir(parents=True)
+            file, code = root / designs.FOLDER / "a.md", root / "code.cpp"
+
+            def git(*arguments):
+                return subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                     "-c", "commit.gpgsign=false", *arguments], cwd=root,
+                    check=True, capture_output=True, text=True).stdout
+
+            git("init", "-q")
+            file.write_text(document("planned", "planned"))
+            code.write_text("1")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").strip()
+            lower = document("built", "planned").replace("a target", "less")
+
+            def run(text, built, branch="auto/phase-a-1-7", other=None):
+                git("reset", "-q", "--hard", base)
+                file.write_text(text)
+                code.write_text(built)
+                if other:
+                    (root / designs.FOLDER / other).write_text("x")
+                git("add", "-A")
+                git("commit", "-qm", "change")
+                said = io.StringIO()
+                with unittest.mock.patch.object(designs, "ROOT", root), \
+                        redirect_stdout(said):
+                    code_ = designs.main(["approved", "--base", base,
+                                          "--branch", branch])
+                return code_, said.getvalue()
+
+            self.assertEqual(run(document("built", "planned"), "2"), (0, ""))
+            failed, said = run(lower, "2")
+            self.assertEqual(failed, 1)
+            self.assertIn("docs/designs/a.md: it changes phase 1's `Speed`",
+                          said)
+            self.assertIn("which they approve", said)
+            # A correction has nothing else in it: the owner decides on it.
+            self.assertEqual(run(lower, "1"), (0, ""))
+            # Another branch is no phase's, and another design no part of it.
+            self.assertEqual(run(lower, "2", branch="feature")[0], 0)
+            self.assertIn("docs/designs/b.md: another design's document",
+                          run(document("built", "planned"), "2",
+                              other="b.md")[1])
+
+    def test_ci_runs_it_on_a_phase_s_pull_request(self):
+        text = (designs.ROOT / ".github/workflows/ci.yml").read_text()
+        step = text.split("- name: Keep a phase to its approved design\n")[
+            1].split("\n      - ")[0]
+        self.assertIn(f"startsWith(github.head_ref, '{designs.PHASE_PREFIX}')",
+                      step)
+        self.assertIn('designs.py approved --base HEAD^1 --branch "${BRANCH}"',
+                      step)
+
+    def test_phases_left(self):
+        for statuses, left in ((("built", "planned"), True),
+                               (("built", "built"), False),
+                               (("odd", "planned"), False)):
+            self.assertEqual(designs.phases_left(
+                {"a": designs.parse(document(*statuses))}), left)
+        self.assertFalse(designs.phases_left({}))
 
 
 def ran(outcome, days=1, agent="auto-design"):

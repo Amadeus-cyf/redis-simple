@@ -159,8 +159,8 @@ GUARDED = "autoloop/engine/coordinator.py"
 # that defines or binds them (bindings()).
 GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
           "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
-          "ALERT_STREAK", "keeps_turn", "capped", "protected_paths",
-          "pull_facts", "improve_brief")
+          "ALERT_STREAK", "keeps_turn", "capped", "ahead_of_pace", "paced",
+          "protected_paths", "pull_facts", "improve_brief")
 
 
 def clip(text, limit=TEXT):

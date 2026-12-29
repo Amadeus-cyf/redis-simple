@@ -103,9 +103,9 @@ run log ([owed.py](owed.py)), and takes the first that can start:
 
 1. What the last run left half done, with its saved work.
 2. The owner's dispatches that no agent has answered, for 30 days.
-3. [The week's improvement](#weekly-improvement).
-4. The newest turn of the schedule.
-5. The next phase of an approved design.
+3. The next phase of an approved design.
+4. [The week's improvement](#weekly-improvement).
+5. The newest turn of the schedule.
 
 - **Nothing is lost** to red CI, a usage limit, the day's failure limit, an
   error of GitHub's or a cancelled wait: the work is still owed at the next
@@ -140,6 +140,16 @@ flowchart LR
   M --> F
 ```
 
+- **One approval covers every phase.** Merging the design asks for all of
+  them. Each is due as soon as the one before it is merged and `main`'s CI
+  is green, before anything the loop chooses itself. It does not wait for
+  [the week's pace](../../operations.md#recovery-and-alerts).
+- **What was approved stays.** CI fails a phase's PR that changes the list
+  of phases, their `Needs` or their `Speed`. That takes a correction of the
+  design, on its own PR, which the owner approves.
+- **Progress is one issue a design** ("Progress of the pub-sub design"):
+  each phase's state, and why the next one waits
+  ([design_progress.py](../design_progress.py)).
 - **The coordinator only assigns.** Designing, reviewing and building are
   three agents in separate runs, and none sees another's reasoning.
 - **The feature has to be fast.** The design's `Performance` section gives
@@ -158,10 +168,10 @@ flowchart LR
 - **A phase closed without merging**, or that two runs in a row left
   without a PR, holds its design until the owner asks for it. An issue
   tells them. Once a correction of the design is merged, the phase is due again.
-- **The owner can ask** for a design, or for the next phase of an approved
-  one, by its file's name (`pub/sub` finds `pub-sub.md`). This also skips
-  the 14 days. A design whose phases are all built needs a new name for
-  what to add:
+- **The owner can ask** for a new design, which skips the 14 days, or for a
+  design that waits for them, by its file's name (`pub/sub` finds
+  `pub-sub.md`). A request does not wait for the week's pace. A design whose
+  phases are all built needs a new name for what to add:
 
 ```sh
 gh workflow run auto-research.yml -f design="pub/sub"

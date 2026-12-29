@@ -830,8 +830,10 @@ Before committing, run the relevant build and tests.
   has worked on the pull request.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
-  limit, except on a pull request the owner released (`retry`) and for a
-  design the owner asked for by name, one phase a request. Decide
+  limit, except on a pull request the owner released (`retry`), for a
+  design they asked for by name, and for what an approved design needs
+  (`coordinator.ahead_of_pace`): its phases up to `APPROVED_SHARE` of the
+  week, their pull requests' reviews and fixes, and `main`'s CI repair. Decide
   reads it from the newest agent transcript, only when an agent or a
   model judge's grading would start. A missing reading holds nothing.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
@@ -861,9 +863,12 @@ Before committing, run the relevant build and tests.
   costs and targets against Redis. It gets three rounds at any length
   (`designs.ROUNDS`), one more when the final check leaves only one or two
   must-fix points (`EXTRA_POINTS`), and is closed when they end without an
-  LGTM. Merging it approves it, and `auto-research.md` then builds one phase
-  a pull request (`designs.py`). A phase that misses its `Speed` after two
-  more tries opens a correction of the design in place of its code.
+  LGTM. Merging it approves all of its phases, and `auto-research.md` then
+  builds one a pull request (`designs.py`), without another request and
+  before the loop's own ideas. CI fails one that changes the approved list of
+  phases, `Needs` or `Speed` (`designs.kept`). A phase that misses its
+  `Speed` after two more tries opens a correction of the design in place of
+  its code.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
   A title's tag and kind label name the loop that opened the pull
   request: the review loop's fix agent opens a CI or flaky-test fix as

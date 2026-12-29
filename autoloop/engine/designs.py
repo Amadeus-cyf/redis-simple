@@ -29,6 +29,9 @@ Usage:
                                every one in docs/designs/)
   designs.py next              the phase that main's designs have next,
                                without asking GitHub what is under way
+  designs.py approved --base COMMIT --branch BRANCH
+                               whether a phase's pull request leaves alone
+                               what the owner approved (kept())
 """
 
 import argparse
@@ -36,6 +39,7 @@ import collections
 import datetime
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -62,6 +66,9 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SECTIONS = project.DESIGN_SECTIONS
 FIELDS = ("Status", "Needs", "Adds", "Checks", "Speed")
 STATUSES = ("planned", "built")
+# What the owner's approval of a design holds for: a change to it is a new
+# decision of theirs, on a pull request of its own.
+APPROVED = ("title", "needs", "speed")
 
 AGENT, REVIEWER = "auto-design", "auto-design-review"
 # The review loop's steps on a design, by the agent that takes them. A CI
@@ -157,6 +164,49 @@ def next_phase(design):
     return next((phase for phase in design["phases"]
                  if phase["number"] not in built and
                  built.issuperset(needs(phase))), None)
+
+
+def phases_left(designs):
+    """Whether an approved design has a phase to build."""
+    return any(next_phase(design) for design in designs.values()
+               if not design["problems"])
+
+
+def kept(before, after, number):
+    """What is wrong with a design (parse()'s answer) after the pull request
+    that builds its phase `number`: the owner approved all of its phases at
+    once, so their targets are not the builder's to change. Other details
+    may be corrected with evidence, which its review judges."""
+    old = {phase["number"]: phase for phase in before["phases"]}
+    new = {phase["number"]: phase for phase in after["phases"]}
+    if old.keys() != new.keys():
+        return ["it adds or removes a phase"]
+    found = [f"it changes phase {n}'s `{key.capitalize()}`"
+             for n in old for key in APPROVED if old[n][key] != new[n][key]]
+    found += [f"it changes phase {n}'s `Status`" for n in old
+              if n != number and old[n]["status"] != new[n]["status"]]
+    if number in new and new[number]["status"] != "built":
+        found.append(f"phase {number}'s `Status` is not `built`")
+    return found
+
+
+def approved(base, branch, git=None):
+    """kept() for the checkout, whose changes since `base` are the pull
+    request's. A correction of a design has nothing else in it."""
+    git = git or (lambda *arguments: subprocess.run(
+        ["git", *arguments], cwd=ROOT, check=True, capture_output=True,
+        text=True).stdout)
+    names = git("diff", "--name-only", base, "HEAD").split()
+    phase = phase_of(branch)
+    if not phase or is_design(branch, names):
+        return []
+    path = f"{FOLDER}/{phase[0]}.md"
+    found = [f"{name}: another design's document" for name in names
+             if name.startswith(FOLDER + "/") and
+             name not in (path, f"{FOLDER}/README.md")]
+    return found + [f"{path}: {text}" for text in kept(
+        *(parse(git("show", f"{commit}:{path}"))
+          for commit in (base, "HEAD")), phase[1])]
 
 
 def branches(pulls, repository):
@@ -317,7 +367,18 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check").add_argument("files", nargs="*")
     commands.add_parser("next")
+    command = commands.add_parser("approved")
+    command.add_argument("--base", required=True)
+    command.add_argument("--branch", required=True)
     arguments = parser.parse_args(argv)
+    if arguments.command == "approved":
+        wrong = approved(arguments.base, arguments.branch)
+        if wrong:
+            print("\n".join([*wrong, "A phase's pull request builds what the "
+                             "owner approved. Undo this here, and correct the "
+                             f"design on a pull request with {FOLDER}/ alone, "
+                             "which they approve."]))
+        return int(bool(wrong))
     if arguments.command == "next":
         print(json.dumps(state(load(), [], [], ""), indent=1))
         return 0
