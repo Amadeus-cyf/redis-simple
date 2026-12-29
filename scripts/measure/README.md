@@ -295,6 +295,13 @@ How a row shows it:
    interval for their median (`median_interval`, interpolated as
    Hettmansperger and Sheather do between the pair that holds it at least
    that often and the next pair in).
+   - A latency row's interval is widened to hold the change of its pooled
+     percentile, the one the row reports, against each of the two base runs
+     (`change_interval`). A stall in one round moves that percentile, but not
+     the median round. It is then not a true 90% interval of the pooled
+     percentile, only one that never leaves out the change seen.
+   - A latency row that lacks some rounds' distributions has no interval and
+     stays unclear.
 3. The row is within its tolerance when the interval's worse end is: a
    slowdown larger than the tolerance is then ruled out with 90% confidence.
 4. A row that is not, and is no regression, is unclear. Its measure job
@@ -303,7 +310,7 @@ How a row shows it:
    workloads, for `benchmark_rounds.py --workloads`), and writes
    `PLATFORM--PART--confirm.json`.
 5. The verdict judges the row on both measurements' rounds together, which
-   doubles them and makes the interval robust to one stray round: within its
+   doubles them and makes the median robust to one stray round: within its
    tolerance it is cleared ("Within its tolerance when measured again"); a
    change that counts, or the whole interval beyond the tolerance, is a
    `regression`; otherwise it stays `unclear`, and `next_step.py` dispatches a

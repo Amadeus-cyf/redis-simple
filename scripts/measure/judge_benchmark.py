@@ -26,8 +26,12 @@ the runner within the round. The order statistics of those per-round
 changes, interpolated, give a distribution-free interval of 90% for their
 median (median_interval), and the row is within its tolerance when the
 interval's worse end is: then a slowdown larger than the tolerance is ruled
-out with 90% confidence. A row that is not within it, and is no regression,
-is unclear. The measure job measures that row's workload again on the same
+out with 90% confidence. A latency row's interval is widened to hold the
+change of its pooled percentile too, against each of the two base runs: one
+stalled round moves that percentile, which the row reports, but not the
+median round. A latency row whose distributions are incomplete has no
+interval. A row that is not within its tolerance, and is no regression, is
+unclear. The measure job measures that row's workload again on the same
 runner (benchmark.yml's "Confirm" step, which takes the workloads from
 --suspects) and writes PLATFORM--PART--confirm.json, and the row is judged
 again on both measurements' rounds together: within its tolerance, it is
@@ -176,21 +180,36 @@ def load_tolerances():
         return json.load(file)
 
 
+def paired_distributions(row):
+    """A latency row's distributions when every build has one for each of
+    its rounds, else None."""
+    found = row.get("distributions")
+    if row["tool"] not in PERCENTILES or not isinstance(found, dict):
+        return None
+    for name in ("base", "head", "again"):
+        rounds = found.get(name)
+        if (not isinstance(rounds, (list, tuple)) or not rounds or
+                len(rounds) != len(row["runs"][name]) or
+                not all(isinstance(one, (list, tuple)) and one
+                        for one in rounds)):
+            return None
+    return found
+
+
 def round_values(row):
-    """{build: each round's value}: for a latency row that carries every
-    build's distributions, each round's percentile read from its own
-    distribution, as benchmark_rounds.py reads the pooled one; else the
-    row's runs."""
-    distributions = row.get("distributions") or {}
-    percentile = PERCENTILES.get(row["tool"])
-    names = ("base", "head", "again")
-    if percentile is not None and all(distributions.get(name)
-                                      for name in names):
-        return {name: [latency_distribution.pooled_percentile(
-            [distribution], percentile)
-            for distribution in distributions[name] if distribution]
-            for name in names}
-    return row["runs"]
+    """{build: each round's value}: a latency row's percentiles, each read
+    from its round's distribution as pooled() reads all of them; else the
+    row's runs. None for a latency row that lacks some distributions: what
+    is missing might be the slow round. Only a record without the field,
+    from before the distributions, is read by its runs."""
+    if row["tool"] not in PERCENTILES or "distributions" not in row:
+        return row["runs"]
+    distributions = paired_distributions(row)
+    if distributions is None:
+        return None
+    return {name: [latency_distribution.pooled_percentile(
+        [one], PERCENTILES[row["tool"]]) for one in distributions[name]]
+        for name in ("base", "head", "again")}
 
 
 def round_changes(values):
@@ -234,16 +253,30 @@ def median_interval(values):
 
 def pooled(row):
     """{build: the percentile of all its rounds' requests} for a latency
-    row that carries distributions for every build, else None."""
-    distributions = row.get("distributions") or {}
-    percentile = PERCENTILES.get(row["tool"])
-    if percentile is None or not all(
-            any(distributions.get(name) or ())
-            for name in ("base", "head", "again")):
+    row that carries every round's distribution, else None."""
+    distributions = paired_distributions(row)
+    if distributions is None:
         return None
     return {name: latency_distribution.pooled_percentile(
-        distributions[name], percentile)
+        distributions[name], PERCENTILES[row["tool"]])
         for name in ("base", "head", "again")}
+
+
+def change_interval(row):
+    """The interval of the row's log change: of the median of its rounds'
+    changes, and for a latency row widened to its pooled percentile's change
+    against each base run, so it never leaves out the change the row
+    reports. None when it cannot be told."""
+    values = round_values(row)
+    interval = median_interval(round_changes(values)) if values else None
+    whole = pooled(row)
+    if interval is None or whole is None:
+        return interval
+    if min(whole.values()) <= 0:
+        return None
+    seen = [math.log(whole["head"] / whole[name])
+            for name in ("base", "again")]
+    return min(interval[0], *seen), max(interval[1], *seen)
 
 
 def judge_row(bands, tolerances, platform, row):
@@ -274,10 +307,10 @@ def judge_row(bands, tolerances, platform, row):
 
 
 def equivalence(row, tolerance):
-    """The interval of the row's per-round change in percent, its worse
-    and better ends as slowdowns (positive when worse), and whether the
-    worse end is within the tolerance (None without one)."""
-    interval = median_interval(round_changes(round_values(row)))
+    """The interval of the row's change in percent (change_interval), its
+    worse and better ends as slowdowns (positive when worse), and whether
+    the worse end is within the tolerance (None without one)."""
+    interval = change_interval(row)
     found = {"tolerance": tolerance, "interval": None, "worse_bound": None,
              "better_bound": None, "within": None}
     if interval is not None:
@@ -320,14 +353,19 @@ def suspects(data, platform, bands, tolerances):
 
 
 def together(first, second):
-    """A row of both measurements' rounds (and distributions)."""
+    """A row of both measurements' rounds (and distributions). None when
+    either lacks some of a latency row's distributions: the other's rounds
+    must not stand in for them."""
     joined = {"tool": first["tool"], "label": first["label"],
               "runs": {name: first["runs"][name] + second["runs"][name]
                        for name in ("base", "head", "again")}}
-    if first.get("distributions") and second.get("distributions"):
+    if first["tool"] in PERCENTILES and (
+            "distributions" in first or "distributions" in second):
+        left, right = paired_distributions(first), paired_distributions(second)
+        if left is None or right is None:
+            return None
         joined["distributions"] = {
-            name: (first["distributions"].get(name) or []) +
-            (second["distributions"].get(name) or [])
+            name: [*left[name], *right[name]]
             for name in ("base", "head", "again")}
     return joined
 
@@ -347,8 +385,10 @@ def settle(rows, sources, confirms, bands, tolerances):
                       (row["tool"], row["label"])), None)
         if again is None:
             continue
-        both = judge_row(bands, tolerances, row["platform"],
-                         together(source, again))
+        joined = together(source, again)
+        if joined is None:
+            continue
+        both = judge_row(bands, tolerances, row["platform"], joined)
         row["both"] = {key: both[key] for key in (
             "change", "interval", "worse_bound", "within")}
         row["both"]["second"] = judge_row(bands, tolerances,

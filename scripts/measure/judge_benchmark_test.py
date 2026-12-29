@@ -15,6 +15,7 @@ import unittest
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIRECTORY)
 import judge_benchmark  # noqa: E402
+import latency_distribution  # noqa: E402
 
 REQUESTS = ["pipeline 16 / SET", "AOF always, pipeline 16 / SET"]
 LABELS = {"instructions": ["list-edits", "collections", "key-expiry",
@@ -45,6 +46,17 @@ def row(tool, label, change=0.0, spread=0.05, aa=0.0, jitter=0.0):
             "runs": {"base": runs(1e6),
                      "head": runs(1e6 * (1 + change / 100), head_moves),
                      "again": runs(1e6 * (1 + aa / 100))}}
+
+
+def latency_row(tool, base, head, again):
+    """A row from each build's distributions, one for each round."""
+    distributions = {"base": base, "head": head, "again": again}
+    percentile = judge_benchmark.PERCENTILES[tool]
+    return {"tool": tool, "label": REQUESTS[0], "rounds": len(base),
+            "distributions": distributions,
+            "runs": {name: [latency_distribution.pooled_percentile(
+                [one], percentile) for one in rounds]
+                for name, rounds in distributions.items()}}
 
 
 class JudgeTest(unittest.TestCase):
@@ -622,6 +634,84 @@ class JudgeTest(unittest.TestCase):
         # p99 from 2 ms to 2.5 ms.
         [found] = verdict["regressions"]
         self.assertEqual(found["change"], 25.0)
+        self.assertEqual(found["interval"], [25.0, 25.0])
+
+    def judged(self, data, platform="Linux arm64"):
+        return judge_benchmark.judge_row(
+            self.bands, judge_benchmark.load_tolerances(), platform, data)
+
+    def test_one_stalled_round_keeps_the_p99_row_unclear(self):
+        # The last round holds 20,000 of its 100,000 requests for about 3
+        # ms, so the p99 of all rounds' requests goes from 1 to 2.95 ms,
+        # while the median round does not move.
+        normal = [[[1.0, 99000], [1.1, 100000]]] * 5
+        stall = [[1.0, 80000], [2.9, 80000], [3.0, 100000]]
+        platform = "Linux x86_64"
+        self.set_row(platform, "cpu", latency_row(
+            "latency-p99", normal, normal[:4] + [stall], normal))
+        self.assertEqual(judge_benchmark.suspects(
+            self.files[platform, "cpu"], platform, self.bands,
+            judge_benchmark.load_tolerances()), ["=pipeline 16"])
+        self.confirm(platform, "cpu",
+                     latency_row("latency-p99", normal, normal, normal))
+        verdict = judge_benchmark.judge(self.files, self.bands)
+        self.assertEqual(verdict["status"], "unclear")
+        [found] = verdict["unclear"]
+        self.assertEqual(found["both"]["change"], 195.0)
+        self.assertEqual(found["both"]["interval"], [0.0, 195.0])
+
+    def test_latency_interval_holds_the_change_against_both_bases(self):
+        # The head is as fast as the first base run and half as fast as
+        # the second: each round's change against both is only 41%.
+        slow, fast = [[[2.0, 1000]]] * 5, [[[1.0, 1000]]] * 5
+        for again, interval in ((fast, [0.0, 100.0]), (slow, [0.0, 0.0])):
+            found = self.judged(latency_row("latency-p50", slow, slow, again))
+            self.assertEqual(found["interval"], interval)
+        found = self.judged(latency_row("latency-p50", fast, slow, slow))
+        self.assertEqual(found["interval"], [0.0, 100.0])
+
+    def test_only_a_record_without_distributions_is_read_by_its_runs(self):
+        normal = [[[2.0, 1000]]] * 5
+        whole = {"base": normal, "head": normal, "again": normal}
+        for tool in judge_benchmark.PERCENTILES:
+            old = row(tool, REQUESTS[0])
+            self.assertTrue(self.judged(old)["within"])
+            self.assertTrue(self.judged(dict(old, distributions=whole))[
+                "within"])
+            for part in (None, {}, [], {"base": normal},
+                         dict(whole, again=None),
+                         dict(whole, head=normal[:4]),
+                         dict(whole, head=normal[:4] + [[]])):
+                with self.subTest(tool=tool, distributions=part):
+                    found = self.judged(dict(old, distributions=part))
+                    self.assertIsNone(found["interval"])
+                    self.assertTrue(found["unclear"])
+
+    def test_measuring_again_never_hides_missing_distributions(self):
+        platform, normal = "Linux arm64", [[[2.0, 1000]]] * 5
+        good = latency_row("latency-p99", normal, normal, normal)
+        old = row("latency-p99", REQUESTS[0])
+        # Six and four rounds: together as many as the runs.
+        more = dict(good, distributions=dict(
+            good["distributions"], head=normal + normal[:1]))
+        less = dict(good, distributions=dict(
+            good["distributions"], head=normal[:4]))
+        gone = dict(old, distributions=None)
+        for first, second, settled in (
+                (good, good, True), (old, old, True), (less, more, False),
+                (good, less, False), (gone, good, False), (good, gone, False),
+                (gone, old, False), (old, good, False)):
+            with self.subTest(first=first, second=second):
+                pending = {"platform": platform, "tool": "latency-p99",
+                           "label": REQUESTS[0], "tolerance": 25,
+                           "unclear": True}
+                judge_benchmark.settle(
+                    [pending], [("cpu", first)],
+                    {(platform, "cpu"): {"rows": [second]}}, self.bands,
+                    judge_benchmark.load_tolerances())
+                self.assertEqual(pending["unclear"], not settled)
+                # Without "both", its workload's CPU cannot clear it either.
+                self.assertEqual("both" in pending, settled)
 
     def test_latency_rows_without_every_distribution_use_medians(self):
         label = "pipeline 16 / SET"
