@@ -131,15 +131,9 @@ class FindTest(Folder):
         case, _ = self.found(pull)["agreed"]
         self.assertEqual((case["head"], case["base"], case["more"]), (
             commit, self.start,
-            {"path": PATH, "document": commit, "points": {}}))
+            {"path": PATH, "points": {}}))
         self.assertEqual(self.found(pull, last="final"), {})
-        # Real only with the document of its pull request.
-        for document, wanted in ((commit, True), (self.start, False)):
-            self.assertIs(cases.real("design-review", "x", {
-                "source": {"head": commit}, "path": PATH,
-                "document": document}), wanted)
-        task = {"source": {"kind": "agreed"}, "path": PATH,
-                "document": commit}
+        task = {"path": PATH, "flaws": []}
         # A phase changes its status beside its code.
         self.commit("Phase 1 (#6)", 3, **{PATH: "one\n2\nbuilt\n", "a": "2"})
         self.assertEqual(list(self.found(pull)), ["agreed"])
@@ -149,7 +143,7 @@ class FindTest(Folder):
         case, evidence = self.found(pull)["corrected"]
         self.assertEqual(list(self.found(pull)), ["corrected"])
         self.assertEqual((case["diff"], case["more"]), ("one\n2\n", {
-            "path": PATH, "document": commit, "points": {fix[:7]: None}}))
+            "path": PATH, "points": {fix[:7]: None}}))
         self.assertIn(f"## {fix[:7]}", evidence)
         self.assertIn("-2\n+3", evidence)
         found = {}
@@ -161,6 +155,25 @@ class FindTest(Folder):
                 {("design-review", "corrected"): found[
                     "design-review", "corrected"]},
                 {("design-review", "agreed"): [fix]}))
+
+    def test_when_a_design_that_is_called_sound_is_outdated(self):
+        commit = self.merge(9)["merge_commit_sha"]
+        sound = {"path": PATH, "flaws": []}
+        made, real = dict(sound, document=commit), dict(
+            sound, source={"head": commit})
+        for task in (sound, made, real):
+            self.assertEqual(designs.outdated(task), [])
+        fix = self.commit("Design: A, corrected (#7)", 2,
+                          **{PATH: "one\n3\n"})
+        self.assertEqual(designs.outdated(sound), [])
+        for task in (made, real):
+            self.assertEqual(designs.outdated(task), [fix])
+            self.assertEqual(designs.outdated(dict(task, flaws=[FLAW])), [])
+
+    def test_one_corrected_before_the_last_run_is_never_agreed(self):
+        pull = self.merge(9)
+        self.commit("Design: A, corrected (#7)", 8, **{PATH: "one\n3\n"})
+        self.assertEqual(self.found(pull), {})
 
     def test_each_is_taken_in_one_week_only(self):
         for days, kinds in ((2, ["reviewed"]), (9, ["agreed"]), (15, [])):
@@ -193,7 +206,6 @@ class FindTest(Folder):
         self.assertFalse(designs.is_design(self.merge(
             2, branch="docs", **{PATH: "one\n"})))
         self.assertFalse(designs.is_design(self.merge(1, a="2\n")))
-
 
     def test_a_real_one_has_the_text_that_was_reviewed(self):
         self.patch(cases, "HOMES", {"design-review": self.root / "tasks"})
@@ -245,12 +257,18 @@ class CaseTest(Folder):
         self.assertEqual(designs.faults("real-5-reviewed", task,
                                         self.path.parent), [])
 
-    def test_one_that_was_merged_is_read_from_main(self):
-        task = self.restored({"points": {}, "document": self.merged},
-                             flaws=[])
-        self.assertEqual(task["document"], self.merged)
-        self.assertFalse((self.path / "design.md").exists())
-        self.assertEqual(designs.document("x", task), "one\n2\n")
+    def test_one_that_was_merged_brings_its_document_too(self):
+        # The agent that checks a case is told of design.md alone.
+        self.patch(cases, "HOMES", {"design-review": self.path.parent})
+        for points, flaws in (({}, []), ({"abc": None}, [
+                dict(FLAW, point="abc")])):
+            (self.candidate / "design.md").write_text("one\n2\n")
+            task = self.restored({"points": points, "source": dict(
+                self.known["source"], head=self.merged)}, flaws=flaws)
+            self.assertNotIn("document", task)
+            self.assertEqual((self.path / "design.md").read_text(),
+                             "one\n2\n")
+            self.assertTrue(cases.real("design-review", self.path.name, task))
 
     def test_another_answer_than_its_own(self):
         for known, fields, why in (
@@ -258,6 +276,8 @@ class CaseTest(Folder):
                 ({}, {"flaws": None}, "another answer than its own"),
                 ({"points": {}}, {}, "another answer than its own"),
                 ({}, {"flaws": [dict(FLAW, point="9")]},
+                 "a flaw that nobody found"),
+                ({}, {"flaws": [dict(FLAW, point=["1.1"])]},
                  "a flaw that nobody found"),
                 ({}, {"flaws": [dict(FLAW, point="1.2")]},
                  "no must-fix flaw")):
@@ -354,8 +374,9 @@ class CaseTest(Folder):
         old = homes["design-review"] / "real-4-agreed"
         old.mkdir()
         (old / "task.json").write_text(json.dumps({
-            "path": PATH, "document": self.merged, "source": {
-                "pr": 4, "kind": "agreed", "found": "2026-12-01"}}))
+            "path": PATH, "flaws": [], "source": {
+                "pr": 4, "kind": "agreed", "head": self.merged,
+                "found": "2026-12-01"}}))
         self.commit("Design: A, corrected (#7)", 1, **{PATH: "one\n3\n"})
         self.restored({"source": dict(self.known["source"],
                                       found="2026-12-28")})

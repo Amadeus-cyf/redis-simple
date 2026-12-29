@@ -4,7 +4,8 @@ one is, and how the weekly collection (eval_cases.py) gets new ones from
 this repository's own designs.
 
 A case (eval/design-tasks/<name>/task.json) is a document on the commit
-`base`: design.md beside it, or `path` at the commit `document` of main.
+`base`: design.md beside it, or, in one made by hand, `path` at the commit
+`document` of main.
 `flaws` says what is wrong with it, and a flaw may bring its own `plant`,
 edits of the document. A sound design has none.
 
@@ -140,6 +141,15 @@ def corrections(path, commit):
                 "diff", "--name-only", f"{one}^", one).splitlines())]
 
 
+def outdated(task):
+    """The commits on main that corrected a design which its case calls
+    sound: the case would count a review that finds what they corrected as a
+    false alarm."""
+    merged = task.get("document") or task.get("source", {}).get("head")
+    return corrections(task["path"], merged) if (
+        merged and not task["flaws"]) else []
+
+
 def reviewed(loop, data, path):
     """The version that the first review read, with its confirmed points, or
     None without a must-fix among them."""
@@ -182,7 +192,7 @@ def as_merged(kind, commit, path, points, evidence):
     return {"kind": kind, "head": commit,
             "base": git("rev-parse", f"{commit}^").strip(),
             "diff": git("show", f"{commit}:{path}"), "more": {
-                "path": path, "document": commit, "points": points}}, evidence
+                "path": path, "points": points}}, evidence
 
 
 def cases(pull, since, now, settled, rounds):
@@ -217,11 +227,8 @@ def cases(pull, since, now, settled, rounds):
 
 def real(name, task, folder=TASKS):
     """Whether a case still has the document of its pull request."""
-    head = task["source"]["head"]
-    if "document" in task:
-        return task["document"] == head
     return (Path(folder) / name / TEXT).read_bytes() == git(
-        "show", f"{head}:{task['path']}").encode()
+        "show", f"{task['source']['head']}:{task['path']}").encode()
 
 
 def restored(path, candidate):
@@ -236,7 +243,8 @@ def restored(path, candidate):
         return "another answer than its own"
     for flaw in flaws:
         if (not isinstance(flaw, dict) or
-                flaw.get("point") not in known["points"]):
+                not isinstance(flaw.get("point"), str) or
+                flaw["point"] not in known["points"]):
             return "a flaw that nobody found"
         flaw["severity"] = (known["points"][flaw["point"]] or
                             flaw.get("severity"))
@@ -248,11 +256,10 @@ def restored(path, candidate):
             shutil.rmtree(extra)
         elif extra.name != "task.json":
             extra.unlink()
+    # The agent that checks the case reads the document beside it.
     task.pop("document", None)
-    task.update({key: known[key] for key in (
-        "base", "path", "document", "source") if key in known})
-    if "document" not in known:
-        shutil.copyfile(candidate / TEXT, path / TEXT)
+    task.update({key: known[key] for key in ("base", "path", "source")})
+    shutil.copyfile(candidate / TEXT, path / TEXT)
     (path / "task.json").write_text(
         json.dumps(task, indent=1, ensure_ascii=False) + "\n")
     return ""

@@ -226,7 +226,12 @@ cases whose answer is known ([eval_critics.py](engine/eval_critics.py)):
   merged one, with what was corrected later; or the merged one as sound, when
   nothing was for a week.
 - The judge is asked among the points about two whose answer is known, for
-  each flaw. A review where it gets one of them wrong does not count.
+  each flaw. A review where it gets one of them wrong does not count. One
+  question has room for about eight reviews, so `plan` refuses more.
+- A sound design that `main` has corrected since fails `check`, so no run
+  scores on it: take it out, or list what was corrected as its flaws.
+- A run that a usage limit stopped is scored on what it had answered. Rerun
+  its failed jobs for the rest.
 - It is no agent that is scored here, and it is not told whose rules a
   review followed. No agent's own word makes a case of its own evaluation.
 - Run it only for a change to the rules. One design read once costs $13 to
@@ -239,7 +244,8 @@ gh workflow run critic-eval.yml -f agent=case-check -f definition_ref="$CANDIDAT
 
 **Ordinary pull requests.** When one changes an agent's rules, the review
 loop starts a small set of that agent's tasks, once by its rules and once by
-main's ([rule_evals.py](engine/rule_evals.py),
+main's, in one run for all changed files that one evaluation scores
+([rule_evals.py](engine/rule_evals.py),
 [small-sets.json](redis/eval/small-sets.json)). A comment shows the result, which decides
 nothing. The design agent and the improve agent have no evaluation yet.
 

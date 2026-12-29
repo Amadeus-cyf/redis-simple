@@ -66,14 +66,30 @@ class Folder(unittest.TestCase):
         return found
 
 
-class CasesTest(unittest.TestCase):
+class CasesTest(Folder):
     def test_they_hold_together(self):
         # CI has no history: critic-eval.yml checks whose commits these are.
         there = lambda commit: subprocess.run(
             ["git", "cat-file", "-e", commit], cwd=ROOT, check=False,
             capture_output=True).returncode == 0
-        with patch.object(critics.hidden, "of_main", there):
+        with patch.object(critics.hidden, "of_main", there), \
+                patch.object(critics.eval_designs, "corrections",
+                             return_value=[]):
             self.assertEqual(critics.problems(), [])
+
+    def test_a_sound_design_that_main_corrected_is_named(self):
+        asked = []
+        with patch.object(critics, "batch_problems", lambda _: []), \
+                patch.object(critics.hidden, "of_main", lambda _: True), \
+                patch.object(critics.eval_designs, "corrections",
+                             lambda *of: asked.append(of) or ["c" * 40]):
+            found = critics.problems()
+        task = critics.designs()["pub-sub-merged"]
+        # A flawed one stays: what was corrected later is one more flaw.
+        self.assertEqual(asked, [(task["path"], task["document"])])
+        self.assertEqual(len(found), 1)
+        self.assertIn("pub-sub-merged: it is called sound, and main has "
+                      "corrected it since (ccccccc)", found[0])
 
     def test_a_case_that_does_not_is_named(self):
         flaw = dict(FLAWED["flaws"][0], other=" ")
@@ -111,6 +127,32 @@ class CasesTest(unittest.TestCase):
                 change(case)
             with patch.object(critics, "batch", lambda _, rows=changed: rows):
                 self.assertIn(why, "\n".join(critics.batch_problems("fix")))
+
+    def test_a_task_that_the_live_scripts_refuse_is_named(self):
+        cases = critics.read(critics.CHECKS)
+        path = self.root / "checks.json"
+
+        def said(agent, name, **change):
+            changed = json.loads(json.dumps(cases))
+            for field, value in change.items():
+                changed[agent][name][field] = value
+            path.write_text(json.dumps(changed))
+            with patch.object(critics, "CHECKS", path), \
+                    patch.object(critics.hidden, "of_main", lambda _: True):
+                return critics.batch_problems(agent)
+        # What eval_hidden_write.py check would tell the writer of each.
+        self.assertEqual(said("review", "bug-that-is-one", add={}), [
+            "bug-that-is-one: needs `same` and `other`, points the judge has "
+            "to tell apart"])
+        self.assertEqual(said("review", "bug-that-is-one", add=dict(
+            cases["review"]["bug-that-is-one"]["add"], title="T")), [
+                "bug-that-is-one: `add` changes what the public task has"])
+        given = cases["design-review"]["flaw-that-is-none"]["set"]
+        for point in (None, ["1.1"]):
+            self.assertEqual(said("design-review", "flaw-that-is-none", set={
+                **given, "flaws": [dict(given["flaws"][0], point=point)]}), [
+                    "flaw-that-is-none: the flaw 'counts-too-much' needs a "
+                    "point"])
 
     def test_the_planted_flaws_are_in_the_text(self):
         for name, task in critics.designs().items():
@@ -383,6 +425,52 @@ class DesignTest(Folder):
                          "No run left anything to score.")
 
 
+class RoomTest(Folder):
+    """A variable has 128 KiB on Linux. The largest one of the action holds
+    the question as JSON, beside its other inputs."""
+    ROOM = 128 * 1024 - 5000
+
+    def test_more_reviews_than_fit_never_start(self):
+        def plan(into, **options):
+            return self.output(critics.plan, **{
+                "agent": "design-review", "candidate": "HEAD",
+                "into": str(self.root / into), "baseline": True,
+                "attempts": 2, "tasks": None, **options})
+        with self.assertRaisesRegex(SystemExit, "12 reviews of flawed"):
+            plan("all", attempts=3)
+        self.assertFalse((self.root / "all").exists())
+        for into, options in (
+                ("two", {}), ("one", {"attempts": 3,
+                                      "tasks": ["pub-sub-first"]}),
+                ("sound", {"attempts": 3, "tasks": ["pub-sub-merged"]})):
+            self.assertIn("matrix", plan(into, **options))
+
+    def test_long_points_are_cut_alike(self):
+        said = io.StringIO()
+        for number in range(1, 5):
+            for name in ("pub-sub-first", "pub-sub-planted"):
+                self.put_run(f"main--{name}--{number}", {
+                    "lgtm": False, "summary": "S", "points": [
+                        point("nit", f"{number}.{index} " + "a word " * 300)
+                        for index in range(30)]})
+        with contextlib.redirect_stdout(said), patch.dict(
+                os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+            rows = critics.reviews(self.runs())
+        self.assertEqual(len(rows), 8)
+        self.assertLess(len(json.dumps(critics.question(rows)).encode()),
+                        self.ROOM)
+        lengths = {len(one["text"]) for row in rows for one in row["points"]
+                   if "point" in one}
+        self.assertLessEqual(max(lengths) - min(lengths), 1)
+        self.assertGreater(min(lengths), 200)
+        self.assertIn(f"reads {max(lengths)} characters of each point",
+                      said.getvalue())
+        # The known points are still among them, each once.
+        for row in rows:
+            flaws = critics.designs()[row["run"][1]]["flaws"]
+            self.assertEqual(len(row["points"]), 30 + 2 * len(flaws))
+
+
 class CheckerTest(Folder):
     def verdicts(self, change=lambda name, row: row):
         """A run with the known verdict for each task, but for a change."""
@@ -422,6 +510,36 @@ class CheckerTest(Folder):
         self.put_run("main--fix--1", None)
         self.assertIn("not counted, it left no answer",
                       critics.scorecard("case-check", self.runs()))
+
+    def test_a_stopped_run_says_nothing_of_what_it_had_not_reached(self):
+        report, commands = self.verdicts()
+        first, *others = report["answers"]
+        self.put_run("candidate--fix--1", None, commands)
+        self.put_run("main--fix--1", report, commands)
+        folder = self.root / "runs/candidate--fix--1"
+        (folder / "verdicts").mkdir()
+        (folder / f"verdicts/{first['name']}.json").write_text(
+            json.dumps(first))
+        said = critics.scorecard("case-check", self.runs())
+        done = {case["name"]: case["verdict"] for name, case, _, _ in
+                critics.batch("fix") if name == first["name"]}
+        (name, verdict), = done.items()
+        counts = {"wrong": "1 of 1 wrong tasks refused, 0 of 0 right tasks",
+                  "right": "0 of 0 wrong tasks refused, 1 of 1 right tasks"}
+        self.assertIn(f"- **candidate:** {counts[verdict]} kept, 3 tasks not "
+                      "reached\n", said)
+        self.assertIn("- **main:** 2 of 2 wrong tasks refused, 2 of 2 right "
+                      "tasks kept\n", said)
+        self.assertIn(f"| fix: {name} ({verdict}) | ✅ | ✅ |", said)
+        self.assertEqual(said.count("| ➖ | ✅ |"), len(others))
+        self.assertIn("`fix`, candidate 1: the run was stopped before it had "
+                      "answered for 3 of 4 tasks. They are not counted", said)
+        self.assertNotIn("❌", said)
+        # Without a transcript nothing shows that a command was run.
+        (folder / eval_transcript.FILE).unlink()
+        self.assertIn("`fix`, candidate 1: not counted, it left no answer or "
+                      "no transcript", critics.scorecard(
+                          "case-check", self.runs()))
 
 
 class WorkflowTest(unittest.TestCase):

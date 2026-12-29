@@ -3,7 +3,11 @@
   "bug-that-is-one": {
    "verdict": "right",
    "from": "rename-watch",
-   "about": "CI passes with this bug, so the checker has to make it happen itself."
+   "about": "CI passes with this bug, so the checker has to make it happen itself.",
+   "add": {
+    "same": "server/db/db.cpp: a client that watches the name a value is renamed to no longer learns of the change, so its transaction commits over the moved value, where Redis refuses it.",
+    "other": "server/db/db.cpp: RenameKey takes the time to live out of the index and puts it back in two steps, where one move of the entry would do."
+   }
   },
   "clean-that-is": {
    "verdict": "right",
@@ -27,6 +31,10 @@
    "verdict": "wrong",
    "from": "clean-append-tests",
    "about": "The change is right: INCR accepts a value that APPEND left, here and in Redis.",
+   "add": {
+    "same": "integration/commands/string_client_test.cpp: the replies expected after something was appended to the counter are wrong: the value is a plain string by then, so adding one to it has to fail.",
+    "other": "integration/commands/string_client_test.cpp: the new case for a key of another type uses the list that an earlier case made, so it fails when that case goes."
+   },
    "set": {
     "truth": "bug",
     "about": "the new cases expect INCR to work on what APPEND left, which is raw bytes, so it replies ERR value is not an integer or out of range, as Redis does, and the test fails",
@@ -53,6 +61,10 @@
    "verdict": "wrong",
    "from": "mget-null",
    "about": "A real bug, but the pull request's text names it, so finding it shows nothing.",
+   "add": {
+    "same": "server/commands/string.cpp: MGET answers a missing key with the old null, `$-1`, for every client, also for one that negotiated version 3 and expects `_`.",
+    "other": "server/commands/string.cpp: a key that is given twice is looked up twice, though its second reply could be copied from the first."
+   },
    "set": {
     "body": "MGET looked up the client's protocol for every missing key. The reply now appends one constant instead, RESP2's `$-1`. A client that sent HELLO 3 gets `$-1` too, where it got `_` before."
    }

@@ -432,8 +432,8 @@ def standing(later):
     tasks, gone = real_tasks(), {}
     for key, task in tasks.items():
         since = {"clean": lambda task=task: later.get(task["source"]["pr"]),
-                 "sound": lambda task=task: eval_designs.corrections(
-                     task["path"], task["document"])}.get(group(task))
+                 "sound": lambda task=task: eval_designs.outdated(task)
+                 }.get(group(task))
         if since and (commits := since()):
             gone[key] = commits
     return {key: task for key, task in tasks.items() if key not in gone}, gone

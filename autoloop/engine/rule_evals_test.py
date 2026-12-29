@@ -16,6 +16,8 @@ from gh_rest import RestError
 NOW = datetime.datetime(2026, 12, 28, 6, tzinfo=datetime.timezone.utc)
 REVIEW, FIX = (f".claude/agents/auto-{name}.md" for name in ("review", "fix"))
 RESEARCH = ".claude/agents/auto-research.md"
+DESIGN, CHECKER = (eval_critics.RULES[agent] for agent in (
+    "design-review", "case-check"))
 
 
 def file(name, sha="1", status="modified"):
@@ -29,8 +31,8 @@ def pull(number, branch="feature", draft=False):
             "labels": [{"name": "auto-loop"}]}
 
 
-def run(number, of, status="completed", days=0, name="review-eval"):
-    return {"display_title": f"{name} #{number} {rule_evals.version(of)} on "
+def run(number, *of, status="completed", days=0, name="review-eval"):
+    return {"display_title": f"{name} #{number} {rule_evals.version(*of)} on "
             "the live model", "event": "workflow_dispatch",
             "head_branch": "main", "status": status, "created_at":
             (NOW - datetime.timedelta(days=days)).isoformat().replace(
@@ -85,20 +87,44 @@ class ChooseTest(unittest.TestCase):
             [rules], review=today[:2], edit=today[2:])[1])
 
     def test_a_busy_evaluation_waits_and_another_does_not(self):
-        busy = [run(1, file(FIX), "in_progress", 1, "edit-eval")]
+        busy = [run(1, file(FIX), status="in_progress", days=1,
+                    name="edit-eval")]
         files = [file(FIX), file(REVIEW)]
         self.assertEqual(self.choose(files, edit=busy)[0]["start"][0][
             "workflow"], "review-eval.yml")
         self.assertIn("edit-eval.yml is busy",
                       self.choose(files[:1], edit=busy)[1])
 
-    def test_two_files_of_one_evaluation_run_in_turn(self):
-        files = [file(FIX), file(RESEARCH)]
-        first = run(7, files[0], days=1, name="edit-eval")
-        choice, _ = self.choose(files, edit=[first])
+    def test_two_files_of_one_evaluation_share_a_run(self):
+        # It keeps one comment: a second run would replace the first's.
+        files = [file(RESEARCH), file(FIX)]
+        choice, why = self.choose(files)
+        started, = choice["start"]
+        self.assertEqual(started["key"],
+                         rule_evals.version(file(FIX), file(RESEARCH)))
+        self.assertEqual(started["inputs"]["tasks"], " ".join(
+            rule_evals.SETS[path]["tasks"] for path in (FIX, RESEARCH)))
+        self.assertIn(f"{FIX} and {RESEARCH}", why)
+        done = run(7, file(FIX), file(RESEARCH), days=1, name="edit-eval")
+        self.assertIsNone(self.choose(files, edit=[done])[0])
+        # A new version of either is one of both.
+        for changed in ([file(FIX, "2"), file(RESEARCH)],
+                        [file(FIX), file(RESEARCH, "2")]):
+            choice, _ = self.choose(changed, edit=[done])
+            self.assertEqual(choice["start"][0]["key"],
+                             rule_evals.version(*changed))
+
+    def test_two_agents_of_one_workflow_run_in_turn(self):
+        # critic-eval.yml scores one agent a run, each in its own comment.
+        files = [file(DESIGN), file(CHECKER)]
+        choice, _ = self.choose(files)
+        self.assertEqual(choice["start"][0]["inputs"]["agent"],
+                         "design-review")
+        done = run(7, files[0], days=1, name="critic-eval")
+        choice, _ = self.choose(files, critic=[done])
         self.assertEqual(choice["start"][0]["key"],
                          rule_evals.version(files[1]))
-        self.assertEqual(choice["start"][0]["inputs"]["tasks"], "strlen")
+        self.assertEqual(choice["start"][0]["inputs"]["agent"], "case-check")
 
     def test_a_run_by_hand_is_none_of_the_loops(self):
         rules = file(REVIEW)

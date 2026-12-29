@@ -11,7 +11,8 @@ shows a rule that breaks an agent, not one that is a little worse.
 
 Each version of a rules file gets one run, once the pull request is ready for
 review and while Claude does not wait: at most PER_PULL of one evaluation for
-a pull request, and DAILY in all. GitHub holds the state: a run's name
+a pull request, and DAILY in all. Changed files that one evaluation scores
+share the run. GitHub holds the state: a run's name
 carries the pull request and the version (`review-eval #250
 small-0123456789ab on ...`).
 A run that a usage limit stopped is the owner's to start again.
@@ -43,10 +44,27 @@ DAILY = 3             # runs in a day (Asia/Tokyo)
 PER_PULL = 2
 
 
-def version(file):
-    """What names one version of a rules file, from GitHub's entry for it."""
-    return "small-" + hashlib.sha256(
-        f"{file['filename']} {file['sha']}".encode()).hexdigest()[:12]
+def version(*files):
+    """What names one version of the rules files that a run scores, from
+    GitHub's entries for them."""
+    return "small-" + hashlib.sha256(" ".join(
+        f"{file['filename']} {file['sha']}" for file in files
+    ).encode()).hexdigest()[:12]
+
+
+def together(files):
+    """[(the changed rules files that one run scores, their workflow, its
+    inputs)]. Files that differ in their tasks alone share a run: an
+    evaluation keeps one comment, which a second run would replace."""
+    shared = {}
+    for path, file in sorted(files.items()):
+        inputs = dict(SETS[path])
+        tasks = inputs.pop("tasks")
+        shared.setdefault(tuple(sorted(inputs.items())), []).append(
+            (file, tasks))
+    for inputs, changed in shared.items():
+        inputs = dict(inputs, tasks=" ".join(tasks for _, tasks in changed))
+        yield [file for file, _ in changed], inputs.pop("workflow"), inputs
 
 
 def started(runs):
@@ -79,11 +97,9 @@ def choose(pulls, files_of, runs_of, now):
         done = {name: started(found) for name, found in runs.items()}
         today = sum(when.astimezone(change_judge.TOKYO).date() == day
                     for found in done.values() for _, _, when in found)
-        for path, file in sorted(files.items()):
-            inputs = dict(SETS[path])
-            workflow = inputs.pop("workflow")
+        for changed, workflow, inputs in together(files):
             mine = [key for pr, key, _ in done[workflow] if pr == number]
-            if version(file) in mine:
+            if version(*changed) in mine:
                 continue
             if len(mine) >= PER_PULL:
                 whys.append(f"#{number} had {PER_PULL} runs of {workflow}")
@@ -96,11 +112,12 @@ def choose(pulls, files_of, runs_of, now):
             else:
                 return {"pr": number, "head": pull["head"]["sha"],
                         "comments": [], "start": [{
-                            "workflow": workflow, "key": version(file),
+                            "workflow": workflow, "key": version(*changed),
                             "inputs": {"definition_ref": pull["head"]["sha"],
                                        "baseline": "true", "attempts": "1",
                                        **inputs}}]}, (
-                    f"a small set for #{number}'s {path}")
+                    f"a small set for #{number}'s " + " and ".join(
+                        file["filename"] for file in changed))
     return None, "; ".join(whys) or "no rules that no small set has run on"
 
 

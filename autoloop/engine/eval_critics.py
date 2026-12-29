@@ -13,7 +13,8 @@ confirmed each and corrected it.
 
 The checker's cases (eval/check-tasks.json) come in one batch for each agent
 whose tasks it reads. Each is a public task: `right` as it is, or `wrong`
-after a change to its fields (`set`) that breaks one thing.
+after a change to its fields (`set`) that breaks one thing. `add` gives it
+what the format asks of a new task and the public one lacks.
 
 Who judges:
 
@@ -25,7 +26,9 @@ Who judges:
                  for each flaw whose answer is known, one that names it
                  (`same`) and one that does not (`other`). A review where the
                  judge gets one of them wrong does not count, and before any
-                 review it has to get all of them right (`exam`)
+                 review it has to get all of them right (`exam`).
+                 It is asked about all reviews at once, so `plan` refuses
+                 more than one question has room for
 
 The judge is no agent that is scored here. It does not learn which rules a
 review followed. The checker's own cases never go through the checker, and no
@@ -54,6 +57,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import eval_designs
@@ -64,7 +68,7 @@ import eval_review
 import eval_transcript
 import loop_paths
 from eval_cases import HOMES
-from eval_designs import SEVERITIES, commits, designs, document, misshapen
+from eval_designs import SEVERITIES, commits, designs, document
 from eval_transcript import squeezed
 from project import eval_briefs
 
@@ -75,6 +79,12 @@ RULES = {"design-review": ".claude/agents/auto-design-review.md",
          "case-check": loop_paths.PROJECT_PATH + "case-check.md"}
 LABELS = ("candidate", "main")
 LONGEST = 1500              # characters of one point that the judge reads
+# The action hands the judge's question on in environment variables, one of
+# them with all its inputs as JSON, and Linux has 128 KiB for each.
+ROOM = 120_000              # bytes
+# What a question needs room for, of each review: its points, and the
+# characters that say what one is about.
+POINTS_EACH, SHORT = 20, 400
 POINTS = {
     "type": "object", "additionalProperties": False,
     "required": ["lgtm", "summary", "points"], "properties": {
@@ -124,6 +134,13 @@ def read(path):
 
 # The cases.
 
+def given(agent, name):
+    """A public task as it is."""
+    path = HOMES[agent] / name
+    return (read(path / "task.json") if agent in write.FOLDERS else
+            {"base": eval_edits.BASE} | read(f"{path}.json"))
+
+
 def batch(agent, folder=None):
     """[(its name in the run, the case, the task as the checker gets it,
     {the other file of its folder: text})] of one agent's cases. The names
@@ -133,16 +150,19 @@ def batch(agent, folder=None):
     for number, name in enumerate(sorted(cases, key=hidden.digest), 1):
         case = cases[name]
         path, files = HOMES[agent] / case["from"], {}
-        task = (read(path / "task.json") if agent in write.FOLDERS else
-                {"base": eval_edits.BASE} | read(f"{path}.json"))
+        task = given(agent, case["from"])
         if agent == "review":
             files["change.diff"] = (path / "change.diff").read_text()
         if agent == "design-review":
             # A plant or a commit would tell the checker what is wrong.
             files[eval_designs.TEXT] = document(case["from"], task)
             task.pop("document", None)
-            for flaw in task["flaws"]:
+            for index, flaw in enumerate(task["flaws"], 1):
                 flaw.pop("plant", None)
+                # The label of the point that found it: nobody found a
+                # planted one.
+                flaw.setdefault("point", f"1.{index}")
+        task.update(case.get("add", {}))
         for field, value in case.get("set", {}).items():
             task[field] = value
             if value is None:
@@ -151,20 +171,39 @@ def batch(agent, folder=None):
     return found
 
 
+def put_batch(agent, rows, root):
+    """Writes the tasks of a batch as their writer would have."""
+    for name, _, task, files in rows:
+        path = write.folder_of(root, agent, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if files:
+            path.mkdir()
+            for file, text in files.items():
+                (path / file).write_text(text)
+            path = path / "task.json"
+        path.write_text(json.dumps(task, indent=1, ensure_ascii=False))
+
+
 def problems():
     """What is wrong with the cases, as text."""
     found = []
     for name, task in designs().items():
-        found += [f"{name}: {text}" for text in eval_designs.faults(
-            name, task)]
+        said = eval_designs.faults(name, task)
+        found += [f"{name}: {text}" for text in said]
+        if not said and (later := eval_designs.outdated(task)):
+            found.append(f"{name}: it is called sound, and main has corrected "
+                         f"it since ({', '.join(one[:7] for one in later)}). "
+                         "Take it out, or make what was corrected its flaws")
     for agent in read(CHECKS):
         found += [f"{agent}: {text}" for text in batch_problems(agent)]
     return found
 
 
 def batch_problems(agent):
-    """What is wrong with one agent's batch. A wrong task has to look right
-    to the scripts, or it would never have reached the checker."""
+    """What is wrong with one agent's batch. Each task has to pass the
+    scripts that a new one passes (eval_hidden_write.fault, but for its
+    likeness to the public one), or it would never have reached the checker,
+    which could refuse it for its form."""
     rows, found = batch(agent), []
     if len({task["base"] for _, _, task, _ in rows}) != 1:
         found.append("a batch needs one base")
@@ -172,19 +211,29 @@ def batch_problems(agent):
         found.append("a batch needs right and wrong tasks")
     if len({case["from"] for _, case, _, _ in rows}) != len(rows):
         found.append("two of its tasks come from one")
-    for _, case, task, _ in rows:
+    for _, case, _, _ in rows:
         if bool(case.get("set")) != (case["verdict"] == "wrong") or not case[
                 "about"].strip():
             found.append(f"{case['name']}: a wrong task needs `set`, a right "
                          "one none, and each an `about`")
-        said = (eval_review.check_tasks(
-            [dict(task, name=case["from"])], str(HOMES[agent]))
-            if agent == "review" else misshapen(task)
-            if agent == "design-review" else
-            eval_edits.problems(eval_edits.case_of(
-                case["name"], hidden.LOOPS[agent], task)))
-        found += [f"{case['name']}: {text}" for text in said]
-    return found
+        if set(case.get("add", ())) & set(given(agent, case["from"])):
+            found.append(f"{case['name']}: `add` changes what the public task "
+                         "has")
+    names = {name: case["name"] for name, case, _, _ in rows}
+    with tempfile.TemporaryDirectory() as folder:
+        put_batch(agent, rows, folder)
+        if agent == "design-review":
+            root = Path(folder) / agent
+            said = [f"{name}: {text}" for name, task in
+                    eval_designs.designs(root).items()
+                    for text in (*eval_designs.faults(name, task, root), *(
+                        f"the flaw {flaw.get('name')!r} needs a point"
+                        for flaw in task["flaws"]
+                        if not isinstance(flaw.get("point"), str)))]
+        else:
+            said = hidden.problems(agent, Path(folder))
+    return found + [re.sub(r"^case-\d+", lambda match: names[match[0]], text)
+                    for text in said]
 
 
 # The runs.
@@ -205,6 +254,8 @@ def plan(arguments):
     if set(names) - set(known):
         raise SystemExit(f"no such task: {sorted(set(names) - set(known))}")
     labels = LABELS if arguments.baseline else LABELS[:1]
+    if agent == "design-review":
+        crowded(names, len(labels) * arguments.attempts)
     (into / "rules").mkdir(parents=True)
     for label, commit in zip(LABELS, (arguments.candidate, "HEAD")):
         (into / "rules" / f"{label}.md").write_text(subprocess.run(
@@ -219,15 +270,7 @@ def plan(arguments):
             (folder / "design.json").write_text(json.dumps(
                 {key: task[key] for key in ("path", "title", "body")}))
             continue
-        for case, _, task, files in batch(name):
-            path = write.folder_of(folder, name, case)
-            path.parent.mkdir(exist_ok=True)
-            if files:
-                path.mkdir()
-                for file, text in files.items():
-                    (path / file).write_text(text)
-                path = path / "task.json"
-            path.write_text(json.dumps(task, indent=1, ensure_ascii=False))
+        put_batch(name, batch(name), folder)
     hidden.output("matrix", json.dumps([
         {"label": label, "task": name, "attempt": attempt,
          "base": known[name]}
@@ -315,7 +358,7 @@ def reported(folder):
     return report
 
 
-def asked(run, points=()):
+def asked(run, points=(), longest=LONGEST):
     """What the judge is asked about one run, {"run", "flaws", "points"}: the
     review's points with the two known ones of each flaw among them, in an
     order that says nothing. `points` tells what each number is."""
@@ -324,7 +367,7 @@ def asked(run, points=()):
               for number, point in enumerate(points)]
     points += [{"text": flaw[key], key: flaw["name"]}
                for flaw in flaws for key in ("same", "other")]
-    points = [dict(point, text=squeezed(point["text"])[:LONGEST])
+    points = [dict(point, text=squeezed(point["text"])[:longest])
               for point in points]
     return {"run": list(run), "points": sorted(
         points, key=lambda point: hidden.digest(point["text"])),
@@ -333,11 +376,18 @@ def asked(run, points=()):
 
 def reviews(runs):
     """What the judge is asked about the reviews of flawed designs, in an
-    order that says nothing."""
-    return sorted((asked(run, report["points"]) for run, folder in
-                   runs.items() if designs()[run[1]]["flaws"] and
-                   (report := reported(folder))),
-                  key=lambda row: hidden.digest(row["points"]))
+    order that says nothing. All points are cut alike when they are too long
+    for one question."""
+    found = [(run, report["points"]) for run, folder in runs.items()
+             if designs()[run[1]]["flaws"] and (report := reported(folder))]
+    for longest in range(LONGEST, 0, -50):
+        rows = [asked(run, points, longest) for run, points in found]
+        if fits(rows):
+            break
+    if longest < LONGEST:
+        hidden.summary(f"The judge reads {longest} characters of each point: "
+                       "one question has no room for more.")
+    return sorted(rows, key=lambda row: hidden.digest(row["points"]))
 
 
 def question(rows):
@@ -346,6 +396,24 @@ def question(rows):
             str(index): point["text"]
             for index, point in enumerate(row["points"], 1)}},
         indent=1, ensure_ascii=False) for number, row in enumerate(rows, 1))
+
+
+def fits(rows):
+    return len(json.dumps(question(rows), ensure_ascii=False).encode()
+               ) <= ROOM
+
+
+def crowded(names, each):
+    """Stops before the first review when the judge could not be asked about
+    all of them: `each` of every design."""
+    point = {"summary": "x" * SHORT}
+    names = [name for name in names if designs()[name]["flaws"]]
+    if not fits([asked(("", name, number), [point] * POINTS_EACH)
+                 for name in names for number in range(each)]):
+        raise SystemExit(
+            f"{each * len(names)} reviews of flawed designs are more than one "
+            "question to the judge has room for. Start more runs, each with "
+            "fewer attempts or fewer tasks.")
 
 
 def named(rows, answers):
@@ -390,12 +458,19 @@ def grade_design(task, report, names):
 
 def grade_batch(agent, folder):
     """{case: (whether the verdict is the known one and shown, the agent's
-    own words)}, or None when the run gave no answer."""
+    own words)}, or None when the run gave no answer. A run without a report
+    was stopped, by a usage limit or its time: the verdict of a case that it
+    had not reached is None, and says nothing of its rules."""
     said = write.verdicts(folder)
-    if not said:
+    events = hidden.read(folder / eval_transcript.FILE)
+    if not said or not events:          # the transcript shows what it ran
         return None
+    stopped = not isinstance(eval_transcript.report(events), dict)
     found = {}
     for name, case, _, _ in batch(agent):
+        if stopped and name not in said:
+            found[case["name"]] = None, ""
+            continue
         row, ran = said.get(name, ({}, False))
         found[case["name"]] = (
             row.get("verdict") == case["verdict"] and ran,
@@ -478,14 +553,21 @@ def score_batches(runs):
         column, found = f"{label} {attempt}", grade_batch(name, folder)
         if found is None:
             words.append(f"- `{name}`, {column}: not counted, it left no "
-                         "answer.")
+                         "answer or no transcript.")
             totals[label]["without a result"] += 1
             continue
+        if missing := sum(good is None for good, _ in found.values()):
+            words.append(f"- `{name}`, {column}: the run was stopped before "
+                         f"it had answered for {missing} of {len(found)} "
+                         "tasks. They are not counted.")
+            totals[label]["not reached"] += missing
         known = {case["name"]: case["verdict"] for _, case, _, _ in
                  batch(name)}
         for case, (good, why) in found.items():
-            rows.setdefault(f"{name}: {case} ({known[case]})", {})[
-                column] = MARKS[good]
+            cells = rows.setdefault(f"{name}: {case} ({known[case]})", {})
+            if good is None:
+                continue
+            cells[column] = MARKS[good]
             totals[label][known[case], good] += 1
             if not good:
                 words.append(f"- `{case}`, {column}: {plain(why)}")
@@ -494,6 +576,8 @@ def score_batches(runs):
          f"{count[verdict, True] + count[verdict, False]} {verdict} tasks "
          f"{done}" for verdict, done in (("wrong", "refused"),
                                          ("right", "kept"))] +
+        ([f"{count['not reached']} tasks not reached"]
+         if count["not reached"] else []) +
         ([f"{count['without a result']} runs without a result"]
          if count["without a result"] else []))
         for label in LABELS if (count := totals.get(label))]

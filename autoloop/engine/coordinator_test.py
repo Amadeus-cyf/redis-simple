@@ -1202,6 +1202,25 @@ class JudgeJobTest(unittest.TestCase):
                 # allowed_bots turns the action's default mode off.
                 self.assertIn("--permission-mode ", step, name)
 
+    def test_both_agents_know_every_comment_that_a_workflow_posts(self):
+        # The fix agent answers none of the evaluations', and the review
+        # agent takes no point from one. `publish` jobs post them.
+        folder = os.path.join(coordinator.ROOT, ".github", "workflows")
+        markers = {improve_evals.MARKER.removesuffix(" -->")}
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as file:
+                _, _, job = file.read().partition("\n  publish:\n")
+            markers.update(re.findall(r'marker="(<!-- [a-z-]+)', job))
+        self.assertGreaterEqual(markers, {
+            "<!-- change-eval", "<!-- critic-eval", "<!-- edit-eval",
+            "<!-- implementation-eval", "<!-- review-eval"})
+        for name in ("auto-fix", "auto-review"):
+            with open(os.path.join(coordinator.ROOT, ".claude", "agents",
+                                   f"{name}.md"), encoding="utf-8") as file:
+                text = file.read()
+            for marker in markers:
+                self.assertIn(f"`{marker}", text, name)
+
     def test_the_run_ends_after_its_dispatch(self):
         # The next run of the loop, which waits for this one, must find the
         # change-eval run this one started, or it grades that version again.

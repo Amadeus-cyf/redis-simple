@@ -1086,9 +1086,12 @@ Before committing, run the relevant build and tests.
     confirmed and corrected, or one that was planted, never the design
     review agent's word alone. A design is sound once the owner merged it.
     The checker's cases never go through the checker.
-  - Every public task that a wrong case is made from stays right, and the
-    wrong one still passes the scripts, or it would never reach the checker
-    (`eval_critics.py check`).
+  - Every public task that a wrong case is made from stays right, and each
+    case passes the scripts that a new task passes, or it would never reach
+    the checker (`eval_critics.py check`). What the format asks for and the
+    public task lacks goes in the case's `add`.
+  - `check` also fails on a design that is called sound once `main` has
+    corrected it.
 - `review-compare.yml` compares Claude Code's own `/code-review`, which
   follows `REVIEW.md`, with the review agent, while the variable
   `REVIEW_COMPARE` is `on` (`eval_compare.py`). It reads the commit of a
