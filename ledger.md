@@ -658,3 +658,6 @@
 - 2026-12-30 · #283 · a timed-out Measure job was not counted when deciding whether a repeat is coming; fixed and verified in 3b4b003 · nit
 - 2026-12-30 · #283 · two new guards had no test; fixed in 3b4b003, 7 of 7 removed conditions now fail a test · nit
 - 2026-12-30 · #283 · already on main: a pull request's own benchmark run without a repeat after 20 minutes or on attempt 4 gets fix-ci (cause runner) before the full run, a wasted agent step · left for the owner
+- 2026-12-30 · #284 · LGTM at 897e048 in round 2 of 7; all seven points of round 1 verified · 31 cases found again, 348 real hunks and 219 whole files accepted by the plant check, 12 of 13 seeded mistakes caught
+- 2026-12-30 · #284 · eval_cases.py restored() does not catch OSError: a plant naming a folder and a file in it fails the vet job for all three agents · nit
+- 2026-12-30 · #284 · no test covers `count > 0` in eval_cases.py undoes(), so a plant of blank lines only is refused but untested · nit
