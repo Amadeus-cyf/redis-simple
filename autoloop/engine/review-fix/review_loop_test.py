@@ -414,7 +414,8 @@ class SyntheticTest(unittest.TestCase):
             ["1", link(A), "points to fix", "1 should-fix, 1 nit"],
             ["fix", link(C), "pushed 2 commits", "1.1 fixed; 1.2 declined"],
             ["LGTM", link(C), "✅ **LGTM**",
-             "1 nit left for the owner; 1.1 verified; 1.2 accepted"]])
+             "nothing left for the owner; 1 nit for the weekly fix; "
+             "1.1 verified; 1.2 accepted"]])
         self.assertEqual(now, "✅ **LGTM** at ccccccc, ready to merge")
 
     def test_final_check_not_ready(self):
@@ -712,7 +713,8 @@ class SyntheticTest(unittest.TestCase):
         review["body"] += "\n\n**Nits, left for the owner**\n- a"
         rows, _ = pull.table()
         self.assertEqual([row[:2] + row[3:] for row in rows][2],
-                         ["LGTM", link(A), "1 nit left for the owner; "
+                         ["LGTM", link(A), "nothing left for the owner; "
+                          "1 nit for the weekly fix; "
                           "final.1 verified", f"[review]({url})"])
         self.assertEqual(len(rows), 3)
 
@@ -851,7 +853,9 @@ class SyntheticTest(unittest.TestCase):
         pull.review("🔍 **Review agent** · LGTM · head aaaaaaa", ["nit"],
                     body="**Nits, left for the owner**\n- The inline one.\n"
                          "- One only here.")
-        self.assertEqual(pull.table()[0][0][3], "2 nit left for the owner")
+        self.assertEqual(pull.table()[0][0][3],
+                         "nothing left for the owner; "
+                         "2 nit for the weekly fix")
 
     def test_rewritten_branch(self):
         pull = Synthetic(A)

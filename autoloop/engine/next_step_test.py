@@ -351,6 +351,11 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(len(auto), 3)
         self.assertEqual([p["number"] for p in review_step.handled(
             pulls, REPOSITORY)[0]], [7])
+        # The week's nits take none of the room, and wait for none.
+        pulls[2]["head"]["ref"] = "auto/nits-2026-12-29-1"
+        order, auto = review_step.handled(pulls, REPOSITORY)
+        self.assertEqual([p["number"] for p in order], [9, 7])
+        self.assertEqual([p["number"] for p in auto], [7, 8])
 
     def test_recorded_pull_request(self):
         # As recorded, an untagged reply came after the implementation

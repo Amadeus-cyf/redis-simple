@@ -1692,15 +1692,20 @@ class ImproveTest(unittest.TestCase):
 
     def test_the_owner_gets_an_issue_for_an_idea_no_task_can_prove(self):
         idea = {"title": "A planner\nagent", "post": "https://x", "text": "It"}
-        found = list(coordinator.proposals({"proposals": [
+        turn = {"action": "improve", "track": "ideas"}
+        found = list(coordinator.proposals(turn, {"proposals": [
             idea, dict(idea, text=" "), dict(idea, title="")]}))
-        self.assertEqual([title for title, _ in found],
-                         ["[self-improve: idea] A planner agent"])
-        self.assertTrue(found[0][1].startswith("It\n\nFrom: https://x\n"))
+        self.assertEqual([(label[0], title) for label, title, _ in found],
+                         [("self-improve: idea",
+                           "[self-improve: idea] A planner agent")])
+        self.assertTrue(found[0][2].startswith("It\n\nFrom: https://x\n"))
         self.assertEqual(len(list(coordinator.proposals(
-            {"proposals": [idea] * 9}))), 3)
+            turn, {"proposals": [idea] * 9}))), 3)
         for nothing in ({}, {"proposals": None}):
-            self.assertEqual(list(coordinator.proposals(nothing)), [])
+            self.assertEqual(list(coordinator.proposals(turn, nothing)), [])
+        # No other step's report opens one.
+        self.assertEqual(list(coordinator.proposals(
+            dict(turn, track="fixes"), {"proposals": [idea]})), [])
 
     def test_its_own_definition_comes_alone(self):
         own = coordinator.improve_step.OWN
@@ -1866,6 +1871,86 @@ class ImproveTest(unittest.TestCase):
                                      "- x · improve · y · z"])
 
 
+NITS = {"action": "fix-nits", "pr": None, "reason": "2 nits",
+        "nits": [{"pr": 5, "nit": "a"}, {"pr": 6, "nit": "b"}],
+        "nits_from": [4, 5, 6], "nits_left": 3}
+
+
+class NitsTest(unittest.TestCase):
+    """The week's nits (nits.py)."""
+
+    def test_its_branch_label_and_log_line(self):
+        plan_ = make_plan(NITS)
+        self.assertEqual((plan_["agent"], plan_["branch"]),
+                         ("auto-fix", "auto/nits-2026-12-14-42"))
+        line = coordinator.log_line(dict(plan_, loop="review"), "success",
+                                    run={"run": 1}, report={},
+                                    after="opened #9")
+        self.assertEqual((line["nits"], line["nits_left"]), ([4, 5, 6], 3))
+        self.assertEqual(coordinator.pr_kind(
+            plan_["branch"], "", [{"filename": "server/a.cpp"}]), "nits")
+        self.assertEqual(coordinator.KIND_LABELS["nits"][0],
+                         "auto-fix: nits")
+
+    def test_one_attempt_a_day(self):
+        tried = record(MONDAY_1500, action="fix-nits", agent="auto-fix",
+                       outcome="failure")
+        held = make_plan(NITS, log=[tried])
+        self.assertIsNone(held["agent"])
+        self.assertIn("already ran today", held["why"])
+        # A flaky test is another matter.
+        self.assertEqual(make_plan(
+            {"action": "fix-flake", "pr": None, "reason": "x",
+             "fix_branch": "auto/fix-flake-1"}, log=[tried])["agent"],
+            "auto-fix")
+
+    def test_what_its_pull_request_may_change(self):
+        rest = unittest.mock.Mock()
+        rest.get.return_value = {"head": {
+            "sha": "b" * 40, "ref": "auto/nits-2026-12-14-42"}}
+        for name, protected in (
+                ("server/a.cpp", []), ("autoloop/engine/nits.md", []),
+                (".claude/agents/auto-fix.md", []),
+                (".github/workflows/ci.yml", [".github/"]),
+                ("scripts/measure/judge.py", ["scripts/measure/"]),
+                (coordinator.improve_step.OWN,
+                 [coordinator.improve_step.OWN])):
+            rest.get_all.return_value = [{"filename": name,
+                                          "status": "modified"}]
+            self.assertEqual(coordinator.pull_facts(
+                rest, coordinator.REPOSITORY, 9)[2], protected, name)
+
+    def test_its_brief(self):
+        plan_ = dict(make_plan(NITS), loop="review")
+        text = coordinator.brief(plan_, NITS, "You fix.")
+        self.assertIn("## This run: the week's nits", text)
+        self.assertIn("`autoloop/engine/review-fix/nits.py` defines", text)
+        self.assertIn("`auto/nits-2026-12-14-42`", text)
+        for path in coordinator.improve_step.FORBIDDEN:
+            self.assertIn(f"`{path}`", text)
+        self.assertIn("owners_nits",
+                      coordinator.report_schema(plan_)["required"])
+        flake = {"action": "fix-flake", "pr": None, "reason": "x",
+                 "fix_branch": "auto/fix-flake-1"}
+        other = dict(make_plan(flake), loop="review")
+        self.assertNotIn("## This run: the week's nits",
+                         coordinator.brief(other, flake, "You fix."))
+        self.assertEqual(coordinator.report_schema(other),
+                         coordinator.REPORT_SCHEMA)
+
+    def test_the_owner_gets_one_list_of_the_nits_only_they_may_fix(self):
+        plan_ = make_plan(NITS)
+        (label, title, body), = coordinator.proposals(plan_, {
+            "owners_nits": ["#5 `ci.yml`: a", " ", "#6 `ci.yml`: b"]})
+        self.assertEqual((label[0], title), (
+            "auto-fix: owner's nits", "[auto-fix: owner's nits] 2026-12-14"))
+        self.assertTrue(body.endswith(
+            "\n\n- [ ] #5 `ci.yml`: a\n- [ ] #6 `ci.yml`: b"))
+        for nothing in ({}, {"owners_nits": []}, {"owners_nits": None},
+                        {"owners_nits": [" "]}):
+            self.assertEqual(list(coordinator.proposals(plan_, nothing)), [])
+
+
 class CommandsTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -1926,6 +2011,12 @@ class CommandsTest(unittest.TestCase):
             return_value=(None, "not Sunday in Asia/Tokyo"))
         self.improve = improve.start()
         self.addCleanup(improve.stop)
+        # And the nits of merged pull requests, when nothing else is due.
+        found = unittest.mock.patch.object(
+            coordinator.nits, "pending",
+            return_value=(None, "no merged pull request left a nit"))
+        self.nits = found.start()
+        self.addCleanup(found.stop)
         # And the designs, on a feature turn: none is due, unless a test
         # says so.
         self.design_turn = coordinator.design_turn
@@ -2448,8 +2539,10 @@ class CommandsTest(unittest.TestCase):
         opened = MONDAY_1500 - datetime.timedelta(hours=12)
         reset = int((opened + datetime.timedelta(days=7)).timestamp())
         self.weekly.return_value = (0.3, reset)
-        # Nothing is due: no reading is fetched.
-        self.decide({"action": "none", "reason": "waiting"})
+        # Nothing is due, the nits neither: no reading is fetched.
+        with unittest.mock.patch.object(coordinator.nits, "due",
+                                        return_value=False):
+            self.decide({"action": "none", "reason": "waiting"})
         self.weekly.assert_not_called()
         plan_, out = self.decide(REVIEW)
         self.weekly.assert_called_once()
@@ -2695,6 +2788,80 @@ class CommandsTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(out, "brief.md")))
         self.assertIn("agent=\n", self.outputs())
 
+    def test_the_nits_wait_for_everything_else(self):
+        none = {"action": "none", "pr": None, "reason": "nothing is due"}
+        self.nits.return_value = (dict(NITS), NITS["reason"])
+        for loop, step, action, asked in (
+                ("review", none, "fix-nits", True),
+                ("review", REVIEW, "review", False),
+                ("research", none, "none", False)):
+            with self.subTest(loop=loop, action=action), \
+                    unittest.mock.patch.dict(os.environ,
+                                             {"AUTOMATION_LOOP": loop}):
+                self.nits.reset_mock()
+                plan_, out = self.decide(step)
+                self.assertEqual(plan_["action"], action)
+                self.assertEqual(self.nits.called, asked)
+        # Done this week, tried today, or while Claude waits for a limit or
+        # the week's pace: GitHub is not asked.
+        early = (0.9, int((MONDAY_1500 + datetime.timedelta(days=6)
+                           ).timestamp()))
+        for row in (record(MONDAY_1500 - datetime.timedelta(hours=1),
+                           action="fix-nits", outcome="failure",
+                           agent="auto-fix", nits=[5], nits_left=0),
+                    record(MONDAY_1500 - datetime.timedelta(days=2),
+                           action="review", outcome="success",
+                           agent="auto-review"),
+                    record(MONDAY_1500 - datetime.timedelta(days=2),
+                           action="fix-nits", outcome="success",
+                           agent="auto-fix", nits=[5], nits_left=0),
+                    record(MONDAY_1500 - datetime.timedelta(hours=1),
+                           action="review", outcome="usage-limit",
+                           agent="auto-review", usage_reset=int(
+                               (MONDAY_1500 + datetime.timedelta(
+                                   hours=2)).timestamp()))):
+            self.write("state/runs.jsonl", json.dumps(row) + "\n")
+            self.weekly.return_value = (early if row["action"] == "review" and
+                                        row["outcome"] == "success" else None)
+            with self.subTest(row), unittest.mock.patch.dict(
+                    os.environ, {"AUTOMATION_LOOP": "review"}):
+                self.nits.reset_mock()
+                self.assertEqual(self.decide(none)[0]["action"], "none")
+                self.nits.assert_not_called()
+
+    def test_why_there_are_no_nits_is_said(self):
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide({"action": "none", "pr": None,
+                                    "reason": "nothing is due"})
+        self.assertIn("nothing is due; nits: no merged pull request left a "
+                      "nit", plan_["why"])
+
+    def test_how_a_turn_for_nits_ends(self):
+        self.nits.return_value = (dict(NITS), NITS["reason"])
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide({"action": "none", "pr": None,
+                                    "reason": "nothing is due"})
+        report = {"done": True, "summary": "none holds", "left_for_owner": "",
+                  "ledger": ["2026-12-14 · nits · #5 a · fixed since"],
+                  "owners_nits": ["#6 `ci.yml`: b"]}
+        for after, said, outcome in (
+                ("opened #9", report, "success"),
+                (plan_["key"], report, "rejected"),
+                (plan_["key"], dict(report, ledger=[]), "no-progress")):
+            with unittest.mock.patch.object(coordinator, "opened_key",
+                                            return_value=after):
+                line, out = self.record(plan_, REVIEW, AGENT_RESULT="success",
+                                        REPORT=json.dumps(said))
+            self.assertEqual((line["outcome"], line["nits"]),
+                             (outcome, [4, 5, 6]))
+        with open(os.path.join(out, "proposals.jsonl"),
+                  encoding="utf-8") as file:
+            issue = json.loads(file.read())
+        self.assertEqual((issue["label"], issue["color"]),
+                         ("auto-fix: owner's nits", "fef2c0"))
+
     def test_a_live_review_run_on_main_has_the_judge_grade_a_change(self):
         choice = {"pr": 226, "key": "0123456789ab", "head": "b" * 40,
                   "attempts": 2}
@@ -2835,8 +3002,10 @@ class CommandsTest(unittest.TestCase):
         opened = MONDAY_1500 - datetime.timedelta(hours=12)
         self.weekly.return_value = (0.3, int((
             opened + datetime.timedelta(days=7)).timestamp()))
-        with unittest.mock.patch.dict(os.environ,
-                                      {"AUTOMATION_LOOP": "review"}):
+        with unittest.mock.patch.dict(
+                os.environ, {"AUTOMATION_LOOP": "review"}), \
+                unittest.mock.patch.object(coordinator.nits, "due",
+                                           return_value=False):
             plan_, _ = self.decide({"action": "none", "reason": "no step"})
         self.assertIsNone(plan_["agent"])
         self.weekly.assert_not_called()

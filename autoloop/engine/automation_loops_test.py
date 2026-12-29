@@ -263,8 +263,8 @@ class Coordinator(unittest.TestCase):
                  "auto-improve": ("improve",),
                  "auto-design": ("design",),
                  "auto-review": ("review", "final-check"),
-                 "auto-fix": ("fix", "fix-ci", "fix-flake", "ready",
-                              "settle", "close")}
+                 "auto-fix": ("fix", "fix-ci", "fix-flake", "fix-nits",
+                              "ready", "settle", "close")}
         self.assertEqual(c.AGENTS, {step: role for role, steps in roles.items()
                                    for step in steps})
         for role, steps in roles.items():
@@ -566,18 +566,19 @@ if arguments[:2] == ["issue", "list"]:
 elif arguments[:2] == ["issue", "create"]:
     with open(os.environ["GH_CALLS"], "a") as calls:
         calls.write(json.dumps([arguments[arguments.index("--title") + 1],
+                                arguments[arguments.index("--label") + 1],
                                 sys.stdin.read()]) + "\\n")
 """
 
     def test_one_issue_for_each_new_idea(self):
         worker = (Path(c.ROOT) /
                   ".github/workflows/automation.yml").read_text()
-        step = worker.split("- name: Hand the owner the ideas that no task "
-                            "can prove\n")[1].split("\n      - name: ")[0]
-        self.assertIn(f"LABEL: '{c.IDEA_LABEL}'", step)
+        step = worker.split("- name: Open the issues that an agent leaves "
+                            "the owner\n")[1].split("\n      - name: ")[0]
         script = "\n".join(line[10:] for line in step.split(
             "        run: |\n")[1].split("\n      # ")[0].splitlines())
         old, new = "[self-improve: idea] Old", "[self-improve: idea] `a` $(x)"
+        label, color, about = c.NITS_LABEL
         for slot in ("record", "record-2", None):
             with self.subTest(slot), tempfile.TemporaryDirectory() as folder:
                 gh, calls = Path(folder) / "gh", Path(folder) / "calls"
@@ -587,18 +588,20 @@ elif arguments[:2] == ["issue", "create"]:
                 for name in ("record", "record-2"):
                     (Path(folder) / name).mkdir()
                     (Path(folder) / name / "proposals.jsonl").write_text(
-                        "".join(json.dumps({"title": title, "body": "a\n`b`"})
-                                + "\n" for title in (old, new))
+                        "".join(json.dumps({
+                            "title": title, "body": "a\n`b`", "label": label,
+                            "color": color, "about": about}) + "\n"
+                                for title in (old, new))
                         if name == slot else "")
                 subprocess.run(["bash", "-e", "-c", script], check=True, env={
                     "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}",
-                    "GITHUB_REPOSITORY": "owner/name", "LABEL": c.IDEA_LABEL,
+                    "GITHUB_REPOSITORY": "owner/name",
                     "RUNNER_TEMP": folder, "GH_CALLS": str(calls),
                     "GH_TITLES": old})
                 self.assertEqual(
                     [json.loads(line) for line in
                      calls.read_text().splitlines()],
-                    [[new, "a\n`b`\n"]] if slot else [])
+                    [[new, label, "a\n`b`\n"]] if slot else [])
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq stands in for gh's --jq")

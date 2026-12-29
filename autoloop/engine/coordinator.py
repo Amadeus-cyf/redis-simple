@@ -116,6 +116,7 @@ from project import briefs, eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
+import nits  # noqa: E402
 import owed  # noqa: E402
 import review_step  # noqa: E402
 import rule_evals  # noqa: E402
@@ -170,6 +171,7 @@ AGENTS = {
     "settle": "auto-fix",
     "fix-ci": "auto-fix",
     "fix-flake": "auto-fix",
+    nits.ACTION: "auto-fix",
     "review": "auto-review",
     "final-check": "auto-review",
 }
@@ -277,6 +279,8 @@ TURN_TAKEN = frozenset({"success", "no-progress", "failure", "dry-run", "rejecte
 KIND_LABELS = {
     "ci fix": ("auto-fix: ci fix", "d73a4a",
                "A CI or flaky-test fix the review loop's fix agent opened"),
+    "nits": ("auto-fix: nits", "fef2c0",
+             "The week's fixes for the nits that came with an LGTM"),
     "performance": ("autoresearch: performance", "0e8a16",
                     "An optimization the auto-research automation measured"),
     "feature": ("autoresearch: feature", "1d76db",
@@ -336,7 +340,12 @@ PROPOSALS = {"type": "array", "maxItems": 3, "items": {
     "type": "object", "properties": {
         key: {"type": "string"} for key in ("title", "post", "text")},
     "required": ["title", "post", "text"], "additionalProperties": False}}
-IDEA_LABEL = "self-improve: idea"
+IDEA_LABEL = ("self-improve: idea", "c2e0c6", "An idea from Anthropic's or "
+              "OpenAI's posts that no evaluation can prove")
+OWNERS_NITS = {"type": "array", "maxItems": nits.MAX_NITS,
+               "items": {"type": "string"}}
+NITS_LABEL = ("auto-fix: owner's nits", "fef2c0", "Nits of merged pull "
+              "requests in files that only the owner changes")
 
 
 def report_schema(plan_):
@@ -355,18 +364,37 @@ def report_schema(plan_):
         return dict(REPORT_SCHEMA, properties=dict(
             REPORT_SCHEMA["properties"], proposals=PROPOSALS), required=[
                 *REPORT_SCHEMA["required"], "proposals"])
+    if plan_["action"] == nits.ACTION:
+        return dict(REPORT_SCHEMA, properties=dict(
+            REPORT_SCHEMA["properties"], owners_nits=OWNERS_NITS), required=[
+                *REPORT_SCHEMA["required"], "owners_nits"])
     return REPORT_SCHEMA
 
 
-def proposals(report):
-    """The issues for the owner from an ideas turn: what a lab's post
-    suggests and no task can prove, as (title, body)."""
+def proposals(plan_, report):
+    """The issues that a run leaves the owner, as (label, title, body): what
+    a lab's post suggests and no task can prove, from an ideas turn, or one
+    list of the nits in files that no agent may change."""
+    left = report.get("owners_nits")
+    left = [str(nit).strip() for nit in (left if isinstance(left, list)
+                                         else [])[:nits.MAX_NITS]]
+    if plan_["action"] == nits.ACTION and any(left):
+        day = f"{tokyo(parse_time(plan_['time'])):%Y-%m-%d}"
+        yield (NITS_LABEL, f"[{NITS_LABEL[0]}] {day}",
+               "Reviews left these nits with an LGTM. They are in files that "
+               "only you change, such as workflows and the benchmark's "
+               "judge. None is urgent. Close the issue when you are done, "
+               "or to leave them.\n\n" + "\n".join(
+                   f"- [ ] {nit[:3000]}" for nit in left if nit))
     found = report.get("proposals")
+    if plan_.get("track") != improve_step.IDEAS:
+        return
     for idea in (found if isinstance(found, list) else [])[:3]:
         title, post, text = (str(idea.get(key) or "").strip()
                              for key in ("title", "post", "text"))
         if title and text:
-            yield (f"[{IDEA_LABEL}] {' '.join(title.split())[:150]}",
+            yield (IDEA_LABEL,
+                   f"[{IDEA_LABEL[0]}] {' '.join(title.split())[:150]}",
                    f"{text[:20000]}\n\nFrom: {post}\n\nNo evaluation can show "
                    "whether this helps, so it is yours to decide. Close the "
                    "issue to leave it.")
@@ -405,28 +433,28 @@ HARD_RULES = """\
   labeled or `improve/` PR never rebase, force-push, or create a
   replacement branch.
 - At most two open `auto/` pull requests (MAX_AUTO), not counting the CI
-  fixes (`auto/fix-ci-…`, `auto/fix-flake-…`) or the labeled pull
-  requests. One pull request per idea for its whole life: fixes, merges
-  of main, and dropped commits happen on it.
+  fixes (`auto/fix-ci-…`, `auto/fix-flake-…`), the week's nits
+  (`auto/nits-…`) or the labeled pull requests. One pull request per idea for
+  its whole life: fixes, merges of main, and dropped commits happen on it.
 - Nothing from the notes' "Tried and rejected", the ledger, an `auto/`
   pull request closed without merging, or a labeled one the fix agent
   closed on its `no-gain` verdict, unless the pull request states a new
   reason.
-- An `auto/` pull request never changes what decides, runs, or judges this
-  automation: `.claude/agents/`, `autoloop/` (formerly `.claude/automation/`),
-  `.github/workflows/auto-research.yml`, `.github/workflows/self-improve.yml`,
-  `.github/workflows/auto-review-fix.yml`,
-  `.github/workflows/edit-eval.yml`, `.github/workflows/change-eval.yml`,
-  `.github/workflows/review-eval.yml`,
+- An `auto/` pull request, but the week's nits, never changes what decides,
+  runs, or judges this automation: `.claude/agents/`, `autoloop/` (formerly
+  `.claude/automation/`), `.github/workflows/auto-research.yml`,
+  `.github/workflows/self-improve.yml`,
+  `.github/workflows/auto-review-fix.yml`, `.github/workflows/edit-eval.yml`,
+  `.github/workflows/change-eval.yml`, `.github/workflows/review-eval.yml`,
   `.github/workflows/implementation-eval.yml`,
   `.github/workflows/review-compare.yml`, `REVIEW.md`,
   `.github/workflows/hidden-check.yml`, `.github/workflows/hidden-write.yml`,
   `.github/workflows/real-cases.yml`, `.github/workflows/critic-eval.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
-  `.github/workflows/resume.yml`, `.github/workflows/benchmark.yml`,
-  or `scripts/measure/`. Put such a change in your report's
-  `left_for_owner` instead. The coordinator hands any `auto/` pull request
-  that touches them to the owner.
+  `.github/workflows/resume.yml`, `.github/workflows/benchmark.yml`, or
+  `scripts/measure/`. Put such a change in your report's `left_for_owner`
+  instead. The coordinator hands any `auto/` pull request that touches them
+  to the owner.
 - You cannot start workflows: the Claude GitHub App's token has no
   Actions permission. The coordinator starts the benchmark runs that
   `next_step.py` asks for (its `dispatch` steps). If your step needs another
@@ -705,6 +733,8 @@ def branch_for(action, decision, pr_branch, main_sha, now, run_number):
     if action == "improve":
         return (f"{improve_step.BRANCH_PREFIX}{decision['track']}-"
                 f"{tokyo(now):%Y-%m-%d}-{run_number}")
+    if action == nits.ACTION:
+        return f"{nits.PREFIX}{tokyo(now):%Y-%m-%d}-{run_number}"
     if action in ("fix-ci", "fix-flake"):
         return f"auto/{action}-{(main_sha or '')[:7]}"
     return ""
@@ -754,6 +784,13 @@ def usage_wait(log, now):
             reset = model_quota.reset_time(row.get("usage_reset"), start)
             until = max(until, reset or start + model_quota.FALLBACK)
     return until
+
+
+def tried_today(log, action, now):
+    """Whether an agent had this step today, and its try counts."""
+    return any(record.get("action") == action and record.get("agent") and
+               record.get("outcome") not in UNSPENT | GOES_ON
+               for record in log if same_day(record, now))
 
 
 def limit_waits(log, now):
@@ -941,12 +978,12 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         return hold(f"{failures} agents failed or made no progress today: "
                     "none starts again until tomorrow (Asia/Tokyo)")
     # A flaky test waited for a scheduled run, three a week. The review loop
-    # takes it on any run, so it gets one attempt a day, not one an hour.
-    if action == "fix-flake" and any(
-            record.get("action") == "fix-flake" and record.get("agent") and
-            record.get("outcome") not in UNSPENT | GOES_ON
-            for record in today):
-        return hold("a flaky-test fix already ran today: the next waits for "
+    # takes it on any run, so it gets one attempt a day, not one an hour. So
+    # do the week's nits.
+    once = {"fix-flake": "a flaky-test fix",
+            nits.ACTION: "a fix of the nits"}.get(action)
+    if once and tried_today(log, action, now):
+        return hold(f"{once} already ran today: the next waits for "
                     "tomorrow (Asia/Tokyo)")
     if now < until:
         result["quota_wait"] = True
@@ -979,6 +1016,9 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                                     now, run_number))
     if decision.get("track"):
         result["track"] = decision["track"]
+    if action == nits.ACTION:
+        result.update(nits=decision["nits_from"],
+                      nits_left=decision["nits_left"])
     if decision.get("phase"):
         phase = decision["phase"]
         result.update(focus="feature",
@@ -1205,6 +1245,25 @@ never changes what decides, runs, or judges it does not apply. These do:
   your definition asks for."""
 
 
+def nits_brief():
+    """The fix agent's rules for the week's nits, which may be in the
+    automation's own files."""
+    kept = ", ".join(f"`{path}`" for path in improve_step.FORBIDDEN)
+    guards = ", ".join(f"`{name}`" for name in improve_step.GUARDS)
+    inputs = ", ".join(f"`{path}`" for path in improve_step.EVAL_INPUTS)
+    return f"""\
+## This run: the week's nits
+
+Your pull request goes on the branch above, an `auto/nits-` one. It may
+change the automation too, except for what only the owner changes: {kept},
+an evaluation's scorer (`eval_*.py`) or sandbox (`eval_*.sh`), an existing
+file under {inputs}, and the coordinator's {guards}. The coordinator hands
+a pull request that touches one to the owner before any review. A nit there
+that still holds goes in the report's `owners_nits` instead, each as its pull
+request, the file, what is wrong and the exact change, ready to paste. They
+become one issue for the owner."""
+
+
 def brief(plan_, decision, definition, *, notes="", run_url="",
           repository=REPOSITORY):
     """The prompt claude-code-action runs: the agent's definition, then
@@ -1256,8 +1315,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         f"- Today in Asia/Tokyo: {tokyo(now):%Y-%m-%d %H:%M}. Read the time "
         "with `TZ=JST-9 date '+%F %H:%M'`.",
         "- The following decision from `autoloop/engine/"
-        + ("self-improve/improve_step.py" if action == "improve" else
-           "next_step.py")
+        + {"improve": "self-improve/improve_step.py",
+           nits.ACTION: "review-fix/nits.py"}.get(action, "next_step.py")
         + "` defines your task.",
         "",
         "```json",
@@ -1293,6 +1352,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
         lines += ["", "Handle only the assigned repair or PR transition. "
                   "Never give a review or start a research idea or upgrade. "
                   "Use next_step.py --loop review for any recheck."]
+        if plan_["action"] == nits.ACTION:
+            lines += ["", nits_brief()]
     if plan_["agent"] in REVIEW_AGENTS:
         lines += ["", "Review the assigned PR without changing its code. "
                   "Use next_step.py --loop review for any recheck.",
@@ -1338,12 +1399,13 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
 
 
 def rejection_evidence(plan_, report):
-    """Only a completed research turn can finish without an open PR: a
-    measured experiment, or an improvement that found nothing in its
-    evidence still to change or a design turn that found no feature worth
-    one, with what it checked as ledger lines."""
-    if (plan_.get("loop") in owed.WORKFLOWS and
-            plan_.get("action") in ("improve", "design") and
+    """Only a completed turn that opens new work can finish without an open
+    PR: a measured experiment, or an improvement that found nothing in its
+    evidence still to change, a design turn that found no feature worth
+    one or nits that no longer hold, with what it checked as ledger lines."""
+    if ((plan_.get("loop") in owed.WORKFLOWS and
+         plan_.get("action") in ("improve", "design") or
+         plan_.get("action") == nits.ACTION) and
             plan_.get("agent") == AGENTS[plan_["action"]] and
             plan_.get("pr") is None and
             report.get("pr") is None and report.get("done") is True and
@@ -1476,6 +1538,9 @@ def log_line(plan_, outcome, *, run, report, after):
         line["focus"] = plan_["focus"]
     if plan_.get("track"):
         line["track"] = plan_["track"]
+    if plan_["action"] == nits.ACTION:
+        # The merged pull requests it went through, and how many it did not.
+        line.update(nits=plan_["nits"], nits_left=plan_["nits_left"])
     if plan_.get("phase"):
         line["phase"] = plan_["phase"]
     if repairs_main(plan_) and plan_.get("branch"):
@@ -1968,6 +2033,8 @@ def pr_kind(branch, body, files):
     name = branch.split("/", 1)[-1]
     if name.startswith(("fix-ci-", "fix-flake-")):
         return "ci fix"
+    if name.startswith("nits-"):
+        return "nits"
     if designs.is_design(branch, [file.get("filename") or ""
                                   for file in files]):
         return "design"
@@ -2204,12 +2271,13 @@ def pull_facts(rest, repository, number):
     pull = rest.get(f"repos/{repository}/pulls/{number}")
     head, branch = pull["head"]["sha"], pull["head"]["ref"]
     protected = []
-    if branch.startswith("auto/"):
+    if branch.startswith("auto/") and not branch.startswith(nits.PREFIX):
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
         protected = protected_paths(review_step.changed_names(files))
-    elif branch.startswith(improve_step.BRANCH_PREFIX):
+    elif branch.startswith((improve_step.BRANCH_PREFIX, nits.PREFIX)):
         # An improve pull request changes the automation by design, but
         # never its caps, guardrails, or judges (improve_step.forbidden).
+        # The week's nits may, and the server's files too.
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
         guarded = [entry for entry in files if improve_step.GUARDED in
                    (entry.get("filename"), entry.get("previous_filename"))]
@@ -2232,6 +2300,9 @@ def pull_facts(rest, repository, number):
                     guarded[0].get("status") != "removed":
                 head_source = source(head)
         protected = improve_step.forbidden(files, head_source, base_source)
+        if branch.startswith(nits.PREFIX):
+            protected = [name for name in protected
+                         if not name.endswith(improve_step.OUTSIDE)]
     elif branch.startswith(improve_step.OWN_PREFIX):
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
         protected = sorted({name for file in files for name in (
@@ -2597,6 +2668,16 @@ def command_decide(arguments, now=None):
     if (not retry and not failed and first[0] is not steps[0] and
             model_quota.pace(weekly(), now)):
         steps = first
+    if (not opens and not failed and not retry and refuse is None and
+            steps[0]["action"] == "none" and env["mode"] != "off" and
+            kind != "smoke" and nits.due(log, now) and
+            not tried_today(log, nits.ACTION, now) and
+            not limit_waits(log, now) and not pace_waits(weekly, now)):
+        # The nits wait for everything else. GitHub is asked only when an
+        # agent could start: it takes two requests for each pull request.
+        step, why = nits.pending(Rest(), log, now, REPOSITORY)
+        steps = [step] if step else [dict(steps[0], reason=(
+            f"{steps[0].get('reason', '')}; nits: {why}"))]
     decision = steps[0]
     head, branch, protected = None, None, []
     pr = decision.get("pr")
@@ -2787,7 +2868,8 @@ def command_record(arguments):
     ran = runs_agent(plan_) and (plan_["mode"] == "live" or
                                         plan_["agent"] == "smoke")
     after_decision, after_key = None, None
-    if ran and plan_.get("loop") in owed.WORKFLOWS:
+    if ran and (plan_.get("loop") in owed.WORKFLOWS or
+                plan_["action"] == nits.ACTION):
         # New work ends at handoff. Do not plan a review or dispatch a fix.
         after_key = opened_key(Rest(), plan_, report)
     elif ran and plan_["action"] == "settle":
@@ -2857,9 +2939,11 @@ def command_record(arguments):
                "".join(f"{entry}\n" for entry in ledger_lines(report)))
     if plan_["mode"] == "live":
         write_text(os.path.join(arguments.out, "proposals.jsonl"), "".join(
-            json.dumps({"title": title, "body": body},
+            json.dumps({"label": name, "color": color, "about": about,
+                        "title": title, "body": body},
                        ensure_ascii=False) + "\n"
-            for title, body in proposals(report)))
+            for (name, color, about), title, body in
+            proposals(plan_, report)))
     write_text(os.path.join(arguments.out, "subject.txt"),
                f"{plan_['label']}: {outcome}\n")
     due = due_notice(plan_)
