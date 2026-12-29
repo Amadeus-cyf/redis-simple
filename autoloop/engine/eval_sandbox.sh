@@ -8,6 +8,7 @@
 #   hidden-write.yml         what it writes has to stay secret
 #   real-cases.yml           what people wrote on GitHub, which it reads,
 #                            could ask it to send something out
+#   critic-eval.yml          its cases and their answers are public
 #
 # A brief that forbids the network, or a scorer that leaves out a run whose
 # transcript names it, stops no one. So Claude Code itself runs in

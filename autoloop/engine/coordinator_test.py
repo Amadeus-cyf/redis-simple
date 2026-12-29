@@ -1084,7 +1084,8 @@ class ModelTest(unittest.TestCase):
                 ("review-compare.yml", "${{ needs.pick.outputs.model }}", 2),
                 ("hidden-check.yml", "${{ needs.plan.outputs.model }}", 3),
                 ("hidden-write.yml", "${{ steps.brief.outputs.model }}", 2),
-                ("real-cases.yml", "${{ steps.brief.outputs.model }}", 2))
+                ("real-cases.yml", "${{ steps.brief.outputs.model }}", 2),
+                ("critic-eval.yml", "${{ needs.plan.outputs.model }}", 3))
         self.assertEqual({name for name, *_ in jobs}, self.users())
         for name, source, count in jobs:
             text = self.read(name)
@@ -1187,7 +1188,8 @@ class JudgeJobTest(unittest.TestCase):
     def test_the_workflows_the_loop_starts_let_it(self):
         # The action refuses a run a bot started, and a dispatch with a
         # job's token is github-actions'.
-        for name in ("change-eval", *improve_evals.EVALUATIONS):
+        for name in ("change-eval", "critic-eval",
+                     *improve_evals.EVALUATIONS):
             with open(os.path.join(
                     coordinator.ROOT, ".github", "workflows",
                     f"{name}.yml"), encoding="utf-8") as file:
@@ -1199,6 +1201,25 @@ class JudgeJobTest(unittest.TestCase):
                               step, name)
                 # allowed_bots turns the action's default mode off.
                 self.assertIn("--permission-mode ", step, name)
+
+    def test_both_agents_know_every_comment_that_a_workflow_posts(self):
+        # The fix agent answers none of the evaluations', and the review
+        # agent takes no point from one. `publish` jobs post them.
+        folder = os.path.join(coordinator.ROOT, ".github", "workflows")
+        markers = {improve_evals.MARKER.removesuffix(" -->")}
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as file:
+                _, _, job = file.read().partition("\n  publish:\n")
+            markers.update(re.findall(r'marker="(<!-- [a-z-]+)', job))
+        self.assertGreaterEqual(markers, {
+            "<!-- change-eval", "<!-- critic-eval", "<!-- edit-eval",
+            "<!-- implementation-eval", "<!-- review-eval"})
+        for name in ("auto-fix", "auto-review"):
+            with open(os.path.join(coordinator.ROOT, ".claude", "agents",
+                                   f"{name}.md"), encoding="utf-8") as file:
+                text = file.read()
+            for marker in markers:
+                self.assertIn(f"`{marker}", text, name)
 
     def test_the_run_ends_after_its_dispatch(self):
         # The next run of the loop, which waits for this one, must find the
@@ -1690,6 +1711,11 @@ class CommandsTest(unittest.TestCase):
             return_value=(None, "no improve pull request is open"))
         self.evals = evals.start()
         self.addCleanup(evals.stop)
+        rules = unittest.mock.patch.object(
+            coordinator.rule_evals, "pending",
+            return_value=(None, "no rules that no small set has run on"))
+        self.rules = rules.start()
+        self.addCleanup(rules.stop)
         # And the week's improvement, which a scheduled research turn looks
         # for on GitHub; a test that needs one patches its own answer.
         improve = unittest.mock.patch.object(
@@ -2554,6 +2580,29 @@ class CommandsTest(unittest.TestCase):
                 "start": [{"workflow": "review-eval.yml", "inputs": {},
                            "key": "proof-0123456789ab"}],
                 "comments": [{"id": None, "body": "said"}], "holds": True}
+
+    def test_a_live_review_run_starts_a_small_set(self):
+        choice = {"pr": 7, "head": "e" * 40, "comments": [], "start": [
+            {"workflow": "critic-eval.yml", "inputs": {"agent": "case-check"},
+             "key": "small-0123456789ab"}]}
+        self.rules.return_value = choice, "a small set for #7"
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide(REVIEW)
+            self.assertEqual(plan_["evals"], choice)
+            self.assertIn("evals=true\n", self.outputs())
+            with open(self.summary, encoding="utf-8") as file:
+                self.assertIn("a small set for #7; starts critic-eval",
+                              file.read())
+            # An improve pull request's own come first.
+            self.rules.reset_mock()
+            self.evals.return_value = (self.improvement(), "#240: running")
+            self.assertEqual(self.decide(REVIEW)[0]["evals"]["pr"], 240)
+            self.evals.return_value = None, "none"
+            with unittest.mock.patch.dict(os.environ,
+                                          {"IMPROVE_EVALS": "off"}):
+                self.assertFalse(self.decide(REVIEW)[0].get("evals"))
+            self.rules.assert_not_called()
 
     def test_a_live_review_run_starts_an_improvements_evaluations(self):
         self.evals.return_value = (self.improvement(), "#240: running")

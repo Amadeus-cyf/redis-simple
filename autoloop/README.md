@@ -210,6 +210,45 @@ review too ([eval_compare.py](engine/eval_compare.py)).
   shown wrong or could not be proven, and its cost. After 20 pull requests
   the owner decides which one stays.
 
+### Evaluating the design review agent and the case checker
+
+[critic-eval.yml](../.github/workflows/critic-eval.yml) runs either one on
+cases whose answer is known ([eval_critics.py](engine/eval_critics.py)):
+
+| Agent | Cases | Who judges |
+| --- | --- | --- |
+| [Design review](../.claude/agents/auto-design-review.md) | [Designs](redis/eval/design-tasks/): a real first version with the twelve flaws that its author confirmed, the merged one, and that with five planted | A model without tools matches points to flaws. Scripts count them |
+| [Case checker](redis/case-check.md) | [Twelve public tasks](redis/eval/check-tasks.json): five as they are, seven with one thing broken | Scripts: the known verdict, and a command that was really run |
+
+- [real-cases.yml](../.github/workflows/real-cases.yml) adds at most three
+  real designs ([eval_designs.py](engine/eval_designs.py)): the version that
+  a first review read, with the points that were then fixed and verified; the
+  merged one, with what was corrected later; or the merged one as sound, when
+  nothing was for a week.
+- The judge is asked among the points about two whose answer is known, for
+  each flaw. A review where it gets one of them wrong does not count. One
+  question has room for about eight reviews, so `plan` refuses more.
+- A sound design that `main` has corrected since fails `check`, so no run
+  scores on it: take it out, or list what was corrected as its flaws.
+- A run that a usage limit stopped is scored on what it had answered. Rerun
+  its failed jobs for the rest.
+- It is no agent that is scored here, and it is not told whose rules a
+  review followed. No agent's own word makes a case of its own evaluation.
+- Run it only for a change to the rules. One design read once costs $13 to
+  $20. The first command is free:
+
+```sh
+python3 autoloop/engine/eval_critics.py check
+gh workflow run critic-eval.yml -f agent=case-check -f definition_ref="$CANDIDATE" -f baseline=true
+```
+
+**Ordinary pull requests.** When one changes an agent's rules, the review
+loop starts a small set of that agent's tasks, once by its rules and once by
+main's, in one run for all changed files that one evaluation scores
+([rule_evals.py](engine/rule_evals.py),
+[small-sets.json](redis/eval/small-sets.json)). A comment shows the result, which decides
+nothing. The design agent and the improve agent have no evaluation yet.
+
 ### Evaluating edits
 
 [The edit workflow](../.github/workflows/edit-eval.yml) compares the

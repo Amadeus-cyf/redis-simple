@@ -45,6 +45,7 @@ import collections
 import difflib
 import json
 import os
+import re
 import shutil
 import string
 import subprocess
@@ -53,6 +54,7 @@ import tempfile
 from pathlib import Path
 
 import eval_hidden as hidden
+import eval_designs
 import eval_edits
 import eval_review
 import eval_transcript
@@ -76,8 +78,13 @@ PUBLIC_TASKS = {
     "fix": ("review-fix/eval/edit-tasks", "auto-research/eval/edit-tasks"),
     "research": ("review-fix/eval/edit-tasks",
                  "auto-research/eval/edit-tasks")}
+PUBLIC_TASKS["design-review"] = ("eval/design-tasks",)
+# The design review agent has no hidden tasks, only real ones (eval_cases.py).
+NAMES = hidden.AGENTS | {"design-review": "auto-design-review"}
+FOLDERS = ("review", "design-review")       # a task of theirs is a folder
 FORMATS = eval_briefs.FORMATS
-QUESTIONS = eval_briefs.QUESTIONS
+# What the agent that tries to prove each case wrong is told.
+CHECKER = Path(loop_paths.PROJECT) / "case-check.md"
 BRIEF = """\
 Write $count tasks that show how good this repository's `$name` agent is,
 into `new-tasks/$agent/`. You are in a private copy of the repository at main,
@@ -130,33 +137,6 @@ WRITTEN = {"type": "object", "additionalProperties": False,
            "required": ["tasks"], "properties": {
                "tasks": {"type": "integer", "description":
                          "How many tasks you wrote"}}}
-DOUBT = """\
-Check the tasks in `new-tasks/$agent/`. They measure this repository's
-`$name` agent, and a wrong task measures nothing. You are in a copy of the
-repository at main, with its history. You have no network. You may build,
-run and write whatever you need, outside `new-tasks/`. A build in `/tmp`
-takes about two minutes.
-
-$question
-
-A task is also `wrong` when it repeats a public one in $public: the same
-defect or feature, or one like it in the same function, in other words or
-on another commit.
-
-Do not trust what a task says of itself: `about` and `evidence` are claims.
-Report one answer for each task, by its name. `command` is the one command
-that showed it, exactly as you ran it, and `output` holds lines copied from
-what it printed. Both are looked up. `why` is one sentence.
-
-Finish one task before you start the next, and write its answer at once to
-`$verdicts/<name>.json`: {"name", "verdict" ("right" or "wrong"), "command",
-"output", "why"}. A usage limit can stop you at any time, and only the
-answers there count then.
-
-The format, as its writer was told:
-
-$format
-"""
 DOUBTED = {"type": "object", "additionalProperties": False,
            "required": ["answers"], "properties": {"answers": {
                "type": "array", "items": {
@@ -178,15 +158,31 @@ VERDICTS, DIGESTS, EARLIER = "verdicts", "tasks.json", "earlier"
 
 def filled(template, agent, **values):
     return string.Template(template).substitute(
-        agent=agent, name=hidden.AGENTS[agent], format=FORMATS[agent],
+        agent=agent, name=NAMES[agent], format=FORMATS[agent],
         public=", ".join(f"`{loop_paths.PROJECT_PATH}{folder}/`"
                          for folder in PUBLIC_TASKS[agent]),
         ideas=eval_briefs.IDEAS, kinds=eval_briefs.KINDS, **values)
 
 
+def rules(text=None):
+    """The case checker's rules, {section: text}: its brief, and what makes
+    a case of each agent right."""
+    text = CHECKER.read_text() if text is None else text
+    return {name: said.strip() + "\n" for name, said in re.findall(
+        r"^## ([\w-]+)\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)}
+
+
+def checking(agent, text=None):
+    """The case checker's brief for the cases of one agent, by main's rules
+    or the ones given."""
+    said = rules(text)
+    return filled(said["brief"], agent, question=said[agent].strip(),
+                  verdicts=VERDICTS)
+
+
 def folder_of(root, agent, name):
     """A task's own path in a folder of tasks."""
-    return Path(root) / agent / (name if agent == "review"
+    return Path(root) / agent / (name if agent in FOLDERS
                                  else f"{name}.json")
 
 
@@ -227,6 +223,8 @@ def alike(agent, task, other):
     something only on the same commit. The text does on any: half of either
     change's lines (with_lines), a line that a plant changes, or a brief in
     nearly the same words."""
+    if agent == "design-review":
+        return eval_designs.alike(task, other)
     same_place = bool(places(agent, task) & places(agent, other))
     if agent != "review":
         return same_place or difflib.SequenceMatcher(
@@ -245,6 +243,8 @@ def public_tasks(agent):
         if agent == "review":
             found.update((task["name"], with_lines(task, path / task["name"]))
                          for task in eval_review.load_tasks(str(path)))
+        elif agent == "design-review":
+            found.update(eval_designs.designs(path))
         else:
             found.update((file.stem, json.loads(file.read_text()))
                          for file in path.glob("*.json"))
@@ -267,9 +267,9 @@ def faults(agent, root):
 
 
 def fault(agent, root, path, public):
-    name = path.name if agent == "review" else path.stem
+    name = path.name if agent in FOLDERS else path.stem
     if path.name != folder_of(root, agent, name).name or (
-            path.is_dir() != (agent == "review")):
+            path.is_dir() != (agent in FOLDERS)):
         return "it is no task", ""
     if not hidden.NAME.fullmatch(name):
         return "its name is not lower-case words with hyphens", ""
@@ -279,8 +279,12 @@ def fault(agent, root, path, public):
         into = folder_of(alone, agent, name)
         into.parent.mkdir(parents=True)
         (shutil.copytree if path.is_dir() else shutil.copyfile)(path, into)
-        said = hidden.problems(agent, alone)
-        task = hidden.tasks_of(agent, alone)[name]
+        if agent == "design-review":
+            task = eval_designs.designs(into.parent)[name]
+            said = eval_designs.faults(name, task, into.parent)
+        else:
+            said = hidden.problems(agent, alone)
+            task = hidden.tasks_of(agent, alone)[name]
         if agent == "review":
             task = with_lines(task, into)
     finally:
@@ -312,7 +316,7 @@ def begun(agent, new):
     """What to tell a writer whose earlier attempt a usage limit stopped."""
     folder = Path(new or "new-tasks") / agent
     # A review task is a folder, any other a file (folder_of).
-    count = sum(path.is_dir() == (agent == "review")
+    count = sum(path.is_dir() == (agent in FOLDERS)
                 for path in folder.glob("*"))
     return BEGUN.format(count=count, folder=folder) if count else ""
 
@@ -354,7 +358,7 @@ def vet(arguments):
     for name, kind in found.items():
         if kind:
             drop(root / agent / name)
-    if agent != "review":
+    if agent not in FOLDERS:
         eval_edits.image()
         for name, case in hidden.tasks_of(agent, root).items():
             path = folder_of(root, agent, name)
@@ -402,17 +406,16 @@ def doubt(arguments):
     if arguments.run:
         count = answered(agent, arguments.new, arguments.earlier and
                          Path(arguments.earlier), Path(arguments.run))
-    hidden.output("text", filled(
-        DOUBT, agent, question=QUESTIONS[agent], verdicts=VERDICTS) + (
-            ANSWERED.format(folder=VERDICTS, count=count) if count else ""))
+    hidden.output("text", checking(agent) + (
+        ANSWERED.format(folder=VERDICTS, count=count) if count else ""))
     hidden.output("schema", json.dumps(DOUBTED, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
 
 
-def believed(folder, names):
-    """The tasks that the second agent found right, with a command that it
-    ran in this attempt or an earlier one. What it reported at the end goes
-    before what it wrote on the way."""
+def verdicts(folder):
+    """{task: (the second agent's answer, whether it ran the command that it
+    cites, in this attempt or an earlier one)}. What it reported at the end
+    goes before what it wrote on the way."""
     said, calls = {}, []
     for path in sorted((folder / VERDICTS).glob("*.json")):
         row = hidden.read(path)
@@ -427,9 +430,16 @@ def believed(folder, names):
         if path.parent == folder and isinstance(report, dict):
             said.update((row["name"], row)
                         for row in report.get("answers") or ())
+    return {name: (row, eval_transcript.ran(row, calls))
+            for name, row in said.items()}
+
+
+def believed(folder, names):
+    """The tasks that the second agent found right, with a command that it
+    ran."""
+    said = verdicts(folder)
     return [name for name in names if name in said and
-            said[name]["verdict"] == "right" and
-            eval_transcript.ran(said[name], calls)]
+            said[name][0]["verdict"] == "right" and said[name][1]]
 
 
 def stays(agent, results):
@@ -541,7 +551,8 @@ def main(argv=None):
         command = commands.add_parser(name)
         if name not in ("keep", "staying"):
             command.add_argument("--agent", required=True,
-                                 choices=tuple(hidden.AGENTS))
+                                 choices=tuple(hidden.AGENTS if name == "brief"
+                                               else NAMES))
         for option in wanted:
             command.add_argument(f"--{option}", required=True)
         if name == "brief":

@@ -134,13 +134,16 @@ ALLOWED = re.compile(r"(?:\.claude/(?:agents|skills)|autoloop)/.+|.+\.md")
 # What it may not change. A path that ends in "/" covers its folder.
 FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              ".claude/agents/auto-improve.md",
-             # No evaluation can prove a change to these two yet.
+             # No evaluation proves a change to these yet: critic-eval.yml
+             # shows a rule that breaks the second or the third.
              ".claude/agents/auto-design.md",
              ".claude/agents/auto-design-review.md",
+             loop_paths.PROJECT_PATH + "case-check.md",
              "autoloop/engine/improve_step.py",
              "autoloop/engine/change_judge.py",
              "autoloop/engine/improve_evals.py",
              "autoloop/engine/improve_units.py",
+             "autoloop/engine/rule_evals.py",
              "autoloop/engine/loop_paths.py",
              "autoloop/engine/models.py",
              "autoloop/engine/restart.py",

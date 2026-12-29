@@ -56,7 +56,8 @@ A run's rules (README.md, "Coordinator"):
   draft, before any review, the ones that prove its changes, and at the
   review loop's LGTM those of each definition it changes against main's.
   They wait while Claude waits. The `settle` step has the fix agent revert
-  the changes they do not support.
+  the changes they do not support. Any other pull request that changes an
+  agent's rules gets a small set of its tasks (rule_evals.py).
 
 Usage:
   coordinator.py decide --state DIR --out DIR [--decision FILE]
@@ -71,8 +72,8 @@ pull request to release, refused with kind smoke or anything but a
 number), REF (the run's branch: main, or one a feature
 test was dispatched on), RUN_ID, RUN_ATTEMPT, RUN_NUMBER, RUN_URL, and
 CHANGE_JUDGE (the repository variable: "off" starts no model judge),
-IMPROVE_EVALS (the repository variable: "off" evaluates and settles no
-improve pull request), HIDDEN_CHECK (the repository variable: "on" waits
+IMPROVE_EVALS (the repository variable: "off" evaluates no pull request and
+settles no improve one), HIDDEN_CHECK (the repository variable: "on" waits
 for the hidden check of one too), and AUTO_IMPROVE (the repository
 variable: "off" proposes no improvement).
 record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
@@ -113,6 +114,7 @@ import model_quota  # noqa: E402
 import models  # noqa: E402
 import owed  # noqa: E402
 import review_step  # noqa: E402
+import rule_evals  # noqa: E402
 import unfinished as unfinished_work  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
@@ -190,6 +192,7 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
              ".github/workflows/automation.yml",
              ".github/workflows/resume.yml",
              ".github/workflows/edit-eval.yml",
+             ".github/workflows/critic-eval.yml",
              ".github/workflows/change-eval.yml",
              ".github/workflows/review-eval.yml",
              ".github/workflows/implementation-eval.yml",
@@ -380,7 +383,7 @@ HARD_RULES = """\
   `.github/workflows/implementation-eval.yml`,
   `.github/workflows/review-compare.yml`, `REVIEW.md`,
   `.github/workflows/hidden-check.yml`, `.github/workflows/hidden-write.yml`,
-  `.github/workflows/real-cases.yml`,
+  `.github/workflows/real-cases.yml`, `.github/workflows/critic-eval.yml`,
   `.github/workflows/auto-loop.yml`, `.github/workflows/automation.yml`,
   `.github/workflows/resume.yml`, `.github/workflows/benchmark.yml`,
   or `scripts/measure/`. Put such a change in your report's
@@ -2443,6 +2446,13 @@ def command_decide(arguments, now=None):
                 change_judge.pending(
                     Rest(), now, limit=limit_waits(log, now),
                     pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO))
+        # And a small evaluation may measure its change to an agent's rules.
+        if not evals and os.environ.get("IMPROVE_EVALS", "") != "off":
+            evals, why = rule_evals.pending(
+                Rest(), now, limit=limit_waits(log, now),
+                pace=lambda: pace_waits(weekly, now), max_auto=MAX_AUTO)
+            if evals:
+                result["evals"], result["evals_why"] = evals, why
     # Record has the loop started again then (restart.py).
     if result.get("paused") or result.get("quota_wait"):
         result["quota_back"] = quota_back(log, weekly, now)

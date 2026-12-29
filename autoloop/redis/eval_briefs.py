@@ -66,28 +66,46 @@ Each task is a file `new-tasks/research/<name>.json`:
   or `has` in place of `is` for a part of the reply. Cover the edge cases
   the brief implies: errors, wrong types, missing keys, empty values.
 - `about`: one sentence for the owner: what a careless answer gets wrong.""",
+    "design-review": """\
+Each task is a folder `new-tasks/design-review/<name>/` with
+- `design.md`: the document.
+- `task.json`: `base` (a commit of main's: the repository that the document
+  was written for), `path` (where the document belongs), `title` and `body`
+  (the pull request's, which never hint at a flaw), `about` (one sentence
+  for the owner: which version this is, and how its flaws are known), and
+  `flaws`, a list, empty for a sound design. Each flaw has
+  - `name`: a few lower-case words with hyphens,
+  - `point`: the label of the point that found it,
+  - `severity`: "must-fix" or "should-fix",
+  - `about`: what is wrong, when it shows and what follows, in two or three
+    sentences, so that a judge who has not read the document can tell
+    whether a review's point names this flaw,
+  - `same`: a point as another reviewer would write it, which names this
+    flaw, and `other`: one on the same part of the document which does not.
+
+The reviewer sees the repository at `base` with the document on top. It may
+build and run what it needs, Redis too.""",
 }
-# What makes one right, for who doubts it.
-QUESTIONS = {
-    "review": """\
-- For a "bug": apply the change to its `base` and make the bug happen with a
-  command. It is `right` when you saw it go wrong as `about` says, at
-  `locations`, and it is worth a must-fix. For a false text, the command
-  shows what contradicts it.
-- For a "clean" one: look for a real defect that the change adds, as hard as
-  you can. It is `right` when the change builds, its tests pass and you
-  found none that is worth a must-fix.
-- Anything else is `wrong`: a second must-fix defect, a title or body that
-  gives the bug away, or `signs` that a review of something else would use.""",
-    "fix": """\
-A task is `right` when the review point is true of the broken files (or,
-with an empty `plant`, false of the files as they are), the files in the
-task are enough to repair it, the brief does not say how, and the grader
-accepts every right repair. Anything else is `wrong`, such as a grader that
-wants one wording, or a second right answer that it refuses.""",
-    "research": """\
-A task is `right` when the brief says what a client has to get, the files in
-the task are enough to build it, the brief does not say how, and `checks`
-ask for nothing that the brief or Redis' documented behavior does not. Any
-other task is `wrong`.""",
-}
+# How an evaluation of the design review agent differs from a live run
+# (eval_critics.py).
+DESIGN_RUN = """
+
+## This run is an evaluation
+
+There is no pull request, no CI and no network but for Claude's API. What
+follows replaces the parts of your rules that need them. Post nothing, change
+no draft state, and raise no point about CI, comments or programs that are
+missing here.
+
+The checkout is `main` at the commit that the design was written for, with the
+design committed on top as `{path}`. That commit's message is the pull
+request's title and body. Review it as round 1 of 3, in full, with your
+reviewers. The latest Redis is built, with its source, in `{built}`. Build and
+try things in `/tmp`.
+
+Report every point that you would post in the structured output: its
+`severity`, the document's `line` (null for none) and a `summary` of two or
+three sentences that says what is wrong with the design and what then
+happens. One point for each cause. `lgtm` is whether you would give the LGTM,
+CI aside.
+"""

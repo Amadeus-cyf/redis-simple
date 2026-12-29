@@ -306,6 +306,11 @@ the diff, expected rows and controls where available.
   `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/erukv`
   stops them, and an improve draft then stays one; implementation-eval
   costs about an hour of Opus per run.
+- **The small set of any other PR** that changes an agent's rules
+  ([rule_evals.py](engine/rule_evals.py)): at most two runs of one evaluation
+  for a PR, and three in a day. It waits as above, and the same variable
+  stops it. The loop does not start one again that a usage limit stopped:
+  rerun its failed jobs.
 - **The hidden check's tasks** are in a private repository of the owner,
   which holds no code: it calls
   [hidden-check.yml](../.github/workflows/hidden-check.yml) every six

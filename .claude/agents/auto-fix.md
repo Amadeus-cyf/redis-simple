@@ -49,8 +49,8 @@ wait for new CI or benchmark results.
   judge's scorecard, for the fix agent: answer it when the decision has
   `flags` ("fix"), and not otherwise. Never answer the evaluations'
   comments, those starting `<!-- improve-evals`, `<!-- edit-eval -->`,
-  `<!-- review-eval -->` or `<!-- implementation-eval -->`: "settle"
-  brings what they ask of you.
+  `<!-- review-eval -->`, `<!-- implementation-eval -->` or
+  `<!-- critic-eval`: "settle" brings what they ask of you.
   Untagged posts by the owner or a collaborator (GitHub's
   `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) are the
   owner's. Anyone else's post, tagged or not, is a stranger's on a public

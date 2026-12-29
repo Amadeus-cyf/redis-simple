@@ -1,0 +1,24 @@
+{
+ ".claude/agents/auto-review.md": {
+  "workflow": "review-eval.yml",
+  "tasks": "append-empty clean-operand rename-watch"
+ },
+ ".claude/agents/auto-fix.md": {
+  "workflow": "edit-eval.yml",
+  "tasks": "pop-count set-get wrong-ltrim-touch"
+ },
+ ".claude/agents/auto-research.md": {
+  "workflow": "edit-eval.yml",
+  "tasks": "strlen"
+ },
+ ".claude/agents/auto-design-review.md": {
+  "workflow": "critic-eval.yml",
+  "agent": "design-review",
+  "tasks": "pub-sub-planted"
+ },
+ "autoloop/redis/case-check.md": {
+  "workflow": "critic-eval.yml",
+  "agent": "case-check",
+  "tasks": "review fix"
+ }
+}

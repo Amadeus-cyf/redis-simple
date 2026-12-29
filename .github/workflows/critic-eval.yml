@@ -1,0 +1,441 @@
+name: critic-eval
+run-name: >-
+  critic-eval${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}
+  ${{ inputs.agent }}
+
+# Scores the design review agent (auto-design-review.md) or the agent that
+# checks new evaluation tasks (case-check.md) on cases whose answer is known
+# (autoloop/engine/eval_critics.py, which says who judges what). It runs only
+# for a change to their rules: started by hand, or by the review loop with
+# `pr` and `key`, once for each version of a pull request's change
+# (rule_evals.py). One design read by one version of the rules costs about
+# $13 to $20, so mind `attempts`.
+#
+# Main gives the cases, the scripts and the judge. A branch gives only the
+# text of its rules. The agents have a shell, so each runs in
+# eval_sandbox.sh, in a checkout of one commit that holds no answer.
+
+on:
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: 'Whose rules to score'
+        type: choice
+        options: [design-review, case-check]
+        required: true
+      definition_ref:
+        description: 'The branch or commit with the rules'
+        required: false
+        default: main
+      baseline:
+        description: "Also score main's rules, to compare"
+        type: boolean
+        default: false
+      attempts:
+        description: 'Runs of each case, 1 to 3'
+        required: false
+        default: '1'
+      tasks:
+        description: 'Only these designs, or the batches of these agents, separated by spaces (default: all)'
+        required: false
+        default: ''
+      pr:
+        description: 'Post the scorecard on this pull request'
+        required: false
+        default: ''
+      key:
+        description: "With pr: the version that the review loop asked for (empty for the owner's runs)"
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: critic-eval
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      schema: ${{ steps.plan.outputs.schema }}
+      matches: ${{ steps.plan.outputs.matches }}
+      model: ${{ steps.plan.outputs.live }}
+      ask: ${{ steps.plan.outputs.ask }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan the runs, and write what they read
+        id: plan
+        env:
+          AGENT: ${{ inputs.agent }}
+          REF: ${{ inputs.definition_ref }}
+          BASELINE: ${{ inputs.baseline }}
+          ATTEMPTS: ${{ inputs.attempts }}
+          TASKS: ${{ inputs.tasks }}
+        run: |
+          if [[ ! "${REF}" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ || ! "${ATTEMPTS}" =~ ^[1-3]$ ]]; then
+            echo "::error::definition_ref must be a branch or a commit, and attempts 1 to 3"
+            exit 1
+          fi
+          python3 autoloop/engine/eval_critics.py check
+          git fetch --quiet --no-tags origin "${REF}"
+          candidate="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+          python3 autoloop/engine/models.py --candidate "" >> "$GITHUB_OUTPUT"
+          arguments=(--agent "${AGENT}" --candidate "${candidate}" --attempts "${ATTEMPTS}")
+          [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
+          # Word splitting is wanted: the names hold no spaces.
+          # shellcheck disable=SC2206
+          [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
+          python3 autoloop/engine/eval_critics.py plan "${arguments[@]}" --into inputs
+          echo "The rules of \`${AGENT}\` at ${candidate} (candidate). Main: ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: inputs
+          path: |
+            inputs/cases/
+            inputs/rules/
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.ask == 'true'
+        with:
+          name: exam
+          path: inputs/exam/
+          retention-days: 90
+
+  # The judge first shows on the known points alone that it can judge: no
+  # review starts before.
+  exam:
+    name: Examine the judge
+    needs: plan
+    if: needs.plan.outputs.ask == 'true'
+    environment:
+      name: agents
+      deployment: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: exam
+          path: ${{ runner.temp }}/exam
+      - name: Take the question, and nothing that holds the answers
+        id: question
+        run: |
+          {
+            echo "text<<EOF_${GITHUB_RUN_ID}_QUESTION"
+            cat "${RUNNER_TEMP}/exam/question.md"
+            echo
+            echo "EOF_${GITHUB_RUN_ID}_QUESTION"
+          } >> "$GITHUB_OUTPUT"
+          rm -rf "${RUNNER_TEMP}/exam"
+          git init --quiet .
+      - name: Ask
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: github-actions
+          prompt: ${{ steps.question.outputs.text }}
+          claude_args: |
+            --model ${{ needs.plan.outputs.model }}
+            --effort xhigh
+            --max-turns 10
+            --tools ""
+            --permission-mode dontAsk
+            --strict-mcp-config
+            --json-schema '${{ needs.plan.outputs.matches }}'
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: exam
+          path: exam
+      - name: Check its answers
+        env:
+          ANSWERS: ${{ steps.claude.outputs.structured_output }}
+        # bash -eo pipefail: tee hides no failure.
+        shell: bash
+        run: |
+          printf '%s' "${ANSWERS}" > answers.json
+          python3 autoloop/engine/eval_critics.py exam --asked exam/asked.json \
+            --answers answers.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+  run:
+    name: Run ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
+    needs: [plan, exam]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.exam.result) }}
+    environment:
+      name: agents
+      deployment: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.base }}
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: evaluator
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: inputs
+          path: ${{ runner.temp }}/inputs
+      - name: Find the latest Redis
+        id: versions
+        run: |
+          mv evaluator "${RUNNER_TEMP}/evaluator"
+          echo "redis=$("${RUNNER_TEMP}/evaluator/scripts/build_latest_redis.sh" --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Redis ${{ steps.versions.outputs.redis }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/redis
+          key: eval-redis-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.redis }}
+      - name: Install Redis and valgrind
+        # bash -eo pipefail: a failed build is not hidden by tail.
+        shell: bash
+        run: |
+          "${RUNNER_TEMP}/evaluator/scripts/build_latest_redis.sh" "${RUNNER_TEMP}/redis" | tail -n 1 >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The job ends here when the sandbox lets GitHub through.
+      - name: Make the sandbox and check that it holds
+        run: '"${RUNNER_TEMP}/evaluator/autoloop/engine/eval_sandbox.sh" "${RUNNER_TEMP}/sandbox" .'
+      # Everything that holds an answer, or tells whose rules these are,
+      # leaves the disk before the agent starts.
+      - name: Set the case up
+        id: brief
+        env:
+          AGENT: ${{ inputs.agent }}
+          TASK: ${{ matrix.task }}
+          LABEL: ${{ matrix.label }}
+          BUILT: ${{ runner.temp }}/redis
+        run: |
+          python3 "${RUNNER_TEMP}/evaluator/autoloop/engine/eval_critics.py" prepare \
+            --agent "${AGENT}" --task "${TASK}" --inputs "${RUNNER_TEMP}/inputs" \
+            --definition "${RUNNER_TEMP}/inputs/rules/${LABEL}.md" --into .
+          rm -rf "${RUNNER_TEMP}/evaluator" "${RUNNER_TEMP}/inputs"
+      - name: Run the agent
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A read-only token, so the action needs no GitHub App token.
+          github_token: ${{ github.token }}
+          allowed_bots: github-actions
+          prompt: ${{ steps.brief.outputs.text }}
+          path_to_claude_code_executable: ${{ runner.temp }}/sandbox/claude
+          claude_args: |
+            --model ${{ needs.plan.outputs.model }}
+            --effort xhigh
+            --max-turns 600
+            --permission-mode auto
+            --disallowedTools "WebFetch,WebSearch"
+            --strict-mcp-config
+            --json-schema '${{ needs.plan.outputs.schema }}'
+      - name: Say when a usage limit stopped it
+        if: failure()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          [[ -f "${TRANSCRIPT}" ]] || exit 0
+          said="$(jq -r '[.[] | select(.type == "rate_limit_event")] | last
+            | .rate_limit_info | select(.status == "rejected") | .resetsAt // 0
+            | if . > 0 then strftime("resets %F %H:%M UTC") else "reset unknown" end
+            ' "${TRANSCRIPT}" 2> /dev/null)" || exit 0
+          [[ -z "${said}" ]] || echo "::notice title=usage limit::${said}"
+      - name: Keep the transcript and the answers so far
+        if: always()
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+          RUN: ${{ matrix.label }}--${{ matrix.task }}--${{ matrix.attempt }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/runs/${RUN}"
+          [[ -z "${TRANSCRIPT}" ]] || cp "${TRANSCRIPT}" "${RUNNER_TEMP}/runs/${RUN}/"
+          [[ ! -d verdicts ]] || cp -R verdicts "${RUNNER_TEMP}/runs/${RUN}/"
+      # `overwrite` for a rerun of the failed jobs, after a usage limit.
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.claude.outcome != 'skipped'
+        with:
+          name: run-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/runs/
+          retention-days: 90
+          overwrite: true
+
+  ask:
+    name: Write the judge's question
+    needs: [plan, run]
+    if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.run.result) && inputs.agent == 'design-review' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      ask: ${{ steps.ask.outputs.ask }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: run-*
+          merge-multiple: true
+          path: runs
+      - id: ask
+        run: python3 autoloop/engine/eval_critics.py ask --runs runs --into asked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: asked
+          path: asked/
+          retention-days: 90
+          overwrite: true
+
+  # A model without any tool. It is no agent that this scores, and it is told
+  # neither whose rules a review followed nor which points are known.
+  judge:
+    needs: [plan, ask]
+    if: always() && needs.ask.outputs.ask == 'true'
+    environment:
+      name: agents
+      deployment: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: asked
+          path: ${{ runner.temp }}/asked
+      - name: Take the question, and nothing that holds the answers
+        id: question
+        run: |
+          {
+            echo "text<<EOF_${GITHUB_RUN_ID}_QUESTION"
+            cat "${RUNNER_TEMP}/asked/question.md"
+            echo
+            echo "EOF_${GITHUB_RUN_ID}_QUESTION"
+          } >> "$GITHUB_OUTPUT"
+          rm -rf "${RUNNER_TEMP}/asked"
+          git init --quiet .
+      - name: Ask
+        id: claude
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: github-actions
+          prompt: ${{ steps.question.outputs.text }}
+          claude_args: |
+            --model ${{ needs.plan.outputs.model }}
+            --effort xhigh
+            --max-turns 10
+            --tools ""
+            --permission-mode dontAsk
+            --strict-mcp-config
+            --json-schema '${{ needs.plan.outputs.matches }}'
+      - name: Keep the answers
+        env:
+          ANSWERS: ${{ steps.claude.outputs.structured_output }}
+        run: printf '%s' "${ANSWERS}" > answers.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: answers
+          path: answers.json
+          retention-days: 90
+          overwrite: true
+
+  score:
+    needs: [plan, run, ask, judge]
+    if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.run.result) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: run-*
+          merge-multiple: true
+          path: runs
+      # Without the judge's answers a flawed design's review does not count.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: a[sn]*
+          path: judged
+      - name: Score the runs
+        # bash -eo pipefail, so a scorer that fails fails the step.
+        shell: bash
+        env:
+          AGENT: ${{ inputs.agent }}
+        run: |
+          mkdir -p runs
+          arguments=(--agent "${AGENT}" --runs runs)
+          [[ ! -f judged/asked/asked.json ]] || arguments+=(--asked judged/asked/asked.json)
+          [[ ! -f judged/answers/answers.json ]] || arguments+=(--answers judged/answers/answers.json)
+          python3 autoloop/engine/eval_critics.py score "${arguments[@]}" |
+            tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scorecard
+          path: scorecard.md
+          retention-days: 90
+          overwrite: true
+
+  # Runs no repository code and holds no model token.
+  publish:
+    name: Post the scorecard
+    needs: [plan, score]
+    if: always() && inputs.pr != '' && needs.score.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: scorecard
+      - name: Post or edit the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          AGENT: ${{ inputs.agent }}
+          REF: ${{ inputs.definition_ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::pr must be a pull request number"
+            exit 1
+          fi
+          marker="<!-- critic-eval ${AGENT} -->"
+          {
+            echo "${marker}"
+            echo "**critic-eval** ran the rules of \`${AGENT}\` at \`${REF}\` on cases whose answer is known, with main's scorer."
+            echo
+            head -c 60000 scorecard.md
+            echo
+            echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}). It decides nothing. Edited in place on every run.</sub>"
+          } > comment.md
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and
+              (.body | startswith(\"${marker}\"))) | .id" | head -n 1)"
+          target=(-X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments")
+          [[ -z "${id}" ]] || target=(-X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}")
+          gh api "${target[@]}" -F body=@comment.md --jq .html_url

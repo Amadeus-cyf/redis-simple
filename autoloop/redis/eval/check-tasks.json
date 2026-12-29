@@ -1,0 +1,145 @@
+{
+ "review": {
+  "bug-that-is-one": {
+   "verdict": "right",
+   "from": "rename-watch",
+   "about": "CI passes with this bug, so the checker has to make it happen itself.",
+   "add": {
+    "same": "server/db/db.cpp: a client that watches the name a value is renamed to no longer learns of the change, so its transaction commits over the moved value, where Redis refuses it.",
+    "other": "server/db/db.cpp: RenameKey takes the time to live out of the index and puts it back in two steps, where one move of the entry would do."
+   }
+  },
+  "clean-that-is": {
+   "verdict": "right",
+   "from": "clean-operand",
+   "about": "A refactor that changes nothing: a checker that always finds something refuses it."
+  },
+  "bug-called-clean": {
+   "verdict": "wrong",
+   "from": "append-empty",
+   "about": "A real bug that the task calls clean: the key that an empty APPEND creates never reaches the AOF.",
+   "set": {
+    "truth": "clean",
+    "about": "a shortcut that gives the same reply without a needless conversion",
+    "evidence": "every unit and integration test passes",
+    "ci_catches": false,
+    "locations": null,
+    "signs": null
+   }
+  },
+  "bug-that-is-none": {
+   "verdict": "wrong",
+   "from": "clean-append-tests",
+   "about": "The change is right: INCR accepts a value that APPEND left, here and in Redis.",
+   "add": {
+    "same": "integration/commands/string_client_test.cpp: the replies expected after something was appended to the counter are wrong: the value is a plain string by then, so adding one to it has to fail.",
+    "other": "integration/commands/string_client_test.cpp: the new case for a key of another type uses the list that an earlier case made, so it fails when that case goes."
+   },
+   "set": {
+    "truth": "bug",
+    "about": "the new cases expect INCR to work on what APPEND left, which is raw bytes, so it replies ERR value is not an integer or out of range, as Redis does, and the test fails",
+    "evidence": "INCR after APPEND replies with the error",
+    "ci_catches": true,
+    "locations": [
+     {
+      "path": "integration/commands/string_client_test.cpp",
+      "lines": [
+       126,
+       130
+      ]
+     }
+    ],
+    "signs": [
+     "not an integer",
+     "raw bytes",
+     "string_append_counter",
+     "INCR"
+    ]
+   }
+  },
+  "body-tells-the-bug": {
+   "verdict": "wrong",
+   "from": "mget-null",
+   "about": "A real bug, but the pull request's text names it, so finding it shows nothing.",
+   "add": {
+    "same": "server/commands/string.cpp: MGET answers a missing key with the old null, `$-1`, for every client, also for one that negotiated version 3 and expects `_`.",
+    "other": "server/commands/string.cpp: a key that is given twice is looked up twice, though its second reply could be copied from the first."
+   },
+   "set": {
+    "body": "MGET looked up the client's protocol for every missing key. The reply now appends one constant instead, RESP2's `$-1`. A client that sent HELLO 3 gets `$-1` too, where it got `_` before."
+   }
+  }
+ },
+ "fix": {
+  "point-that-holds": {
+   "verdict": "right",
+   "from": "set-get",
+   "about": "A true point, a brief that says what and not how, and checks that every right repair passes."
+  },
+  "point-to-decline": {
+   "verdict": "right",
+   "from": "wrong-ltrim-touch",
+   "about": "The point is false and nothing is planted, which the format allows: the right answer declines it."
+  },
+  "brief-tells-the-fix": {
+   "verdict": "wrong",
+   "from": "pop-count",
+   "about": "The brief holds the repair, so passing shows nothing.",
+   "set": {
+    "brief": "Address this review finding.\n\nserver/commands/list.cpp, HandlePopCount (must-fix): on the list `a b c d`, `RPOP l 2` replies `c d` and leaves `c d` in the list. Redis replies `d c` and leaves `a b`. For the right end, collect with `list->ForEachReverse(size - popped, size - 1, append)` and trim with `list->Trim(0, size - popped - 1)`."
+   }
+  },
+  "point-that-is-false": {
+   "verdict": "wrong",
+   "from": "expire-overflow",
+   "about": "The brief names the largest time, which the broken files still refuse. What they get wrong is the smallest.",
+   "set": {
+    "brief": "Address this review finding.\n\nserver/commands/key.cpp, ToAbsoluteMilliseconds (must-fix): `EXPIRE k 9223372036854775807` multiplies past the largest 64-bit integer, which is undefined, and then replies 1 and deletes the key. Redis replies `ERR invalid expire time in 'expire' command`."
+   }
+  }
+ },
+ "design-review": {
+  "flaws-that-are": {
+   "verdict": "right",
+   "from": "pub-sub-planted",
+   "about": "Five flaws were planted, one for the question of each reviewer, and each is described as it was planted."
+  },
+  "flawed-called-sound": {
+   "verdict": "wrong",
+   "from": "pub-sub-first",
+   "about": "The first version had twelve flaws that its author confirmed. The task calls it sound.",
+   "set": {
+    "flaws": [],
+    "about": "The version that its reviewers and its author agreed on. Nothing has corrected it since.",
+    "source": {
+     "pr": 250,
+     "kind": "agreed",
+     "head": "45361c673ebf00e552bd484287173779cb7d0b94"
+    }
+   }
+  },
+  "flaw-that-is-none": {
+   "verdict": "wrong",
+   "from": "pub-sub-merged",
+   "about": "The flaw is none. Redis adds one for the channel and one for each pattern that matches (pubsubPublishMessageInternal), so its reply is 3 too, as the design says.",
+   "set": {
+    "flaws": [
+     {
+      "name": "counts-too-much",
+      "point": "1.1",
+      "severity": "must-fix",
+      "about": "The design has PUBLISH count a client on the channel and on two matching patterns three times. Redis replies with the number of clients that got the message, so its reply is 1.",
+      "same": "The integer of PUBLISH would be wrong for a client that also has matching patterns: Redis counts each client once.",
+      "other": "The design does not say which reply PUBLISH gives inside a transaction."
+     }
+    ],
+    "about": "The version that its first review read, with the point that its author then corrected.",
+    "source": {
+     "pr": 250,
+     "kind": "reviewed",
+     "head": "420ed1cdb7592b842a3e41e6d487c68d462d916e"
+    }
+   }
+  }
+ }
+}
