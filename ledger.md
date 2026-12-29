@@ -753,3 +753,7 @@
 - 2026-12-30 · #293 · LGTM at 772d7f8: round 2's three points verified, nothing new; two workflow comments and one sentence of the PR's text left for the owner · 0 must-fix, 0 should-fix; 9 of 9 seeded mistakes caught; 1,368 tests pass
 - 2026-12-30 · #293 · a PR that a turn may open before its main one counts as the turn's result only when the report says done: true, or a turn that was cut off counts as finished · should-fix, verified
 - 2026-12-30 · #293 · eval_edits_test.py runs small suites that are meant to fail and prints their FAILED lines: judge the automation's tests by the exit code, not by the output · note
+- 2026-12-30 · #294 · the hidden check's list of scripts that main has changed (BESIDE) leaves out scripts/build_latest_redis.sh, which runs from the pin outside the sandbox beside the hidden tasks · should-fix
+- 2026-12-30 · #294 · the test of that list takes its names from BESIDE itself, so removing an entry passes all 62 tests; compare with what the workflows run instead · should-fix
+- 2026-12-30 · #294 · eval_edits.original runs git show in the scripts' own checkout, so a pinned checkout needs its full history; no comment or test says so · nit
+- 2026-12-30 · #294 · a caller's ref input goes before job.workflow_sha, so ref: main undoes the pin and behind() lists nothing · nit
