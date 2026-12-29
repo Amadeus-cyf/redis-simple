@@ -732,7 +732,7 @@ class WriteTest(Tasks):
             self.assertIn(f"Write {count} tasks", texts[0])
             for folder in write.PUBLIC_TASKS[agent]:
                 self.assertTrue((PROJECT / folder).is_dir(), folder)
-        self.assertLess(max(map(len, write.QUESTIONS.values())), 1500)
+        self.assertLess(max(map(len, write.rules().values())), 1500)
 
     def test_a_script_finds_a_bad_task(self):
         new = self.root / "new"
@@ -787,6 +787,8 @@ class WriteTest(Tasks):
 
     def test_a_copy_of_a_public_task_is_found_on_another_commit(self):
         for agent, folders in write.PUBLIC_TASKS.items():
+            if agent not in hidden.AGENTS:      # eval_designs_test.py
+                continue
             new, copies = self.root / f"new-{agent}", {}
             for folder in folders:
                 for path in (PROJECT / folder).iterdir():

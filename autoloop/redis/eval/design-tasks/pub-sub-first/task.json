@@ -1,0 +1,98 @@
+{
+ "base": "961dd3843f1f7275df0e85891b3cfa4e7e41512b",
+ "path": "docs/designs/pub-sub.md",
+ "title": "Design: Pub/sub",
+ "body": "The design of pub/sub, as one document. It contains no server code. Merging it approves its phases, which are then built one pull request each.",
+ "about": "The version that #250 was opened with. Its first review found these twelve, and the design agent reproduced and corrected each one.",
+ "source": {
+  "pr": 250,
+  "kind": "reviewed",
+  "head": "45361c673ebf00e552bd484287173779cb7d0b94"
+ },
+ "flaws": [
+  {
+   "name": "full-socket",
+   "severity": "must-fix",
+   "about": "A subscriber whose socket is full stays on the list of clients to write to, so each new message tries to write to it again and walks its whole backlog. One client that stopped reading slows the thread for everyone.",
+   "same": "Nothing exempts a client that already waits for a writable socket: every publish builds the iovecs of all its unsent blocks and gets EAGAIN. The cost of a message grows with what the stalled client has not read.",
+   "other": "A client that stopped reading is closed only after 32 MiB or 60 seconds, so a thousand of them hold 31 GiB, and the design sets no limit for all clients together."
+  },
+  {
+   "name": "quit-reply",
+   "severity": "must-fix",
+   "about": "Nobody owns the flag close_after_reply_ of a subscriber with I/O threads: the main thread sets it while the I/O thread reads it, so a QUIT can close the connection before its +OK is sent. What follows a QUIT is not settled either.",
+   "same": "The I/O thread may see that the connection is to be closed as soon as its buffer is empty, before the entry with the final reply arrives. The last reply is lost, and the plain bool is a data race.",
+   "other": "RESET is missing from the commands that a RESP2 subscriber may send, so a client in a connection pool gets an error where Redis resets it."
+  },
+  {
+   "name": "stale-list",
+   "severity": "must-fix",
+   "about": "A client that ends its subscriptions, or is freed, is never taken off its I/O thread's lists (the clients to write to, and the running soft-limit clocks). The thread then writes from a buffer that the main thread uses, or reads freed memory.",
+   "same": "After the last UNSUBSCRIBE the client counts as an ordinary one while the fan-out list still points to it. It disconnects, is deleted at once, and the next iteration follows a dangling pointer.",
+   "other": "The main thread's batch copies the frame once for each thread, so a large message is held four times with four I/O threads."
+  },
+  {
+   "name": "wait-for-itself",
+   "severity": "must-fix",
+   "about": "With appendfsync always, the main thread waits for a thread to take queued frames that are handed over only after the flush that this same main thread has yet to do. It waits forever, or the bound on what is queued does not hold.",
+   "same": "The limit of 8 MiB blocks the publisher's side before the batch has been given to anybody, so a single 9 MiB PUBLISH hangs the server when every write is synced first.",
+   "other": "With appendfsync always, a subscriber gets a message before the writes of the same transaction are on disk, so it can act on data that a crash loses."
+  },
+  {
+   "name": "no-backpressure",
+   "severity": "must-fix",
+   "about": "With I/O threads nothing holds a publisher back: its reply does not wait for the deliveries, so one that waits for each reply still sends faster than clients can read, and subscribers that do read pass the hard limit and are closed, where Redis closes none.",
+   "same": "Frames that a thread has taken pile up in the clients' buffers without any bound but the output limit. A steady publisher of 1 MiB messages therefore disconnects healthy subscribers, and the text only speaks of a burst.",
+   "other": "The hard limit counts a frame that is shared by many clients once for each of them, so INFO reports far more memory than the server uses."
+  },
+  {
+   "name": "graceful-stop",
+   "severity": "should-fix",
+   "about": "On a graceful stop the clients that are still on the list never get messages that PUBLISH has already counted, where Redis has written to all of them. The document does not name this difference.",
+   "same": "SIGTERM right after the publisher's reply ends the loop with most of a large fan-out unsent, although the reply said how many clients received it.",
+   "other": "A crash loses the messages that were published since the last flush, which the document should say, since clients may expect them to be stored."
+  },
+  {
+   "name": "glob-ranges",
+   "severity": "should-fix",
+   "about": "The claim that MatchesGlob differs from Redis in two cases only is wrong: ranges in a closed class whose end is ] or escaped differ too, so patterns would still match other channels than on Redis, and the planned checks would not show it.",
+   "same": "The matcher also reads classes such as [b-]] and [\\a-c] differently from stringmatchlen. The table that phase 5 captures covers unclosed classes and empty names, and misses these.",
+   "other": "Matching every pattern against each published channel costs time in proportion to the number of patterns, and no index over them is planned."
+  },
+  {
+   "name": "queue-memory",
+   "severity": "should-fix",
+   "about": "The queues between the threads never give memory back: they are cleared but keep their largest capacity, so one burst leaves many MiB held for each thread as long as the server runs.",
+   "same": "inbox_ and incoming_ are swapped and cleared, which frees nothing. After a peak of a million entries each vector stays at 16 MiB, and no sweep shrinks it.",
+   "other": "Each subscription costs a node in two sets, so a client with a million channels takes over 100 MB, and nothing limits how many it may have."
+  },
+  {
+   "name": "phase-too-large",
+   "severity": "should-fix",
+   "about": "One phase is far larger than the 300 to 1,000 lines that a phase aims at: three commands, both write paths, refusals, ordering, the client library's parser, an integration client and a load program, all in one pull request.",
+   "same": "The phase that first shows SUBSCRIBE to users holds too much for one review. What does not need the commands, such as the load program and the push type in the CLI, should come before it.",
+   "other": "The phases are in the wrong order: patterns need the limits for slow subscribers first, since one publish can then reach every client."
+  },
+  {
+   "name": "parts-in-no-phase",
+   "severity": "should-fix",
+   "about": "Three things the design decides are in no phase: that a subscriber's reads never pause, its 1 KiB buffer, and the idle sweep that leaves this buffer alone. Whoever builds the phases would leave them out, and no check would notice.",
+   "same": "No phase adds the rule that a subscribed client is read from even with much unsent output, so its UNSUBSCRIBE would wait behind 8 MiB. The small buffer and its exemption from the sweep are assigned nowhere either.",
+   "other": "PUBSUB NUMSUB and the counters in INFO come in a phase of their own at the end, so the earlier phases have nothing with which an operator could see the subscriptions."
+  },
+  {
+   "name": "never-freed",
+   "severity": "should-fix",
+   "about": "No check notices a closed subscriber that is never freed. If the last entry that frees it is lost, it stays in the server's list of clients until the server stops, where it is freed, so LeakSanitizer reports nothing.",
+   "same": "The tests use a stand-in for the server, and the subscriber count falls before the client is deleted. A leak of every disconnected client would pass all of them; the clients= counts of INFO threads would show it.",
+   "other": "No check covers a client that disconnects in the middle of its SUBSCRIBE with many names, so half of them could stay in the registry."
+  },
+  {
+   "name": "soft-limit-untested",
+   "severity": "should-fix",
+   "about": "No sanitizer or unit test runs the soft limit on an I/O thread, where its clock and its list belong to that thread. A cron that never looks at the list would pass, and so would a client freed while its clock runs.",
+   "same": "The phase with the limits is only checked by scripts against a debug build, and it does not say that they run with I/O threads. The code that times out a slow client there is reached by nothing.",
+   "other": "The soft limit is timed in milliseconds and not in seconds as in Redis, so a client can be closed up to a second earlier."
+  }
+ ]
+}

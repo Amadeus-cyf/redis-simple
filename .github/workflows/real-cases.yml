@@ -1,7 +1,7 @@
 name: real-cases
 
-# Makes evaluation tasks for the review, fix and research agents from this
-# repository's own pull requests, once a week
+# Makes evaluation tasks for the review, fix, research and design review
+# agents from this repository's own pull requests, once a week
 # (autoloop/engine/eval_cases.py): scripts find them, an agent writes each
 # answer, another tries to prove it wrong, and what is left becomes one pull
 # request on a cases/ branch. The review loop checks it. Only the owner
@@ -395,7 +395,8 @@ jobs:
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git switch --quiet --create "${branch}"
-            git add --all autoloop/redis/review-fix/eval autoloop/redis/auto-research/eval
+            git add --all autoloop/redis/review-fix/eval autoloop/redis/auto-research/eval \
+              autoloop/redis/eval/design-tasks
             git commit --quiet -m "Evaluations: ${COUNT} tasks from real pull requests"
             git push --quiet --force origin "HEAD:refs/heads/${branch}"
             number="$(gh api "repos/${GITHUB_REPOSITORY}/pulls" \

@@ -368,7 +368,8 @@ class FindTest(Folder):
         """{pull request: kind} of what a run takes. `later` are the ones
         corrected since the last run."""
         rows = [{"number": number, "merged_at": ago(days), "title": "T",
-                 "body": None} for number, days in pulls.items()]
+                 "body": None, "head": {"ref": "auto/x"}}
+                for number, days in pulls.items()]
 
         def case(kind):
             return {"kind": kind, "base": "a", "head": "b"}, "why"
@@ -629,7 +630,7 @@ class AnswersTest(Folder):
         self.keep(*["caught"] * 7, *["missed"] * 4, *["clean"] * 5)
         found = [one["source"]["kind"] for one in cases.real_tasks().values()]
         self.assertEqual([found.count(kind) for kind in cases.GROUPS],
-                         [4, 4, 4, 0, 0])
+                         [4, 4, 4, 0, 0, 0, 0, 0])
 
     def test_each_agents_go_to_its_own_folder(self):
         for number in range(1, 7):
@@ -639,6 +640,7 @@ class AnswersTest(Folder):
         self.assertEqual({agent: sorted(path.name for path in home.iterdir())
                           for agent, home in cases.HOMES.items()}, {
             "review": ["real-203"], "research": ["real-202-feature.json"],
+            "design-review": [],
             "fix": ["real-2-repair.json", "real-201-repair.json"] + [
                 f"real-{number}-repair.json" for number in range(3, 7)]})
         text = (self.root / "body.md").read_text()
@@ -658,8 +660,8 @@ class AnswersTest(Folder):
             "real-1": "clean", "real-3": "clean", "real-4": "missed",
             "real-201": "missed", "real-202": "clean", "real-203": "clean"})
         text = (self.root / "body.md").read_text()
-        self.assertIn("since main has corrected the change: `real-2` (by "
-                      "ccccccc, ddddddd), `real-201` (by eeeeeee).", text)
+        self.assertIn("since main has corrected it: `real-2` (by ccccccc, "
+                      "ddddddd), `real-201` (by eeeeeee).", text)
         self.assertNotIn("**Replaced**", text)
 
     def test_nothing_proven_opens_nothing(self):

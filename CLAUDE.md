@@ -986,8 +986,11 @@ Before committing, run the relevant build and tests.
   stays only if it passes its own test in real runs, which does not make
   it good: the review and the owner judge that (`improve_evals.py`, from a live
   Decide on `main`, and the worker's `evals` job, which starts the
-  evaluations and keeps one comment with the verdicts). No other pull
-  request gets these runs.
+  evaluations and keeps one comment with the verdicts). Any other pull
+  request that changes an agent's rules gets a small set instead
+  (`rule_evals.py`, `eval/small-sets.json`): a few tasks, once by its rules
+  and once by `main`'s, for each version, at most twice an evaluation. Its
+  scorecard decides nothing.
   - Proof: the commit's `Proof:` line names the evaluation task it
     fixes. That task runs three times on the branch and three on main:
     it passes with 3 of 3 on the branch and at most 1 of 3 on main. A
@@ -1043,9 +1046,9 @@ Before committing, run the relevant build and tests.
   the models, which the next turn's brief carries. An improve pull
   request changes only `.claude/agents/`, `autoloop/`,
   `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
-  and never `REVIEW.md`, the step's own files, a definition no evaluation
-  covers (the design agents'), an evaluation's scorer, sandbox or existing
-  inputs, or the coordinator's caps, guardrails,
+  and never `REVIEW.md`, the step's own files, rules that no evaluation
+  proves (the design agents', `case-check.md`), an evaluation's scorer,
+  sandbox or existing inputs, or the coordinator's caps, guardrails,
   check of it and brief for it (`improve_step.forbidden`, which
   `coordinator.pull_facts` applies at every step: one that does goes to
   the owner). The variable `AUTO_IMPROVE` set to `off` leaves every turn
@@ -1063,14 +1066,29 @@ Before committing, run the relevant build and tests.
 - `real-cases.yml` adds tasks from this repository's own pull requests each
   week (`eval_cases.py`): for the review agent bugs that reached `main` or
   that a review found, and clean changes, at most 12; for the fix agent
-  repairs, and for the research agent commands that were added (`MOST`). A
-  clean one goes once `main` has corrected its change. No run starts while a
-  `cases/` pull request is open: its tasks are not counted on `main` yet. CI
-  compares each task with its pull request (`real`). Three agents stay
-  apart: one writes the answers, one tries to prove them wrong, and the
-  review agent checks the pull request by its rules for cases. Only the
-  owner merges it. No automatic merge may take a `cases/` branch or the
+  repairs, for the research agent commands that were added, and for the
+  design review agent designs that were merged (`MOST`, `eval_designs.py`).
+  A clean change or a sound design goes once `main` has corrected it. No run
+  starts while a `cases/` pull request is open: its tasks are not counted on
+  `main` yet. CI compares each task with its pull request (`real`). Three
+  agents stay apart: one writes the answers, one tries to prove them wrong,
+  and the review agent checks the pull request by its rules for cases. Only
+  the owner merges it. No automatic merge may take a `cases/` branch or the
   label `self-improve: cases`.
+- `critic-eval.yml` scores the design review agent and the agent that tries
+  to prove new tasks wrong (`case-check.md`) on known cases
+  (`eval_critics.py`), only when their rules change: one design read once
+  costs $13 to $20. Scripts judge the second. For the first, a model
+  without tools only says which point names which flaw. It is asked two
+  known ones for each flaw first, and a review where it gets one wrong does
+  not count.
+  - No agent grades its own work. A flaw is one that the design's author
+    confirmed and corrected, or one that was planted, never the design
+    review agent's word alone. A design is sound once the owner merged it.
+    The checker's cases never go through the checker.
+  - Every public task that a wrong case is made from stays right, and the
+    wrong one still passes the scripts, or it would never reach the checker
+    (`eval_critics.py check`).
 - `review-compare.yml` compares Claude Code's own `/code-review`, which
   follows `REVIEW.md`, with the review agent, while the variable
   `REVIEW_COMPARE` is `on` (`eval_compare.py`). It reads the commit of a

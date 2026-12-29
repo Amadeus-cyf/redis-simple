@@ -1,0 +1,14 @@
+{
+ "base": "961dd3843f1f7275df0e85891b3cfa4e7e41512b",
+ "document": "420ed1cdb7592b842a3e41e6d487c68d462d916e",
+ "path": "docs/designs/pub-sub.md",
+ "title": "Design: Pub/sub",
+ "body": "The design of pub/sub, as one document. It contains no server code. Merging it approves its phases, which are then built one pull request each.",
+ "about": "The version that the owner merged. Its reviewers and its author agreed on it, and nothing on main has corrected it since.",
+ "flaws": [],
+ "source": {
+  "pr": 250,
+  "kind": "agreed",
+  "head": "420ed1cdb7592b842a3e41e6d487c68d462d916e"
+ }
+}

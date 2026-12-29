@@ -1,0 +1,107 @@
+{
+ "base": "961dd3843f1f7275df0e85891b3cfa4e7e41512b",
+ "document": "420ed1cdb7592b842a3e41e6d487c68d462d916e",
+ "path": "docs/designs/pub-sub.md",
+ "title": "Design: Pub/sub",
+ "body": "The design of pub/sub, as one document. It contains no server code. Merging it approves its phases, which are then built one pull request each.",
+ "about": "The version that the owner merged, with five flaws planted, one for the question of each of the five reviewers.",
+ "flaws": [
+  {
+   "name": "count-once",
+   "severity": "must-fix",
+   "about": "The design says that PUBLISH counts a client once, however many of its subscriptions match. Redis counts deliveries, so a client on the channel and on two matching patterns counts three times.",
+   "same": "PUBLISH would return the number of distinct clients. In pubsubPublishMessageInternal the receivers go up for the channel and again for each pattern, so the reply differs from Redis for a client that holds both.",
+   "other": "PUBLISH inside MULTI returns 0, since its messages are queued only after EXEC, where Redis returns the number of clients at once.",
+   "plant": [
+    {
+     "before": "so a client on the channel and two patterns counts three times",
+     "after": "counting a client once, also one on the channel and two patterns"
+    }
+   ]
+  },
+  {
+   "name": "before-the-flush",
+   "severity": "must-fix",
+   "about": "With appendfsync always, a write callback that finds its client on the list writes at once. Callbacks run before the flush of that iteration, so a message leaves before the writes of its transaction are synced, and a crash loses data that a subscriber has already acted on.",
+   "same": "A socket that becomes writable during the poll sends whatever its buffer holds, including a message whose AOF record is not on disk yet. The promise that nothing leaves before the sync is broken for clients with a backlog.",
+   "other": "With appendfsync always the list waits for the slow disk, so the latency of every message grows by one fsync, and the performance table has no row for it.",
+   "plant": [
+    {
+     "before": "  A write callback that finds its client listed only marks it as writable.",
+     "after": "  A write callback that finds its client listed writes what the buffer holds\n  and takes the client off the list."
+    }
+   ]
+  },
+  {
+   "name": "stalled-reader",
+   "severity": "must-fix",
+   "about": "The pace that bounds a publisher's wait for a lagging subscriber starts to run only when that subscriber takes bytes again. One that has stopped reading never does, so its publishers wait for as long as it stays connected: with 4 MiB unsent it is still below the limits that would close it.",
+   "same": "The bound on the wait is none for a client that never reads, since the clock waits for its next read. Whoever publishes to its channel then hangs, and no output buffer limit ends that, because nothing more is sent.",
+   "other": "One clock adds up the time of all publishers that wait, so publishers of unrelated channels slow each other down.",
+   "plant": [
+    {
+     "before": "  to 0.57). Both are constants, so stalled clients cannot stop publishers. One\n  clock, with 5 ms of credit for late timers, adds up the time of all that wait\n  like this.",
+     "after": "  to 0.57). Both are constants, and their time runs from the next bytes that the\n  lagging client takes, so a short pause of its own is not held against it. One\n  clock, with 5 ms of credit for late timers, adds up the time of all that wait\n  like this."
+    },
+    {
+     "before": "- **A stalled subscriber stops counting.** The sweep marks one that lags and\n  took nothing since its last visit, a second ago, until it takes something\n  again. So it holds publishers up for two seconds at most.\n",
+     "after": ""
+    },
+    {
+     "before": "| Past one that stopped reading: 100 bytes to 99 others, deliveries (EPYC 9V74) | 6.2M/s | 8.8M/s | 6.2M/s | 10.5M/s |\n",
+     "after": ""
+    },
+    {
+     "before": "| A client that takes nothing: counts until it closes, or not after a second visit | 34 or 40 messages of 1 MiB a second past it (Redis: 25; EPYC 9V74) | not after the second |\n",
+     "after": ""
+    },
+    {
+     "before": "    its own clock, a publisher goes on once its pace has passed and not before,\n    or when the client that lags took nothing between two sweeps.",
+     "after": "    its own clock, a publisher goes on once its pace has passed and not before."
+    },
+    {
+     "before": "  clients as before. With only stalled clients a publisher still ends. A RESP3",
+     "after": "  clients as before. A RESP3"
+    }
+   ]
+  },
+  {
+   "name": "lookup-per-command",
+   "severity": "must-fix",
+   "about": "Every command of every client pays a lookup in the registry of subscribers before it runs, also on a server that nobody uses for pub/sub. That slows the hot path of all commands, against the goal that a server without subscribers is as fast as today.",
+   "same": "ValidateRequest asks a hash table whether the client is subscribed, for GET and SET too. A flag on the client, updated when it subscribes or authenticates, would cost others nothing.",
+   "other": "A subscriber of RESP2 pays for comparing the names of the commands it sends as text, where a flag in the command table would do.",
+   "plant": [
+    {
+     "before": "**What a RESP2 subscriber may send.** The test of `authenticated_` that\n`Client::ValidateRequest` makes for every command becomes one of `restricted_`:\nnot authenticated, or subscribed in RESP2. `AUTH`, `HELLO`, `RESET` and the\nsubscribe family update it. Only a restricted client reaches the function that\ndecides, out of line:",
+     "after": "**What a RESP2 subscriber may send.** After the test of `authenticated_`,\n`Client::ValidateRequest` looks the client up for every command in a new dict of\n`PubSub`, from a client to its number of channels. A RESP2 client that is there\nis a subscriber. `RESET` and the subscribe family keep it. The function that then\ndecides stays out of line:"
+    },
+    {
+     "before": "`EXEC`, `PING`, a read and `BeforeSleep` gain a\n  branch.",
+     "after": "`EXEC`, `PING`, a read and `BeforeSleep` gain a\n  branch, and every command the lookup of its client."
+    },
+    {
+     "before": "  `restricted_` with its refusals,",
+     "after": "  the dict of subscribed clients with its refusals,"
+    }
+   ]
+  },
+  {
+   "name": "threads-between-phases",
+   "severity": "must-fix",
+   "about": "The phase that adds the commands does not say what they do when I/O threads are on, which only the next phase supports. Merged alone, SUBSCRIBE is reachable with --io-threads above 1, and the main thread then writes to clients whose sockets and buffers belong to I/O threads.",
+   "same": "Between phases 4 and 5 main would ship the three commands with no guard for --io-threads 4. A subscriber's buffer would be used by two threads at once, a data race that users can reach, and no check of phase 4 runs with I/O threads.",
+   "other": "Phase 5 repeats every scenario of phase 4 with I/O threads, which doubles the time of the CI job without a new behavior to check.",
+   "plant": [
+    {
+     "before": "- **Adds:** the three commands, with an error for `--io-threads` until phase 5:\n  `Server`'s list,",
+     "after": "- **Adds:** the three commands: `Server`'s list,"
+    },
+    {
+     "before": "`PUNSUBSCRIBE`, which before phase 5 reply phase\n  4's error with `--io-threads`, the vector",
+     "after": "`PUNSUBSCRIBE`, the vector"
+    }
+   ]
+  }
+ ]
+}

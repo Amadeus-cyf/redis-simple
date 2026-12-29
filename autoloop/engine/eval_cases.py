@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Makes evaluation tasks for the review, fix and research agents from this
-repository's own pull requests, so that each is also measured on what really
-happened here.
+"""Makes evaluation tasks for the review, fix, research and design review
+agents from this repository's own pull requests, so that each is also
+measured on what really happened here.
 
 The planted tasks were thought up. These are changes that somebody wanted to
 merge, with the defect that somebody found, or with none; repairs that a
@@ -24,6 +24,11 @@ review loop checks and only the owner merges:
            repair   a point on code that was fixed, and verified as fixed
          For the research agent:
            feature  it added a command
+         For the design review agent, from a design that was merged
+         (eval_designs.py):
+           reviewed   its first version, with the points that were fixed
+           corrected  what was merged, with what was corrected later
+           agreed     what was merged, when nothing has corrected it
   brief  an agent in eval_sandbox.sh writes the answer for each, and leaves
          out one that it cannot show
   vet    scripts put back what was not the agent's to write (the change, its
@@ -63,6 +68,7 @@ from pathlib import Path
 
 import coordinator
 import eval_change
+import eval_designs
 import eval_edits
 import eval_hidden as hidden
 import eval_hidden_write as write
@@ -81,17 +87,24 @@ ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = coordinator.REPOSITORY
 HOMES = {"review": Path(eval_review.TASKS)} | {
     agent: eval_edits.TASKS / loop / "eval/edit-tasks"
-    for loop, agent in (("review-fix", "fix"), ("auto-research", "research"))}
+    for loop, agent in (("review-fix", "fix"), ("auto-research", "research"))
+} | {"design-review": eval_designs.TASKS}
 GROUPS = {"missed": "bug", "caught": "bug", "clean": "clean",
-          "repair": "repair", "feature": "feature"}
+          "repair": "repair", "feature": "feature",
+          "reviewed": "flawed", "corrected": "flawed", "agreed": "sound"}
 AGENTS = {"bug": "review", "clean": "review", "repair": "fix",
-          "feature": "research"}
-# The real cases that there may be, of each group.
-MOST = {"bug": 8, "clean": 4, "repair": 6, "feature": 4}
+          "feature": "research", "flawed": "design-review",
+          "sound": "design-review"}
+# The real cases that there may be, of each group. Few designs: each costs
+# much more to read than a change.
+MOST = {"bug": 8, "clean": 4, "repair": 6, "feature": 4, "flawed": 2,
+        "sound": 1}
 # How many a week may replace once there are as many.
-RENEWED = {"bug": 2, "clean": 1, "repair": 2, "feature": 1}
+RENEWED = {"bug": 2, "clean": 1, "repair": 2, "feature": 1, "flawed": 1,
+           "sound": 1}
 # More are looked for, since some leads prove to be none.
-SPARE = {"bug": 4, "clean": 1, "repair": 3, "feature": 2}
+SPARE = {"bug": 4, "clean": 1, "repair": 3, "feature": 2, "flawed": 1,
+         "sound": 1}
 # Fewer changed lines ask nothing of a reviewer, and more cost too much to
 # read in every evaluation.
 SIZE = 8, 1200
@@ -381,6 +394,12 @@ def real_tasks():
             for path in sorted(home.glob("real-*"))}
 
 
+def tasks_of(agent, root):
+    """{name: task} of what was written for an agent."""
+    return (eval_designs.designs(Path(root) / agent)
+            if agent == "design-review" else hidden.tasks_of(agent, root))
+
+
 def group(task):
     return GROUPS[task["source"]["kind"]]
 
@@ -393,9 +412,11 @@ def name_of(number, kind):
 
 def real(agent, name, task):
     """Whether a real task still is its pull request's: a review task's
-    change.diff is its change, and an edit task's plant takes back what it
-    did (undoes)."""
+    change.diff is its change, an edit task's plant takes back what it did
+    (undoes), and a design is its document."""
     source = task["source"]
+    if agent == "design-review":
+        return eval_designs.real(name, task, HOMES[agent])
     if agent == "review":
         return (HOMES[agent] / name / "change.diff").read_bytes() == diff_of(
             task["base"], source["head"]).encode()
@@ -405,12 +426,16 @@ def real(agent, name, task):
 
 def standing(later):
     """The real tasks whose answer stands, as real_tasks() has them, and
-    {the others: the commits that corrected their change}, from
-    corrections(). Those are clean ones: a defect may have shown in them
-    after all."""
-    tasks = real_tasks()
-    gone = {key: later[task["source"]["pr"]] for key, task in tasks.items()
-            if group(task) == "clean" and task["source"]["pr"] in later}
+    {the others: the commits that corrected them}, from corrections().
+    Those are clean changes and sound designs: a defect may have shown in
+    them after all."""
+    tasks, gone = real_tasks(), {}
+    for key, task in tasks.items():
+        since = {"clean": lambda task=task: later.get(task["source"]["pr"]),
+                 "sound": lambda task=task: eval_designs.corrections(
+                     task["path"], task["document"])}.get(group(task))
+        if since and (commits := since()):
+            gone[key] = commits
     return {key: task for key, task in tasks.items() if key not in gone}, gone
 
 
@@ -438,20 +463,34 @@ def candidates(rest, since, now):
     tasks, _ = standing(everything)
     room = {one: count + SPARE[one] for one, count in wanted(tasks).items()}
     found = {kind: [] for kind in GROUPS}
+    # Those that were made by hand from a real design too.
+    have = {*tasks} | {("design-review", name_of(task["source"]["pr"],
+                                                 task["source"]["kind"]))
+                       for task in eval_designs.designs(
+                           HOMES["design-review"]).values()
+                       if "source" in task}
     pulls = {pull["number"]: pull for pull in merged(rest, now - 3 * FIRST)}
 
     def known(number, kind):
-        return (AGENTS[GROUPS[kind]], name_of(number, kind)) in tasks
+        return (AGENTS[GROUPS[kind]], name_of(number, kind)) in have
 
-    def add(number, case):
-        if case and not known(number, case[0]["kind"]):
-            found[case[0]["kind"]].append((pulls[number], *case))
+    def add(pull, case):
+        if case and not known(pull["number"], case[0]["kind"]):
+            found[case[0]["kind"]].append((pull, *case))
+    # No other agent reviews or fixes one.
+    of_designs = [pulls.pop(number) for number in list(pulls)
+                  if eval_designs.is_design(pulls[number])]
+    for pull in of_designs:
+        for case in eval_designs.cases(
+                pull, since, now, SETTLED,
+                lambda pull=pull: reviewed(rest, pull, now)):
+            add(pull, case)
     for number in sorted(corrections(since), reverse=True):
         if number in pulls and not known(number, "missed"):
-            add(number, missed(pulls[number], everything[number]))
+            add(pulls[number], missed(pulls[number], everything[number]))
     for number, case in features(since).items():
         if number in pulls:
-            add(number, case)
+            add(pulls[number], case)
     for number, pull in pulls.items():
         at = review_step.parse_time(pull["merged_at"])
         # An older one can only be a clean case still.
@@ -467,13 +506,13 @@ def candidates(rest, since, now):
         if not rounds:
             continue
         if at >= since:
-            add(number, repair(pull, *rounds))
+            add(pull, repair(pull, *rounds))
         if number in everything:
             continue
         if at >= since and (case := caught(*rounds)):
-            add(number, case)
+            add(pull, case)
         elif at < now - SETTLED:
-            add(number, clean(pull, rounds[0]))
+            add(pull, clean(pull, rounds[0]))
     found["repair"].sort(key=lambda row: row[1]["severity"])
     kept = []
     for pull, case, evidence in filter(None, itertools.chain(
@@ -500,7 +539,8 @@ def find(arguments):
         agent = AGENTS[GROUPS[case["kind"]]]
         folder = into / agent / name_of(pull["number"], case["kind"])
         folder.mkdir(parents=True)
-        (folder / "change.diff").write_text(case["diff"])
+        (folder / (eval_designs.TEXT if agent == "design-review" else
+                   "change.diff")).write_text(case["diff"])
         (folder / "evidence.md").write_text(evidence + "\n")
         (folder / "candidate.json").write_text(json.dumps({
             "base": case["base"], "title": pull["title"],
@@ -509,8 +549,8 @@ def find(arguments):
                 if agent == "review" else {}) | {
             "source": {"pr": pull["number"], "kind": case["kind"],
                        "head": case["head"], "found": f"{now:%Y-%m-%d}"} | (
-                {"before": case["before"]} if "before" in case else {})},
-            indent=1) + "\n")
+                {"before": case["before"]} if "before" in case else {})} |
+            case.get("more", {}), indent=1) + "\n")
     # Also when there is none: the artifact with it is how the next run
     # knows of this one.
     (into / "looked.json").write_text(json.dumps(
@@ -527,7 +567,7 @@ BRIEF = """\
 Write the answers of $count evaluation tasks for this repository's `$name`
 agent. Each comes from $what, in a folder `$candidates/$agent/<name>/`:
 
-- `change.diff`: $diff
+- `$file`: $diff
 - `candidate.json`: the commit `base`, the pull request's `title` and
   `body`, and where it came from (`source`).
 - `evidence.md`: how we know the answer. It holds what people and agents
@@ -593,6 +633,29 @@ what it changed in the server, without its tests. `base` holds
   no use apart. `brief` asks for it as an issue would, with the replies that
   a client has to get. Tell what is out of scope if the original does more.
 """ + PLANTED % "command added"),
+    "design-review": ("a real design of this repository", """\
+the document, as its first review read it or as it was
+  merged. Copy it into the task. `candidate.json` also has its `path` and
+  `points`: the label and severity of each flaw that is known.""", """\
+- **The answer is given.** Write one flaw for each of `points`, with its
+  label as `point`. `evidence.md` says what each was about and what its
+  author answered or corrected. Without points the design is sound, and
+  `flaws` is [].
+- **Show it first.** For each flaw see with a command, in the repository at
+  `base` or in what it is compared with, that the document is wrong as the
+  point says. Leave a flaw out when you cannot, when its correction only
+  changed the wording, or when nobody who has the document and the
+  repository could find it. Leave the candidate out when no must-fix flaw is
+  left. For a sound one, look for a real must-fix flaw, and leave it out
+  when you find one.
+- **The title and the body give nothing away.** They are as they stand on
+  GitHub today, so they may tell of a flaw, its correction or a review: cut
+  that out. Change nothing else.
+- **Never touch the document.** It is measured as it was.
+- **`same` and `other` decide whether the judge can be believed.** `same`
+  names the flaw in other words than `about`, as another reviewer would,
+  perhaps by a consequence. `other` is a true point on the same part of the
+  document whose correction would leave the flaw in place."""),
 }
 
 
@@ -602,9 +665,10 @@ def brief(arguments):
     what, diff, rules = WHAT[agent]
     count = len(list((Path(arguments.candidates) / agent).glob(
         "*/candidate.json")))
+    file = eval_designs.TEXT if agent == "design-review" else "change.diff"
     hidden.output("text", write.string.Template(BRIEF).substitute(
         count=count, candidates=arguments.candidates, agent=agent,
-        name=hidden.AGENTS[agent], what=what, diff=diff, rules=rules,
+        name=write.NAMES[agent], what=what, file=file, diff=diff, rules=rules,
         format=write.FORMATS[agent]) + write.begun(agent, arguments.new))
     hidden.output("schema", json.dumps(write.WRITTEN,
                                        separators=(",", ":")))
@@ -640,6 +704,8 @@ def undoes(task, diff):
 def restored(agent, path, candidate):
     """Puts back what was not the writer's in one task. Returns why it
     cannot count, or ""."""
+    if agent == "design-review":
+        return eval_designs.restored(path, candidate)
     known = hidden.read(candidate / "candidate.json")
     file = path / "task.json" if agent == "review" else path
     task = hidden.read(file)
@@ -691,13 +757,16 @@ KINDS = {"missed": "a defect that reached main",
          "caught": "a defect that its review found",
          "clean": "no serious defect",
          "repair": "a point that was fixed",
-         "feature": "a command that it added"}
+         "feature": "a command that it added",
+         "reviewed": "the flaws that its first review found",
+         "corrected": "flaws that were corrected after the merge",
+         "agreed": "a design without a known flaw"}
 
 
 def body(new, replaced, corrected):
     """The pull request's text. A model wrote the sentences."""
     rows = "\n".join(
-        f"| {hidden.AGENTS[agent]} | `{name}` | #{task['source']['pr']} | "
+        f"| {write.NAMES[agent]} | `{name}` | #{task['source']['pr']} | "
         f"{KINDS[task['source']['kind']]} | "
         f"{eval_change.plain(task['about']).replace('|', '/')} |"
         for (agent, name), task in new.items())
@@ -705,7 +774,7 @@ def body(new, replaced, corrected):
         "\n\n**Replaced**, as the oldest of their kind: " + ", ".join(
             f"`{name}`" for _, name in replaced) + ".")
     dropped += "" if not corrected else (
-        "\n\n**No longer clean**, since main has corrected the change: " +
+        "\n\n**No longer clean**, since main has corrected it: " +
         ", ".join(f"`{name}` (by {', '.join(one[:7] for one in later)})"
                   for (_, name), later in corrected.items()) + ".")
     return f"""\
@@ -731,15 +800,15 @@ def keep(arguments):
     have, corrected = standing(corrections(now - 3 * FIRST))
     room = wanted(have)
     for agent in HOMES:
-        tasks = hidden.tasks_of(agent, root)
+        tasks = tasks_of(agent, root)
         held.update(((agent, name), task) for name, task in tasks.items())
         proven.update(((agent, name), tasks[name]) for name in write.believed(
             Path(arguments.answers) / agent, tasks))
     new, replaced = {}, []
     for one, most in MOST.items():
         first = sorted((key for key in proven if group(proven[key]) == one),
-                       key=lambda key: proven[key]["source"]["kind"] !=
-                       "missed")[:room[one]]
+                       key=lambda key: proven[key]["source"]["kind"] not in
+                       ("missed", "corrected"))[:room[one]]
         new.update((key, proven[key]) for key in first)
         old = sorted((key for key in have if group(have[key]) == one),
                      key=lambda key: (have[key]["source"]["found"], key))
