@@ -637,3 +637,6 @@
 - 2026-12-29 · #279 · needs_owner on a research step posts no notice: the notice step runs only in the review loop, on a pull request · found by reading automation.yml, not changed
 - 2026-12-29 · #279 · LGTM at 8e5e729 in round 3: round 2's three points verified, 1,070 engine tests pass, 7 of 8 broken rules caught by a test · none
 - 2026-12-29 · #279 · no test covers coordinator.tries with a log line whose `asked` spells the design another way or is missing (the code handles both through owed.hint_of) · nit
+- 2026-12-29 · #278 · LGTM on 3f9caf9 in round 2 of 3: points 1.1 to 1.3 verified, nothing new · 70 of 70 AofTest and ServerTest tests, 6 of 6 undone parts caught by the tests
+- 2026-12-29 · #278 · a sync that failed with `always` before a rewrite was missed and the client got +OK (BGREWRITEAOF on main too); now remembered, so the server stops · must-fix, fixed in 3f9caf9
+- 2026-12-29 · #278 · benchmark pass, no targets: p99 of SADD (collections, pipeline 16) on Linux x86_64 is listed as a gain but is noise · -56.40% with A/A -52.57%, band 39.0%, 342 rows
