@@ -1112,8 +1112,8 @@ def notes_section(ledger, rejected, lines=60, limit=NOTES_LIMIT):
 def improve_notes(ledger, track, lines=30):
     """The ledger lines earlier improvement turns left, so that the improve
     agent does not check a cause again. A turn for ideas also gets how far
-    each page was read, however long ago, and the last posts that were tried
-    or turned down."""
+    each page was read, however long ago, and the last posts that were tried,
+    left for a later turn or turned down."""
     ours = [line for line in ledger.splitlines()
             if line.startswith("- ") and " · improve · " in line]
     # The last line for a page stands for it.
@@ -2168,15 +2168,18 @@ def plan_second(steps, first_step, first, *, kind, env, log, now):
     return second, step
 
 
-def opened_key(rest, plan_, repository=REPOSITORY):
+def opened_key(rest, plan_, report=None, repository=REPOSITORY):
     """For new work (implement, upgrade, improve): "opened #N" once a pull
     request from the run's branch exists, else the plan's key, so Record sees
     progress though, with room for another auto/ pull request, the same
-    step may still be due. A turn for ideas may have opened only the one for
-    the improve agent's own definition. None when GitHub cannot say."""
+    step may still be due. A turn for ideas may open only the one for the
+    improve agent's own definition. That one counts when the report says the
+    turn is `done`: it can come first, so a turn that was cut off after it
+    has its changes still to do. None when GitHub cannot say."""
     owner = repository.split("/")[0]
     branches = [plan_["branch"]]
-    if plan_.get("track") == improve_step.IDEAS:
+    if (plan_.get("track") == improve_step.IDEAS and
+            (report or {}).get("done") is True):
         branches.append(improve_step.own_branch(plan_["branch"]))
     for branch in branches:
         try:
@@ -2786,7 +2789,7 @@ def command_record(arguments):
     after_decision, after_key = None, None
     if ran and plan_.get("loop") in owed.WORKFLOWS:
         # New work ends at handoff. Do not plan a review or dispatch a fix.
-        after_key = opened_key(Rest(), plan_)
+        after_key = opened_key(Rest(), plan_, report)
     elif ran and plan_["action"] == "settle":
         try:
             after_key = ("settled" if improve_evals.settled(Rest(), plan_)

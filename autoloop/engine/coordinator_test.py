@@ -214,8 +214,13 @@ class HelpersTest(unittest.TestCase):
         pages = coordinator.improve_step.GUIDANCE
         read = [f"2026-12-13 · improve · read · {url} · to 2026-12-{day}"
                 for day in (10, 12) for url in pages]
-        posts = [f"2026-12-13 · improve · post · https://x/{number} · no"
-                 for number in range(45)]
+        # A line is cut at its end, so what it leaves for the next turn
+        # stands at its start.
+        left = ("2026-12-13 · improve · post · https://x/y · "
+                "left for next week: ")
+        posts = [left + "a rule " * 90] + [
+            f"2026-12-13 · improve · post · https://x/{number} · no"
+            for number in range(44)]
         models = "2026-12-13 · improve · models · nothing newer"
         # Wherever the agent put them in the report.
         for ledger in (posts + read + [models], [models] + read + posts):
@@ -226,6 +231,7 @@ class HelpersTest(unittest.TestCase):
                 "".join(f"- {line}\n" for line in lines), "ideas")
             for line in read[len(pages):]:
                 self.assertEqual(text.count(f"- {line}"), 1)
+            self.assertIn(f"- {left}a rule", text)
         self.assertIn(models, text)
         # As the agent's definition has it write them.
         definition = coordinator.agent_definition("auto-improve")
@@ -1727,19 +1733,33 @@ class ImproveTest(unittest.TestCase):
         rest.get.side_effect = lambda path: [
             {"number": number} for branch, number in opened.items()
             if f":{branch}&" in path]
-        report = {"done": True, "summary": "one idea", "pr": 241,
-                  "ledger": ["a line"]}
+        done = {"done": True, "summary": "one idea", "pr": 241,
+                "ledger": ["a line"]}
 
-        def outcome(plan_):
-            key = coordinator.opened_key(rest, plan_)
-            return key, coordinator.classify(plan_, "success", False, key,
-                                             report=report)
+        def outcome(plan_, result="success", report=done, **ending):
+            key = coordinator.opened_key(rest, plan_, report)
+            return key, coordinator.classify(plan_, result, False, key,
+                                             report=report, **ending)
+        # It may open that one first, so a turn that was cut off after it
+        # is not over: GitHub refused the other push, the job ended without
+        # a report, or it ran out of time.
+        cut_off = (("success", dict(done, done=False), {"refused": True},
+                    "refused"),
+                   ("failure", {}, {}, "failure"),
+                   ("cancelled", {}, {}, "cancelled"))
         self.assertEqual(outcome(plan_), (plan_["key"], "no-progress"))
         opened["improve-own/2026-12-13-42"] = 241
         self.assertEqual(outcome(plan_), ("opened #241", "success"))
-        # The one with the turn's changes comes first.
+        for result, report, ending, expected in cut_off:
+            self.assertEqual(outcome(plan_, result, report, **ending),
+                             (plan_["key"], expected))
+            self.assertIn(expected, coordinator.RETRIED)
+        # The one with the turn's changes comes first, however it ended.
         opened[plan_["branch"]] = 240
-        self.assertEqual(outcome(plan_), ("opened #240", "success"))
+        for result, report, ending, _ in (("success", done, {}, None),
+                                          *cut_off):
+            self.assertEqual(outcome(plan_, result, report, **ending),
+                             ("opened #240", "success"))
         # A turn for fixes has no such pull request.
         rest.get.reset_mock()
         self.assertEqual(outcome(self.plan())[1], "no-progress")
@@ -3248,7 +3268,7 @@ class CommandsTest(unittest.TestCase):
                                         return_value="opened #240") as opened:
             line, _ = self.record(plan_, IMPLEMENT, AGENT_RESULT="success",
                                   REPORT=json.dumps(report))
-        opened.assert_called_once()
+        opened.assert_called_once_with(unittest.mock.ANY, plan_, report)
         self.assertEqual((line["action"], line["outcome"]),
                          ("improve", "success"))
         with unittest.mock.patch.object(coordinator, "opened_key",

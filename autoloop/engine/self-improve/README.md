@@ -44,7 +44,8 @@ The hidden check's answer waits for the next wake.
   with it.
 - **Posts:** the two companies' newest posts and guides on agents
   (`improve_step.GUIDANCE`), each change citing its post. The ledger keeps
-  how far each page was read, so the next turn starts there.
+  how far each page was read, so the next turn starts there. It takes first
+  what fitted but had no room, and what no evaluation judged.
 - **Models:** a newer Claude model, by changing [models.json](../models.json).
 - **Real runs:** the next turns check each merged one's causes against
   the runs since its merge whose agent did its work: `held`, `recurred`

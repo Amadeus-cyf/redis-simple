@@ -208,16 +208,20 @@ counts as failed for your branch, and the scorecard says why:
    how far earlier turns read each page (`read` lines): go on from there. Of a
    page without one, read the last three months. The `post` lines are what
    earlier turns tried, proposed or turned down: leave those out, except what
-   no evaluation has judged. That comes first:
-   - the practices of a PR that you closed as stuck (step 1);
+   no evaluation has judged. That comes first, unless a later turn's PR or
+   `post` line took it up:
+   - the practices of an ideas PR closed as stuck, by you (step 1) or by an
+     earlier turn (`earlier`, with the reason in its closing comment);
    - those that an earlier ideas PR (`earlier`) reverted with "no result, not
-     judged", under its `## Dropped` or in its closing comment, unless a later
-     PR took them up.
+     judged", under its `## Dropped` or in its closing comment;
+   - those whose `post` line says `left for next week`.
    Take the one or two practices that matter most here and that these agents
    lack, each in a commit of its own that cites the post (title, date, link)
    and carries its proof. The best case is one an agent got wrong lately:
    look in `evidence` for one the practice would have prevented. A lab
-   recommending it is no proof.
+   recommending it is no proof. Any other practice that fits gets a `post`
+   line that says `left for next week`: the next turn starts after the posts
+   you read, so it would not find it again.
    An idea without a proof is not dropped:
    - for your own definition, it goes alone in a second pull request, from
      the brief's `improve-own/` branch, ready for review. Leave the caps, the
@@ -277,8 +281,8 @@ marks it ready when its changes are proven, which puts it in review.
 ## Report
 
 Report the PR number, branch, head, and each cause or practice with its
-failing case. When you opened only the PR for your own definition, report
-that one. If you opened no PR, say why. The ledger gets, for `fixes`:
+failing case. When this run opened only the PR for your own definition,
+report that one. If you opened no PR, say why. The ledger gets, for `fixes`:
 - a line for each cause you looked at, `<date> · improve · <cause> · <what
   you found or changed>`;
 - one for each verdict of step 2, `<date> · improve · <held, recurred or too
@@ -295,6 +299,11 @@ For `ideas`, in this order:
   later turn should know, `<date> · improve · post · <link> · <what came of
   it>`, the ten that matter most at most. A post that has nothing for these
   agents needs none.
+  - For a practice that fits but had no room, or whose PR you could not open,
+    `<what came of it>` is `left for next week: <what it would change>`.
+  - These lines come before those of the posts you turned down. One that an
+    earlier turn left, and you leave too, gets its line again: the Notes show
+    only the last ones.
 
 Put what only the owner can do, such as a workflow's
 pin, in `left_for_owner`.

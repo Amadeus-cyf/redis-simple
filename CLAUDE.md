@@ -1067,7 +1067,7 @@ Before committing, run the relevant build and tests.
   their causes a verdict from the runs: held, recurred (a cause again,
   first in line), or too early. When nothing is left to change, the turn
   completes as `rejected` with a
-  ledger line per cause and per verdict, or per post read and one for the
+  ledger line per cause and per verdict, or per page read and one for the
   models, which the next turn's brief carries. An improve pull
   request changes only `.claude/agents/`, `autoloop/`,
   `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
