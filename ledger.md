@@ -661,3 +661,5 @@
 - 2026-12-30 · #284 · LGTM at 897e048 in round 2 of 7; all seven points of round 1 verified · 31 cases found again, 348 real hunks and 219 whole files accepted by the plant check, 12 of 13 seeded mistakes caught
 - 2026-12-30 · #284 · eval_cases.py restored() does not catch OSError: a plant naming a folder and a file in it fails the vet job for all three agents · nit
 - 2026-12-30 · #284 · no test covers `count > 0` in eval_cases.py undoes(), so a plant of blank lines only is refused but untested · nit
+- 2026-12-30 · #286 · LGTM at 2562714 in the first review: hidden check's token renamed to ERUKV_STATUS_TOKEN, old name still accepted · 0 must-fix, 0 should-fix, 1 nit; 1,230 tests pass
+- 2026-12-30 · #286 · eval_hidden_test.py:1284 does not notice a status token in hidden-check.yml's workflow-level env · nit; 4 of 5 planted breaks caught
