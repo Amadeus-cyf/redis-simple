@@ -49,7 +49,7 @@ class Decisions(unittest.TestCase):
         self.run = dict(status="completed", conclusion="success",
                         created_at="2026-12-01T00:00:00Z", head_sha=runs.MAIN)
         self.case.responses[github.BASE + "/actions/workflows/ci.yml/runs"
-                            "?branch=main&event=push&per_page=10"] = {
+                            "?branch=main&per_page=30"] = {
                                 "workflow_runs": [self.run]}
         self.case.responses[github.BASE + "/git/ref/heads/main"] = {
             "object": {"sha": runs.MAIN}}

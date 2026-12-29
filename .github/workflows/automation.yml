@@ -951,6 +951,14 @@ jobs:
         run: |
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/labels/auto-research-retry" --silent ||
             echo "::warning::Could not take auto-research-retry off #${NUMBER}; the next run releases it again"
+      # No agent takes part: the script reads GitHub and decides (merge_phase.py).
+      - name: Merge a phase that the owner approved with its design
+        if: inputs.loop == 'review' && inputs.mode == 'live' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO_MERGE_PHASES: ${{ vars.AUTO_MERGE_PHASES }}
+        run: python3 autoloop/engine/merge_phase.py
       - name: Start the next run
         if: inputs.loop == 'review' && (steps.record.outputs.chain == 'true' || steps.record_2.outputs.chain == 'true') && github.ref == 'refs/heads/main'
         env:

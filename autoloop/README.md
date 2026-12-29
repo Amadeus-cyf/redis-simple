@@ -35,7 +35,9 @@ The engine imports `project.py` and nothing else from `redis/`.
 A weekly improvement with changes of several kinds names each. A PR without a
 tag was opened by hand.
 
-**Only the owner merges.** Research ends when a new PR is ready or the
+**Only the owner merges**, with one exception: the phases of
+[a design they approved](engine/auto-research/README.md#large-features)
+merge by themselves. Research ends when a new PR is ready or the
 experiment ends. A separate run independently decides what needs review.
 
 ```mermaid

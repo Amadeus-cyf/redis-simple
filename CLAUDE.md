@@ -866,7 +866,9 @@ Before committing, run the relevant build and tests.
   LGTM. Merging it approves all of its phases, and `auto-research.md` then
   builds one a pull request (`designs.py`), without another request and
   before the loop's own ideas. CI fails one that changes the approved list of
-  phases, `Needs` or `Speed` (`designs.kept`). A phase that misses its
+  phases, `Needs` or `Speed` (`designs.kept`). `merge_phase.py` merges one at
+  its LGTM with every check passed, then starts `main`'s CI, and nothing else
+  merges without the owner. A phase that misses its
   `Speed` after two more tries opens a correction of the design in place of
   its code.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.

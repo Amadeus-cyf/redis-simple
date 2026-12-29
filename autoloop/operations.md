@@ -170,8 +170,13 @@ access to bypass a blocked publication. The cloud routine is separate.
 
 ## Safeguards
 
-The owner makes merge decisions. Check these boundaries when changing
-an agent, workflow or token. The [routing tests](engine/automation_loops_test.py)
+The owner decides what merges: each PR, or a design with all of its phases,
+which [merge_phase.py](engine/merge_phase.py) then merges at their LGTM. It
+runs in the Record job with that job's token and starts `main`'s CI itself,
+since GitHub starts nothing for such a merge.
+
+Check these boundaries when changing an agent, workflow or token. The
+[routing tests](engine/automation_loops_test.py)
 cover both callers and the agent assignments.
 
 | Practice | Implementation and limits |

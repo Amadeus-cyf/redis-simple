@@ -142,6 +142,10 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              "autoloop/engine/improve_evals.py",
              "autoloop/engine/improve_units.py",
              "autoloop/engine/loop_paths.py",
+             # What the owner's approval of a design covers, and what may
+             # merge without them.
+             "autoloop/engine/designs.py",
+             "autoloop/engine/merge_phase.py",
              "autoloop/engine/models.py",
              "autoloop/engine/restart.py",
              "autoloop/engine/auto-research/owed.py",

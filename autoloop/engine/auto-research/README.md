@@ -5,7 +5,7 @@
 [auto-research.yml](../../../.github/workflows/auto-research.yml) assigns
 one step to [auto-research](../../../.claude/agents/auto-research.md). The agent
 can open one new `auto/` PR. It stops after the handoff or records why
-the experiment ended without a PR. Only the owner merges.
+the experiment ended without a PR. No agent merges.
 
 This guide holds for any project. The guide of
 [the project's folder](../../README.md#at-a-glance) has the rest: what to
@@ -136,7 +136,7 @@ flowchart LR
   O --> P["auto-research builds the next phase and measures its Speed"]
   F -->|approved design has phases left| P
   P --> V["Usual review, CI, benchmark"]
-  V --> M["Owner merges the phase"]
+  V -->|LGTM and every check passed| M["merge_phase.py merges the phase"]
   M --> F
 ```
 
@@ -144,6 +144,12 @@ flowchart LR
   them. Each is due as soon as the one before it is merged and `main`'s CI
   is green, before anything the loop chooses itself. It does not wait for
   [the week's pace](../../operations.md#recovery-and-alerts).
+- **A phase merges by itself** once the review agent's LGTM is on its last
+  commit and every check has passed ([merge_phase.py](../merge_phase.py)).
+  No agent takes part. The owner still merges designs, their corrections and
+  a phase that changes the automation. To stop a phase, comment on it or
+  make it a draft. To merge them all by hand:
+  `gh variable set AUTO_MERGE_PHASES --body off`.
 - **What was approved stays.** CI fails a phase's PR that changes the list
   of phases, their `Needs` or their `Speed`. That takes a correction of the
   design, on its own PR, which the owner approves.
@@ -163,8 +169,8 @@ flowchart LR
   meets the target, or a lower one and why, with the numbers. The design's
   reviewers check it and the owner decides.
 - **One at a time:** one design and one phase open. Performance turns go on
-  in between. A design or phase that waits for the owner uses one of the two
-  open research PRs.
+  in between. One that waits for the owner uses one of the two open research
+  PRs.
 - **A phase closed without merging**, or that two runs in a row left
   without a PR, holds its design until the owner asks for it. An issue
   tells them. Once a correction of the design is merged, the phase is due again.

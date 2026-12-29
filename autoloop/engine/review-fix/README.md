@@ -5,7 +5,8 @@
 [auto-review-fix.yml](../../../.github/workflows/auto-review-fix.yml)
 handles existing PRs and CI failures. It can assign a review and a repair
 on different PRs in one run. The queue never fills an idle slot with new
-research. Only the owner merges.
+research. Only the owner merges, except for
+[the phases of a design they approved](../auto-research/README.md#large-features).
 
 | Agent | Steps | Responsibilities |
 | --- | --- | --- |

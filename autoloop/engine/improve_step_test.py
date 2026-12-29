@@ -28,7 +28,7 @@ BASE = f"repos/{REPOSITORY}"
 MAIN = "c" * 40
 OPEN = f"{BASE}/pulls?state=open"
 CLOSED = f"{BASE}/pulls?state=closed&sort=updated&direction=desc&per_page=100"
-CI = f"{BASE}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10"
+CI = f"{BASE}/actions/workflows/ci.yml/runs?branch=main&per_page=30"
 HEAD = f"{BASE}/git/ref/heads/main"
 with open(os.path.join(coordinator.ROOT, improve_step.GUARDED),
           encoding="utf-8") as file:

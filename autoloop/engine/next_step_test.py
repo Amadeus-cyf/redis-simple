@@ -171,10 +171,26 @@ class NextStepTest(unittest.TestCase):
     def without_pull_request(self):
         self.responses[f"{BASE}/pulls?state=open"] = []
         self.responses[f"{BASE}/actions/workflows/ci.yml/runs"
-                       "?branch=main&event=push&per_page=10"] = {
+                       "?branch=main&per_page=30"] = {
             "workflow_runs": [
                 {"status": "completed", "conclusion": "success",
                  "created_at": "2026-12-01T22:00:00Z", "head_sha": "a" * 40}]}
+
+    def test_mains_ci_is_a_push_s_or_the_one_after_a_phase_s_merge(self):
+        def run(event, day, conclusion="success"):
+            return {"status": "completed", "conclusion": conclusion,
+                    "created_at": f"2026-12-{day}T22:00:00Z", "event": event,
+                    "head_sha": f"{day}" * 20}
+        path = (f"{BASE}/actions/workflows/ci.yml/runs"
+                "?branch=main&per_page=30")
+        for runs, head in (
+                ([run("push", 10), run("workflow_dispatch", 11)], "11" * 20),
+                # A fork may call its branch main.
+                ([run("push", 10), run("pull_request", 11, "failure")],
+                 "10" * 20)):
+            self.responses[path] = {"workflow_runs": runs}
+            self.assertEqual(next_step.main_ci(self.rest(), REPOSITORY)[
+                "head"], head)
 
     def build_code(self):
         self.files().append({"filename": "server/db/db.cpp"})
@@ -264,7 +280,7 @@ class NextStepTest(unittest.TestCase):
         # implementation agent takes while the review agent reviews. Room
         # for new work reads main's CI too (a failure there is the work).
         self.responses[f"{BASE}/actions/workflows/ci.yml/runs?branch=main"
-                       "&event=push&per_page=10"] = {"workflow_runs": []}
+                       "&per_page=30"] = {"workflow_runs": []}
         status, steps, _ = self.run_main("--alternatives", "3",
                                          "--max-auto", "2")
         self.assertEqual(status, 0)
@@ -411,7 +427,7 @@ class NextStepTest(unittest.TestCase):
         self.responses[history("docs-match-tree")] = self.responses[HISTORY]
         # With no auto/ pull request open, main's CI is read too.
         self.responses[f"{BASE}/actions/workflows/ci.yml/runs?branch=main"
-                       "&event=push&per_page=10"] = {"workflow_runs": []}
+                       "&per_page=30"] = {"workflow_runs": []}
 
     def test_rounds_grow_with_the_size(self):
         # Two rounds are used, so a third is left at every size.
@@ -1474,7 +1490,7 @@ class NextStepTest(unittest.TestCase):
         self.reviews().clear()
         self.responses[f"{BASE}/pulls/123/comments"].clear()
         self.responses[f"{BASE}/actions/workflows/ci.yml/runs"
-                       "?branch=main&event=push&per_page=10"] = {
+                       "?branch=main&per_page=30"] = {
             "workflow_runs": []}
 
     def decide_review(self, **options):
@@ -2323,7 +2339,7 @@ class NextStepTest(unittest.TestCase):
     def test_without_a_pull_request(self):
         self.responses[f"{BASE}/pulls?state=open"] = []
         main_runs = f"{BASE}/actions/workflows/ci.yml/runs" \
-            "?branch=main&event=push&per_page=10"
+            "?branch=main&per_page=30"
         newer = {"status": "completed", "conclusion": "cancelled",
                  "created_at": "2026-12-01T23:00:00Z", "head_sha": "b" * 40}
         older = {"status": "completed", "conclusion": "success",

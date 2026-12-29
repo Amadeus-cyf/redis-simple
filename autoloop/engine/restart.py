@@ -12,6 +12,9 @@ reset. Record asks this script for the next run instead:
   later  while the quota makes a step wait: starts resume.yml, which sleeps
          until then and starts the loop. One waits for each loop, and
          another time replaces it (resume.yml's concurrency group).
+  main-ci  at the end of a ci run of main that merge_phase.py started: the
+         end of such a run wakes nothing, so a minute later, when GitHub
+         calls the run finished, both loops start.
   wait   resume.yml's own command. A GitHub job ends after six hours, so it
          sleeps at most LONGEST. When the quota is still away then, the run
          it starts holds its step, and its Record asks for the next wait.
@@ -25,6 +28,7 @@ ends without a start. The loops find what is due on GitHub and in the run log
 Usage:
   restart.py now --plan FILE
   restart.py later --plan FILE --until SECONDS
+  restart.py main-ci
   restart.py wait --until SECONDS --loop LOOP
 """
 
@@ -91,6 +95,7 @@ def gh(arguments):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("main-ci")
     for name in ("now", "later", "wait"):
         command = commands.add_parser(name)
         if name == "wait":
@@ -108,6 +113,15 @@ def main(argv=None):
               f"run sleeps for {pause / 60:.0f} minutes of that.", flush=True)
         time.sleep(pause)
         gh(start(arguments.loop))
+        return 0
+    if arguments.command == "main-ci":
+        from coordinator import REPOSITORY
+        for loop in LOOPS:
+            # It takes the place of a wait for the quota. The run it starts
+            # asks for that one again when it still has to wait.
+            wanted = later(Rest(), REPOSITORY, loop, time.time())
+            if wanted:
+                gh(wanted)
         return 0
     plan = json.loads(Path(arguments.plan).read_text())
     # Without a loop of its own, a plan is the review loop's to go on with.

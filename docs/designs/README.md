@@ -20,8 +20,8 @@ approved: its phases may be built, one pull request each.
    longer close the design.
 4. The research agent builds the first phase whose needs are built. That
    pull request also sets the phase's `Status` to `built`, so the document
-   always says how far `main` is. The usual reviews, CI and benchmark apply,
-   and the owner merges each phase.
+   always says how far `main` is. The usual reviews, CI and benchmark apply.
+   A phase that passes them all merges by itself, and the next one starts.
 
 The feature itself has to be fast, not only harmless to who does not use it.
 `Performance` gives each hot path's measured cost and a target against the
