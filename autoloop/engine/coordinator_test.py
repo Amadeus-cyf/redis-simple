@@ -76,24 +76,25 @@ class RunKindTest(unittest.TestCase):
 
         def turn(**fields):
             return record(SUNDAY_0107, **dict({
-                "loop": "research", "kind": "scheduled"}, **fields))
+                "loop": "research", "kind": "scheduled",
+                "agent": "auto-research"}, **fields))
         waits = [turn(outcome="usage-limit"), turn(outcome="refused"),
                  turn(outcome="unfinished"),
-                 turn(outcome="quota-wait"),
-                 turn(outcome="none", quota_wait=True)]
+                 turn(outcome="quota-wait", agent=None),
+                 # plan() held it, as at the day's failure limit.
+                 turn(outcome="none", agent=None),
+                 turn(outcome="decide-error", agent=None)]
         for line in waits:
             self.assertEqual(kind(turn(time="2026-12-10T00:00:00+00:00"), line),
                              "scheduled", line)
             # A later run took it, or the review loop ran since.
             self.assertEqual(kind(line, turn()), "hourly", line)
             self.assertEqual(kind(line, turn(
-                outcome="none", research_wait=True)), "scheduled", line)
+                outcome="none", agent=None)), "scheduled", line)
             self.assertEqual(kind(line, record(
                 MONDAY_1500, loop="review")), "scheduled", line)
         # Sunday passed without a run that could start it.
         self.assertEqual(kind(), "scheduled")
-        self.assertEqual(kind(turn(outcome="none", research_wait=True)),
-                         "scheduled")
         # A design or a phase is no turn of the schedule.
         self.assertEqual(kind(turn(asked="design:pub-sub")), "scheduled")
         self.assertEqual(kind(turn(asked="improve")), "hourly")
@@ -114,7 +115,7 @@ class RunKindTest(unittest.TestCase):
 
     def test_a_turn_that_was_taken_is_not_due_before_the_next_day(self):
         taken = [record(SUNDAY_0107 - datetime.timedelta(days=3),
-                        kind="scheduled")]
+                        kind="scheduled", agent="auto-research")]
         for now, kind in ((SUNDAY_0030, "hourly"),
                           (SUNDAY_0107, "scheduled")):
             self.assertEqual(coordinator.run_kind(
@@ -122,18 +123,21 @@ class RunKindTest(unittest.TestCase):
 
     def test_the_scheduled_run_happens_once_unless_it_failed(self):
         later = SUNDAY_0107 + datetime.timedelta(hours=1)
-        done = [record(SUNDAY_0107, kind="scheduled", outcome="success")]
+        done = [record(SUNDAY_0107, kind="scheduled", outcome="success",
+                       agent="auto-research")]
         self.assertEqual(
             coordinator.run_kind(later, "schedule", "auto", done), "hourly")
-        for outcome in ("usage-limit", "failure", "decide-error"):
-            failed = [record(SUNDAY_0107, kind="scheduled", outcome=outcome)]
+        for outcome in ("usage-limit", "failure", "skipped"):
+            failed = [record(SUNDAY_0107, kind="scheduled", outcome=outcome,
+                             agent="auto-research")]
             self.assertEqual(
                 coordinator.run_kind(later, "schedule", "auto", failed),
                 "scheduled", outcome)
 
     def test_dry_run_counts_as_the_days_scheduled_run(self):
         later = SUNDAY_0107 + datetime.timedelta(hours=1)
-        done = [record(SUNDAY_0107, kind="scheduled", outcome="dry-run")]
+        done = [record(SUNDAY_0107, kind="scheduled", outcome="dry-run",
+                       agent="auto-research")]
         self.assertEqual(
             coordinator.run_kind(later, "schedule", "auto", done), "hourly")
 
@@ -3047,14 +3051,14 @@ class OwedTest(unittest.TestCase):
         self.cmd.designs.side_effect = lambda step, log, now, asked: [
             dict(step, phase=PHASE) if asked else step]
 
-    def wake(self, step=IMPLEMENT, log=None, **environment):
+    def wake(self, step=IMPLEMENT, log=None, now=MONDAY_1500, **environment):
         self.cmd.write("state/runs.jsonl", "".join(
             json.dumps(line) + "\n"
             for line in (self.done if log is None else log)))
         with unittest.mock.patch.dict(os.environ, {
                 "AUTOMATION_LOOP": "research", "EVENT": "workflow_run",
                 **environment}):
-            plan_, _ = self.cmd.decide(step)
+            plan_, _ = self.cmd.decide(step, now=now)
         return plan_
 
     def line(self, plan_, outcome):
@@ -3099,13 +3103,85 @@ class OwedTest(unittest.TestCase):
                 return coordinator.research_turns(
                     {"event": "schedule", "requested": "auto", "hint": ""},
                     log, MONDAY_1500)[0]
+            # The phase that is next is the one asked for by another name.
             self.assertEqual(turns([stopped]), [
-                "design:cluster", "design:pub/sub", "", "improve",
-                "design:pub-sub"])
-            self.assertEqual(turns(self.done), [
-                "design:pub/sub", "", "design:pub-sub"])
-            os.environ["AUTO_IMPROVE"] = "off"
-            self.assertNotIn("improve", turns([]))
+                "design:cluster", "design:pub/sub", "", "improve"])
+            coordinator.owed.requests.return_value = [""]
+            self.assertEqual(turns([stopped]), [
+                "design:cluster", "", "improve", "design:pub-sub"])
+            self.assertEqual(turns(self.done), ["", "design:pub-sub"])
+
+    def test_a_turn_that_a_limit_held_back_is_taken_the_next_day(self):
+        # Three agents of the review loop failed early on Tuesday, so no
+        # agent starts again that day.
+        tuesday = MONDAY_1500.replace(hour=17)     # Tuesday 02:00 in Tokyo
+        log = [*self.done, *[record(
+            tuesday - datetime.timedelta(minutes=minutes), loop="review",
+            action="fix", pr=number, agent="auto-fix", outcome="failure")
+            for number, minutes in ((301, 50), (302, 40), (303, 30))]]
+        held = self.wake(log=log, now=tuesday)
+        self.assertIsNone(held["agent"])
+        self.assertIn("3 agents failed or made no progress today",
+                      held["why"])
+        plan_ = self.wake(log=[*log, self.line(held, "none")],
+                          now=tuesday + datetime.timedelta(days=1))
+        self.assertEqual((plan_["kind"], plan_["action"], plan_["agent"]),
+                         ("scheduled", "implement", "auto-research"))
+
+    def test_the_owners_switch_stops_the_improvements_they_asked_for(self):
+        self.cmd.improve.return_value = (IMPROVE, IMPROVE["reason"])
+        asks = {"EVENT": "workflow_dispatch", "KIND": "scheduled",
+                "HINT": "improve"}
+        stopped = record(MONDAY_1500, loop="research", action="improve",
+                         agent="auto-improve", outcome="unfinished")
+        coordinator.owed.requests.return_value = ["improve"]
+        for log, environment in ((self.done, asks), (self.done, {}),
+                                 ([*self.done, stopped], {})):
+            self.assertEqual(self.wake(log=log, **environment)["agent"],
+                             "auto-improve")
+            plan_ = self.wake(log=log, AUTO_IMPROVE="off", **environment)
+            # A dispatch's turn is research's. A wake has nothing else to do.
+            self.assertEqual(plan_["agent"],
+                             "auto-research" if environment else None)
+            self.assertEqual((plan_["hint"], plan_["improve_why"]),
+                             ("", "off (the AUTO_IMPROVE variable)"))
+        with unittest.mock.patch.dict(os.environ, {"AUTO_IMPROVE": "off"}):
+            self.assertEqual(coordinator.research_turns(
+                {"event": "schedule", "requested": "auto", "hint": ""}, [],
+                MONDAY_1500)[0], [""])
+
+    def test_one_that_three_agents_left_holds_up_no_other(self):
+        self.cmd.improve.return_value = (IMPROVE, IMPROVE["reason"])
+        coordinator.owed.requests.return_value = ["improve"]
+        lost = self.line(self.wake(), "failure")
+        self.assertEqual(lost["action"], "improve")
+        days = [dict(lost, time=(MONDAY_1500 - datetime.timedelta(
+            days=number)).isoformat()) for number in (3, 2, 1)]
+        taken = self.done[1:]
+        # Two tries leave it one.
+        self.assertEqual(self.wake(log=[*taken, *days[1:]])["agent"],
+                         "auto-improve")
+        plan_ = self.wake(log=days)
+        self.assertEqual((plan_["agent"], plan_["hint"]),
+                         ("auto-research", ""))
+        self.assertEqual(plan_["improve_why"],
+                         "3 agents left it where it was")
+        # With nothing else to do, it goes to the owner as any step does.
+        plan_ = self.wake(log=[*days, *taken])
+        self.assertEqual((plan_["agent"], plan_["needs_owner"]),
+                         (None, True))
+        self.assertIn("3 agents left this step where it was", plan_["why"])
+
+    def test_a_run_that_starts_nothing_says_why_for_each(self):
+        coordinator.owed.requests.return_value = ["design:pub/sub"]
+        self.cmd.improve.return_value = (None, "#240 is still open")
+        plan_ = self.wake(self.RED, log=[])
+        self.assertEqual(plan_["reason"],
+                         "design:pub/sub, a turn: waiting for green CI on "
+                         "main; improve: #240 is still open")
+        self.assertIn(plan_["reason"], plan_["why"])
+        # What the run is logged for is the most urgent one.
+        self.assertEqual(self.line(plan_, "none")["asked"], "design:pub/sub")
 
     def test_one_that_cannot_start_holds_up_no_other(self):
         # The improvement's pull request of last week is still open.
@@ -3145,12 +3221,13 @@ class OwedTest(unittest.TestCase):
         self.assertIsNone(self.wake()["agent"])
 
     def test_the_owner_is_told_of_a_design_that_waits_for_them(self):
+        held = ["pub-sub: its phase 2 was closed", "cluster: 2 runs"]
         coordinator.design_state.return_value = {
-            "held": True, "waits": "pub-sub: its phase 2 was closed"}
+            "held": held, "waits": "; ".join(held)}
         plan_ = self.wake()
-        self.assertIn("no research turn due; designs: pub-sub: its phase 2",
-                      plan_["why"])
-        self.assertIn("waits_for_owner=pub-sub: its phase 2 was closed\n",
+        self.assertIn("no research turn due; designs: pub-sub: its phase 2 "
+                      "was closed; cluster: 2 runs", plan_["why"])
+        self.assertIn(f"waits_for_owner={'; '.join(held)}\n",
                       self.cmd.outputs())
         coordinator.design_state.return_value = {"waits": "one is open"}
         self.assertNotIn("waits_for_owner", self.wake())

@@ -3,24 +3,25 @@
 what its pull request may not change.
 
 Once a week the research loop can spend its turn on the automation
-itself. On Sunday's scheduled research turn, or a research dispatch with
-`improve`, the improve agent (.claude/agents/auto-improve.md) improves
-the agents (the research agent, the review and fix agents, and those
-beside them) and what drives them, in one pull request on an improve/
-branch: it fixes every cause of what went wrong in either loop's runs of
-the last WINDOW; it adopts what Anthropic's and OpenAI's latest agent
-guidance shows they lack (GUIDANCE); and it moves them to a newer model
+itself. From Sunday 01:00 in Tokyo until an agent takes it, on whatever day
+that is, or for a research dispatch with `improve`, the improve agent
+(.claude/agents/auto-improve.md) improves the agents (the research agent,
+the review and fix agents, and those beside them) and what drives them, in
+one pull request on an improve/ branch: it fixes every cause of what went
+wrong in either loop's runs of the last WINDOW; it adopts what
+Anthropic's and OpenAI's latest agent guidance shows they lack (GUIDANCE); and it moves them to a newer model
 (models.json). Each change that needs a proof names the test or the
 evaluation task that main fails. The pull request stays a draft until
 those have run: what they do not prove is reverted (improve_evals.py,
 improve_units.py). Then the review loop reviews and fixes it like any
 pull request labeled auto-loop, the model judge grades it
 (change_judge.py), the evaluations check at the loop's LGTM that nothing
-got worse, and the owner merges it or not. When the step is not due, the
-turn is research's.
+got worse, and the owner merges it or not. When the step is not due or
+cannot start, the turn is research's.
 
-pending() says whether it is due. All of these must hold:
-- it is Sunday in Asia/Tokyo, or a dispatch asks for the step;
+due() says whether the week's step is still to be done, and owed.py whether
+a dispatch still asks for one. pending() says whether it can start. Both of
+these must hold:
 - no pull request on an improve/ branch is open, unless it is stuck
   (stuck()), and none was opened in the last SPACING;
 - main's CI passed on main's head.

@@ -203,7 +203,8 @@ def fruitless(log):
 def state(designs, opened, closed, repository, request="", log=()):
     """What the research loop may do with designs: `phase`, the next one to
     build, or `design`, true when a new design may be proposed, or `waits`,
-    why there is neither, with `held` when only the owner can end that.
+    why there is neither, with `held`, a reason for each design, when only
+    the owner can end that.
     `opened` and `closed` are pull requests, the latter merged or not.
     `request` is the owner's: a design to go on with,
     by its file's name in any spelling (`pub/sub` is `pub-sub`), or a
@@ -252,11 +253,11 @@ def state(designs, opened, closed, repository, request="", log=()):
     if drafts:
         return {"waits": f"`{drafts[0]}` is open: one design at a time"}
     if not request and (held or broken):
-        return {"held": True, "waits": "; ".join(
-            [f"{name}: {why}, so the owner says whether it goes on"
-             for name, why in held.items()]
-            + [f"{FOLDER}/{name}.md has not the form that designs.py check "
-               "asks for" for name in broken])}
+        reasons = [f"{name}: {why}, so the owner says whether it goes on"
+                   for name, why in held.items()]
+        reasons += [f"{FOLDER}/{name}.md has not the form that designs.py "
+                    "check asks for" for name in broken]
+        return {"held": reasons, "waits": "; ".join(reasons)}
     return {"design": True}
 
 

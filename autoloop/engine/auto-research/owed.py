@@ -21,6 +21,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(
     __file__))))
+import loop_paths  # noqa: E402
+
+loop_paths.include(loop_paths.REVIEW)
+import ci_failures  # noqa: E402
 import designs  # noqa: E402
 
 IMPROVE, TURN = "improve", ""
@@ -79,11 +83,28 @@ def cut_short(log):
     return [hint_of(last)] if last.get("outcome") in CUT_SHORT else []
 
 
-def withdrawn(rest, repository, run):
-    """Whether the owner cancelled a run that was at work. GitHub cancels
-    one that waits when a newer one comes, and that one has no job yet."""
-    return run.get("conclusion") == "cancelled" and bool(rest.get(
-        f"repos/{repository}/actions/runs/{run['id']}/jobs")["total_count"])
+def timed_out(rest, base, job):
+    """Whether a cancelled job ran out of time. Only its annotation says so
+    for the whole WINDOW: GitHub forgets an older job's steps."""
+    return job.get("conclusion") == "cancelled" and any(
+        ci_failures.TIMEOUT_NOTE in (note.get("message") or "") for note in
+        rest.get_all(f"{base}/check-runs/{job['id']}/annotations"))
+
+
+def withdrawn(rest, repository, run, rows):
+    """Whether the owner cancelled a run that was at work on a request: the
+    dispatch itself, `run`, or a later one, a line of `rows`. GitHub cancels
+    two others: one that waits when a newer one comes, which has no job yet,
+    and one whose job ran out of time, which is a failed try."""
+    base = f"repos/{repository}"
+    numbers = [run["id"]] if run.get("conclusion") == "cancelled" else []
+    numbers += [row["run"] for row in rows
+                if row.get("outcome") == "cancelled" and row.get("run")]
+    for number in dict.fromkeys(numbers):
+        jobs = rest.get_all(f"{base}/actions/runs/{number}/jobs", key="jobs")
+        if jobs and not any(timed_out(rest, base, job) for job in jobs):
+            return True
+    return False
 
 
 def requests(rest, repository, log, now):
@@ -107,6 +128,6 @@ def requests(rest, repository, log, now):
                   "asked" not in row and row["action"] == "design" and
                   hint.startswith("design:"))]
         open_.pop(name_of(hint), None)
-        if not done(since) and not withdrawn(rest, repository, run):
+        if not done(since) and not withdrawn(rest, repository, run, since):
             open_[name_of(hint)] = hint
     return list(open_.values())

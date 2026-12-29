@@ -192,9 +192,14 @@ class NextTest(unittest.TestCase):
         texts = {"a": document("built", "planned")}
         gone = [pull("auto/phase-a-2-77")]
         held = state(texts, closed=gone)
-        self.assertTrue(held["held"])
         self.assertIn("a: its phase 2 was closed without merging (#320)",
                       held["waits"])
+        # Each design has a reason of its own, for an issue of its own.
+        both = state(dict(texts, b=document("planned")), closed=[
+            *gone, pull("auto/phase-b-1-78")])
+        self.assertEqual([reason.split(":")[0] for reason in both["held"]],
+                         ["a", "b"])
+        self.assertEqual(both["held"][0], *held["held"])
         self.assertEqual(state(texts, closed=gone, request="A")["phase"][
             "number"], 2)
         # A merged one corrected the design, so the phase is still to come.

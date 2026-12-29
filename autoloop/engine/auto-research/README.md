@@ -107,12 +107,17 @@ run log ([owed.py](owed.py)), and takes the first that can start:
 4. The newest turn of the schedule.
 5. The next phase of an approved design.
 
-- **Nothing is lost** to red CI, a usage limit, an error of GitHub's or a
-  cancelled wait: the work is still owed at the next wake, on any day.
-- **What ends it:** an agent that took it, or three failures. A phase waits
-  for the owner after two runs without a PR, and an issue tells them.
-- **To withdraw a request,** cancel its run while it is at work. To stop
-  everything, set the variable `AUTO_RESEARCH_MODE` to `off`.
+- **Nothing is lost** to red CI, a usage limit, the day's failure limit, an
+  error of GitHub's or a cancelled wait: the work is still owed at the next
+  wake, on any day.
+- **What ends it:** an agent that took it, or three failures (a job that ran
+  out of time is one). A phase waits for the owner after two runs without a
+  PR, and an issue tells them.
+- **To withdraw a request,** cancel a run whose agent works on it: the
+  dispatch itself, or a later wake. What is due without a request (3 to 5)
+  is still owed then.
+- **To stop everything,** set the variable `AUTO_RESEARCH_MODE` to `off`.
+  `AUTO_IMPROVE` at `off` stops the improvements, requested ones too.
 
 ## Large features
 

@@ -37,24 +37,35 @@ def row(hours, outcome="success", agent="auto-research", **fields):
             "action": "implement", "outcome": outcome, **fields}
 
 
+BY_HAND = "The run was canceled by @o."
+TIMEOUT = "The job has exceeded the maximum execution time of 4h0m0s"
+
+
 class FakeRest:
     """GitHub, with these runs of auto-research.yml. Those in `worked` had a
-    job."""
+    job, whose annotation says how it was cancelled."""
 
-    def __init__(self, runs, worked=()):
+    def __init__(self, runs, worked):
         self.runs, self.worked, self.paths = runs, worked, []
 
     def get(self, path):
         self.paths.append(path)
-        if path.endswith("/jobs"):
-            return {"total_count": int(int(path.split("/")[-2])
-                                       in self.worked)}
         return {"workflow_runs": self.runs}
+
+    def get_all(self, path, key=None):
+        number = int(path.split("/")[-2])
+        if path.endswith("/annotations"):
+            return [{"message": self.worked[number]},
+                    {"message": "The operation was canceled."}]
+        assert (path.endswith("/jobs"), key) == (True, "jobs"), path
+        # An older job has no steps any more.
+        return [{"id": number, "conclusion": "cancelled", "steps": []}
+                ] if number in self.worked else []
 
 
 class RequestsTest(unittest.TestCase):
-    def open(self, runs, log=(), worked=()):
-        self.rest = FakeRest(runs, worked)
+    def open(self, runs, log=(), worked=None):
+        self.rest = FakeRest(runs, worked or {})
         return owed.requests(self.rest, "o/r", list(log), NOW)
 
     def test_one_that_no_agent_answered_stays_open(self):
@@ -110,10 +121,34 @@ class RequestsTest(unittest.TestCase):
     def test_the_owner_withdraws_one_by_cancelling_its_work(self):
         runs = [asked("design a", 9),
                 asked("design a", 8, "cancelled", number=7)]
-        self.assertEqual(self.open(runs, worked=[7]), [])
+        self.assertEqual(self.open(runs, worked={7: BY_HAND}), [])
         # GitHub cancels a run that waits when a newer one comes.
         self.assertEqual(self.open(runs), ["design:a"])
         self.assertEqual(self.open(runs[1:]), ["design:a"])
+
+    def test_the_owner_may_cancel_the_later_run_that_took_it_up(self):
+        # The dispatch waited, and an hourly check started the agent.
+        runs = [asked("design a", 9)]
+        later = row(5, "cancelled", asked="design:a", run=8)
+        self.assertEqual(self.open(runs, [later], {8: BY_HAND}), [])
+        # A run that worked on something else, or on an older request.
+        for other in (dict(later, asked="design:b"),
+                      dict(later, time=at(10))):
+            self.assertEqual(self.open(runs, [other], {8: BY_HAND}),
+                             ["design:a"])
+        # Asked again since, it is owed again.
+        self.assertEqual(self.open([*runs, asked("design a", 4)], [later],
+                                   {8: BY_HAND}), ["design:a"])
+
+    def test_a_job_that_ran_out_of_time_is_a_try_and_withdraws_nothing(self):
+        runs = [asked("design a", 9, "cancelled", number=7)]
+        late = [row(5, "cancelled", asked="design:a", run=7),
+                row(4, "cancelled", asked="design:a", run=8),
+                row(3, "cancelled", asked="design:a", run=9)]
+        worked = {7: TIMEOUT, 8: TIMEOUT, 9: TIMEOUT}
+        self.assertEqual(self.open(runs, late[:1], worked), ["design:a"])
+        self.assertEqual(self.open(runs, late[:2], worked), ["design:a"])
+        self.assertEqual(self.open(runs, late, worked), [])
 
 
 class LogTest(unittest.TestCase):
