@@ -365,9 +365,9 @@ def recovered(rest, repository, run, clock):
             "head_branch") != "main":
         return outcome("nothing", "it passed")
     runs = rest.get(f"{base}/actions/workflows/ci.yml/runs?branch=main"
-                    "&event=push&per_page=10")["workflow_runs"]
-    before = sorted((r for r in runs if ci_failures.newest(r) <
-                     ci_failures.newest(run) and
+                    "&per_page=30")["workflow_runs"]
+    before = sorted((r for r in runs if ci_failures.on_main(r) and
+                     ci_failures.newest(r) < ci_failures.newest(run) and
                      r.get("status") == "completed"),
                     key=ci_failures.newest, reverse=True)
     # The newest finished run before it that says something: a cancelled

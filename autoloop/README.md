@@ -35,7 +35,9 @@ The engine imports `project.py` and nothing else from `redis/`.
 A weekly improvement with changes of several kinds names each. A PR without a
 tag was opened by hand.
 
-**Only the owner merges.** Research ends when a new PR is ready or the
+**Only the owner merges**, with one exception: the phases of
+[a design they approved](engine/auto-research/README.md#large-features)
+merge by themselves. Research ends when a new PR is ready or the
 experiment ends. A separate run independently decides what needs review.
 
 ```mermaid
@@ -134,8 +136,10 @@ and token. Pause it before enabling live Actions runs.
 Outside scheduled turns, one pull request gets at most 8 agents a Tokyo
 day. Then it waits for tomorrow, and the others go on. No total caps the
 day: agents wait at a usage limit, and while the week's quota is used
-ahead of an even pace. Three failures pause agents for the day. Three
-failed attempts at a step hand it to the owner.
+ahead of an even pace.
+[What the owner approved](operations.md#recovery-and-alerts) goes ahead of
+that pace. Three failures pause agents for the day. Three failed attempts at
+a step hand it to the owner.
 
 After a usage limit, [resume.yml](../.github/workflows/resume.yml) sleeps
 until the reset and starts the loop again

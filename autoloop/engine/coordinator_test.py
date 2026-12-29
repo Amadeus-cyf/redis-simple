@@ -1458,6 +1458,30 @@ class ImproveTest(unittest.TestCase):
         self.assertIn("what decides, runs, or judges the automation",
                       auto["why"])
 
+    def test_a_file_moved_out_of_a_protected_folder_is_changed(self):
+        rest = unittest.mock.Mock()
+        rest.get.return_value = {"head": {"sha": "b" * 40, "ref": "auto/x"}}
+        for files, wanted in (
+                ([{"filename": "server/a.py",
+                   "previous_filename": "autoloop/engine/a.py"}],
+                 ["autoloop/"]),
+                ([{"filename": "server/a.cpp",
+                   "previous_filename": "server/b.cpp"}], [])):
+            rest.get_all.return_value = files
+            self.assertEqual(coordinator.pull_facts(
+                rest, coordinator.REPOSITORY, 230)[2], wanted)
+
+    def test_the_reviewer_knows_that_its_lgtm_merges_a_phase(self):
+        definition = coordinator.agent_definition("auto-review")
+        for text in (coordinator.PHASE_REVIEW, definition):
+            words = " ".join(text.split())
+            for part in ("merge_phase.py", "not ready: the owner decides",
+                         "in the same run" if text is definition else
+                         "in this same run"):
+                self.assertIn(part, words)
+        self.assertIn("return a verdict, answer `owner`",
+                      " ".join(coordinator.PHASE_REVIEW.split()))
+
     def facts(self, files, head_source="", base_source=None):
         """pull_facts() of an improve pull request whose branch left main
         at `d...`, where the coordinator was `base_source` (as it is here,
@@ -2332,14 +2356,83 @@ class CommandsTest(unittest.TestCase):
                 ([REVIEW, fix], 179, "auto-fix"),
                 ([fix, REVIEW], 179, "auto-fix"),
                 ([REVIEW, dict(fix, action="close")], 175, None),
-                # main's own CI fix comes before a merge of main.
-                ([main_ci, merge], None, None)):
+                # main's own CI fix comes before a merge of main, and a
+                # phase needs green CI on main.
+                ([main_ci, merge], None, "auto-fix"),
+                ([REVIEW, main_ci], None, "auto-fix")):
             plan_, _ = self.decide(steps)
             self.assertEqual((plan_["pr"], plan_["agent"]), (pr, agent))
         # Below the pace every step has its own turn.
         self.weekly.return_value = (0.25, reset)
         self.assertEqual(self.decide([REVIEW, fix])[0]["pr"], 175)
 
+    def test_what_an_approved_design_needs_goes_ahead_of_the_pace(self):
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        building = {**IMPLEMENT, "phase": PHASE}
+        for step, branch, used, agent in (
+                # Up to its share of the week, a phase is built.
+                (building, None, 0.79, "auto-research"),
+                (building, None, 0.8, None),
+                # What it opened is reviewed and fixed with the rest.
+                (REVIEW, "auto/phase-pub-sub-1-42", 0.99, "auto-review"),
+                (dict(REVIEW, action="fix"), "auto/phase-pub-sub-1-42", 0.99,
+                 "auto-fix"),
+                (REVIEW, "auto/phase-pub-sub-1-42", 1, None),
+                # No phase starts while main's CI fails.
+                ({"action": "fix-ci", "pr": None}, None, 0.99, "auto-fix"),
+                (REVIEW, "auto/fix-ci-abc1234", 0.99, "auto-review"),
+                # All else waits for the pace, a design under review too.
+                (IMPLEMENT, None, 0.3, None), (IMPROVE, None, 0.3, None),
+                (REVIEW, "feature", 0.3, None),
+                (dict(REVIEW, action="fix-ci"), "feature", 0.3, None),
+                (dict(REVIEW, design=True), "auto/design-2026-12-14-7", 0.3,
+                 None)):
+            planned = make_plan(step, kind="scheduled", pr_branch=branch,
+                                weekly=lambda used=used: (used, reset))
+            self.assertEqual(planned["agent"], agent, (step, branch, used))
+            self.assertEqual("quota_wait" in planned, agent is None)
+
+    def test_a_phase_s_pull_request_goes_before_those_that_wait(self):
+        opened = MONDAY_1500 - datetime.timedelta(hours=12)
+        reset = int((opened + datetime.timedelta(days=7)).timestamp())
+        phase = dict(REVIEW, pr=301, branch="auto/phase-pub-sub-1-42")
+        fix = {"action": "fix", "pr": 179, "reason": "round 1"}
+        facts = {175: "feature", 179: "other", 301: phase["branch"]}
+        with unittest.mock.patch.object(
+                coordinator, "pull_facts", side_effect=lambda rest, name, pr: (
+                    "b" * 40, facts[pr], [])):
+            self.weekly.return_value = (0.3, reset)
+            plan_, _ = self.decide([REVIEW, fix, phase])
+            self.assertEqual((plan_["pr"], plan_["agent"]),
+                             (301, "auto-review"))
+            # The one beside it waits, unless it is the phase's own.
+            self.assertIn("run_2=false\n", self.outputs())
+            os.remove(self.output)
+            released = dict(fix, pr=179)
+            self.labeled.return_value = 179
+            plan_, _ = self.decide([released, phase])
+            self.assertEqual((plan_["pr"], plan_["agent"]), (179, "auto-fix"))
+            self.assertIn("run_2=true\n", self.outputs())
+            os.remove(self.output)
+            # Under the pace every step has its own turn.
+            self.labeled.return_value = None
+            self.weekly.return_value = (0.25, reset)
+            self.assertEqual(self.decide([REVIEW, phase])[0]["pr"], 175)
+
+    def test_a_phase_s_pull_request_is_looked_for_in_the_whole_queue(self):
+        for left, count in ((True, coordinator.ALL_STEPS),
+                            (False, coordinator.ALTERNATIVES)):
+            with unittest.mock.patch.object(
+                    coordinator.designs, "phases_left", return_value=left), \
+                    unittest.mock.patch.object(
+                        coordinator, "next_decisions",
+                        return_value=([dict(REVIEW)], False)) as steps:
+                self.decide(REVIEW)
+            self.assertEqual(steps.call_args.kwargs["count"], count)
+
+    @unittest.mock.patch.object(coordinator.designs, "phases_left",
+                                unittest.mock.Mock(return_value=False))
     def test_a_refused_step_is_looked_for_in_the_whole_queue(self):
         for outcome, count in (("success", coordinator.ALTERNATIVES),
                                ("refused", coordinator.ALL_STEPS)):
@@ -3131,6 +3224,46 @@ class OwedTest(unittest.TestCase):
             self.assertEqual(self.line(plan_, "success")["asked"],
                              "design:pub/sub")
 
+    def test_a_design_the_owner_asks_for_does_not_wait_for_the_pace(self):
+        reset = MONDAY_1500 + datetime.timedelta(days=6, hours=12)
+        self.cmd.weekly.return_value = (0.3, int(reset.timestamp()))
+        # The quota is past the share that approved phases may use.
+        self.cmd.weekly.return_value = (0.9, int(reset.timestamp()))
+        coordinator.design_state.return_value = self.phase
+        by_hand = {"EVENT": "workflow_dispatch", "KIND": "scheduled"}
+        asked = coordinator.owed.requests
+        # A request that no agent answered, whatever run finds it, and the
+        # owner's dispatch itself.
+        asked.return_value = ["design:Pub/Sub"]
+        for environment in ({}, {"EVENT": "schedule"},
+                            {"EVENT": "workflow_dispatch", "KIND": "resume"}):
+            plan_ = self.wake(**environment)
+            self.assertEqual((plan_["agent"], plan_["phase"]),
+                             ("auto-research", "pub-sub/2"), environment)
+        asked.return_value = []
+        plan_ = self.wake(**by_hand, HINT="design:pub/sub")
+        self.assertEqual(plan_["agent"], "auto-research")
+        # What the loop finds by itself waits, and so does a plain turn or an
+        # improvement that the owner asked for.
+        self.cmd.improve.return_value = (IMPROVE, IMPROVE["reason"])
+        for requests, environment in (
+                ([], {}), ([""], {}), (["improve"], {}), ([], by_hand),
+                ([], dict(by_hand, HINT="improve"))):
+            asked.return_value = requests
+            with unittest.mock.patch.dict(os.environ, {"AUTO_IMPROVE": ""}):
+                plan_ = self.wake(**environment)
+            self.assertIsNone(plan_["agent"], (requests, environment))
+            self.assertIn("weekly quota pace: 90%", plan_["why"])
+        # Nor does a request go past what else holds an agent.
+        asked.return_value = ["design:pub/sub"]
+        failures = [record(MONDAY_1500 - datetime.timedelta(minutes=minutes),
+                           loop="review", action="fix", pr=300 + minutes,
+                           agent="auto-fix", outcome="failure")
+                    for minutes in (50, 40, 30)]
+        plan_ = self.wake(log=[*self.done, *failures])
+        self.assertIsNone(plan_["agent"])
+        self.assertIn("3 agents failed or made no progress", plan_["why"])
+
     def test_the_next_phase_needs_no_request(self):
         self.assertIsNone(self.wake()["agent"])
         coordinator.design_state.return_value = self.phase
@@ -3140,6 +3273,24 @@ class OwedTest(unittest.TestCase):
         # It takes no turn of the schedule.
         self.assertTrue(coordinator.scheduled_due(MONDAY_1500, [
             self.line(plan_, "success")]))
+
+    def test_approving_a_design_asks_for_each_of_its_phases(self):
+        reset = int((MONDAY_1500 + datetime.timedelta(
+            days=6, hours=12)).timestamp())
+        self.cmd.weekly.return_value = (0.3, reset)
+        self.cmd.improve.return_value = (IMPROVE, IMPROVE["reason"])
+        coordinator.design_state.return_value = self.phase
+        # Nobody asked, the improvement and a turn are due, and the week's
+        # quota runs ahead of its pace.
+        with unittest.mock.patch.dict(os.environ, {"AUTO_IMPROVE": ""}):
+            plan_ = self.wake(log=[])
+            self.assertEqual((plan_["agent"], plan_["phase"]),
+                             ("auto-research", "pub-sub/2"))
+            # While its pull request is open the others are next, and they
+            # wait for the pace.
+            coordinator.design_state.return_value = {"waits": "one is open"}
+            plan_ = self.wake(log=[])
+        self.assertEqual((plan_["agent"], plan_["quota_wait"]), (None, True))
 
     def test_the_most_urgent_goes_first(self):
         stopped = record(MONDAY_1500, loop="research", action="implement",
@@ -3157,8 +3308,10 @@ class OwedTest(unittest.TestCase):
                 "design:cluster", "design:pub/sub", "", "improve"])
             coordinator.owed.requests.return_value = [""]
             self.assertEqual(turns([stopped]), [
-                "design:cluster", "", "improve", "design:pub-sub"])
+                "design:cluster", "", "design:pub-sub", "improve"])
             self.assertEqual(turns(self.done), ["", "design:pub-sub"])
+            coordinator.owed.requests.return_value = []
+            self.assertEqual(turns([]), ["design:pub-sub", "improve", ""])
 
     def test_a_turn_that_a_limit_held_back_is_taken_the_next_day(self):
         # Three agents of the review loop failed early on Tuesday, so no
@@ -3280,11 +3433,13 @@ class OwedTest(unittest.TestCase):
                          ("design:pub-sub", "pub-sub/2"))
         phase = lost(built, 4, 3, 2)
         self.assertEqual(turn[0]["key"], phase[0]["key"])
-        # Three failures of the phase leave the turn its three tries.
-        for log in (phase, [*phase[1:], *turn]):
+        # Three failures of the phase leave the turn its three tries, and a
+        # failure of the turn takes none of the phase's.
+        for log, hint in ((phase, ""), ([*phase[1:], *turn],
+                                        "design:pub-sub")):
             plan_ = self.wake(log=log)
             self.assertEqual((plan_["agent"], plan_["hint"]),
-                             ("auto-research", ""))
+                             ("auto-research", hint))
         # Also when the owner asked for the phase, so that it comes first.
         # Another name of its design is no way around its failures.
         coordinator.owed.requests.return_value = ["design:Pub/Sub"]

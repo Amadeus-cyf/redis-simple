@@ -32,7 +32,8 @@ A run's rules (README.md, "Coordinator"):
 - Limits: at most 8 agents a day on one pull request (or on main)
   outside scheduled runs, while the others go on. Wait for the
   reported quota reset (30 minutes if unknown), and while the week's quota
-  runs ahead of an even pace (model_quota.pace). Stop after 3 failed agents
+  runs ahead of an even pace (model_quota.pace), which what an approved
+  design needs goes ahead of (ahead_of_pace). Stop after 3 failed agents
   until the next day. A step that 3 agents left where it was goes to the
   owner until the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
@@ -104,6 +105,7 @@ import loop_paths  # noqa: E402
 loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW,
                    loop_paths.PROJECT)
 import change_judge  # noqa: E402
+import ci_failures  # noqa: E402
 import designs  # noqa: E402
 import improve_evals  # noqa: E402
 import improve_step  # noqa: E402
@@ -423,9 +425,20 @@ when it does not hold:
 - When `Speed` says `no hot path`, no numbers are due. Its reason holds for
   what the change does.
 - The phase's `Status` line is `built`, and `## Design changes` gives
-  evidence for every other change to the design. For a lower `Speed` target
-  that is evidence that the design's own numbers were wrong. That the change
-  misses the old target is none."""
+  evidence for every other change to the design. What the owner approved, the
+  list of phases with their `Needs` and `Speed` and all of `## Performance`,
+  is as it was: CI's Quality job checks that, and only a correction of the
+  design may change it.
+- No check got weaker: no test, comparison case or entry in the list of
+  tests is gone or asks for less, unless the design says so.
+
+Your LGTM merges the phase in this same run (`merge_phase.py`): nobody reads
+it first. So give it only when nothing is left for the owner to decide, no
+point left for them and no post of theirs that asks to wait. Else post a
+final check that is `not ready: the owner decides <what>`. When you only
+return a verdict, answer `owner` and say in the body what they decide; a
+thread left for them stays `open`. Another open pull request that conflicts
+with this one is no such decision: it merges main afterwards."""
 FOCUS_BRIEFS = briefs.FOCUS
 PHASE_BRIEF = briefs.PHASE
 DESIGN_BRIEF = briefs.DESIGN
@@ -722,6 +735,28 @@ def pace_waits(weekly, now):
     return None
 
 
+def ahead_of_pace(step, branch=None):
+    """The share of the week's quota up to which this step goes ahead of the
+    week's pace, 0 for one that waits for it. The owner approved a design
+    with all of its phases, so nobody asks for each. What a phase needs to
+    land goes ahead too: its pull request's reviews and fixes, and the repair
+    of main's CI, without which no phase starts."""
+    pr, branch = step.get("pr"), branch or step.get("branch") or ""
+    if step.get("phase") and not pr:
+        return model_quota.APPROVED_SHARE
+    if pr and (designs.phase_of(branch) or
+               branch.startswith(ci_failures.FIX_CI_PREFIX)):
+        return 1
+    return int(step.get("action") == "fix-ci" and not pr)
+
+
+def paced(reading, now, share=0):
+    """When a step that may use `share` of the quota ahead of the week's
+    pace may start under that pace, or None for now."""
+    resume = model_quota.pace(reading, now)
+    return resume if resume and reading[0] >= share else None
+
+
 def attempted_finds(log):
     """A brief lists alternatives. Only a reported attempt uses priority."""
     return {name for row in log if row.get("action") == "implement"
@@ -757,7 +792,8 @@ def tries(log, key, action, hint=None):
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
-         ref="main", retry=None, refuse=None, weekly=None, hint=None):
+         ref="main", retry=None, refuse=None, weekly=None, hint=None,
+         asked=False):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
     its branch, and why. A run on a branch other than main is a feature
@@ -767,7 +803,9 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     run's own inputs were refused, which holds it. `weekly` is a function
     that gives the week's quota reading (weekly_reading), called only when
     an agent would otherwise start. `hint` is what asks for a research
-    step (owed.py), whose tries are counted apart (tries)."""
+    step (owed.py), whose tries are counted apart (tries). `asked` says
+    that the owner asked for this design by name: like what an approved
+    design needs (ahead_of_pace), it does not wait for the week's pace."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
     if ref != "main" and kind != "smoke" and mode == "live":
@@ -872,11 +910,13 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     "waits for tomorrow (Asia/Tokyo)")
     # The week's quota has to last the week. While what is used runs ahead
     # of an even pace, every agent waits, as after a usage limit, until the
-    # pace reaches it. The owner can release a pull request early.
+    # pace reaches it. The owner can release a pull request early, or a
+    # design by approving it or asking for it.
     if (weekly and not (pr and retry == pr) and
             (action, pr) not in refused_steps(log)):
         reading = weekly()
-        resume = model_quota.pace(reading, now)
+        resume = paced(reading, now, 1 if asked else
+                       ahead_of_pace(decision, pr_branch))
         if reading:
             result["weekly"] = {"used": reading[0], "reset": reading[1]}
         if resume:
@@ -1958,13 +1998,14 @@ def released_first(steps, retry):
          step["action"] != "none"), None))
 
 
-def refused_first(steps, log):
-    """put_first() for a step that goes on after a refusal. The steps
-    before it wait for the week's pace, and it does not."""
+def unpaced_first(steps, log):
+    """put_first() for a step that goes on after a refusal, or that an
+    approved design needs. The steps before it wait for the week's pace, and
+    it does not."""
     refused = refused_steps(log)
     return put_first(steps, next(
         (step for step in steps if (step.get("action"), step.get("pr")) in
-         refused), None))[0]
+         refused or ahead_of_pace(step)), None))[0]
 
 
 def second_step(steps, first):
@@ -2047,7 +2088,7 @@ def pull_facts(rest, repository, number):
     protected = []
     if branch.startswith("auto/"):
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
-        protected = protected_paths(file["filename"] for file in files)
+        protected = protected_paths(review_step.changed_names(files))
     elif branch.startswith(improve_step.BRANCH_PREFIX):
         # An improve pull request changes the automation by design, but
         # never its caps, guardrails, or judges (improve_step.forbidden).
@@ -2137,8 +2178,9 @@ def design_turn(step, log, now, asked):
 
 def research_turns(env, log, now):
     """What a run of the research loop may take, the most urgent first, each
-    as the hint that asks for it (owed.py), and why the owner has to say
-    whether a design goes on, one reason a design. The owner's dispatch has
+    as the hint that asks for it (owed.py), why the owner has to say whether
+    a design goes on, one reason a design, and the names of the designs that
+    the owner asked for and no agent has answered. The owner's dispatch has
     named its own. Any other run looks for all that is owed, so that nothing
     is lost with the run that was to do it. While the owner has AUTO_IMPROVE
     off, nothing asks for an improvement, their own requests included."""
@@ -2151,24 +2193,30 @@ def research_turns(env, log, now):
                 found.setdefault(owed.name_of(hint), hint)
         return list(found.values())
 
+    def named(hints):
+        return {owed.name_of(hint) for hint in hints
+                if designs.requested(hint)}
+
     improve = [owed.IMPROVE] if improve_step.due(log, now) else []
     if asks(env["event"], env["requested"]):
         hint = env["hint"]
         if hint == owed.IMPROVE:
-            return each(hint, owed.TURN), []
-        return (each(hint) if hint else each(*improve, owed.TURN)), []
+            return each(hint, owed.TURN), [], set()
+        return (each(hint) if hint else each(*improve, owed.TURN)), [], (
+            named([hint]))
     rest, asked, found = Rest(), [], {}
     try:
         asked = owed.requests(rest, REPOSITORY, log, now)
         found = design_state(rest, log)
     except (RestError, KeyError, TypeError, ValueError) as error:
         print(f"::warning::What research owes is not all known: {error}")
-    # The next phase of an approved design comes last here. A turn of the
-    # schedule is one of three a week, and a phase is due at every wake.
-    return each(*owed.cut_short(log), *asked, *improve,
-                *([owed.TURN] if scheduled_due(now, log) else []),
+    # What the owner approved comes before what the loop chooses itself. That
+    # has its turn while a phase's pull request is open: one at a time is.
+    return each(*owed.cut_short(log), *asked,
                 *([f"design:{found['phase']['design']}"]
-                  if found.get("phase") else [])), found.get("held", [])
+                  if found.get("phase") else []), *improve,
+                *([owed.TURN] if scheduled_due(now, log) else [])), (
+                    found.get("held", [])), named(asked)
 
 
 def research_steps(hint, decisions, everything, log, now):
@@ -2265,12 +2313,12 @@ def command_decide(arguments, now=None):
     skip = [] if research else held_prs(log + retried)
     # Why the week's improvement did not go first (improve_step.py), and why
     # an approved design waits for the owner.
-    improve_why, waits_for_owner = "", []
+    improve_why, waits_for_owner, by_name = "", [], set()
     current_main = main_sha()
     if research:
         turns = []
         if env["mode"] != "off":
-            turns, waits_for_owner = research_turns(env, log, now)
+            turns, waits_for_owner, by_name = research_turns(env, log, now)
             if os.environ.get("AUTO_IMPROVE", "") == "off":
                 improve_why = "off (the AUTO_IMPROVE variable)"
         kind = "scheduled" if turns else "hourly"
@@ -2286,9 +2334,11 @@ def command_decide(arguments, now=None):
                 turns, decisions, everything, log, now, current_main)
             improve_why = why or improve_why
     else:
-        steps, failed = next_decisions(upstream, arguments.decision, skip=skip,
-                                       loop=loop, count=ALL_STEPS if retry or
-                                       refused_steps(log) else ALTERNATIVES)
+        # The pull request that goes first may be behind any number of others.
+        steps, failed = next_decisions(
+            upstream, arguments.decision, skip=skip, loop=loop,
+            count=ALL_STEPS if retry or refused_steps(log) or
+            designs.phases_left(designs.load(ROOT)) else ALTERNATIVES)
         steps = [step for step in steps if in_loop(step, loop)] or [
             {"action": "none", "reason": "no eligible step in this loop"}]
     # A pull request at its day's cap does not hold up the others. With
@@ -2360,9 +2410,9 @@ def command_decide(arguments, now=None):
                     settle["pr"]]
             else:
                 steps = [settle] + others
-    # A step that waits for the week's pace does not hold up a refused one,
-    # which does not wait. The quota is read only when the order changes.
-    first = refused_first(steps, log)
+    # A step that waits for the week's pace does not hold up one that does
+    # not. The quota is read only when the order changes.
+    first = unpaced_first(steps, log)
     if (not retry and not failed and first[0] is not steps[0] and
             model_quota.pace(weekly(), now)):
         steps = first
@@ -2380,7 +2430,8 @@ def command_decide(arguments, now=None):
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse, weekly=weekly,
-                  hint=env["hint"] if research else None)
+                  hint=env["hint"] if research else None,
+                  asked=research and owed.name_of(env["hint"]) in by_name)
     paused = paused or bool(result.get("paused"))
     # A paused agent cannot use slot one, the only slot that dispatches
     # benchmarks. Consider the other due steps with all normal checks.
@@ -2423,7 +2474,7 @@ def command_decide(arguments, now=None):
         steps, decision, result, kind=kind, env=env, log=log, now=now)
     # The owner's release starts its own pull request's agent ahead of the
     # week's pace, not the one beside it.
-    if second and model_quota.pace(weekly(), now):
+    if second and paced(weekly(), now, ahead_of_pace(second[1])):
         second, result["paused"] = None, True
     for plan_ in (result, second[0] if second else None):
         if plan_ and refused_before(plan_, log):

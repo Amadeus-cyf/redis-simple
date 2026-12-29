@@ -257,6 +257,16 @@ def rerun_may_fix(failed):
     return bool(steps) and not any(f["deterministic"] for f in steps)
 
 
+def on_main(run):
+    """Whether a ci run is one of main's own: of a push, which ci.yml takes
+    from main alone, or the one that merge_phase.py starts, since its merge
+    starts none. Any branch can be dispatched. A pull request's run has the
+    branch's name, and a fork may call that main."""
+    if run.get("event") == "workflow_dispatch":
+        return run.get("head_branch") == "main"
+    return run.get("event") in (None, "push")
+
+
 def newest(run):
     return (run.get("created_at") or "", run.get("id") or 0)
 
@@ -333,10 +343,11 @@ def scan_main(scan):
     None when GitHub could not be read, so next_step.py checks main itself.
     """
     runs = scan.read("main's ci runs", "actions/workflows/ci.yml/runs"
-                     "?branch=main&event=push&per_page=10",
+                     "?branch=main&per_page=30",
                      key="workflow_runs", every=False)
     if runs is None:
         return None, None
+    runs = [run for run in runs if on_main(run)]
     # An owner's cancel, or a newer push, cancels a run: it says nothing.
     # A job's timeout cancels it too, and that is a failure. Only the runs
     # down to the newest finished one matter.
@@ -430,7 +441,7 @@ def scan_flakes(scan, repository, now):
     seen = []
     for run in runs or []:
         if ((run.get("run_attempt") or 1) < 2 or
-                run.get("event") not in ("push", "pull_request") or
+                not (on_main(run) or run.get("event") == "pull_request") or
                 (run.get("head_repository") or {}).get("full_name") !=
                 repository):
             continue
@@ -447,7 +458,7 @@ def scan_flakes(scan, repository, now):
                              "run": run["id"], "attempt": attempt,
                              "head": run["head_sha"],
                              "branch": run.get("head_branch"),
-                             "on_main": run["event"] == "push",
+                             "on_main": on_main(run),
                              "time": failure.get("completed_at") or
                              run["created_at"]})
     groups = {}

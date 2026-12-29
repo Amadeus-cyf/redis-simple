@@ -951,6 +951,14 @@ jobs:
         run: |
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/labels/auto-research-retry" --silent ||
             echo "::warning::Could not take auto-research-retry off #${NUMBER}; the next run releases it again"
+      # No agent takes part: the script reads GitHub and decides (merge_phase.py).
+      - name: Merge a phase that the owner approved with its design
+        if: inputs.loop == 'review' && inputs.mode == 'live' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO_MERGE_PHASES: ${{ vars.AUTO_MERGE_PHASES }}
+        run: python3 autoloop/engine/merge_phase.py
       - name: Start the next run
         if: inputs.loop == 'review' && (steps.record.outputs.chain == 'true' || steps.record_2.outputs.chain == 'true') && github.ref == 'refs/heads/main'
         env:
@@ -975,6 +983,12 @@ jobs:
               gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --body \
                 "Everything else goes on. To build the phase again, run the auto-research workflow with the design's name as \`design\`. To leave the design as it is, close this issue. cc @${GITHUB_REPOSITORY_OWNER}"
           done <<< "${WAITS}"
+      - name: Show how far each approved design is
+        if: inputs.loop == 'research' && inputs.mode == 'live' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 autoloop/engine/design_progress.py --plan "${RUNNER_TEMP}/plan/plan.json" --line "${RUNNER_TEMP}/record/line.json"
       - name: Go on with what else research owes
         if: inputs.loop == 'research' && steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
         env:

@@ -5,7 +5,7 @@
 [auto-research.yml](../../../.github/workflows/auto-research.yml) assigns
 one step to [auto-research](../../../.claude/agents/auto-research.md). The agent
 can open one new `auto/` PR. It stops after the handoff or records why
-the experiment ended without a PR. Only the owner merges.
+the experiment ended without a PR. No agent merges.
 
 This guide holds for any project. The guide of
 [the project's folder](../../README.md#at-a-glance) has the rest: what to
@@ -103,9 +103,9 @@ run log ([owed.py](owed.py)), and takes the first that can start:
 
 1. What the last run left half done, with its saved work.
 2. The owner's dispatches that no agent has answered, for 30 days.
-3. [The week's improvement](#weekly-improvement).
-4. The newest turn of the schedule.
-5. The next phase of an approved design.
+3. The next phase of an approved design.
+4. [The week's improvement](#weekly-improvement).
+5. The newest turn of the schedule.
 
 - **Nothing is lost** to red CI, a usage limit, the day's failure limit, an
   error of GitHub's or a cancelled wait: the work is still owed at the next
@@ -136,10 +136,35 @@ flowchart LR
   O --> P["auto-research builds the next phase and measures its Speed"]
   F -->|approved design has phases left| P
   P --> V["Usual review, CI, benchmark"]
-  V --> M["Owner merges the phase"]
+  V -->|LGTM and every check passed| M["merge_phase.py merges the phase"]
   M --> F
 ```
 
+- **One approval covers every phase.** Merging the design asks for all of
+  them. Each is due as soon as the one before it is merged and `main`'s CI
+  is green, before anything the loop chooses itself. It does not wait for
+  [the week's pace](../../operations.md#recovery-and-alerts).
+- **A phase merges by itself** once the review agent's LGTM is on its last
+  commit and every check has passed ([merge_phase.py](../merge_phase.py)).
+  No agent takes part. The owner still merges designs, their corrections, a
+  phase that changes the automation, what agents load (`.claude/`,
+  `.mcp.json`) or what CI checks with, and one with a point that the
+  reviewer left for them.
+- **To stop a phase,** close it, or keep every merge for the owner:
+  `gh variable set AUTO_MERGE_PHASES --body off`.
+  - A comment of the owner's before the LGTM holds a phase only until the
+    agents have answered it and reviewed the answer. The reviewer gives no
+    LGTM to one that the owner asked to wait.
+  - A comment that comes later holds it until a new commit has its own LGTM,
+    or the owner merges it. So does a change to draft after the LGTM. Before
+    it, the fix agent marks a draft ready again.
+- **What was approved stays.** CI fails a phase's PR that changes the list
+  of phases, their `Needs` or `Speed`, or the design's `Performance` with
+  its targets, and the merge step checks it again. That takes a correction
+  of the design, on its own PR, which the owner approves.
+- **Progress is one issue a design** ("Progress of the pub-sub design"):
+  each phase's state, and why the next one waits
+  ([design_progress.py](../design_progress.py)).
 - **The coordinator only assigns.** Designing, reviewing and building are
   three agents in separate runs, and none sees another's reasoning.
 - **The feature has to be fast.** The design's `Performance` section gives
@@ -153,15 +178,15 @@ flowchart LR
   meets the target, or a lower one and why, with the numbers. The design's
   reviewers check it and the owner decides.
 - **One at a time:** one design and one phase open. Performance turns go on
-  in between. A design or phase that waits for the owner uses one of the two
-  open research PRs.
+  in between. One that waits for the owner uses one of the two open research
+  PRs.
 - **A phase closed without merging**, or that two runs in a row left
   without a PR, holds its design until the owner asks for it. An issue
   tells them. Once a correction of the design is merged, the phase is due again.
-- **The owner can ask** for a design, or for the next phase of an approved
-  one, by its file's name (`pub/sub` finds `pub-sub.md`). This also skips
-  the 14 days. A design whose phases are all built needs a new name for
-  what to add:
+- **The owner can ask** for a new design, which skips the 14 days, or for a
+  design that waits for them, by its file's name (`pub/sub` finds
+  `pub-sub.md`). A request does not wait for the week's pace. A design whose
+  phases are all built needs a new name for what to add:
 
 ```sh
 gh workflow run auto-research.yml -f design="pub/sub"

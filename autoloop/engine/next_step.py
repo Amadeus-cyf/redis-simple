@@ -233,6 +233,7 @@ import loop_paths
 loop_paths.include(loop_paths.RESEARCH, loop_paths.REVIEW,
                    loop_paths.PROJECT)
 import research_step  # noqa: E402
+import ci_failures  # noqa: E402
 import review_step  # noqa: E402
 
 
@@ -243,9 +244,9 @@ def main_ci(rest, repository):
     A newer push cancels an older run, so cancelled runs say nothing about
     main."""
     runs = rest.get(f"repos/{repository}/actions/workflows/ci.yml/runs"
-                    "?branch=main&event=push&per_page=10")["workflow_runs"]
-    done = [run for run in runs if run["status"] == "completed" and
-            run["conclusion"] != "cancelled"]
+                    "?branch=main&per_page=30")["workflow_runs"]
+    done = [run for run in runs if ci_failures.on_main(run) and
+            run["status"] == "completed" and run["conclusion"] != "cancelled"]
     if not done:
         return None
     run = max(done, key=lambda r: r["created_at"])

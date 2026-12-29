@@ -8,6 +8,7 @@ Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -150,6 +151,41 @@ class CommandTest(unittest.TestCase):
                                        "--loop", "review")
             self.assertEqual(slept, [pause])
             self.assertEqual(started, restart.start("review"))
+
+
+class MainCiTest(unittest.TestCase):
+    """The end of a ci run that a workflow's own token started wakes nothing,
+    so its last job does."""
+
+    def test_both_loops_start_once_it_has_ended(self):
+        calls = []
+        with unittest.mock.patch.object(restart, "Rest") as rest, \
+                unittest.mock.patch.object(restart, "gh", calls.append), \
+                unittest.mock.patch.object(restart.time, "time",
+                                           return_value=1798560000.5):
+            rest.return_value.get.return_value = {"workflow_runs": []}
+            self.assertEqual(restart.main(["main-ci"]), 0)
+        self.assertEqual([call[6] for call in calls],
+                         ["loop=review", "loop=research"])
+        for call in calls:
+            # resume.yml adds SPARE, by when the run has ended.
+            self.assertEqual(call[:5], ["workflow", "run", "resume.yml",
+                                        "--ref", "main"])
+            self.assertIn("until=1798560000", call)
+
+    def test_the_last_job_of_ci_asks_for_it(self):
+        text = (WORKFLOWS / "ci.yml").read_text()
+        self.assertIn("\n  workflow_dispatch:\n", text.split("\njobs:\n")[0])
+        jobs = re.findall(r"^  ([\w-]+):$", text.split("\njobs:\n")[1], re.M)
+        wake = text.split("\n  wake:\n")[1]
+        # It waits for every other job: one that is left out could still run.
+        needs = re.search(r"needs: \[(.*)\]", wake)[1].split(", ")
+        self.assertEqual(sorted(needs), sorted(
+            set(jobs) - {"wake", "improve-proofs"}))
+        for part in ("always()", "github.event_name == 'workflow_dispatch'",
+                     "github.ref == 'refs/heads/main'",
+                     "continue-on-error: true", "restart.py main-ci"):
+            self.assertIn(part, wake)
 
 
 class RecordTest(unittest.TestCase):

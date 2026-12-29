@@ -15,13 +15,13 @@ approved: its phases may be built, one pull request each.
    rounds and a final check to agree, with one more fix and check when that
    one leaves only one or two must-fix points. A design they do not agree on
    is closed and never reaches the owner.
-3. The owner approves it by merging it, closes it, or comments to have it
-   changed. The agents check that change too, but no longer close the
-   design.
+3. The owner approves it, with all of its phases, by merging it, closes it,
+   or comments to have it changed. The agents check that change too, but no
+   longer close the design.
 4. The research agent builds the first phase whose needs are built. That
    pull request also sets the phase's `Status` to `built`, so the document
-   always says how far `main` is. The usual reviews, CI and benchmark apply,
-   and the owner merges each phase.
+   always says how far `main` is. The usual reviews, CI and benchmark apply.
+   A phase that passes them all merges by itself, and the next one starts.
 
 The feature itself has to be fast, not only harmless to who does not use it.
 `Performance` gives each hot path's measured cost and a target against the
@@ -29,7 +29,8 @@ latest Redis, and each phase's `Speed` says what its pull request measures.
 
 A phase that shows the design to be wrong, or that still misses its `Speed`
 after two more tries, corrects the document first. That correction goes
-through steps 2 and 3 again.
+through steps 2 and 3 again. No phase's own pull request may change the list
+of phases, their `Needs` or `Speed`, or `Performance`.
 
 ## Form
 

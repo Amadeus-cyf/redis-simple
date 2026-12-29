@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import sys
@@ -232,6 +233,11 @@ class ReadOnlyTest(unittest.TestCase):
             text = out.read_text()
             self.assertIn(claude.PROMPT, text)
             self.assertEqual(coordinator.PHASE_REVIEW in text, told)
+            schema = json.loads(re.search(r"^schema=(.*)$", text, re.M)[1])
+            self.assertEqual(schema["required"],
+                             ["verdict", "body", "threads"])
+            self.assertEqual(
+                "owner" in schema["properties"]["verdict"]["enum"], told)
 
     def test_read_only_reviews_wait_for_the_owners_switch(self):
         # Until the owner sets READ_ONLY_REVIEWS (with REVIEW_PUBLISH_TOKEN),

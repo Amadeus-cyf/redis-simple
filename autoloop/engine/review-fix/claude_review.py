@@ -158,11 +158,11 @@ unverified parity or unresolved threads. Never approve or merge.
 """
 
 
-def prompt(context):
-    """The reviewer's instructions for the PR of a context.json. It reads no
+def prompt(branch):
+    """The reviewer's instructions for a PR of this branch. It reads no
     brief, so what a phase of a design is also checked for comes here."""
     parts = [coordinator.agent_definition("auto-review"), PROMPT]
-    if designs.phase_of(json.loads(context)["step"].get("branch")):
+    if designs.phase_of(branch):
         parts.append(coordinator.PHASE_REVIEW + "\n")
     return "\n".join(parts)
 
@@ -173,11 +173,11 @@ def main():
     parser.add_argument("folder", nargs="?", type=Path)
     args = parser.parse_args()
     if args.action == "prompt":
-        coordinator.write_output("text", prompt(
-            Path("review-input/context.json").read_text()))
-        schema = dict(review.SCHEMA, required=["verdict", "body", "threads"],
-                      properties=dict(review.SCHEMA["properties"], threads=review_threads.ANSWER))
-        coordinator.write_output("schema", json.dumps(schema, separators=(",", ":")))
+        branch = json.loads(Path("review-input/context.json").read_text())[
+            "step"].get("branch")
+        coordinator.write_output("text", prompt(branch))
+        coordinator.write_output("schema", json.dumps(
+            review.schema(branch), separators=(",", ":")))
         return
     if args.action == "route":
         # review_mode: "agent" runs the review agent as an agent job, as

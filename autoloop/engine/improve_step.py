@@ -145,6 +145,10 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              "autoloop/engine/improve_units.py",
              "autoloop/engine/rule_evals.py",
              "autoloop/engine/loop_paths.py",
+             # What the owner's approval of a design covers, and what may
+             # merge without them.
+             "autoloop/engine/designs.py",
+             "autoloop/engine/merge_phase.py",
              "autoloop/engine/models.py",
              "autoloop/engine/restart.py",
              "autoloop/engine/auto-research/owed.py",
@@ -162,8 +166,8 @@ GUARDED = "autoloop/engine/coordinator.py"
 # that defines or binds them (bindings()).
 GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
           "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
-          "ALERT_STREAK", "keeps_turn", "capped", "protected_paths",
-          "pull_facts", "improve_brief")
+          "ALERT_STREAK", "keeps_turn", "capped", "ahead_of_pace", "paced",
+          "protected_paths", "pull_facts", "improve_brief")
 
 
 def clip(text, limit=TEXT):

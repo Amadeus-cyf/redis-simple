@@ -7,6 +7,9 @@ on:
   pull_request:
     branches:
       - main
+  # main's CI after a merge by the automation (merge_phase.py), whose push
+  # starts nothing.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -60,7 +63,7 @@ jobs:
           esac
           linux='"ubuntu-26.04", "ubuntu-26.04-arm"'
           echo "build-os=[${macos}${linux}]" >> "$GITHUB_OUTPUT"
-          if [[ "${EVENT}" == push ]]; then
+          if [[ "${EVENT}" != pull_request ]]; then
             echo "extra-os=[${macos}${linux}]" >> "$GITHUB_OUTPUT"
           else
             echo "extra-os=[${linux}]" >> "$GITHUB_OUTPUT"
@@ -140,6 +143,15 @@ jobs:
         run: scripts/run_clang_tidy.sh
       - name: Check the READMEs
         run: python3 scripts/check_docs_test.py && scripts/check_docs.py
+      # The owner approved a design's phases together, targets included. The
+      # merge commit's first parent is the main it is compared with.
+      - name: Keep a phase to its approved design
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'auto/phase-')
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          git fetch --quiet --depth=2 origin "${GITHUB_SHA}"
+          python3 autoloop/engine/designs.py approved --base HEAD^1 --branch "${BRANCH}"
       # CI cannot run an agent: the owner scores a change to the review
       # agent with review-eval.yml before merging it.
       - name: Point a change to an agent at its evaluation
@@ -500,3 +512,24 @@ jobs:
         run: cmake --build --preset fuzz --target erukv_fuzzers
       - name: Run bounded fuzz smoke tests
         run: ctest --preset fuzz -L fuzz --output-on-failure
+
+  # The end of a run that a workflow's own token started wakes no other
+  # workflow, so main's CI after such a merge says itself that it is done.
+  wake:
+    name: Start the loops after main's CI
+    needs: [changes, quality, build-and-test, release, sanitizers, bsd, thread-sanitizer, redis-compatibility, fuzz]
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # starts resume.yml
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Start both loops once this run has ended
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 autoloop/engine/restart.py main-ci

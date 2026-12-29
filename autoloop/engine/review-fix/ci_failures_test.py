@@ -38,7 +38,7 @@ CI = ci_failures.CI_WORKFLOW
 BENCHMARK = ci_failures.BENCHMARK_WORKFLOW
 OPEN_PULLS = f"{BASE}/pulls?state=open"
 MAIN_RUNS = (f"{BASE}/actions/workflows/ci.yml/runs"
-             "?branch=main&event=push&per_page=10")
+             "?branch=main&per_page=30")
 RECENT_RUNS = (f"{BASE}/actions/workflows/ci.yml/runs"
                "?status=success&created=%3E%3D2026-11-26")
 RECENT_PULLS = (f"{BASE}/pulls?state=all&sort=created&direction=desc"

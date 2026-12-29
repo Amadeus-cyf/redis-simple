@@ -25,6 +25,15 @@ TOOLS = ("eval_idea.py", "hot_functions.py", "redis_gaps.py")
 # The files benchmark.yml's setup job treats as editing the judge.
 JUDGE_PATHS = re.compile(r"^(scripts/measure/|scripts/build_latest_redis\.sh$"
                          r"|\.github/workflows/benchmark\.yml$)")
+# What says which checks CI runs on a pull request and what passes them. A
+# phase of a design that changes one waits for the owner's merge
+# (merge_phase.py). CI_CASES are left out: a new command adds its cases to the
+# comparisons, and the reviewer judges those as it judges the tests and their
+# list in CMakeLists.txt.
+CI_GATE = (".github/", "scripts/", ".clang-format", ".clang-tidy",
+           "CMakePresets.json")
+CI_CASES = ("scripts/compare_with_redis.py",
+            "scripts/compare_side_effects.py", "scripts/README.md")
 # What the compilers build.
 BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
                         r"|^CMakePresets\.json$|^cmake/|^third_party/)")

@@ -26,6 +26,10 @@ WEEK = datetime.timedelta(days=7)
 # backlog can be worked off as a week starts, and what is left is spread
 # evenly up to the reset.
 HEAD_START = 0.2
+# The share up to which the phases of an approved design are built ahead of
+# that pace. The rest is for the reviews and fixes of what they opened, and
+# for the owner.
+APPROVED_SHARE = 0.8
 
 
 def rejection(events):

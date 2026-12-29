@@ -14,6 +14,7 @@ import time
 
 import ci_failures
 import coordinator
+import designs
 import review_step
 import review_body
 import review_loop
@@ -62,14 +63,23 @@ def settle(rest, path, done, wait=time.sleep, tries=10):
         wait(3)
 
 
-SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "required": ["verdict", "body"],
-    "properties": {
-        "verdict": {"type": "string", "enum": ["changes", "clean", "blocked"]},
-        "body": {"type": "string"},
-    },
-}
+def verdicts(branch):
+    """What a review of this branch may answer. `owner` leaves a decision to
+    them: only a phase of a design needs it, since its LGTM merges it."""
+    return ["changes", "clean", "blocked"] + (
+        ["owner"] if designs.phase_of(branch) else [])
+
+
+def schema(branch):
+    return {
+        "type": "object", "additionalProperties": False,
+        "required": ["verdict", "body", "threads"],
+        "properties": {
+            "verdict": {"type": "string", "enum": verdicts(branch)},
+            "body": {"type": "string"},
+            "threads": review_threads.ANSWER,
+        },
+    }
 
 
 def live(rest, plan, step):
@@ -170,6 +180,12 @@ def render(step, pull, result):
         tag = (f"final check · head {head[:7]} · not ready after {total} rounds"
                if final else f"round {number} of {total} · head {head[:7]}")
         return f"{PREFIX}{tag}\n{contents}", None
+    if result["verdict"] == "owner" and "owner" in verdicts(step["branch"]):
+        if review_step.open_points(text):
+            raise ValueError("points to fix are the fix agent's first")
+        return (f"{PREFIX}final check · head {head[:7]} · not ready: the owner "
+                f"decides\n{contents}\n\n**Conclusion: not ready**: the "
+                "owner decides what this review names", None)
     if result["verdict"] == "clean":
         review_threads.require_checks(text, [])
     if (result["verdict"] == "clean" and

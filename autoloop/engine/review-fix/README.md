@@ -5,7 +5,8 @@
 [auto-review-fix.yml](../../../.github/workflows/auto-review-fix.yml)
 handles existing PRs and CI failures. It can assign a review and a repair
 on different PRs in one run. The queue never fills an idle slot with new
-research. Only the owner merges.
+research. Only the owner merges, except for
+[the phases of a design they approved](../auto-research/README.md#large-features).
 
 | Agent | Steps | Responsibilities |
 | --- | --- | --- |
@@ -120,6 +121,10 @@ to the current PR, replies to verified or accepted points, resolves
 those threads and repeats the gates. An open finding blocks an LGTM.
 For body-only findings the reviewer must check each outstanding label
 and give evidence.
+
+An LGTM merges a phase of a design. When the owner has something to decide
+first, the reviewer answers `owner`, which posts a not-ready final check with
+the reason. No other PR gets that answer.
 
 Fixes still use `claude[bot]`. Reviews are comments. Retain the
 original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
