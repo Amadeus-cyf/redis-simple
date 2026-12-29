@@ -110,7 +110,7 @@ What makes a task good:
 A task's name is 2 to 4 lower-case words with hyphens. It does not tell the
 answer.
 
-Run `python3 autoloop/engine/eval_hidden_write.py check --agent $agent
+Run `$script check --agent $agent
 --new new-tasks` until it finds nothing. Later, scripts build and run each
 task, and another agent tries to prove it. What fails there is dropped, so
 prove each one yourself first. A build in `/tmp` takes about two minutes.
@@ -154,6 +154,15 @@ DOUBTED = {"type": "object", "additionalProperties": False,
 # Where the second agent writes its answers, in its checkout, and what is
 # kept of an attempt beside its transcript.
 VERDICTS, DIGESTS, EARLIER = "verdicts", "tasks.json", "earlier"
+
+
+def script():
+    """How an agent in a checkout of main calls this script, which may be in
+    another one."""
+    own = Path(__file__).resolve()
+    if hidden.PUBLIC in own.parents:
+        return f"python3 {own.relative_to(hidden.PUBLIC)}"
+    return f"HIDDEN_MAIN={hidden.PUBLIC} python3 {own}"
 
 
 def filled(template, agent, **values):
@@ -239,7 +248,7 @@ def alike(agent, task, other):
 def public_tasks(agent):
     found = {}
     for folder in PUBLIC_TASKS[agent]:
-        path = Path(loop_paths.PROJECT) / folder
+        path = hidden.PUBLIC / loop_paths.PROJECT_PATH / folder
         if agent == "review":
             found.update((task["name"], with_lines(task, path / task["name"]))
                          for task in eval_review.load_tasks(str(path)))
@@ -330,7 +339,8 @@ def brief(arguments):
         f"{number} with the truth `{kind}`" for kind, number in
         kinds.items())) if (kept and len(kinds) > 1 and
                             not arguments.count) else ""
-    hidden.output("text", filled(BRIEF, agent, count=str(count), base=head()) +
+    hidden.output("text", filled(BRIEF, agent, count=str(count), base=head(),
+                                 script=script()) +
                   shares + begun(agent, arguments.new))
     hidden.output("schema", json.dumps(WRITTEN, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
@@ -478,6 +488,7 @@ def kinds_of(tasks):
 
 def staying(arguments):
     """Outputs how many stay, by agent and kind, and no name."""
+    hidden.say_behind()
     with tempfile.TemporaryDirectory() as folder:
         counts = {agent: kinds_of(set_aside(
             agent, arguments.results, Path(folder)).values())

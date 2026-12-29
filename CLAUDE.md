@@ -1047,7 +1047,11 @@ Before committing, run the relevant build and tests.
     for each agent and no counts. "fail" counts as worse, and after 72
     hours without an answer a comment tells the owner. A pull request that
     only switches the model has none. Raise `eval_hidden.GRADING` when an
-    answer starts to be graded differently.
+    answer starts to be graded differently. The scripts that read those
+    tasks come from the commit that the private repository names
+    (`job.workflow_sha` in `hidden-check.yml` and `hidden-write.yml`), so a
+    change to them waits for the owner to look at it and name a newer one:
+    say so in its pull request.
   - What is not shown or worse is reverted by the fix agent (`settle`),
     commit by commit. When nothing is left, it closes the pull request.
     The owner merges what remains.

@@ -43,7 +43,8 @@ name: routine-fire
 # main-moved waits two minutes, does nothing if main moved on meanwhile
 # (the newer push's job decides), and fires once for the first pull request
 # the automation drives that needs a merge (it conflicts with its base,
-# drafts included, or its base branch's pull request merged), so its
+# drafts included, its base branch's pull request merged, or main changed
+# the same agents' rules as an improvement), so its
 # implementation agent merges without waiting for the scheduled run. The
 # others follow one at a time through rerun.yml, as each merge's CI run
 # ends. Only someone who can push to main starts it, and it too checks out

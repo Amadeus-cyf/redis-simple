@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1295,12 +1296,182 @@ class TranscriptTest(unittest.TestCase):
             self.assertIsNone(eval_transcript.report(events), events)
 
 
+class PinnedTest(unittest.TestCase):
+    """The scripts from the commit that the owner named, and main's content
+    from another checkout (HIDDEN_MAIN)."""
+
+    # What the scripts, run as in the workflows, take from main.
+    ASK = """\
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import eval_hidden as hidden
+import eval_hidden_write as write
+print(json.dumps({
+    "definition": hidden.definition("HEAD", "fix"),
+    "model": hidden.models.live(str(hidden.PUBLIC)),
+    "head": write.head(), "of_main": hidden.of_main(write.head()),
+    "public": sorted(write.public_tasks("fix")),
+    "script": write.script(), "behind": hidden.behind()}))
+"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.main = Path(folder.name).resolve() / "main"
+        for name in ("autoloop", ".github/workflows", "scripts"):
+            shutil.copytree(hidden.OWN / name, self.main / name,
+                            ignore=shutil.ignore_patterns("__pycache__",
+                                                          "eval"))
+        tasks = self.main / hidden.loop_paths.PROJECT_PATH / FIX
+        tasks.parent.mkdir(parents=True)
+        shutil.copy(PROJECT / FIX, tasks.with_name("only-on-main.json"))
+        self.definition = self.main / ".claude/agents/auto-fix.md"
+        self.definition.parent.mkdir(parents=True)
+        self.definition.write_text("You are main's.\n")
+        (self.main / hidden.models.FILE).write_text(
+            '{"claude": "claude-opus-9-9"}\n')
+        self.git("init", "--quiet")
+        self.git("add", "--all")
+        self.git("-c", "user.name=a", "-c", "user.email=a@b", "commit",
+                 "--quiet", "--no-verify", "--message", "main")
+
+    def git(self, *command):
+        return subprocess.run(["git", *command], cwd=self.main, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def ask(self, **env):
+        done = subprocess.run(
+            [sys.executable, "-B", "-c", self.ASK, str(hidden.AUTOMATION)],
+            env={**{name: value for name, value in os.environ.items()
+                    if name != "HIDDEN_MAIN"}, **env},
+            capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_main_says_what_is_judged_and_the_pin_what_runs(self):
+        said = self.ask(HIDDEN_MAIN=str(self.main))
+        self.assertEqual(said, {
+            "definition": "You are main's.\n", "model": "claude-opus-9-9",
+            "head": self.git("rev-parse", "HEAD"), "of_main": True,
+            "public": ["only-on-main"], "behind": [],
+            "script": f"HIDDEN_MAIN={self.main} python3 "
+                      f"{hidden.AUTOMATION / 'eval_hidden_write.py'}"})
+
+    def test_the_owner_hears_what_waits_for_a_newer_commit(self):
+        changed = ["autoloop/engine/eval_edits.py", *hidden.BESIDE]
+        for name in changed:
+            with open(self.main / name, "a", encoding="utf-8") as file:
+                file.write("# changed\n")
+        gone = "autoloop/engine/review-fix/review_step.py"
+        (self.main / gone).unlink()
+        # What the check does not run needs no look.
+        with open(self.main / "autoloop/engine/coordinator.py", "a",
+                  encoding="utf-8") as file:
+            file.write("# changed\n")
+        self.assertEqual(self.ask(HIDDEN_MAIN=str(self.main))["behind"],
+                         sorted([*changed, gone]))
+        with patch.object(hidden, "summary") as said, \
+                patch.object(hidden, "behind", return_value=["a.py"]):
+            hidden.say_behind()
+            self.assertIn("`a.py`", said.call_args.args[0])
+            hidden.behind.return_value = []
+            hidden.say_behind()
+            said.assert_called_once()
+
+    def test_each_check_and_each_rewrite_says_it(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(hidden, "say_behind") as said, \
+                patch.object(hidden, "TASKS", Path(folder)), \
+                patch.object(hidden, "improvement", return_value=None), \
+                patch.object(hidden, "summary"), \
+                patch.dict(os.environ, POST="", GITHUB_OUTPUT=""):
+            hidden.main(["plan", "--results", folder, "--into", folder])
+            said.assert_called_once()
+            write.main(["staying"])
+            self.assertEqual(said.call_count, 2)
+
+    def test_without_a_pin_all_is_in_one_checkout(self):
+        said = self.ask()
+        self.assertEqual(said["behind"], [])
+        self.assertEqual(said["script"],
+                         "python3 autoloop/engine/eval_hidden_write.py")
+        self.assertIn(Path(FIX).stem, said["public"])
+
+
 class WorkflowTest(unittest.TestCase):
     def setUp(self):
         folder = hidden.PUBLIC / ".github/workflows"
         self.check, self.write = (
             (folder / f"hidden-{name}.yml").read_text()
             for name in ("check", "write"))
+
+    def test_what_reads_the_tasks_comes_from_the_commit_the_owner_named(self):
+        # A caller that names a commit gets that one's scripts, and no commit
+        # at all ends the job in place of falling back on main.
+        own = "${{ inputs.ref || job.workflow_sha || 'no commit' }}"
+        for text, count in ((self.check, 4), (self.write, 5)):
+            self.assertRegex(text, r"\n      ref:\n        description: .+\n"
+                                   r"        type: string\n"
+                                   r"        default: ''\n")
+            pinned = 0
+            for step in re.split(r"\n      - ", text):
+                if "repository: Amadeus-cyf/erukv\n" not in step:
+                    continue
+                ref = re.search(r"\n          ref: (.*)\n", step)[1]
+                path = re.search(r"\n          path: (.*)\n", step)
+                if path and path[1] in ("pinned", "hidden/pinned"):
+                    self.assertEqual(ref, own)
+                    pinned += 1
+                else:
+                    self.assertIn(ref, ("main", "${{ matrix.base }}"))
+            self.assertEqual(pinned, count)
+            # Every script is one of those.
+            lines = [line for line in text.split("\njobs:\n")[1].split("\n")
+                     if re.search(r"(autoloop|scripts)/\S+\.(py|sh)", line)
+                     and not line.lstrip().startswith("#")]
+            self.assertGreater(len(lines), 0)
+            for line in lines:
+                for before in re.split(r"(?:autoloop|scripts)/[\w/-]+\."
+                                       r"(?:py|sh)", line)[:-1]:
+                    self.assertTrue(before.endswith("pinned/"), line)
+        self.assertIn("\n  HIDDEN: pinned/autoloop/engine/eval_hidden.py\n",
+                      self.check)
+        self.assertIn("\n  HIDDEN_MAIN: ${{ github.workspace }}/public\n",
+                      self.check)
+        # A job that takes something of main's says where main is.
+        for name, job in ((job.split(":")[0], job) for job in re.split(
+                r"\n  (?=\w+:\n    name:)", self.write)[1:]):
+            root = "" if name in ("write", "doubt") else "/public"
+            self.assertIn("\n    env:\n      HIDDEN_MAIN: "
+                          f"${{{{ github.workspace }}}}{root}\n", job, name)
+
+    def test_the_owner_hears_of_all_that_runs_beside_the_tasks(self):
+        # Python modules are found as they load, and the rest is in BESIDE.
+        run = {path for text in (self.check, self.write)
+               for path in re.findall(r"\bpinned/([\w./-]+\.\w+)", text)
+               if not path.endswith(".py")}
+        self.assertEqual(set(hidden.BESIDE), run | {
+            ".github/workflows/hidden-check.yml",
+            ".github/workflows/hidden-write.yml",
+            write.CHECKER.relative_to(hidden.OWN).as_posix()})
+        for name in hidden.BESIDE:
+            self.assertTrue((hidden.OWN / name).is_file(), name)
+
+    def test_the_jobs_that_read_tasks_have_the_history(self):
+        # A task's files are read at its own commit, with `git show` in the
+        # scripts' checkout (eval_edits.original). That commit may be older
+        # than the pin, or newer, so a clone of depth 1 does not have it, and
+        # every task for the fix and research agents would look broken.
+        for text, names in ((self.check, ("plan", "grade")),
+                            (self.write, ("stay", "write", "vet", "keep"))):
+            jobs = {job.split(":")[0]: job for job in re.split(
+                r"\n  (?=\w+:\n)", "\n" + text.split("\njobs:\n")[1])}
+            for name in names:
+                steps = [step for step in re.split(r"\n      - ", jobs[name])
+                         if "repository: Amadeus-cyf/erukv\n" in step]
+                self.assertEqual(len(steps), 2, name)
+                for step in steps:
+                    self.assertIn("\n          fetch-depth: 0\n", step, name)
 
     def test_only_a_repository_that_holds_the_tasks_starts_them(self):
         for text in (self.check, self.write):

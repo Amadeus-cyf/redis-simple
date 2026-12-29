@@ -28,8 +28,9 @@ this script and hidden-check.yml run there, called by its own check.yml.
            worse than main's (catches), so that the monthly rewrite keeps
            the tasks that proved themselves (eval_hidden_write.py)
 
-Usage (HIDDEN_HOME is a checkout of the private repository, and this file is
-in one of the public repository's main with its history):
+Usage (HIDDEN_HOME is a checkout of the private repository, HIDDEN_MAIN one
+of the public repository's main with its history. This file is in another,
+of the commit that the owner looked at, or without HIDDEN_MAIN in that one):
   eval_hidden.py check
   eval_hidden.py exposed
   eval_hidden.py plan --results DIR --into DIR [--agent A] [--only TASK ...]
@@ -54,7 +55,10 @@ import tempfile
 from pathlib import Path
 
 AUTOMATION = Path(__file__).resolve().parent
-PUBLIC = AUTOMATION.parents[1]
+OWN = AUTOMATION.parents[1]
+# main has the definitions, the model and the public tasks of today, also
+# when these scripts are older.
+PUBLIC = Path(os.environ.get("HIDDEN_MAIN") or OWN).resolve()
 TASKS = Path(os.environ.get("HIDDEN_HOME") or ".").resolve() / "tasks"
 import loop_paths  # noqa: E402
 loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH, loop_paths.IMPROVE,
@@ -456,6 +460,40 @@ def post(head, state, text):
 
 # The commands.
 
+# What runs beside the hidden tasks, or tells an agent there what to do, and
+# is no Python module.
+BESIDE = (".github/workflows/hidden-check.yml",
+          ".github/workflows/hidden-write.yml",
+          "autoloop/engine/eval_sandbox.sh",
+          loop_paths.PROJECT_PATH + "case-check.md",
+          *project.BESIDE_TASKS)
+
+
+def behind():
+    """The files in use here that main has changed since: they come from the
+    commit that the owner named, and a newer one waits for them."""
+    files = {Path(module.__file__).resolve()
+             for module in list(sys.modules.values())
+             if getattr(module, "__file__", None)}
+    names = {path.relative_to(OWN).as_posix() for path in files
+             if OWN in path.parents} | set(BESIDE)
+
+    def content(root, name):
+        path = root / name
+        return path.read_bytes() if path.is_file() else None
+    return sorted(name for name in names
+                  if content(OWN, name) != content(PUBLIC, name))
+
+
+def say_behind():
+    names = behind()
+    if names:
+        summary("main has changed these since the commit that this check "
+                "runs from: " + ", ".join(f"`{name}`" for name in names) +
+                ". To take them in, look at the changes and name a newer "
+                "commit in the two workflows that call this one.")
+
+
 def output(name, value):
     if os.environ.get("GITHUB_OUTPUT"):
         end = f"EOF_{secrets.token_hex(8)}"
@@ -473,6 +511,7 @@ def summary(text):
 
 def plan(arguments):
     into, model = Path(arguments.into), models.live(str(PUBLIC))
+    say_behind()
     if os.environ.get("POST") == "on":
         why = exposed(Rest())
         if why:
