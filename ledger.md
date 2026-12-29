@@ -594,3 +594,5 @@
 - 2026-12-29 · #277 · pkgin has had no default download timeout since 20.11.0, so a stalled first mirror holds the NetBSD job to its 90-minute limit and never reaches the CDN retry · nit
 - 2026-12-29 · #277 · workflow comment gives an incomplete reason for one mirror per attempt: pkgin exits at the first PKG_REPOS repository it cannot read, so listing both would not fall back · nit
 - 2026-12-29 · #277 · LGTM at 07e1293 in round 1 · NetBSD install step 45 s from JAIST in both jobs, against 18 to 36 s from the CDN in the last three green main runs; the CDN retry checked by stubs and pkgin source, not in a VM
+- 2026-12-29 · #270 · review round 1 answered: 3 should-fix already covered by the owner's description edit of 2026-12-27, 2 nits fixed in 02a1f00 · 1,075 + 82 + 77 automation and judge tests pass
+- 2026-12-29 · #270 · a pull request's own benchmark run uses the base's scripts, so a head that renames the hash seed variable runs unseeded; only a dispatch from its branch seeds both builds · Linux arm64 memory, 3,000 idle connections after a 48 KiB GET: +0.38% (interval +0.34% to +0.46%, A/A 0.00%, band 0.3%, tolerance 1.0%), cause unconfirmed
