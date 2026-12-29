@@ -802,7 +802,9 @@ Before committing, run the relevant build and tests.
   progress before it clears the coordinator alert.
 - GitHub's schedule is hours late, so a step that waits for the quota has
   `restart.py` start `resume.yml`, which sleeps until the reset and starts
-  the loop again. It never calls Claude. A usage limit leaves the agent's
+  the loop again. It never calls Claude. No run passes work on in a message,
+  which red CI or a replaced run would lose: research finds what it owes on
+  every wake (`auto-research/owed.py`). A usage limit leaves the agent's
   job green; any other failure must still fail it.
 - A fix, design or research agent (`unfinished.AGENTS`) that stops before
   it is done loses no work. The job keeps what it had not pushed, committed
@@ -959,16 +961,16 @@ Before committing, run the relevant build and tests.
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
   step.
-- Once a week the research loop improves the automation's agents.
-  Sunday's scheduled research turn, or a research dispatch with
-  `improve`, goes to the improve agent when
-  `autoloop/engine/improve_step.py` finds an improvement due: no
-  `improve/` pull request open or opened in the last six days, and green
-  CI on main. An open one that nothing moved for 72 hours (a push, a post
-  of the agents or the owner, an agent's run, the owner's release), without
-  the loop's LGTM, is stuck: the improve agent closes it and takes its
-  causes again. Hours in which Claude waited do not count. Its evidence is
-  what went wrong in the last two weeks
+- Once a week the research loop improves the automation's agents. The
+  improvement is due from Sunday 01:00 in Tokyo until an agent takes it, on
+  whatever day that is, or when a research dispatch asks with `improve`. It
+  goes to the improve agent once `autoloop/engine/improve_step.py` finds
+  room for it: no `improve/` pull request open or opened in the last six
+  days, and green CI on main. An open one that nothing moved for 72 hours
+  (a push, a post of the agents or the owner, an agent's run, the owner's
+  release), without the loop's LGTM, is stuck: the improve agent closes it
+  and takes its causes again. Hours in which Claude waited do not count. Its
+  evidence is what went wrong in the last two weeks
   (failed or held runs, repeated usage limits, the owner's posts on
   driven pull requests, and driven ones closed unmerged), with the
   agents' notes for the owner and the pull requests merged by hand that

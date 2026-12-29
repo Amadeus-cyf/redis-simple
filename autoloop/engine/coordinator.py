@@ -25,9 +25,10 @@ of their step had not pushed when it stopped (unfinished.py).
 A run's rules (README.md, "Coordinator"):
 - Mode comes from the caller. AUTO_REVIEW_MODE defaults to AUTO_RESEARCH_MODE.
   Each can be off, dry-run (plans and logs only), or live.
-- Kind: a scheduled run (once a day on Sunday, Tuesday, and Thursday, from
-  01:00 Asia/Tokyo) may open new pull requests. Every other run (hourly, or
-  one an event starts) only moves open ones along or fixes CI.
+- Kind: a scheduled run may open new pull requests. It does something that
+  research owes (below), on any day and as often as something is owed. Every
+  other run (hourly, or one an event starts) only moves open ones along or
+  fixes CI.
 - Limits: at most 8 agents a day on one pull request (or on main)
   outside scheduled runs, while the others go on. Wait for the
   reported quota reset (30 minutes if unknown), and while the week's quota
@@ -36,9 +37,13 @@ A run's rules (README.md, "Coordinator"):
   owner until the owner starts a run with RETRY set to its pull request.
 - Oversight: an auto/ pull request may not change what decides, runs, or
   judges the automation (PROTECTED). One that does goes to the owner.
-- Improvement: Sunday's scheduled research turn, or a research dispatch
-  with `improve`, goes to the improve agent when a week's improvement is
-  due (improve_step.py): one pull request on an improve/ branch that
+- Owed: a research run that the owner did not dispatch does what is still
+  owed (owed.py), whatever ended the runs that were to do it. An ordinary
+  turn becomes due on Sunday, Tuesday, and Thursday at 01:00 Asia/Tokyo, and
+  stays due until an agent takes it.
+- Improvement: from Sunday, or for a research dispatch with `improve`, a
+  turn goes to the improve agent when a week's improvement is due
+  (improve_step.py): one pull request on an improve/ branch that
   improves the agents and what drives them, from either loop's recent
   runs, Anthropic's and OpenAI's latest agent guidance, and newer models.
   Otherwise the turn is research's.
@@ -106,6 +111,7 @@ from project import briefs, eval_idea  # noqa: E402
 import finds as handoff  # noqa: E402
 import model_quota  # noqa: E402
 import models  # noqa: E402
+import owed  # noqa: E402
 import review_step  # noqa: E402
 import unfinished as unfinished_work  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
@@ -224,8 +230,8 @@ UNSPENT = frozenset({"usage-limit", "skipped", "none", "dry-run", "quota-wait"})
 # a run they start takes only the steps that need no agent and hands an
 # agent's step to a run it dispatches (relay).
 AGENTLESS_EVENTS = frozenset({"push"})
-# A scheduled run that ended so has not done its day's run, so the next
-# fire is that day's scheduled run again.
+# A scheduled run that ended so has not done its turn, so a later wake takes
+# it again.
 RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "skipped", "quota-wait", "unverified", "refused",
                      "unfinished"})
@@ -531,54 +537,58 @@ def capped(step, log, now):
             agents_today(log, step.get("pr"), now) >= DAILY_AGENT_CAP)
 
 
+def turn_start(now):
+    """When the newest turn became due: 01:00 on a scheduled day."""
+    start = tokyo(now).replace(minute=0, second=0, microsecond=0)
+    while (start.weekday() not in SCHEDULED_DAYS or
+           start.hour != SCHEDULED_FROM_HOUR):
+        start -= datetime.timedelta(hours=1)
+    return start
+
+
 def scheduled_due(now, log):
-    """Whether a fire of the schedule now is the day's scheduled run: a
-    scheduled day, from 01:00, and no scheduled run has ended well today.
-    One that ended on an error or a limit is run again by the next fire."""
-    local = tokyo(now)
-    if (local.weekday() not in SCHEDULED_DAYS or
-            local.hour < SCHEDULED_FROM_HOUR):
-        return False
-    return not any(record.get("kind") == "scheduled" and
-                   record.get("loop") != "review" and
-                   not record.get("research_wait") and
-                   same_day(record, now) and
-                   not record.get("quota_wait") and
-                   record.get("outcome") not in RETRIED
-                   for record in log)
-
-
-def turn_waits(log):
-    """Whether the last research turn still has to be done: it waited for
-    the quota, or ended in a way that is run again."""
-    last = next((row for row in reversed(log) if row.get("loop") == "research"
-                 and row.get("kind") == "scheduled" and
-                 not row.get("research_wait")), {})
-    return bool(last.get("quota_wait")) or last.get("outcome") in RETRIED
+    """Whether the newest turn is still to be done, on whatever day that is:
+    a day that passed while main's CI was red, the quota was away or plan()
+    held every agent back loses none, since only a run that had an agent can
+    take it. One that ended on an error or a limit is run again, and after
+    owed.TRIES failures the next day's turn follows. A design or a phase
+    that was asked for, or built because it is next, is no such turn."""
+    since = turn_start(now)
+    rows = [record for record in log
+            if record.get("kind") == "scheduled" and
+            record.get("loop") != "review" and
+            record.get("agent") and
+            not designs.requested(record.get("asked")) and
+            parse_time(record["time"]) >= since]
+    return (all(record.get("outcome") in RETRIED for record in rows) and
+            sum(record.get("outcome") in owed.LOST
+                for record in rows) < owed.TRIES)
 
 
 def run_kind(now, event, requested, log, loop=None):
     """scheduled, hourly, event, or smoke. The owner may dispatch a
-    scheduled or a smoke run. A fire of the schedule is the day's
-    scheduled run when one is due, and an hourly run otherwise. Anything
-    else is an event run."""
+    scheduled or a smoke run. A fire of the schedule is a scheduled run
+    when a turn is due, and an hourly run otherwise. Anything else is an
+    event run. The research loop's other wakes are as its schedule's
+    fires, and research_turns() may find more to do there."""
     if loop == "review":
         if requested == "smoke" and event == "workflow_dispatch":
             return "smoke"
         return "hourly" if event == "schedule" else "event"
     if loop == "research":
-        if event == "workflow_dispatch":
-            # restart.py goes on with a turn that waited, unless a fire of
-            # the schedule has taken it since.
-            return ("hourly" if requested == "resume" and
-                    not turn_waits(log) else "scheduled")
-        return ("scheduled" if event == "schedule" and scheduled_due(now, log)
-                else "hourly")
+        return ("scheduled" if asks(event, requested) or
+                scheduled_due(now, log) else "hourly")
     if requested in ("scheduled", "smoke"):
         return requested
     if event == "schedule":
         return "scheduled" if scheduled_due(now, log) else "hourly"
     return "event"
+
+
+def asks(event, requested):
+    """Whether a run of the research loop is the owner's dispatch, which
+    names its work. restart.py's (`resume`) only wakes the loop."""
+    return event == "workflow_dispatch" and requested != "resume"
 
 
 def in_loop(step, loop):
@@ -717,9 +727,34 @@ def attempted_finds(log):
             for name in row["attempted_finds"] if isinstance(name, str)}
 
 
+def tries(log, key, action, hint=None):
+    """How many agents left the step `key` where it was, since the last one
+    that completed it. An ordinary turn and a design's phase start from the
+    same main commit, so their keys are one: with the `hint` that asks for
+    a research step, only the runs of that work count."""
+    count = 0
+    for record in reversed(log):
+        if record.get("key") != key or (
+                hint is not None and
+                owed.hint_of(record) != owed.name_of(hint)):
+            continue
+        # The next idea, or next week's improvement, may start from the
+        # same main commit. A completed turn ends the previous one's retry
+        # history.
+        if (action in ("implement", "design", "improve") and
+                record.get("outcome") in COMPLETED):
+            break
+        # Research has its turns: there, STOPS bounds the unfinished ones.
+        if (record.get("outcome") in FAILED or
+                record.get("outcome") == "unfinished" and
+                action not in RESEARCH_ACTIONS):
+            count += 1
+    return count
+
+
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
-         ref="main", retry=None, refuse=None, weekly=None):
+         ref="main", retry=None, refuse=None, weekly=None, hint=None):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
     its branch, and why. A run on a branch other than main is a feature
@@ -728,7 +763,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     released: its step's earlier tries no longer count. `refuse` is why the
     run's own inputs were refused, which holds it. `weekly` is a function
     that gives the week's quota reading (weekly_reading), called only when
-    an agent would otherwise start."""
+    an agent would otherwise start. `hint` is what asks for a research
+    step (owed.py), whose tries are counted apart (tries)."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
     if ref != "main" and kind != "smoke" and mode == "live":
@@ -783,23 +819,9 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     "owner reviews it before any agent takes another step",
                     needs_owner=True)
     history = since_retry(log, pr, retry)
-    tries = 0
-    for record in reversed(history):
-        if record.get("key") != result["key"]:
-            continue
-        # The next idea, or next week's improvement, may start from the
-        # same main commit. A completed turn ends the previous one's retry
-        # history.
-        if (action in ("implement", "design", "improve") and
-                record.get("outcome") in COMPLETED):
-            break
-        # Research has its turns: there, STOPS bounds the unfinished ones.
-        if (record.get("outcome") in FAILED or
-                record.get("outcome") == "unfinished" and
-                action not in RESEARCH_ACTIONS):
-            tries += 1
-    if tries >= STEP_ATTEMPTS:
-        return hold(f"{tries} agents left this step where it was, so it "
+    stalled = tries(history, result["key"], action, hint)
+    if stalled >= STEP_ATTEMPTS:
+        return hold(f"{stalled} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
     until = usage_wait(log, now)
     if now < until:
@@ -1292,8 +1314,10 @@ def log_line(plan_, outcome, *, run, report, after):
         "agent", "dispatch", "why", "needs_owner")}
     if plan_.get("loop"):
         line["loop"] = plan_["loop"]
-        if plan_["loop"] == "research" and plan_["action"] == "none":
-            line["research_wait"] = True
+        if plan_["loop"] == "research":
+            line["asked"] = plan_.get("hint", "")
+            if plan_["action"] == "none":
+                line["research_wait"] = True
     if plan_.get("agent") in {*AGENTS.values(), designs.REVIEWER}:
         line["provider"] = "claude"
     if plan_.get("quota_wait") and plan_.get("dispatch"):
@@ -1367,7 +1391,8 @@ def should_chain(plan_, outcome, after_decision):
     if outcome in GOES_ON:
         return plan_["mode"] == "live"
     if plan_.get("loop") == "research":
-        return False
+        # What else is owed. After a failure the next event or hour asks.
+        return plan_["mode"] == "live" and outcome in COMPLETED
     if plan_.get("relayed"):
         return plan_["mode"] == "live"
     return (plan_["mode"] == "live" and plan_.get("agent") != "smoke" and
@@ -2088,20 +2113,107 @@ def environment():
     }
 
 
+def design_state(rest, log, asked=""):
+    return designs.state(
+        designs.load(ROOT),
+        rest.get_all(f"repos/{REPOSITORY}/pulls?state=open"),
+        rest.get_all(f"repos/{REPOSITORY}/pulls?state=closed"),
+        REPOSITORY, asked, log)
+
+
 def design_turn(step, log, now, asked):
     """The steps of a research turn that designs have a say in (designs.py).
     When GitHub cannot say what is under way, no design and no phase starts,
     so none is done twice."""
-    rest = Rest()
     try:
-        found = designs.state(
-            designs.load(ROOT),
-            rest.get_all(f"repos/{REPOSITORY}/pulls?state=open"),
-            rest.get_all(f"repos/{REPOSITORY}/pulls?state=closed"),
-            REPOSITORY, asked, log)
+        found = design_state(Rest(), log, asked)
     except (RestError, KeyError, TypeError, ValueError) as error:
         found = {"waits": f"error: reading them: {error}"}
     return [designs.take(step, found, log, now, asked)]
+
+
+def research_turns(env, log, now):
+    """What a run of the research loop may take, the most urgent first, each
+    as the hint that asks for it (owed.py), and why the owner has to say
+    whether a design goes on, one reason a design. The owner's dispatch has
+    named its own. Any other run looks for all that is owed, so that nothing
+    is lost with the run that was to do it. While the owner has AUTO_IMPROVE
+    off, nothing asks for an improvement, their own requests included."""
+    off = os.environ.get("AUTO_IMPROVE", "") == "off"
+
+    def each(*hints):
+        found = {}
+        for hint in hints:
+            if not (off and hint == owed.IMPROVE):
+                found.setdefault(owed.name_of(hint), hint)
+        return list(found.values())
+
+    improve = [owed.IMPROVE] if improve_step.due(log, now) else []
+    if asks(env["event"], env["requested"]):
+        hint = env["hint"]
+        if hint == owed.IMPROVE:
+            return each(hint, owed.TURN), []
+        return (each(hint) if hint else each(*improve, owed.TURN)), []
+    rest, asked, found = Rest(), [], {}
+    try:
+        asked = owed.requests(rest, REPOSITORY, log, now)
+        found = design_state(rest, log)
+    except (RestError, KeyError, TypeError, ValueError) as error:
+        print(f"::warning::What research owes is not all known: {error}")
+    # The next phase of an approved design comes last here. A turn of the
+    # schedule is one of three a week, and a phase is due at every wake.
+    return each(*owed.cut_short(log), *asked, *improve,
+                *([owed.TURN] if scheduled_due(now, log) else []),
+                *([f"design:{found['phase']['design']}"]
+                  if found.get("phase") else [])), found.get("held", [])
+
+
+def research_steps(hint, decisions, everything, log, now):
+    """(The steps of the research turn that `hint` asks for, whether
+    next_step.py failed). `decisions` gives next_decisions()'s answer."""
+    if hint == owed.IMPROVE:
+        # From the live agents' log on main.
+        step, why = improve_step.pending(
+            Rest(), own_log(everything, "live", "main"), now)
+        return [step or {"action": "none", "reason": why}], False
+    steps, failed = decisions()
+    steps = [step for step in steps if in_loop(step, "research")] or [
+        {"action": "none", "reason": "no eligible step in this loop"}]
+    asked = designs.requested(hint)
+    if not failed and designs.concerns(steps[0], implement_focus(log), asked):
+        steps = design_turn(steps[0], log, now, asked)
+    return steps, failed
+
+
+def first_that_starts(turns, decisions, everything, log, now, main):
+    """(The hint of the first of `turns` whose step can start, its steps,
+    whether next_step.py failed, why the improvement among them waits or
+    starts, or ""). One that waits, or that STEP_ATTEMPTS agents left where
+    it was, holds up no other: the next run finds it again. When none can
+    start, it is the first that agents left, which plan() hands to the
+    owner, or else the most urgent one, with the reason of each. What holds
+    back every agent, such as the quota, is plan()'s to say."""
+    waits, first, left, improve_why = {}, None, None, ""
+    for hint in turns:
+        steps, failed = research_steps(hint, decisions, everything, log, now)
+        step = steps[0]
+        stalled = tries(log, step_key(step["action"], step.get("pr"), main),
+                        step["action"], hint)
+        why = (f"{stalled} agents left it where it was"
+               if stalled >= STEP_ATTEMPTS else step.get("reason", ""))
+        if hint == owed.IMPROVE:
+            improve_why = why
+        if failed or (step["action"] != "none" and
+                      stalled < STEP_ATTEMPTS):
+            return hint, steps, failed, improve_why
+        first = first or (hint, step)
+        if stalled >= STEP_ATTEMPTS:
+            left = left or (hint, step)
+        waits.setdefault(why, []).append(hint or "a turn")
+    hint, step = left or first
+    return hint, [dict(step, reason="; ".join(
+        f"{', '.join(names)}: {why}" for why, names in waits.items()))
+        ], False, improve_why
 
 
 def command_decide(arguments, now=None):
@@ -2143,35 +2255,39 @@ def command_decide(arguments, now=None):
             label = None
         retry = label
     upstream = None
-    if (kind == "scheduled" and env["mode"] != "off" and
+    if (kind == "scheduled" and env["mode"] != "off" and not research and
             not arguments.decision):
         upstream = upstream_check(arguments.out)
     retried = [{"retry": retry}] if retry else []
     skip = [] if research else held_prs(log + retried)
-    # A scheduled research turn goes to the week's improvement when one is
-    # due (improve_step.py), from the live agents' log on main.
-    improve, improve_why = None, ""
-    asked = designs.requested(env["hint"]) if research else ""
-    if research and kind == "scheduled" and env["mode"] != "off" and not asked:
-        if os.environ.get("AUTO_IMPROVE", "") == "off":
-            improve_why = "off (the AUTO_IMPROVE variable)"
-        else:
-            improve, improve_why = improve_step.pending(
-                Rest(), own_log(everything, "live", "main"), now,
-                asked=env["hint"] == "improve")
-    if improve:
-        steps, failed = [improve], False
-    elif research and kind != "scheduled":
-        steps, failed = [{"action": "none", "reason": "no research turn due"}], False
+    # Why the week's improvement did not go first (improve_step.py), and why
+    # an approved design waits for the owner.
+    improve_why, waits_for_owner = "", []
+    current_main = main_sha()
+    if research:
+        turns = []
+        if env["mode"] != "off":
+            turns, waits_for_owner = research_turns(env, log, now)
+            if os.environ.get("AUTO_IMPROVE", "") == "off":
+                improve_why = "off (the AUTO_IMPROVE variable)"
+        kind = "scheduled" if turns else "hourly"
+        steps, failed = [{"action": "none", "reason": "no research turn due" +
+                          (f"; designs: {'; '.join(waits_for_owner)}"
+                           if waits_for_owner else "")}], False
+        if owed.TURN in turns and not arguments.decision:
+            upstream = upstream_check(arguments.out)
+        decisions = functools.cache(lambda: next_decisions(
+            upstream, arguments.decision, loop=loop))
+        if turns:
+            env["hint"], steps, failed, why = first_that_starts(
+                turns, decisions, everything, log, now, current_main)
+            improve_why = why or improve_why
     else:
         steps, failed = next_decisions(upstream, arguments.decision, skip=skip,
                                        loop=loop, count=ALL_STEPS if retry or
                                        refused_steps(log) else ALTERNATIVES)
         steps = [step for step in steps if in_loop(step, loop)] or [
             {"action": "none", "reason": "no eligible step in this loop"}]
-    if (research and not failed and not improve and env["mode"] != "off" and
-            designs.concerns(steps[0], implement_focus(log), asked)):
-        steps = design_turn(steps[0], log, now, asked)
     # A pull request at its day's cap does not hold up the others. With
     # nothing else due, plan() says that it waits.
     waiting = []
@@ -2191,7 +2307,6 @@ def command_decide(arguments, now=None):
             # request stays held, if it was.
             retry = label = None
             skip = held_prs(log)
-    current_main = main_sha()
     if (research and env["ref"] == "main" and
             steps[0].get("research_base", current_main) != current_main):
         steps = [{"action": "none", "reason": "main moved since this run started"}]
@@ -2261,7 +2376,8 @@ def command_decide(arguments, now=None):
                   main_sha=current_main, head=head, pr_branch=branch,
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
-                  retry=retry, refuse=refuse, weekly=weekly)
+                  retry=retry, refuse=refuse, weekly=weekly,
+                  hint=env["hint"] if research else None)
     paused = paused or bool(result.get("paused"))
     # A paused agent cannot use slot one, the only slot that dispatches
     # benchmarks. Consider the other due steps with all normal checks.
@@ -2290,6 +2406,8 @@ def command_decide(arguments, now=None):
     if paused:
         result["paused"] = True
     result["hint"] = env["hint"][:300]
+    if waits_for_owner:
+        result["waits_for_owner"] = waits_for_owner
     if improve_why:
         result["improve_why"] = improve_why
     result["retry_label"] = label
@@ -2396,6 +2514,9 @@ def command_decide(arguments, now=None):
     # The evals job reads what to start and to post from plan.json.
     write_output("evals", "true" if evals and (
         evals["start"] or evals["comments"]) else "")
+    # One line for each design: the Record job opens an issue for each.
+    write_output("waits_for_owner",
+                 "\n".join(result.get("waits_for_owner", [])))
     write_output("model", models.live())
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     plan_2 = second[0] if second else None

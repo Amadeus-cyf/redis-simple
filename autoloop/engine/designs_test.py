@@ -40,7 +40,8 @@ def document(*statuses, needs=None):
 def pull(branch, merged=False, repository=HOME, day=20):
     """A pull request of `branch`; `day` is when a closed one closed."""
     closed = f"2026-12-{day}T00:00:00Z"
-    return {"head": {"ref": branch, "repo": {"full_name": repository}},
+    return {"number": 300 + day,
+            "head": {"ref": branch, "repo": {"full_name": repository}},
             "closed_at": closed, "merged_at": closed if merged else None}
 
 
@@ -190,8 +191,15 @@ class NextTest(unittest.TestCase):
     def test_a_phase_closed_unmerged_waits_for_the_owner(self):
         texts = {"a": document("built", "planned")}
         gone = [pull("auto/phase-a-2-77")]
-        self.assertIn("a: its phase 2 was closed", state(
-            texts, closed=gone)["waits"])
+        held = state(texts, closed=gone)
+        self.assertIn("a: its phase 2 was closed without merging (#320)",
+                      held["waits"])
+        # Each design has a reason of its own, for an issue of its own.
+        both = state(dict(texts, b=document("planned")), closed=[
+            *gone, pull("auto/phase-b-1-78")])
+        self.assertEqual([reason.split(":")[0] for reason in both["held"]],
+                         ["a", "b"])
+        self.assertEqual(both["held"][0], *held["held"])
         self.assertEqual(state(texts, closed=gone, request="A")["phase"][
             "number"], 2)
         # A merged one corrected the design, so the phase is still to come.

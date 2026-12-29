@@ -183,7 +183,10 @@ class Coordinator(unittest.TestCase):
             opened.assert_called_once()
         self.assertEqual(line["loop"], "research")
         self.assertEqual(line["outcome"], "success")
-        self.assertFalse(c.should_chain(result, "success", runs.REVIEW))
+        # More may be owed, which only a run that ended well asks at once.
+        for outcome, chains in (("success", True), ("rejected", True),
+                                ("failure", False), ("none", False)):
+            self.assertIs(c.should_chain(result, outcome, None), chains)
 
     def test_live_briefs_identify_the_caller_and_recheck_the_same_loop(self):
         for loop, workflow, steps in (
@@ -201,8 +204,13 @@ class Coordinator(unittest.TestCase):
                 self.assertIn(f"next_step.py --loop {loop}", assignment)
                 self.assertIn(f'"action": "{step["action"]}"', assignment)
 
-    def test_off_day_and_event_do_not_run_research(self):
-        for event in ("schedule", "workflow_run", "push", "issue_comment"):
+    def test_research_that_owes_nothing_only_logs_a_wait(self):
+        os.makedirs(os.path.join(self.cmd.root, "state"), exist_ok=True)
+        self.cmd.write("state/runs.jsonl", "".join(json.dumps(runs.record(
+            runs.SUNDAY_0107, loop="research", kind="scheduled",
+            action=action, agent="auto-research", outcome="success")) + "\n"
+            for action in ("improve", "implement")))
+        for event in ("schedule", "workflow_run"):
             with patch.dict(os.environ, EVENT=event, AUTOMATION_LOOP="research"), \
                     patch.object(c, "next_decisions") as scan:
                 result, _ = self.cmd.decide(runs.IMPLEMENT)
@@ -369,11 +377,37 @@ class Coordinator(unittest.TestCase):
             self.assertEqual(missing, [])
         self.assertEqual(c.MAX_AUTO, 2)
 
-    def test_research_fires_only_while_a_scheduled_turn_can_be_due(self):
-        # The research schedule fires hourly only in scheduled_due's Tokyo
-        # windows, so an idle fire never just logs a wait outside them.
+    def test_research_wakes_every_hour_and_when_mains_ci_passes(self):
+        # Owed work may start on any day, so no hour is left out.
         text = (Path(c.ROOT) / ".github/workflows/auto-research.yml").read_text()
         crons = re.findall(r"- cron: '([^']+)'", text)
+        self.assertIn("  workflow_run:\n    workflows: [ci]\n"
+                      "    types: [completed]\n    branches: [main]\n", text)
+        condition = " ".join(text.split("\n    if: >-\n")[1].split(
+            "\n    permissions:")[0].split())
+        for part in ("github.event_name != 'workflow_run' ||",
+                     "github.event.workflow_run.event == 'push' &&",
+                     "github.event.workflow_run.conclusion == 'success' &&",
+                     "github.event.workflow_run.head_repository.full_name "
+                     "== github.repository"):
+            self.assertIn(part, condition)
+        # A CI run that the job skips must not take the place of a wake
+        # that waits, so it is in a group of its own.
+        group = " ".join(text.split("\n  group: >-\n")[1].split(
+            "\n  cancel-in-progress: false\n")[0].split())
+        works = condition.split("github.event_name != 'workflow_run' || ")[1]
+        self.assertEqual(
+            group, "auto-research-loop-${{ github.ref }}${{ github.event_name "
+            "== 'workflow_run' && !" + works.removesuffix(")") +
+            " && format('-skipped-{0}', github.run_id) || '' }}")
+        # The worker takes a run for each event that starts the caller.
+        worker = (Path(c.ROOT) / ".github/workflows/automation.yml").read_text()
+        taken = re.search(r"inputs\.loop == 'research' &&\n\s+contains\("
+                          r"fromJSON\('([^']+)'\),\n\s+github\.event_name\)",
+                          worker.split("\n  decide:\n")[1])
+        events = re.findall(r"^  (\w+):$", text.split("\non:\n", 1)[
+            1].split("\n\n")[0], re.MULTILINE)
+        self.assertEqual(sorted(json.loads(taken[1])), sorted(events))
         def field(spec, value):
             for part in spec.split(","):
                 low, _, high = part.partition("-")
@@ -388,9 +422,7 @@ class Coordinator(unittest.TestCase):
         start = datetime.datetime(2026, 12, 14, 0, 7, tzinfo=datetime.timezone.utc)
         for hours in range(7 * 24):
             moment = start + datetime.timedelta(hours=hours)
-            self.assertEqual(fires(moment), c.scheduled_due(moment, []), moment)
-        self.assertEqual(sum(fires(start + datetime.timedelta(hours=h))
-                             for h in range(7 * 24)), 69)
+            self.assertTrue(fires(moment), moment)
 
     def test_entry_points_and_protected_files(self):
         workflows = Path(c.ROOT) / ".github/workflows"
@@ -402,7 +434,8 @@ class Coordinator(unittest.TestCase):
         worker, relay = read("automation"), read("auto-loop")
         self.assertIn("loop: research", research)
         self.assertIn("loop: review", review)
-        for event in ("workflow_run:", "issue_comment:", "push:", "retry:"):
+        self.assertIn("    workflows: [ci, benchmark, change-eval]\n", review)
+        for event in ("issue_comment:", "push:", "retry:", "benchmark"):
             self.assertNotIn(event, research)
             self.assertIn(event, review)
         for job in (worker, relay):
@@ -422,6 +455,51 @@ class Coordinator(unittest.TestCase):
         for caller in (research, review):
             self.assertIn("\nconcurrency:\n", caller)
         self.assertNotIn("secrets: inherit", review + research)
+
+
+class WaitingDesignTest(unittest.TestCase):
+    """automation.yml's step that opens an issue for each design that waits
+    for the owner. Its gh lists the titles in $GH_TITLES, and notes each
+    issue it is asked to open."""
+
+    GH = """
+import os, sys
+arguments = sys.argv[1:]
+if arguments[:2] == ["issue", "list"]:
+    print(os.environ["GH_TITLES"])
+else:
+    with open(os.environ["GH_CALLS"], "a") as calls:
+        calls.write(arguments[arguments.index("--title") + 1] + "\\n")
+"""
+
+    def opened(self, waits, titles):
+        worker = (Path(c.ROOT) / ".github/workflows/automation.yml").read_text()
+        step = worker.split(
+            "- name: Tell the owner that a design waits for them\n")[1].split(
+                "\n      - name: ")[0]
+        script = "\n".join(line[10:] for line in step.split(
+            "        run: |\n")[1].splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            gh, calls = Path(directory) / "gh", Path(directory) / "calls"
+            gh.write_text(f"#!{sys.executable}{self.GH}")
+            gh.chmod(0o755)
+            calls.write_text("")
+            subprocess.run(["bash", "-e", "-c", script], check=True, env={
+                "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "owner/name",
+                "GITHUB_REPOSITORY_OWNER": "owner",
+                "GH_CALLS": str(calls), "WAITS": "\n".join(waits),
+                "GH_TITLES": "\n".join(titles)})
+            return calls.read_text().splitlines()
+
+    def test_each_design_gets_one_issue_whatever_else_waits(self):
+        title = "A design waits for you: "
+        a, b = "a: its phase 2 was closed (#7)", "b: 2 runs in a row"
+        self.assertEqual(self.opened([a], []), [title + a])
+        self.assertEqual(self.opened([a, b], [title + a, "Another"]),
+                         [title + b])
+        # The owner released a, and b still waits.
+        self.assertEqual(self.opened([b], [title + a, title + b]), [])
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq stands in for gh's --jq")

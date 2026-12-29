@@ -22,10 +22,6 @@ on:
         description: "The same time in Tokyo, for the run's name"
         type: string
         default: ''
-      hint:
-        description: 'What the owner had asked of the research turn'
-        type: string
-        default: ''
 
 # restart.py finds a wait that already runs by this name (TITLE).
 run-name: resume ${{ inputs.loop }} at ${{ inputs.at }}
@@ -55,7 +51,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           UNTIL: ${{ inputs.until }}
           LOOP: ${{ inputs.loop }}
-          HINT: ${{ inputs.hint }}
         run: >-
           python3 autoloop/engine/restart.py wait
-          --until "${UNTIL}" --loop "${LOOP}" --hint "${HINT}"
+          --until "${UNTIL}" --loop "${LOOP}"

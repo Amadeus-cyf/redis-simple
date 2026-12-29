@@ -3,24 +3,25 @@
 what its pull request may not change.
 
 Once a week the research loop can spend its turn on the automation
-itself. On Sunday's scheduled research turn, or a research dispatch with
-`improve`, the improve agent (.claude/agents/auto-improve.md) improves
-the agents (the research agent, the review and fix agents, and those
-beside them) and what drives them, in one pull request on an improve/
-branch: it fixes every cause of what went wrong in either loop's runs of
-the last WINDOW; it adopts what Anthropic's and OpenAI's latest agent
-guidance shows they lack (GUIDANCE); and it moves them to a newer model
-(models.json). Each change that needs a proof names the test or the
-evaluation task that main fails. The pull request stays a draft until
-those have run: what they do not prove is reverted (improve_evals.py,
-improve_units.py). Then the review loop reviews and fixes it like any
-pull request labeled auto-loop, the model judge grades it
+itself. From Sunday 01:00 in Tokyo until an agent takes it, on whatever day
+that is, or for a research dispatch with `improve`, the improve agent
+(.claude/agents/auto-improve.md) improves the agents (the research agent,
+the review and fix agents, and those beside them) and what drives them, in
+one pull request on an improve/ branch: it fixes every cause of what went
+wrong in either loop's runs of the last WINDOW; it adopts what
+Anthropic's and OpenAI's latest agent guidance shows they lack (GUIDANCE);
+and it moves them to a newer model (models.json). Each change that needs a
+proof names the test or the evaluation task that main fails. The pull
+request stays a draft until those have run: what they do not prove is
+reverted (improve_evals.py, improve_units.py). Then the review loop reviews
+and fixes it like any pull request labeled auto-loop, the model judge grades it
 (change_judge.py), the evaluations check at the loop's LGTM that nothing
-got worse, and the owner merges it or not. When the step is not due, the
-turn is research's.
+got worse, and the owner merges it or not. When the step is not due or
+cannot start, the turn is research's.
 
-pending() says whether it is due. All of these must hold:
-- it is Sunday in Asia/Tokyo, or a dispatch asks for the step;
+due() says whether the week's step is still to be done, and owed.py whether
+a dispatch still asks for one. pending() says whether it can start. Both of
+these must hold:
 - no pull request on an improve/ branch is open, unless it is stuck
   (stuck()), and none was opened in the last SPACING;
 - main's CI passed on main's head.
@@ -63,7 +64,7 @@ another step on it (coordinator.pull_facts). The check covers the direct
 routes, not every one: the owner's merge decides.
 
 Usage:
-  improve_step.py pending --log FILE [--asked]   (reads GitHub)
+  improve_step.py pending --log FILE   (reads GitHub)
 """
 
 import argparse
@@ -84,6 +85,7 @@ loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH,
 import ci_failures  # noqa: E402
 import eval_change  # noqa: E402
 import next_step  # noqa: E402
+import owed  # noqa: E402
 import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
@@ -91,6 +93,7 @@ REPOSITORY = review_step.REPOSITORY
 BRANCH_PREFIX = "improve/"
 TOKYO = datetime.timezone(datetime.timedelta(hours=9), "Asia/Tokyo")
 WEEKDAY = 6                                # Sunday
+FROM_HOUR = 1                              # in Tokyo
 WINDOW = datetime.timedelta(days=14)
 # Where the agent starts reading the latest agent guidance and model
 # releases: Anthropic's and OpenAI's own pages, which it searches when one
@@ -141,6 +144,7 @@ FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md",
              "autoloop/engine/loop_paths.py",
              "autoloop/engine/models.py",
              "autoloop/engine/restart.py",
+             "autoloop/engine/auto-research/owed.py",
              loop_paths.PROJECT_PATH + "project.py")
 # The evaluations' fixed inputs: tasks, records, the change rubric. A new
 # file is welcome; an existing one may not change, move, or go.
@@ -473,12 +477,20 @@ def stuck(rest, pull, log, now, repository=REPOSITORY):
              if hours(lost) else ""))
 
 
-def pending(rest, log, now, repository=REPOSITORY, asked=False):
-    """(The improve step, why) when it is due, else (None, why). `log` is
-    the live run log on main; `asked` is a dispatch that asks for the
-    step on any day."""
-    if not asked and now.astimezone(TOKYO).weekday() != WEEKDAY:
-        return None, "not Sunday in Asia/Tokyo"
+def due(log, now):
+    """Whether the week's step is still to be done: from Sunday 01:00 in
+    Tokyo until an agent takes it, on whatever day that is."""
+    since = now.astimezone(TOKYO).replace(minute=0, second=0, microsecond=0)
+    while (since.weekday(), since.hour) != (WEEKDAY, FROM_HOUR):
+        since -= datetime.timedelta(hours=1)
+    return not owed.done([row for row in owed.runs_of(log)
+                          if row["action"] == "improve" and
+                          owed.moment(row["time"]) >= since])
+
+
+def pending(rest, log, now, repository=REPOSITORY):
+    """(The improve step, why) when GitHub has room for it, else (None,
+    why). `log` is the live run log on main."""
     try:
         opened = rest.get_all(f"repos/{repository}/pulls?state=open")
         left = []
@@ -542,17 +554,15 @@ def main():
     preview = commands.add_parser("pending", help="the step, if it is due")
     preview.add_argument("--log", required=True,
                          help="a run log (runs.jsonl)")
-    preview.add_argument("--asked", action="store_true",
-                         help="as a dispatch that asks for it would")
     arguments = parser.parse_args()
     with open(arguments.log, encoding="utf-8") as file:
         log = [json.loads(line) for line in file if line.strip()]
     log = [record for record in log
            if (record.get("ref") or "main") == "main"]
     now = datetime.datetime.now(datetime.timezone.utc)
-    step, why = pending(Rest(), log, now, asked=arguments.asked)
-    print(json.dumps({"step": step, "why": why}, indent=1,
-                     ensure_ascii=False))
+    step, why = pending(Rest(), log, now)
+    print(json.dumps({"due": due(log, now), "step": step, "why": why},
+                     indent=1, ensure_ascii=False))
     return 0
 
 

@@ -96,7 +96,7 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   `why`. A held PR resumes on a new head or when the owner adds
   `auto-research-retry`. The review workflow also accepts a PR number as
   `retry`. Prefer the label for a durable request. A research step has no
-  PR to label.
+  PR to label: `asked` names its work, whose tries count apart.
 - The next run takes the labeled PR first, even while the others wait for
   the week's pace, when it has a step due and is under its day's cap.
   Record then removes the label, whether or not a step started. The label
@@ -116,7 +116,10 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   for the time it waits for, and then starts the loop
   ([restart.py](engine/restart.py)). A wait of more than five and a half
   hours takes several, one after the other. Cancelling it is safe: the next
-  event or schedule goes on.
+  event or schedule goes on. It carries no request: the loop finds
+  [what is owed](engine/auto-research/README.md#what-a-run-takes-up) itself.
+- An issue "A design waits for you" names a phase that was closed without
+  merging, or that two runs left without a PR. Everything else goes on.
 - The outcome `refused` means that GitHub no longer took an agent's token
   (it expires after an hour) or its push. The work is in the run's
   `unfinished` artifact, and the next run starts at once. After a second
