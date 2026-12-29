@@ -69,7 +69,8 @@ class GatedFileOps final : public aof::FileOps {
   int Sync(int fd) override {
     std::unique_lock lock(mutex_);
     ++sync_calls_;
-    if (fail_syncs_) {
+    if (fail_syncs_ || fail_next_sync_) {
+      fail_next_sync_ = false;
       errno = EIO;
       return -1;
     }
@@ -118,6 +119,10 @@ class GatedFileOps final : public aof::FileOps {
     const std::scoped_lock lock(mutex_);
     fail_syncs_ = true;
   }
+  void FailNextSync() {
+    const std::scoped_lock lock(mutex_);
+    fail_next_sync_ = true;
+  }
   // Releases a held write or sync and drops a hold armed for the next one.
   // A test that stops early, at a failed assertion, can leave a hold armed,
   // and the server would then wait forever in its next write or sync, such
@@ -155,6 +160,7 @@ class GatedFileOps final : public aof::FileOps {
   bool hold_next_sync_{};
   bool holding_{};
   bool fail_syncs_{};
+  bool fail_next_sync_{};
 };
 
 sockaddr_in LoopbackAddress(int port) {
@@ -369,6 +375,7 @@ class ServerTest : public testing::Test {
   [[nodiscard]] bool WaitForHeldSync() { return file_ops_->WaitForHeldSync(); }
   void ReleaseSync() { file_ops_->ReleaseSync(); }
   void FailSyncs() { file_ops_->FailSyncs(); }
+  void FailNextSync() { file_ops_->FailNextSync(); }
   [[nodiscard]] bool JoinedServerSucceeded() const { return run_succeeded_; }
 
   void TearDown() override {
@@ -449,6 +456,17 @@ TEST_F(ServerTest, NeverRepliesThroughAnIoThreadToAWriteTheAofCouldNotSync) {
   EXPECT_TRUE(JoinServer());
 }
 
+TEST_F(ServerTest, NeverRepliesToAWriteTheAofCouldNotSyncBeforeARewrite) {
+  StartServer(1);
+  const TestClient client = std::move(ConnectClients(1).front());
+  // Only the sync the rewrite starts with fails: the syncs after it would
+  // succeed, and must not make up for it.
+  FailNextSync();
+  client.Send("SET key value\r\nBGREWRITEAOF\r\n");
+  ASSERT_EQ(client.Receive(kOkReply.size()), "");
+  EXPECT_TRUE(JoinServer());
+}
+
 TEST_F(ServerTest, HoldsRepliesOfALargeHandoffUntilTheAofSyncs) {
   AllowOpenFiles(kOpenFiles);
   // One I/O thread, so that the late clients come in one handoff.
@@ -479,6 +497,37 @@ TEST_F(ServerTest, HoldsRepliesOfALargeHandoffUntilTheAofSyncs) {
   for (const TestClient& client : late) {
     ASSERT_EQ(client.Receive(kOkReply.size()), kOkReply);
   }
+  StopServer();
+  EXPECT_TRUE(JoinedServerSucceeded());
+}
+
+TEST_F(ServerTest, RepliesAfterTheSyncOfAWriteThatRanRightBeforeTheCron) {
+  // One I/O thread, so that each client's write is a handoff of its own.
+  StartServer(2);
+  const std::vector<TestClient> clients = ConnectClients(3);
+  ASSERT_EQ(clients.size(), 3);
+
+  HoldNextSync();
+  clients[0].Send("SET first 1\r\n");
+  ASSERT_TRUE(WaitForHeldSync());
+  clients[1].Send("SET second 1\r\n");
+  // Longer than the cron's interval, so the cron is due in the iteration
+  // that runs the second client's write once this sync ends.
+  std::this_thread::sleep_for(kArrivalTime);
+  HoldNextSync();
+  ReleaseSync();
+  ASSERT_TRUE(WaitForHeldSync());
+  clients[2].Send("SET third 1\r\n");
+  std::this_thread::sleep_for(kArrivalTime);
+  // The sync held now persists the second client's write, so its reply
+  // comes once that ends, while the third client's sync is held.
+  HoldNextSync();
+  ReleaseSync();
+  EXPECT_EQ(clients[1].Receive(kOkReply.size()), kOkReply);
+  ASSERT_TRUE(WaitForHeldSync());
+  EXPECT_FALSE(clients[2].HasReply());
+  ReleaseSync();
+  EXPECT_EQ(clients[2].Receive(kOkReply.size()), kOkReply);
   StopServer();
   EXPECT_TRUE(JoinedServerSucceeded());
 }

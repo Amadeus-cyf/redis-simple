@@ -165,7 +165,8 @@ class Aof {
   // seconds, while a background sync runs. A failed write keeps the buffer,
   // cutting a partial write back off the file, and rejects write commands
   // until a later write succeeds. Returns false only with `always`, after a
-  // failed write or sync: the server must then stop.
+  // failed write or sync: the server must then stop. After a failed sync
+  // every later call returns false too.
   bool Flush(bool force = false);
   // Whether write commands may run: no write or sync error is outstanding.
   // A failed sync clears with the next successful one.
@@ -311,6 +312,10 @@ class Aof {
   int write_errno_{0};
   std::chrono::steady_clock::time_point last_write_error_log_{};
   bool fsync_failure_logged_{false};
+  // Whether a sync failed with `always`, where Redis exits at once. A later
+  // sync can succeed without the data the failed one lost, so Flush() keeps
+  // returning false until the server has stopped.
+  bool always_sync_failed_{false};
   // Where the open EXEC's records start in `batch_`, and how many it has.
   size_t transaction_start_{};
   size_t transaction_records_{};
