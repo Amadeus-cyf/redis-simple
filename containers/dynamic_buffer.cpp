@@ -56,10 +56,7 @@ void DynamicBuffer::Commit(size_t n) {
   size_ += n;
 }
 
-void DynamicBuffer::Reserve(size_t n) {
-  if (capacity_ - size_ >= n) {
-    return;
-  }
+void DynamicBuffer::MakeRoom(size_t n) {
   if (processed_ > 0) {
     MoveUnreadToFront();
     if (capacity_ - size_ >= n) {

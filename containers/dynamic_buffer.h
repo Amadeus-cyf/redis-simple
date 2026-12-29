@@ -46,7 +46,15 @@ class DynamicBuffer {
 
  private:
   size_t UnreadSize() const { return size_ - processed_; }
-  void Reserve(size_t n);
+  // Runs before every read of a client's socket, where there is nearly always
+  // room, so only the check is inlined: with link-time optimization GCC left
+  // the whole function out of line once mimalloc's own code changed.
+  [[gnu::always_inline]] void Reserve(size_t n) {
+    if (capacity_ - size_ < n) {
+      MakeRoom(n);
+    }
+  }
+  [[gnu::noinline]] void MakeRoom(size_t n);
   void MoveUnreadToFront();
   void Resize(size_t n);
   std::unique_ptr<char[]> buffer_;
