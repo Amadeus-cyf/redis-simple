@@ -112,9 +112,11 @@ jobs:
           READ_ONLY_REVIEWS: ${{ vars.READ_ONLY_REVIEWS }}
           # `off` keeps the review loop from starting the model judge.
           CHANGE_JUDGE: ${{ vars.CHANGE_JUDGE }}
-          # `off` keeps it from proving an improve pull request's changes
-          # and from dropping the unproven ones (improve_evals.py): its
-          # draft then waits for the owner.
+          # `off` keeps the self-improve loop from proving an improve pull
+          # request's changes, and the fix agent from dropping the unproven
+          # ones (improve_evals.py): its draft then waits for the owner. No
+          # other pull request gets its small set of evaluation tasks either
+          # (rule_evals.py).
           IMPROVE_EVALS: ${{ vars.IMPROVE_EVALS }}
           # `on` has it wait for the hidden check of an improve pull
           # request's definitions too, a commit status by the owner's
