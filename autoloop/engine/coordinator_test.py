@@ -1036,7 +1036,7 @@ class WorkflowTest(unittest.TestCase):
                                "automation.yml")) as file:
             text = file.read().split("\njobs:\n")[1]
         # Each job by its name: only a job's header is indented by two
-        # spaces. The read-only reviewer holds the model's token too.
+        # spaces.
         header = re.compile(r"^  (\w+):$", re.MULTILINE)
         jobs = dict(zip(header.findall(text), header.split(text)[2::2]))
         holders = {name for name, job in jobs.items()
@@ -1063,7 +1063,7 @@ class WorkflowTest(unittest.TestCase):
         header = re.compile(r"^  (\w+):$", re.MULTILINE)
         jobs = dict(zip(header.findall(text), header.split(text)[2::2]))
         used = sorted(set(re.findall(r"\bsecrets\.(\w+)", text)))
-        self.assertEqual(used, ["CLAUDE_CODE_OAUTH_TOKEN", "REVIEW_PUBLISH_TOKEN"])
+        self.assertEqual(used, ["CLAUDE_CODE_OAUTH_TOKEN"])
         declared = trigger.split("\n  workflow_call:\n    secrets:\n")[1]
         self.assertEqual(
             re.findall(r"^      (\w+):$", declared.split("\n    inputs:")[0],
@@ -1107,7 +1107,7 @@ class ModelTest(unittest.TestCase):
         # the evaluations can compare the two.
         pick = ("${{ matrix.label == 'candidate' && "
                 "needs.plan.outputs.model || needs.plan.outputs.live }}")
-        jobs = (("automation.yml", "${{ needs.decide.outputs.model }}", 3),
+        jobs = (("automation.yml", "${{ needs.decide.outputs.model }}", 2),
                 ("change-eval.yml", "${{ needs.plan.outputs.model }}", 2),
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
                 ("implementation-eval.yml", pick, 1),

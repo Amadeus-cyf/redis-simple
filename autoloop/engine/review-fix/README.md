@@ -98,37 +98,14 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
   with each round, what happens next and the remaining allowance.
   [review_body.py](review_body.py) parses the tagged findings.
 
-### Read-only review
-
-In either slot, [the reviewer](claude_review.py) reads trusted main, a
-text diff with context and a snapshot of the PR, checks and discussion.
-Only Read, Grep and Glob are available. The reviewer has no shell, branch
-credentials or publishing token. It cannot run a build or Redis parity
-tests. A check without evidence must be reported as blocked.
-
-[The publisher](review_publish.py) repeats the decision, checks the plan,
-head, base and discussion, validates the body and posts a comment review.
-It can return the PR to draft and update its own review table. A changed
-judge goes to the owner. It cannot approve or merge. Changed context or
-a blocked verdict prevents publication: every check that can come before
-its first write does, and the posted text mentions no one (each `@login`
-in backticks). Use the [operator guide](../../operations.md#review-publisher)
-for setup.
-
-When older inline findings exist, Claude supplies a check for each
-trusted root. [The publisher](review_threads.py) maps the comment IDs
-to the current PR, replies to verified or accepted points, resolves
-those threads and repeats the gates. An open finding blocks an LGTM.
-For body-only findings the reviewer must check each outstanding label
-and give evidence.
+### Who speaks
 
 An LGTM merges a phase of a design. When the owner has something to decide
-first, the reviewer answers `owner`, which posts a not-ready final check with
-the reason. No other PR gets that answer.
+first, the reviewer posts a not-ready final check with the reason instead.
 
-Fixes still use `claude[bot]`. Reviews are comments. Retain the
-original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
-existing threads. On a design the answers are the design agent's, tagged
+Reviews and fixes are posted by `claude[bot]`. Reviews are comments. Keep the
+`🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for existing
+threads. On a design the answers are the design agent's, tagged
 `📐 **Design agent**`, and the reviews are the design review agent's, tagged
 `🧭 **Design review agent**`. Only `OWNER`, `MEMBER` and `COLLABORATOR` posts
 can speak for the owner. A stranger's tag conveys no authority.

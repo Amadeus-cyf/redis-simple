@@ -89,14 +89,3 @@ SMOKE_TOOLS = """\
 6. `cmake --version`, `python3 --version`, `clang-format --version` (it must
    be version 23), and `valgrind --version` each print a version.
 7. `cmake --preset debug` configures the build."""
-# For a reviewer that has no shell.
-PARITY = """\
-Redis parity without a shell: it is verified when the head's
-"Redis Compatibility / Ubuntu" check succeeded (it runs
-compare_with_redis.py, compare_side_effects.py and the AOF and RDB
-interoperability checks against the latest Redis) and the diff adds cases
-for each new or changed command to both compare scripts and its
-command-family integration test. In place of seeding a mistake, name for
-each new case the wrong reply it would catch. A missing case, or that
-check not successful, is a must-fix.
-"""

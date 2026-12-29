@@ -23,15 +23,16 @@ class QuotaTest(unittest.TestCase):
         self.assertIsNone(model_quota.rejection([event, result]))
 
     def test_the_script_runs_without_the_modules_beside_it(self):
-        """automation.yml pipes the file into `python3 -I -` after an agent
-        and runs it with `python3 -I` after the read-only reviewer. Neither
-        finds another module of this folder."""
+        """automation.yml pipes the file into `python3 -I -` after an agent,
+        and change-eval.yml runs it with `python3 -I`. Neither finds another
+        module of this folder."""
         script = Path(model_quota.__file__).resolve()
-        workflow = (script.parents[2] / ".github/workflows/automation.yml"
-                    ).read_text(encoding="utf-8")
-        self.assertIn('model_quota.py" | python3 -I - ', workflow)
-        self.assertIn("python3 -I autoloop/engine/model_quota.py ",
-                      workflow)
+        for name, call in (
+                ("automation.yml", 'model_quota.py" | python3 -I - '),
+                ("change-eval.yml", "python3 -I autoloop/engine/"
+                                    "model_quota.py)")):
+            self.assertIn(call, (script.parents[2] / ".github/workflows" / name
+                                 ).read_text(encoding="utf-8"))
         event = {"type": "rate_limit_event",
                  "rate_limit_info": {"status": "rejected",
                                      "rateLimitType": "seven_day",

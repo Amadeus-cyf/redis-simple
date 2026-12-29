@@ -283,10 +283,10 @@ def _valid_version(version):
                 isinstance(c[2], int) and c[3] in CHECKS for c in checks))
 
 
-def generated_table(comment, publisher=None):
+def generated_table(comment):
     """Only a trusted table may supply history. Edit only our own table."""
     login = (comment.get("user") or {}).get("login")
-    if not login or (publisher is not None and login != publisher):
+    if not login:
         return False
     if (login not in (review_step.AGENT_BOT, REPOSITORY.split("/")[0]) and
             (login.endswith("[bot]") or comment.get("author_association") not in review_step.TRUSTED)):
@@ -963,22 +963,13 @@ def gather(rest, repository, number, reviews=None):
     }
 
 
-def update(rest, writer, repository, number, now, dry_run=False, *, publisher=None):
+def update(rest, writer, repository, number, now, dry_run=False):
     """Renders the table and creates, edits, or leaves its comment. Returns
     a line saying which."""
     data = gather(rest, repository, number)
-    if publisher and any(generated_table(c) and
-                         (c.get("user") or {}).get("login") != publisher
-                         for c in data["issue_comments"]):
-        # Another trusted account's table holds the history; a second one
-        # would go stale. Its owner's next run updates it.
-        return f"#{number}: the table is another account's; left for it"
-    if publisher:
-        data["issue_comments"] = [c for c in data["issue_comments"]
-                                  if not generated_table(c) or generated_table(c, publisher)]
     body = render(data, repository, now)
     existing = sorted((c for c in data["issue_comments"]
-                       if generated_table(c, publisher)),
+                       if generated_table(c)),
                       key=lambda c: (c["created_at"], c["id"]))
     old = existing[0] if existing else None
     if body is None:
