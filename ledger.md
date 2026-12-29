@@ -692,3 +692,6 @@
 - 2026-12-30 · #287 · designs.performance compares only the first ## Performance section, so an appended second one passes · nit
 - 2026-12-30 · #287 · with READ_ONLY_REVIEWS on, a blocked verdict posts nothing and counts as a failed run, up to STEP_ATTEMPTS (3) · nit
 - 2026-12-30 · #287 · round 1's 3 must-fix, 2 should-fix and 3 inline nits verified in 165099d · 1,104 + 81 tests pass on the head, 1,122 + 81 merged with main at 255cdc0
+- 2026-12-30 · #288 · review round 1 answered in 7ab84d0 · 9 of 9 inline points and 1 of 2 body nits fixed; 44 test files pass; 20 of 20 planted breakages caught
+- 2026-12-30 · #288 · a push that touches .github/workflows/ is refused: the Claude GitHub App has no `workflows` permission, so workflow fixes go to the owner · 1 push refused, the same commit without workflow files accepted
+- 2026-12-30 · #288 · claude-code-action passes the prompt twice, as PROMPT and JSON-escaped in ALL_INPUTS, so the 128 KiB limit for one variable applies to the escaped text · limit set to 120,000 bytes; 8 reviews of 20 points at 400 characters fit, 12 do not
