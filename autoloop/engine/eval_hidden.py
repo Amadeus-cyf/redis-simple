@@ -465,7 +465,8 @@ def post(head, state, text):
 BESIDE = (".github/workflows/hidden-check.yml",
           ".github/workflows/hidden-write.yml",
           "autoloop/engine/eval_sandbox.sh",
-          loop_paths.PROJECT_PATH + "case-check.md")
+          loop_paths.PROJECT_PATH + "case-check.md",
+          *project.BESIDE_TASKS)
 
 
 def behind():

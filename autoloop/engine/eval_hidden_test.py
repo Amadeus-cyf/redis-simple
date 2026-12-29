@@ -1318,7 +1318,7 @@ print(json.dumps({
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.main = Path(folder.name).resolve() / "main"
-        for name in ("autoloop", ".github/workflows"):
+        for name in ("autoloop", ".github/workflows", "scripts"):
             shutil.copytree(hidden.OWN / name, self.main / name,
                             ignore=shutil.ignore_patterns("__pycache__",
                                                           "eval"))
@@ -1399,6 +1399,12 @@ print(json.dumps({
 
 
 class WorkflowTest(unittest.TestCase):
+    def setUp(self):
+        folder = hidden.PUBLIC / ".github/workflows"
+        self.check, self.write = (
+            (folder / f"hidden-{name}.yml").read_text()
+            for name in ("check", "write"))
+
     def test_what_reads_the_tasks_comes_from_the_commit_the_owner_named(self):
         # A caller that names a commit gets that one's scripts, and no commit
         # at all ends the job in place of falling back on main.
@@ -1439,11 +1445,33 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("\n    env:\n      HIDDEN_MAIN: "
                           f"${{{{ github.workspace }}}}{root}\n", job, name)
 
-    def setUp(self):
-        folder = hidden.PUBLIC / ".github/workflows"
-        self.check, self.write = (
-            (folder / f"hidden-{name}.yml").read_text()
-            for name in ("check", "write"))
+    def test_the_owner_hears_of_all_that_runs_beside_the_tasks(self):
+        # Python modules are found as they load, and the rest is in BESIDE.
+        run = {path for text in (self.check, self.write)
+               for path in re.findall(r"\bpinned/([\w./-]+\.\w+)", text)
+               if not path.endswith(".py")}
+        self.assertEqual(set(hidden.BESIDE), run | {
+            ".github/workflows/hidden-check.yml",
+            ".github/workflows/hidden-write.yml",
+            write.CHECKER.relative_to(hidden.OWN).as_posix()})
+        for name in hidden.BESIDE:
+            self.assertTrue((hidden.OWN / name).is_file(), name)
+
+    def test_the_jobs_that_read_tasks_have_the_history(self):
+        # A task's files are read at its own commit, with `git show` in the
+        # scripts' checkout (eval_edits.original). That commit may be older
+        # than the pin, or newer, so a clone of depth 1 does not have it, and
+        # every task for the fix and research agents would look broken.
+        for text, names in ((self.check, ("plan", "grade")),
+                            (self.write, ("stay", "write", "vet", "keep"))):
+            jobs = {job.split(":")[0]: job for job in re.split(
+                r"\n  (?=\w+:\n)", "\n" + text.split("\njobs:\n")[1])}
+            for name in names:
+                steps = [step for step in re.split(r"\n      - ", jobs[name])
+                         if "repository: Amadeus-cyf/erukv\n" in step]
+                self.assertEqual(len(steps), 2, name)
+                for step in steps:
+                    self.assertIn("\n          fetch-depth: 0\n", step, name)
 
     def test_only_a_repository_that_holds_the_tasks_starts_them(self):
         for text in (self.check, self.write):

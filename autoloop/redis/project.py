@@ -57,6 +57,9 @@ DETERMINISTIC_STEPS = frozenset({
 # The private repository's token for the hidden check's status, by its name
 # in the environment.
 STATUS_TOKEN = "ERUKV_STATUS_TOKEN"
+# What the hidden check's workflows run beside its tasks from outside
+# autoloop/ (eval_hidden.BESIDE).
+BESIDE_TASKS = ("scripts/build_latest_redis.sh",)
 
 # The sections of a large feature's design, in this order.
 DESIGN_SECTIONS = ("Goal", "Left out", "How Redis does it",
