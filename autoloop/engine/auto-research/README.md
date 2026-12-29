@@ -146,13 +146,21 @@ flowchart LR
   [the week's pace](../../operations.md#recovery-and-alerts).
 - **A phase merges by itself** once the review agent's LGTM is on its last
   commit and every check has passed ([merge_phase.py](../merge_phase.py)).
-  No agent takes part. The owner still merges designs, their corrections and
-  a phase that changes the automation. To stop a phase, comment on it or
-  make it a draft. To merge them all by hand:
+  No agent takes part. The owner still merges designs, their corrections, a
+  phase that changes the automation or what CI checks with, and one with a
+  point that the reviewer left for them.
+- **To stop a phase,** close it, or keep every merge for the owner:
   `gh variable set AUTO_MERGE_PHASES --body off`.
+  - A comment of the owner's before the LGTM holds a phase only until the
+    agents have answered it and reviewed the answer. The reviewer gives no
+    LGTM to one that the owner asked to wait.
+  - A comment that comes later holds it until a new commit has its own LGTM,
+    or the owner merges it. So does a change to draft after the LGTM. Before
+    it, the fix agent marks a draft ready again.
 - **What was approved stays.** CI fails a phase's PR that changes the list
-  of phases, their `Needs` or their `Speed`. That takes a correction of the
-  design, on its own PR, which the owner approves.
+  of phases, their `Needs` or `Speed`, or the design's `Performance` with
+  its targets, and the merge step checks it again. That takes a correction
+  of the design, on its own PR, which the owner approves.
 - **Progress is one issue a design** ("Progress of the pub-sub design"):
   each phase's state, and why the next one waits
   ([design_progress.py](../design_progress.py)).

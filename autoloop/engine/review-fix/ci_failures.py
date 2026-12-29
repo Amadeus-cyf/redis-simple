@@ -240,10 +240,13 @@ def rerun_may_fix(failed):
 
 
 def on_main(run):
-    """Whether a ci run is one of main's own: of a push, or the one that
-    merge_phase.py starts, since its merge starts none. A pull request's has
-    the branch's name, and a fork may call that main."""
-    return run.get("event") in (None, "push", "workflow_dispatch")
+    """Whether a ci run is one of main's own: of a push, which ci.yml takes
+    from main alone, or the one that merge_phase.py starts, since its merge
+    starts none. Any branch can be dispatched. A pull request's run has the
+    branch's name, and a fork may call that main."""
+    if run.get("event") == "workflow_dispatch":
+        return run.get("head_branch") == "main"
+    return run.get("event") in (None, "push")
 
 
 def newest(run):
@@ -420,7 +423,7 @@ def scan_flakes(scan, repository, now):
     seen = []
     for run in runs or []:
         if ((run.get("run_attempt") or 1) < 2 or
-                not (on_main(run) or run["event"] == "pull_request") or
+                not (on_main(run) or run.get("event") == "pull_request") or
                 (run.get("head_repository") or {}).get("full_name") !=
                 repository):
             continue

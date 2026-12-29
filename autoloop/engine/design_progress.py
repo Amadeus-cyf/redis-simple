@@ -31,11 +31,15 @@ BOT = "github-actions%5Bbot%5D"
 TITLE = "Progress of the {name} design"
 
 
-def next_state(name, phase, plan, line):
+def held(name, plan):
+    """Why only the owner can let the design go on, or None."""
+    return next((f"**waits for you**: {reason[len(name) + 2:]}"
+                 for reason in plan.get("waits_for_owner", [])
+                 if reason.startswith(f"{name}: ")), None)
+
+
+def next_state(name, plan, line):
     """Why the phase that is next has no pull request yet."""
-    for reason in plan.get("waits_for_owner", []):
-        if reason.startswith(f"{name}: "):
-            return f"**waits for you**: {reason[len(name) + 2:]}"
     if owed.name_of(line.get("asked") or "") != f"design:{name}":
         return "next"
     if line.get("agent"):
@@ -59,8 +63,10 @@ def states(name, design, pulls, plan, line):
             found.append("built")
         elif (name, number) in review:
             found.append(f"in review: #{review[name, number]}")
+        elif phase is following and held(name, plan):
+            found.append(held(name, plan))
         elif phase is following and not any(review):
-            found.append(next_state(name, phase, plan, line))
+            found.append(next_state(name, plan, line))
         elif missing:
             found.append("after " + ", ".join(map(str, missing)))
         else:

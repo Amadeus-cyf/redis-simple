@@ -177,8 +177,9 @@ class NextStepTest(unittest.TestCase):
                  "created_at": "2026-12-01T22:00:00Z", "head_sha": "a" * 40}]}
 
     def test_mains_ci_is_a_push_s_or_the_one_after_a_phase_s_merge(self):
-        def run(event, day, conclusion="success"):
+        def run(event, day, conclusion="success", branch="main"):
             return {"status": "completed", "conclusion": conclusion,
+                    "head_branch": branch,
                     "created_at": f"2026-12-{day}T22:00:00Z", "event": event,
                     "head_sha": f"{day}" * 20}
         path = (f"{BASE}/actions/workflows/ci.yml/runs"
@@ -187,7 +188,10 @@ class NextStepTest(unittest.TestCase):
                 ([run("push", 10), run("workflow_dispatch", 11)], "11" * 20),
                 # A fork may call its branch main.
                 ([run("push", 10), run("pull_request", 11, "failure")],
-                 "10" * 20)):
+                 "10" * 20),
+                # Anyone who may write can dispatch it on a branch.
+                ([run("push", 10), run("workflow_dispatch", 11, "failure",
+                                       "feature")], "10" * 20)):
             self.responses[path] = {"workflow_runs": runs}
             self.assertEqual(next_step.main_ci(self.rest(), REPOSITORY)[
                 "head"], head)

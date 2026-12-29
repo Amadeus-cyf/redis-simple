@@ -2,10 +2,12 @@
 """Tests of merge_phase.py: what the automation may merge without the owner,
 and main's CI after it."""
 
+import base64
 import contextlib
 import datetime
 import io
 import os
+import subprocess
 import sys
 import unittest
 import unittest.mock
@@ -34,6 +36,24 @@ def check(conclusion, name="Quality / Ubuntu"):
     return {"name": name, "conclusion": conclusion}
 
 
+def reviewed():
+    """pr_state() of a phase whose LGTM is on its head and that owes
+    nothing."""
+    return {"number": 301, "draft": False, "head": HEAD,
+            "head_time": at(1), "mergeable_state": "clean", "base": "main",
+            "conflict": False, "base_merged": None, "retargeted": None,
+            "merge_left": None, "proving": False, "judge_changed": False,
+            "design": False, "changed": 400, "targets": "", "flags": None,
+            "ci": {"state": "success"}, "benchmark": {"status": "pass"},
+            "commits": [], "open_threads": 0, "left": 0,
+            "lgtm_comment": True, "posts": [(at(2), "review")],
+            "reviews": [{"kind": "lgtm", "head": HEAD[:7], "time": at(2)}]}
+
+
+def at(hour):
+    return f"2027-01-02T0{hour}:00:00Z"
+
+
 class Rest:
     def __init__(self, **answers):
         self.pulls = answers.get("pulls", [pull()])
@@ -43,12 +63,25 @@ class Rest:
             check("success"), check("skipped", "Improve proofs")])
         self.runs = answers.get("runs", [])
         self.pushed = answers.get("pushed", "2027-01-02T05:30:00Z")
+        # The design on main and at the phase's head.
+        self.texts = {"main": document("built", "planned", "planned"),
+                      HEAD: document("built", "built", "planned"),
+                      **answers.get("texts", {})}
+        # What repeat() reads of main's run.
+        self.jobs = answers.get("jobs", [])
+        self.notes = answers.get("notes", [])
 
     def get_all(self, path, key=None):
         if path == f"{BASE}/pulls?state=open&base=main":
             return self.pulls
         if path == f"{BASE}/pulls/301/files":
-            return [{"filename": name} for name in self.files]
+            return [file if isinstance(file, dict) else {"filename": file}
+                    for file in self.files]
+        if path in (f"{BASE}/actions/runs/5/attempts/{attempt}/jobs"
+                    for attempt in (1, 2)):
+            return self.jobs
+        if path == f"{BASE}/check-runs/7/annotations":
+            return self.notes
         assert (path, key) == (f"{BASE}/commits/{HEAD}/check-runs",
                                "check_runs"), path
         return self.checks
@@ -57,25 +90,34 @@ class Rest:
         if path == f"{BASE}/commits/main":
             return {"sha": MAIN, "commit": {"committer": {
                 "date": self.pushed}}}
+        if path == f"{BASE}/git/ref/heads/main":
+            return {"object": {"sha": MAIN}}
+        name = f"{BASE}/contents/docs/designs/pub-sub.md?ref="
+        if path.startswith(name):
+            # GitHub wraps the encoded file in lines, as encodebytes does.
+            return {"content": base64.encodebytes(self.texts[
+                path[len(name):]].encode()).decode()}
         assert path.startswith(f"{BASE}/actions/workflows/ci.yml/runs?"
                                f"head_sha={MAIN}"), path
         return {"workflow_runs": self.runs}
 
 
+def dispatched(**changes):
+    """A failed run of main's CI that merge_phase.py started."""
+    return {"id": 5, "event": "workflow_dispatch", "conclusion": "failure",
+            "status": "completed", "head_branch": "main", "head_sha": MAIN,
+            "path": merge_phase.ci_failures.CI_WORKFLOW, "run_attempt": 1,
+            "head_repository": {"full_name": HOME}, **changes}
+
+
 class MergeTest(unittest.TestCase):
     def setUp(self):
-        self.state = {"draft": False, "head": HEAD,
-                      "mergeable_state": "clean"}
-        self.reason, self.protected = WAITS, []
+        self.state = reviewed()
         self.approved = {"pub-sub": designs.parse(document(
             "built", "planned", "planned"))}
         for module, name, answer in (
                 (merge_phase.review_step, "pr_state",
                  lambda *_: self.state),
-                (merge_phase.review_step, "decide_pr",
-                 lambda *_: ("none", self.reason, {})),
-                (merge_phase.coordinator, "pull_facts",
-                 lambda *_: (HEAD, BRANCH, self.protected)),
                 (merge_phase.designs, "load", lambda: self.approved)):
             change = unittest.mock.patch.object(module, name,
                                                 side_effect=answer)
@@ -98,10 +140,6 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(self.why(files=["docs/designs/pub-sub.md"]),
                          "a correction of the design is the owner's to "
                          "approve")
-        self.protected = ["autoloop/", "scripts/measure/"]
-        self.assertEqual(self.why(),
-                         "it changes autoloop/, scripts/measure/")
-        self.protected = []
         self.approved["pub-sub"]["problems"] = ["odd"]
         self.assertEqual(self.why(), no_phase)
 
@@ -119,10 +157,111 @@ class MergeTest(unittest.TestCase):
                 check("success"), check(conclusion, "Fuzz")]),
                 "not passed: Fuzz")
         self.assertEqual(self.why(checks=[]), "not passed: no check ran")
-        # Any other word of the review loop, such as the owner's comment that
-        # nobody answered.
-        self.reason = "the owner commented after the last answer"
-        self.assertEqual(self.why(), self.reason)
+        # Any other word of the review loop.
+        self.state["ci"] = {"state": "pending", "started": at(5)}
+        self.assertEqual(self.why(), "CI is pending on the head")
+
+    def test_a_phase_that_changes_what_judges_it(self):
+        phase = ["server/a.cpp", "docs/designs/pub-sub.md", "CLAUDE.md"]
+        for names, said in (
+                ([".github/workflows/ci.yml"], ".github/workflows/ci.yml"),
+                (["scripts/only_docs_changed.sh"],
+                 "scripts/only_docs_changed.sh"),
+                (["CMakePresets.json", ".clang-tidy"],
+                 ".clang-tidy, CMakePresets.json"),
+                (["autoloop/x.py", "scripts/measure/x.py"],
+                 "autoloop/, scripts/measure/"),
+                # Moved out of the folder it is judged from.
+                ([{"filename": "server/x.py",
+                   "previous_filename": "autoloop/engine/designs.py"}],
+                 "autoloop/"),
+                ([{"filename": "server/x.yml",
+                   "previous_filename": ".github/workflows/ci.yml"}],
+                 ".github/workflows/ci.yml")):
+            self.assertEqual(self.why(files=phase + names),
+                             f"it changes {said}")
+        # What a command needs: its tests and its cases against Redis.
+        self.assertIsNone(self.why(files=phase + [
+            "CMakeLists.txt", "integration/commands/a.cpp",
+            "scripts/compare_with_redis.py",
+            "scripts/compare_side_effects.py", "scripts/README.md"]))
+        for name in merge_phase.project.CI_GATE + merge_phase.project.CI_CASES:
+            self.assertTrue(Path(designs.ROOT, name).exists(), name)
+
+    def test_mains_code_checks_what_the_owner_approved(self):
+        # CI's own step is in a file the phase could have changed.
+        built = document("built", "built", "planned")
+        path = "docs/designs/pub-sub.md"
+        for text, said in (
+                (built.replace("Phase 3: Part 3", "Phase 3: Less"),
+                 f"{path}: it changes phase 3's `Title`"),
+                (built.replace("## Performance\n\nText.",
+                               "## Performance\n\nHalf as fast."),
+                 f"{path}: it changes `## Performance`, which holds the "
+                 "targets"),
+                (document("built", "planned", "planned"),
+                 f"{path}: phase 2's `Status` is not `built`")):
+            self.assertEqual(self.why(texts={HEAD: text}), said)
+        self.assertEqual(self.why(files=["server/a.cpp", path,
+                                         "docs/designs/other.md"]),
+                         "docs/designs/other.md: another design's document")
+        # Main's design is read as it is now: the owner corrected it.
+        self.assertIn("phase 3's `Title`", self.why(texts={
+            "main": document("built", "planned", "planned").replace(
+                "Phase 3: Part 3", "Phase 3: More")}))
+
+    def test_the_owners_comment_holds_a_phase(self):
+        lgtm = (at(3), "review")
+        self.state["reviews"][-1]["time"] = at(3)
+        spoke = "the owner commented, and no LGTM came after the answer"
+        waits = "the owner commented after the last answer"
+        for posts, said in (
+                ([lgtm], None),
+                # "Hold this", unanswered, and then answered without a commit.
+                ([lgtm, (at(4), "owner")], waits),
+                ([lgtm, (at(4), "owner"), (at(5), "implementation")], spoke),
+                # It came while the review ran, which did not see it.
+                ([(at(2), "owner"), lgtm], waits),
+                ([(at(2), "owner"), lgtm, (at(4), "implementation")], spoke),
+                # The review saw the comment and its answer.
+                ([(at(1), "owner"), (at(2), "implementation"), lgtm], None),
+                # So does one of a later commit: the old one's is history.
+                ([(at(0), "review"), (at(1), "owner"),
+                  (at(2), "implementation"), lgtm,
+                  (at(4), "implementation")], None)):
+            self.state["posts"] = posts
+            self.assertEqual(self.why(), said, posts)
+
+    def test_a_point_left_for_the_owner_holds_a_phase(self):
+        self.state["left"] = 1
+        self.assertEqual(self.why(),
+                         "the reviewer left a point for the owner")
+
+        def reply(number, root, text, hour=2, login="claude[bot]"):
+            return {"id": number, "in_reply_to_id": root, "body": text,
+                    "user": {"login": login}, "created_at": at(hour),
+                    "author_association": "NONE"}
+        tag, left = "🔍 **Review agent** · ", "left for the owner"
+        count = merge_phase.review_step.left_for_owner
+        point = reply(1, None, f"{tag}**should-fix**\n\nSlow.", 1)
+        for replies, wanted in (
+                ([], 0), ([reply(2, 1, tag + left)], 1),
+                ([reply(2, 1, tag + left),
+                  reply(3, 1, f"{tag}verified in abc1234", 3)], 0),
+                # The fix agent's word, and a stranger's, leave nothing.
+                ([reply(2, 1, f"🛠️ **Implementation agent** · {left}")], 0),
+                ([reply(2, 1, tag + left, login="x")], 0)):
+            self.assertEqual(count([], [point, *replies]), wanted, replies)
+
+        def review(status, hour):
+            return {"id": hour, "user": {"login": "claude[bot]"},
+                    "submitted_at": at(hour), "body":
+                    f"{tag}round 2 of 5 · head abc1234\n\n"
+                    f"**Round 1, checked**\n\n- 1.3: {status}\n"}
+        self.assertEqual(count([review(left, 2)], []), 1)
+        self.assertEqual(count([review("still open: why", 1),
+                                review("verified in abc1234", 3),
+                                review(left, 2)], []), 0)
 
     def run_it(self, off="", **answers):
         calls = []
@@ -137,6 +276,25 @@ class MergeTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as said:
             self.assertEqual(merge_phase.main(NOW), 0)
         return calls, said.getvalue()
+
+    def test_a_merge_that_github_refuses_does_not_hold_mains_ci(self):
+        calls = []
+
+        def run(call, check):
+            calls.append(call)
+            if "PUT" in call:
+                raise subprocess.CalledProcessError(1, call)
+        with unittest.mock.patch.object(merge_phase, "Rest",
+                                        return_value=Rest()), \
+                unittest.mock.patch.object(merge_phase.subprocess, "run",
+                                           side_effect=run), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(merge_phase.main(NOW), 0)
+        # Main's newest commit had no run, whatever became of the merge.
+        self.assertEqual(calls[1:], [["gh", "workflow", "run", "ci.yml",
+                                      "--ref", "main"]])
+        self.assertIn("::warning::GitHub did not merge #301", said.getvalue())
+        self.assertNotIn("Merged a phase", said.getvalue())
 
     def test_it_merges_the_commit_it_read_and_starts_mains_ci(self):
         # The push of this token starts nothing. Main's last commit has its
@@ -165,8 +323,7 @@ class MergeTest(unittest.TestCase):
 
     def test_mains_newest_commit_always_gets_its_ci(self):
         def run(**changes):
-            return {"id": 5, "event": "workflow_dispatch",
-                    "conclusion": "failure", "created_at": "2027", **changes}
+            return dispatched(**{"created_at": "2027", **changes})
         start = ["gh", "workflow", "run", "ci.yml", "--ref", "main"]
         for answers, wanted in (
                 # The run that was to start it was lost.
@@ -186,6 +343,34 @@ class MergeTest(unittest.TestCase):
             self.assertEqual(self.run_it(pulls=[], **answers)[0], wanted,
                              answers)
         self.assertTrue(os.access(merge_phase.RERUN, os.X_OK))
+
+    def test_mains_ci_gets_the_rerun_that_a_push_s_gets(self):
+        script = [merge_phase.RERUN, "5"]
+        again = ["gh", "api", "-X", "POST",
+                 f"{BASE}/actions/runs/5/rerun-failed-jobs", "--silent"]
+        late = [{"message": "The job has exceeded the maximum execution time "
+                 "of 1h30m0s"}]
+
+        def job(conclusion, step):
+            return {"id": 7, "name": "Debug / Ubuntu", "conclusion":
+                    conclusion, "steps": [{"name": step, "conclusion":
+                                           conclusion}]}
+        flaky = [job("failure", "Run unit tests")]
+        sure = [job("failure", sorted(
+            merge_phase.ci_failures.DETERMINISTIC_STEPS)[0])]
+        slow = [job("cancelled", "Run unit tests")]
+        for run, answers, wanted in (
+                ({}, {"jobs": flaky}, [script, again]),
+                ({}, {"jobs": sure}, [script]),
+                # It ran twice: now it is the fix agent's.
+                ({"run_attempt": 2}, {"jobs": flaky}, [script]),
+                ({"conclusion": "timed_out"}, {"jobs": flaky}, [again]),
+                # A job out of time ends its run so, and so does the owner.
+                ({"conclusion": "cancelled"}, {"jobs": slow, "notes": late},
+                 [again]),
+                ({"conclusion": "cancelled"}, {"jobs": slow}, [])):
+            self.assertEqual(self.run_it(pulls=[], runs=[
+                dispatched(**run)], **answers)[0], wanted, (run, answers))
 
     def test_record_runs_it_without_an_agent(self):
         text = (WORKFLOWS / "automation.yml").read_text()

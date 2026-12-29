@@ -30,7 +30,7 @@ latest Redis, and each phase's `Speed` says what its pull request measures.
 A phase that shows the design to be wrong, or that still misses its `Speed`
 after two more tries, corrects the document first. That correction goes
 through steps 2 and 3 again. No phase's own pull request may change the list
-of phases, their `Needs` or their `Speed`.
+of phases, their `Needs` or `Speed`, or `Performance`.
 
 ## Form
 

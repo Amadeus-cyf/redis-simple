@@ -67,6 +67,12 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.states("planned", plan=held, line=WAITS), [
             "**waits for you**: its phase 1 was closed without merging "
             "(#290)"])
+        # Also while another design's phase is in review.
+        self.assertEqual(
+            self.states("planned", plan=held, line=WAITS,
+                        pulls=[pull("auto/phase-other-1-42")]),
+            ["**waits for you**: its phase 1 was closed without merging "
+             "(#290)"])
 
     def update(self, *statuses, issues=(), pulls=()):
         sent = []

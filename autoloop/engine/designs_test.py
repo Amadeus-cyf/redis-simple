@@ -207,9 +207,21 @@ class NextTest(unittest.TestCase):
         # A merged one corrected the design, so the phase is still to come.
         self.assertIn("phase", state(texts, closed=[
             pull("auto/phase-a-2-77", merged=True)]))
-        # Another design goes on meanwhile.
-        self.assertEqual(state(dict(texts, b=document("planned")),
-                               closed=gone)["phase"]["design"], "b")
+        # Another design goes on meanwhile, and the owner is still told.
+        more = dict(texts, b=document("planned"))
+        self.assertEqual((state(more, closed=gone)["phase"]["design"],
+                          state(more, closed=gone)["held"]),
+                         ("b", held["held"]))
+        for opened, said in (("auto/phase-b-1-78", "one phase at a time"),
+                             ("auto/design-2026-12-24-5",
+                              "one design at a time")):
+            found = state(texts if "design" in opened else more, [opened],
+                          closed=gone)
+            self.assertIn(said, found["waits"])
+            self.assertEqual(found["held"], held["held"])
+        # Not of a phase that the owner asked for again, now in review.
+        self.assertNotIn("held", state(texts, ["auto/phase-a-2-79"],
+                                       closed=gone))
 
     def test_a_phases_newest_closed_pull_request_decides(self):
         texts = {"a": document("built", "planned")}
@@ -330,6 +342,35 @@ class ApprovedTest(unittest.TestCase):
                     "a target", "half the target"), phases[3]]),
                  "it changes phase 2's `Speed`")):
             self.assertEqual(self.problems(after), [said])
+
+    def test_the_targets_that_a_speed_names_are_approved_too(self):
+        targets = ("## Performance\n\nA table.\n\n### Targets\n\n- At least as "
+                   "fast,\n  within 20%.\n\n```sh\n## run\nbench --clients 50\n"
+                   "```\n")
+        before, good = (document(*statuses).replace(
+            "## Performance\n\nText.\n", targets).replace(
+                "a target", "it meets the [targets](#targets)")
+            for statuses in (("built", "planned", "planned"),
+                             ("built", "built", "planned")))
+        self.assertEqual(designs.parse(before)["problems"], [])
+        self.assertEqual(self.problems(good, before), [])
+        said = ["it changes `## Performance`, which holds the targets"]
+        for old, new in (("At least as", "At least half as"),
+                         ("within 20%", "within 60%"),
+                         ("A table.", "Another table."),
+                         # A program that measures less, in a code block
+                         # whose heading ends no section.
+                         ("--clients 50", "--clients 1")):
+            self.assertIn(old, good)
+            self.assertEqual(self.problems(good.replace(old, new), before),
+                             said)
+        # Wrapped anew it says the same.
+        self.assertEqual(self.problems(good.replace(
+            "At least as fast,\n  within", "At least as fast, within"),
+            before), [])
+        # The sections beside it are not the owner's targets.
+        self.assertEqual(self.problems(good.replace(
+            "## Risks\n\nText.", "## Risks\n\nAnother."), before), [])
 
     def test_the_command_compares_a_branch_with_its_base(self):
         with tempfile.TemporaryDirectory() as folder:

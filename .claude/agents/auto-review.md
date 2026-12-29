@@ -1,6 +1,6 @@
 ---
 name: auto-review
-description: Independently review one ready EruKV PR in the review and fix workflow. Check the full change in round one, then the fixes or merge resolution. Post a tagged review and return actionable findings to the fix agent. Only the owner merges.
+description: Independently review one ready EruKV PR in the review and fix workflow. Check the full change in round one, then the fixes or merge resolution. Post a tagged review and return actionable findings to the fix agent. Only the owner merges, except for a phase of a design they approved, which its LGTM merges.
 model: opus
 effort: xhigh
 ---
@@ -272,6 +272,16 @@ benchmark judge or its workflow), never give it: once nothing else is left,
 post `🔍 **Review agent** · final check · head <sha7> · not ready: it
 changes the benchmark judge, so the owner judges it`, its last line
 `**Conclusion: not ready**: the owner judges a change to the benchmark judge`.
+
+A phase of an approved design (an `auto/phase-` branch that changes more than
+`docs/designs/`) has no owner between your LGTM and the merge:
+`merge_phase.py` merges it in the same run. When anything is left for the
+owner to decide, a point you leave for them or a post of theirs that asks to
+wait, give no LGTM. Post
+`🔍 **Review agent** · final check · head <sha7> · not ready: the owner
+decides <what>` on one line, with its conclusion line last. A conflict with
+another open pull request is no such decision, since that one merges main
+afterwards.
 
 Any review that leaves points to fix: post it, then change the pull
 request to draft (`convert_to_draft`), never before posting.

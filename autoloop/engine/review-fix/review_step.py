@@ -134,6 +134,7 @@ _BLOCKING_THREAD = re.compile("^(?:" + REVIEWER_TAG + r" · \*\*"
 # The review agent's reply that closes one of its inline threads.
 _CLOSED = re.compile("^" + REVIEWER_TAG + r" · (verified in|accepted"
                      r"|left for the owner)")
+_LEFT = re.compile("^" + REVIEWER_TAG + r" · left for the owner")
 _VERDICT_LINE = re.compile(r"\*\*Verdict: ([a-z-]+)\*\*")
 # The head a benchmark job's report names (benchmark.yml's "Write the
 # report"): the only place a run dispatched from main keeps it.
@@ -278,6 +279,22 @@ def open_thread_ids(review_comments, severities=("must-fix", "should-fix"),
 
 def open_threads(review_comments):
     return len(open_thread_ids(review_comments))
+
+
+def left_for_owner(reviews, review_comments):
+    """How many points the review agent left for the owner: its last reply
+    in the point's thread says so, or its last check of the point in a
+    review's body."""
+    last = {comment.get("in_reply_to_id"): first_line(comment["body"])
+            for comment in sorted(review_comments,
+                                  key=lambda c: c.get("created_at") or "")
+            if by_review_agent(comment)}
+    checks = {}
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        if by_review_agent(review):
+            checks.update(review_body.body_checks(review.get("body")))
+    return sum(bool(_LEFT.match(line)) for root, line in last.items()
+               if root) + list(checks.values()).count("left for the owner")
 
 
 def design_events(events, posted, review_comments):
@@ -884,6 +901,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "posts": posted,
         "flags": open_flags(issue_comments),
         "open_threads": open_threads(review_comments),
+        "left": left_for_owner(reviews, review_comments),
         "lgtm_comment": any(head in c["body"] for c in lgtm_comments),
         "ci": ci_state(runs, check_runs),
         "benchmark": benchmark,

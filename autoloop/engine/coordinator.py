@@ -423,8 +423,18 @@ when it does not hold:
   what the change does.
 - The phase's `Status` line is `built`, and `## Design changes` gives
   evidence for every other change to the design. What the owner approved, the
-  list of phases with their `Needs` and `Speed`, is as it was: CI's Quality
-  job checks that, and only a correction of the design may change it."""
+  list of phases with their `Needs` and `Speed` and all of `## Performance`,
+  is as it was: CI's Quality job checks that, and only a correction of the
+  design may change it.
+- No check got weaker: no test, comparison case or entry in the list of
+  tests is gone or asks for less, unless the design says so.
+
+Your LGTM merges the phase in this same run (`merge_phase.py`): nobody reads
+it first. So give it only when nothing is left for the owner to decide, no
+point left for them and no post of theirs that asks to wait. Else post a
+final check that is `not ready: the owner decides <what>`, or answer `blocked`
+when you only return a verdict. Another open pull request that conflicts with
+this one is no such decision: it merges main afterwards."""
 FOCUS_BRIEFS = briefs.FOCUS
 PHASE_BRIEF = briefs.PHASE
 DESIGN_BRIEF = briefs.DESIGN
@@ -2074,7 +2084,7 @@ def pull_facts(rest, repository, number):
     protected = []
     if branch.startswith("auto/"):
         files = rest.get_all(f"repos/{repository}/pulls/{number}/files")
-        protected = protected_paths(file["filename"] for file in files)
+        protected = protected_paths(review_step.changed_names(files))
     elif branch.startswith(improve_step.BRANCH_PREFIX):
         # An improve pull request changes the automation by design, but
         # never its caps, guardrails, or judges (improve_step.forbidden).

@@ -66,8 +66,9 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SECTIONS = project.DESIGN_SECTIONS
 FIELDS = ("Status", "Needs", "Adds", "Checks", "Speed")
 STATUSES = ("planned", "built")
-# What the owner's approval of a design holds for: a change to it is a new
-# decision of theirs, on a pull request of its own.
+# What the owner's approval of a design holds for in each phase, beside all
+# of `## Performance`, whose targets a phase's `Speed` may name: a change to
+# it is a new decision of theirs, on a pull request of its own.
 APPROVED = ("title", "needs", "speed")
 
 AGENT, REVIEWER = "auto-design", "auto-design-review"
@@ -92,8 +93,21 @@ def phase_of(branch):
     return (match[1], int(match[2])) if match else None
 
 
+def performance(text):
+    """The words of `## Performance`, a code block's too: a line that is
+    wrapped anew is no change."""
+    # A heading inside a code block is no section.
+    text = re.sub(r"^```.*?^```[^\n]*$",
+                  lambda block: block[0].replace("\n", "\n "), text,
+                  flags=re.S | re.M)
+    found = re.search(r"^## Performance *$(.*?)(?=^## |\Z)", text,
+                      flags=re.S | re.M)
+    return " ".join(found[1].split()) if found else ""
+
+
 def parse(text):
-    """{"title", "phases", "problems"} of a design document."""
+    """{"title", "phases", "performance", "problems"} of a design
+    document."""
     text = text.replace("\r", "")
     title = re.match(r"# Design: (\S.*)\n", text)
     problems = [] if title else ["its first line is not `# Design: <name>`"]
@@ -116,7 +130,7 @@ def parse(text):
                           for key in FIELDS}})
     problems += phase_problems(phases)
     return {"title": title[1].strip() if title else "", "phases": phases,
-            "problems": problems}
+            "performance": performance(text), "problems": problems}
 
 
 def needs(phase):
@@ -183,6 +197,8 @@ def kept(before, after, number):
         return ["it adds or removes a phase"]
     found = [f"it changes phase {n}'s `{key.capitalize()}`"
              for n in old for key in APPROVED if old[n][key] != new[n][key]]
+    if before["performance"] != after["performance"]:
+        found.append("it changes `## Performance`, which holds the targets")
     found += [f"it changes phase {n}'s `Status`" for n in old
               if n != number and old[n]["status"] != new[n]["status"]]
     if number in new and new[number]["status"] != "built":
@@ -190,23 +206,31 @@ def kept(before, after, number):
     return found
 
 
+def departs(phase, names, before, after):
+    """Where the pull request that builds `phase` (phase_of()'s answer) and
+    changes the files `names` leaves what the owner approved. `before` and
+    `after` are the text of its design without and with that change."""
+    path = f"{FOLDER}/{phase[0]}.md"
+    return [f"{name}: another design's document" for name in names
+            if name.startswith(FOLDER + "/") and
+            name not in (path, f"{FOLDER}/README.md")] + [
+                f"{path}: {text}"
+                for text in kept(parse(before), parse(after), phase[1])]
+
+
 def approved(base, branch, git=None):
-    """kept() for the checkout, whose changes since `base` are the pull
+    """departs() for the checkout, whose changes since `base` are the pull
     request's. A correction of a design has nothing else in it."""
     git = git or (lambda *arguments: subprocess.run(
         ["git", *arguments], cwd=ROOT, check=True, capture_output=True,
         text=True).stdout)
-    names = git("diff", "--name-only", base, "HEAD").split()
+    names = git("diff", "--name-only", "--no-renames", base, "HEAD").split()
     phase = phase_of(branch)
     if not phase or is_design(branch, names):
         return []
-    path = f"{FOLDER}/{phase[0]}.md"
-    found = [f"{name}: another design's document" for name in names
-             if name.startswith(FOLDER + "/") and
-             name not in (path, f"{FOLDER}/README.md")]
-    return found + [f"{path}: {text}" for text in kept(
-        *(parse(git("show", f"{commit}:{path}"))
-          for commit in (base, "HEAD")), phase[1])]
+    return departs(phase, names, *(
+        git("show", f"{commit}:{FOLDER}/{phase[0]}.md")
+        for commit in (base, "HEAD")))
 
 
 def branches(pulls, repository):
@@ -253,8 +277,8 @@ def fruitless(log):
 def state(designs, opened, closed, repository, request="", log=()):
     """What the research loop may do with designs: `phase`, the next one to
     build, or `design`, true when a new design may be proposed, or `waits`,
-    why there is neither, with `held`, a reason for each design, when only
-    the owner can end that.
+    why there is neither. `held` comes with any of them: a reason for each
+    design that only the owner can let go on.
     `opened` and `closed` are pull requests, the latter merged or not.
     `request` is the owner's: a design to go on with,
     by its file's name in any spelling (`pub/sub` is `pub-sub`), or a
@@ -263,9 +287,9 @@ def state(designs, opened, closed, repository, request="", log=()):
     named = slug(request)
     live = branches(opened, repository)
     building = [branch for branch in live if branch.startswith(PHASE_PREFIX)]
-    if building:
-        return {"waits": f"`{building[0]}` is open: one phase at a time"}
     broken = [name for name, design in designs.items() if design["problems"]]
+    if building and request:
+        return {"waits": f"`{building[0]}` is open: one phase at a time"}
     if named in broken:
         return {"waits": f"{FOLDER}/{named}.md has not the form that "
                 "designs.py check asks for"}
@@ -284,12 +308,23 @@ def state(designs, opened, closed, repository, request="", log=()):
     for name, phase in ({} if request else left).items():
         number = phase["number"]
         tries = runs[f"{name}/{number}"]
+        if (name, number) in map(phase_of, building):
+            continue
         if (name, number) in closing:
             held[name] = (f"its phase {number} was closed without merging "
                           f"(#{closing[name, number]})")
         elif tries >= FAILURES:
             held[name] = (f"{tries} runs in a row opened no pull request "
                           f"for its phase {number}")
+    reasons = [f"{name}: {why}, so the owner says whether it goes on"
+               for name, why in held.items()]
+    if not request:
+        reasons += [f"{FOLDER}/{name}.md has not the form that designs.py "
+                    "check asks for" for name in broken]
+    waiting = {"held": reasons} if reasons else {}
+    if building:
+        return {"waits": f"`{building[0]}` is open: one phase at a time",
+                **waiting}
     # What was begun is finished first.
     order = sorted((name for name in left if name not in held),
                    key=lambda name: (not any(
@@ -298,16 +333,14 @@ def state(designs, opened, closed, repository, request="", log=()):
     if order:
         name = order[0]
         return {"phase": {"design": name, "path": f"{FOLDER}/{name}.md",
-                          "of": len(designs[name]["phases"]), **left[name]}}
+                          "of": len(designs[name]["phases"]), **left[name]},
+                **waiting}
     drafts = [branch for branch in live if branch.startswith(DESIGN_PREFIX)]
     if drafts:
-        return {"waits": f"`{drafts[0]}` is open: one design at a time"}
-    if not request and (held or broken):
-        reasons = [f"{name}: {why}, so the owner says whether it goes on"
-                   for name, why in held.items()]
-        reasons += [f"{FOLDER}/{name}.md has not the form that designs.py "
-                    "check asks for" for name in broken]
-        return {"held": reasons, "waits": "; ".join(reasons)}
+        return {"waits": f"`{drafts[0]}` is open: one design at a time",
+                **waiting}
+    if reasons:
+        return {"waits": "; ".join(reasons), **waiting}
     return {"design": True}
 
 

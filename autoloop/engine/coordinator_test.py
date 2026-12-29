@@ -1437,6 +1437,28 @@ class ImproveTest(unittest.TestCase):
         self.assertIn("what decides, runs, or judges the automation",
                       auto["why"])
 
+    def test_a_file_moved_out_of_a_protected_folder_is_changed(self):
+        rest = unittest.mock.Mock()
+        rest.get.return_value = {"head": {"sha": "b" * 40, "ref": "auto/x"}}
+        for files, wanted in (
+                ([{"filename": "server/a.py",
+                   "previous_filename": "autoloop/engine/a.py"}],
+                 ["autoloop/"]),
+                ([{"filename": "server/a.cpp",
+                   "previous_filename": "server/b.cpp"}], [])):
+            rest.get_all.return_value = files
+            self.assertEqual(coordinator.pull_facts(
+                rest, coordinator.REPOSITORY, 230)[2], wanted)
+
+    def test_the_reviewer_knows_that_its_lgtm_merges_a_phase(self):
+        definition = coordinator.agent_definition("auto-review")
+        for text in (coordinator.PHASE_REVIEW, definition):
+            words = " ".join(text.split())
+            for part in ("merge_phase.py", "not ready: the owner decides",
+                         "in the same run" if text is definition else
+                         "in this same run"):
+                self.assertIn(part, words)
+
     def facts(self, files, head_source="", base_source=None):
         """pull_facts() of an improve pull request whose branch left main
         at `d...`, where the coordinator was `base_source` (as it is here,
