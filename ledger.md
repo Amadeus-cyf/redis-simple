@@ -714,3 +714,6 @@
 - 2026-12-30 · #291 · two mistakes of the pub-sub prototype not to copy in later phases: Assign sent the output batch before an always flush; a listed client closed on a read reported no progress, so only the 1 ms timer woke a waiting main thread · found while building, no numbers
 - 2026-12-30 · benchmarks · Google Benchmark restarts itself without ASLR, so callgrind writes an empty file; run it under setarch -R · empty output before, one file per thread after
 - 2026-12-30 · #291 · mutation check of the new tests · 25 of 27 broken versions caught, one of them only under ThreadSanitizer; of the 2 missed, one changes nothing and one depends on timing no test forces
+- 2026-12-30 · #290 · LGTM in round 1: the self-improve scripts move to autoloop/engine/self-improve/ with no rule changed · 1,180 engine tests against main's 1,179, 0 must-fix, 0 should-fix, 3 nits
+- 2026-12-30 · #290 · no test notices when improve_units.py is taken out of improve_step.FORBIDDEN, on main too · nit
+- 2026-12-30 · #290 · two lines left unwrapped after the longer paths · auto-research/README.md:202 at 114 characters, ci.yml:92 at 84 · nit
