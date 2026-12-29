@@ -43,8 +43,8 @@ The hidden check's answer waits for the next wake.
   days. The agents' notes for the owner and the PRs merged by hand come
   with it.
 - **Posts:** the two companies' newest posts and guides on agents
-  (`improve_step.GUIDANCE`), each change citing its post. The ledger lists
-  every post read, so the next turn starts after them.
+  (`improve_step.GUIDANCE`), each change citing its post. The ledger keeps
+  how far each page was read, so the next turn starts there.
 - **Models:** a newer Claude model, by changing [models.json](../models.json).
 - **Real runs:** the next turns check each merged one's causes against
   the runs since its merge whose agent did its work: `held`, `recurred`
@@ -62,8 +62,8 @@ The hidden check's answer waits for the next wake.
 - **An idea no task can prove**, such as a new agent: an issue for the owner,
   with the post and what it would change (label `self-improve: idea`).
 - **Nothing left to change:** the turn completes as `rejected`, with a
-  ledger line for each cause or post and one for the models. The next turn's
-  brief carries those lines.
+  ledger line for each cause, or for each page read and one for the models.
+  The next turn's brief carries those lines.
 - **Limits:** [Safeguards](../../operations.md#safeguards).
 
 ## From the draft to the owner

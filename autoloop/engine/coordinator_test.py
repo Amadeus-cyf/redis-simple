@@ -210,6 +210,28 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(len(lines[1]), coordinator.LEDGER_LINE_LENGTH)
         self.assertEqual(len(lines), coordinator.LEDGER_LINES)
 
+    def test_a_long_report_loses_no_page_that_was_read(self):
+        pages = coordinator.improve_step.GUIDANCE
+        read = [f"2026-12-13 · improve · read · {url} · to 2026-12-{day}"
+                for day in (10, 12) for url in pages]
+        posts = [f"2026-12-13 · improve · post · https://x/{number} · no"
+                 for number in range(45)]
+        models = "2026-12-13 · improve · models · nothing newer"
+        # Wherever the agent put them in the report.
+        for ledger in (posts + read + [models], [models] + read + posts):
+            lines = coordinator.ledger_lines({"ledger": ledger})
+            self.assertEqual(len(lines),
+                             len(pages) + coordinator.LEDGER_LINES)
+            text = coordinator.improve_notes(
+                "".join(f"- {line}\n" for line in lines), "ideas")
+            for line in read[len(pages):]:
+                self.assertEqual(text.count(f"- {line}"), 1)
+        self.assertIn(models, text)
+        # As the agent's definition has it write them.
+        definition = coordinator.agent_definition("auto-improve")
+        for line in (coordinator.READ_LINE, coordinator.POST_LINE):
+            self.assertIn(f"`<date>{line}<", definition)
+
     def test_agent_definition_drops_front_matter(self):
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(os.path.join(root, ".claude", "agents"))
@@ -1686,8 +1708,42 @@ class ImproveTest(unittest.TestCase):
                 ([{"filename": own, "previous_filename": "x.md"}],
                  ["x.md"])):
             rest.get_all.return_value = files
-            self.assertEqual(coordinator.pull_facts(
-                rest, coordinator.REPOSITORY, 230)[2], protected)
+            _, branch, found = coordinator.pull_facts(
+                rest, coordinator.REPOSITORY, 230)
+            self.assertEqual(found, protected)
+            plan_ = make_plan(dict(REVIEW, pr=230), pr_branch=branch,
+                              protected=found)
+            self.assertEqual(plan_["needs_owner"], bool(protected))
+            if protected:
+                self.assertIn("#230 changes more than the improve agent's own "
+                              f"definition ({protected[0]})", plan_["why"])
+
+    def test_a_turn_that_opened_only_that_one_did_its_work(self):
+        step = dict(IMPROVE, track="ideas", own_open=[])
+        plan_ = dict(make_plan(step, kind="scheduled", now=SUNDAY_0107),
+                     loop="self-improve")
+        opened = {}
+        rest = unittest.mock.Mock()
+        rest.get.side_effect = lambda path: [
+            {"number": number} for branch, number in opened.items()
+            if f":{branch}&" in path]
+        report = {"done": True, "summary": "one idea", "pr": 241,
+                  "ledger": ["a line"]}
+
+        def outcome(plan_):
+            key = coordinator.opened_key(rest, plan_)
+            return key, coordinator.classify(plan_, "success", False, key,
+                                             report=report)
+        self.assertEqual(outcome(plan_), (plan_["key"], "no-progress"))
+        opened["improve-own/2026-12-13-42"] = 241
+        self.assertEqual(outcome(plan_), ("opened #241", "success"))
+        # The one with the turn's changes comes first.
+        opened[plan_["branch"]] = 240
+        self.assertEqual(outcome(plan_), ("opened #240", "success"))
+        # A turn for fixes has no such pull request.
+        rest.get.reset_mock()
+        self.assertEqual(outcome(self.plan())[1], "no-progress")
+        rest.get.assert_called_once()
 
     def test_the_hard_rules_allow_the_step_that_settles_it(self):
         # An improvement's draft is on no auto/ branch and has no label yet,
@@ -1769,6 +1825,17 @@ class ImproveTest(unittest.TestCase):
                          .splitlines()[2:], [
                              "- 2026-12-06 · improve · retries · added a test",
                              *[post.strip()] * 2])
+        # How far a page was read is there however long ago, once a page.
+        read = "- 2026-{} · improve · read · {} · to 2026-{}\n"
+        ledger = (read.format("11-29", "https://a", "11-20") +
+                  read.format("12-06", "https://b", "12-01") + LEDGER +
+                  post * 40 + read.format("12-13", "https://a", "12-10"))
+        self.assertEqual(notes(ledger, "ideas").splitlines()[2:], [
+            "- 2026-12-06 · improve · retries · added a test",
+            read.format("12-13", "https://a", "12-10").strip(),
+            read.format("12-06", "https://b", "12-01").strip(),
+            *[post.strip()] * 30])
+        self.assertNotIn("https://a", notes(ledger))
         many = "".join(f"- 2026-11-{day:02d} · improve · c{day} · x\n"
                        for day in range(1, 31)) + "- x · improve · y · z\n"
         lines = notes(many, lines=5).splitlines()
@@ -2988,6 +3055,45 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual([len(choice["start"]) for choice in plan_["evals"]],
                          [0, 1])
         self.assertIn("evals=true\n", self.outputs())
+
+    def test_one_improvements_evaluation_does_not_delay_the_others_settling(
+            self):
+        settle = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                  "head": "e" * 40, "branch": "improve/fixes-2026-12-20-41"}
+        waits, = self.improvement()
+        ready = dict(waits, start=[], step=settle)
+        proving = dict(waits, pr=241)
+
+        def wakes(loop, *found):
+            self.evals.return_value = list(found), "x"
+            with unittest.mock.patch.dict(os.environ,
+                                          {"AUTOMATION_LOOP": loop}):
+                return self.decide({"action": "none", "reason": "none"}
+                                   )[0].get("wake")
+        for found in ((ready, proving), (proving, ready)):
+            self.assertEqual(wakes("self-improve", *found), "review")
+            self.assertEqual(wakes("review", *found), "self-improve")
+        # Once #241's evaluation runs, the review loop wakes nothing.
+        running = dict(proving, start=[])
+        self.assertIsNone(wakes("review", ready, running))
+        self.assertIsNone(wakes("self-improve", running))
+        # Nor is it woken for a step it would not take, or the two would
+        # start each other for as long as an evaluation does not start.
+        with unittest.mock.patch.object(coordinator, "held_prs",
+                                        return_value=["240@" + "e" * 12]):
+            self.assertIsNone(wakes("self-improve", ready, proving))
+        with unittest.mock.patch.object(
+                coordinator, "capped",
+                lambda step, log, now: step.get("pr") == 240):
+            self.assertIsNone(wakes("self-improve", ready, proving))
+        with unittest.mock.patch.object(coordinator, "tries",
+                                        return_value=3):
+            self.assertIsNone(wakes("self-improve", ready, proving))
+        # A usage limit ends, and its Record then starts the loop again.
+        with unittest.mock.patch.object(
+                coordinator, "usage_wait",
+                return_value=MONDAY_1500 + datetime.timedelta(hours=1)):
+            self.assertEqual(wakes("self-improve", ready), "review")
 
     def test_a_merge_of_main_does_not_wait_for_the_proofs(self):
         # A conflict stops the CI that the scripts' proofs wait for.

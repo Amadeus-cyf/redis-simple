@@ -63,8 +63,9 @@ for rerun.yml and routine-fire.yml.
                  asking again while GitHub has not said whether it
                  conflicts (review_step.MERGEABLE_TRIES), and fires "conflict"
                  once, for the first that needs a merge the agent makes: it
-                 conflicts with its base, drafts included, or its base
-                 branch's pull request merged. One fire, not one per pull
+                 conflicts with its base, drafts included, its base
+                 branch's pull request merged, or main changed a definition
+                 that an improvement changes. One fire, not one per pull
                  request: the routine takes its step from next_step.py,
                  which puts a merge before every other step, and fires
                  seconds apart would race the routine's log, which has no
@@ -538,8 +539,9 @@ def merge_scan(rest, repository, sleep):
     """The open pull requests next_step.py handles, an improvement that
     waits for its proofs included, that need a merge its fix agent makes,
     in next_step.py's order, as next_step.py checks them: one that
-    conflicts with its base, drafts included, or whose base branch's pull
-    request merged (review_step.merge_needed), and not one whose merge the
+    conflicts with its base, drafts included, whose base branch's pull
+    request merged, or whose definitions main changed too
+    (review_step.merge_needed), and not one whose merge the
     agent left to the owner (review_step.MERGE_LEFT: then next_step.py's
     whole state for it decides). Also the pull requests GitHub has not said
     yet whether they conflict."""

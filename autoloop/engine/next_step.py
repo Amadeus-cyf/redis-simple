@@ -24,7 +24,8 @@ Without --loop, show the combined queue for older callers and diagnostics.
                 fails, the benchmark verdict is not "pass" (a "no-gain"
                 only when it measured Linux alone, or an earlier head
                 passed: "passed_before"), it needs a merge (it conflicts
-                with its base, or its base branch's pull request merged),
+                with its base, its base branch's pull request merged, or
+                main changed a definition that an improvement changes),
                 a review round with points or the owner's comment is
                 unanswered, or the model judge flagged its change to the
                 agents ("flags": the head it graded and what it flagged)
@@ -141,8 +142,10 @@ conflicted pull request. It needs one too when its base branch's pull
 request merged: with the branch kept it moves to that pull request's base
 (base_merged), and when GitHub deleted the branch and moved it there
 itself, it merges that base until it has (retargeted), since a squash
-merge leaves the base's commits in its diff. The reason also lists the
-answers the pull request owes its posts ("also"), so one run merges and
+merge leaves the base's commits in its diff. And an improvement needs one
+when main changed an agent's definition that it changes too (outdated),
+since its evaluations compare its copy with main's. The reason also lists
+the answers the pull request owes its posts ("also"), so one run merges and
 answers. GitHub works out mergeability only when asked, so while it has
 not ("mergeable" null, or "unknown") it is asked again a few times
 (MERGEABLE_TRIES). When the fix agent cannot make a merge, it

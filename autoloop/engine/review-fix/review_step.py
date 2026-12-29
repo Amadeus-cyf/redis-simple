@@ -1242,9 +1242,10 @@ def merge_needed(pr):
                 "shows that pull request's commits: merge "
                 f"origin/{pr['base']}", {"branch": pr["base"]})
     if pr.get("outdated"):
-        return (f"{pr['base']} changed {', '.join(pr['outdated'])} too, and "
-                "the evaluations compare the branch's copy with it: merge "
-                f"origin/{pr['base']}", {"branch": pr["base"]})
+        return (f"the agents' rules changed on {pr['base']} too "
+                f"({', '.join(pr['outdated'])}), and the evaluations compare "
+                f"the branch's copy with them: merge origin/{pr['base']}",
+                {"branch": pr["base"]})
     return None
 
 

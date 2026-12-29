@@ -150,6 +150,10 @@ DISPATCH_LIMIT = 2
 LOG_DAYS = 90
 LEDGER_LINES = 20
 LEDGER_LINE_LENGTH = 500
+# How an improvement turn for ideas says how far it read a page. There is
+# one such line for each page, beside the report's other lines.
+READ_LINE = " · improve · read · "
+POST_LINE = " · improve · post · "
 # The brief travels as an action input, an environment variable, so the
 # notes in it stay well under Linux's 128 KiB limit for one.
 NOTES_LIMIT = 20000
@@ -896,9 +900,11 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     "scheduled run (Sunday, Tuesday, and Thursday from "
                     "01:00 Asia/Tokyo)")
     if protected:
-        what = ("what an improve pull request may not change"
-                if (pr_branch or "").startswith(improve_step.BRANCH_PREFIX)
-                else "what decides, runs, or judges the automation")
+        what = "what decides, runs, or judges the automation"
+        if (pr_branch or "").startswith(improve_step.BRANCH_PREFIX):
+            what = "what an improve pull request may not change"
+        elif (pr_branch or "").startswith(improve_step.OWN_PREFIX):
+            what = "more than the improve agent's own definition"
         return hold(f"#{pr} changes {what} ({', '.join(protected)}), so the "
                     "owner reviews it before any agent takes another step",
                     needs_owner=True)
@@ -1105,14 +1111,19 @@ def notes_section(ledger, rejected, lines=60, limit=NOTES_LIMIT):
 
 def improve_notes(ledger, track, lines=30):
     """The ledger lines earlier improvement turns left, so that the improve
-    agent does not check a cause again, and for a turn for ideas the posts
-    it read."""
+    agent does not check a cause again. A turn for ideas also gets how far
+    each page was read, however long ago, and the last posts that were tried
+    or turned down."""
     ours = [line for line in ledger.splitlines()
             if line.startswith("- ") and " · improve · " in line]
-    posts = [line for line in ours if " · improve · post · " in line]
-    found = [line for line in ours if line not in posts][-lines:]
+    # The last line for a page stands for it.
+    read = {line.split(READ_LINE, 1)[1].split(" · ")[0].strip(): line
+            for line in ours if READ_LINE in line}
+    posts = [line for line in ours if POST_LINE in line]
+    found = [line for line in ours if READ_LINE not in line and
+             POST_LINE not in line][-lines:]
     if track == improve_step.IDEAS:
-        found += [line[:300] for line in posts[-lines:]]
+        found += [line[:300] for line in (*read.values(), *posts[-lines:])]
     if not found:
         return "(none yet)"
     return (f"### Earlier improvement turns' ledger lines (all of the "
@@ -1417,17 +1428,23 @@ def read_report(text):
 
 
 def ledger_lines(report):
-    """The report's ledger lines, each one line and bounded."""
+    """The report's ledger lines, each one line and bounded: the first
+    LEDGER_LINES, and one for each page that a turn for ideas read, which
+    the next one needs to go on from there."""
     if not isinstance(report.get("ledger"), list):
         return []
-    lines = []
+    lines, read = [], {}
     for line in report["ledger"]:
         if not isinstance(line, str):
             continue
         line = " ".join(line.split())[:LEDGER_LINE_LENGTH]
-        if line:
+        page = next((url for url in improve_step.GUIDANCE
+                     if f"{READ_LINE}{url} · " in line), None)
+        if page:
+            read[page] = line
+        elif line:
             lines.append(line)
-    return lines[:LEDGER_LINES]
+    return [*read.values(), *lines[:LEDGER_LINES]]
 
 
 def log_line(plan_, outcome, *, run, report, after):
@@ -2155,20 +2172,27 @@ def opened_key(rest, plan_, repository=REPOSITORY):
     """For new work (implement, upgrade, improve): "opened #N" once a pull
     request from the run's branch exists, else the plan's key, so Record sees
     progress though, with room for another auto/ pull request, the same
-    step may still be due. None when GitHub cannot say."""
+    step may still be due. A turn for ideas may have opened only the one for
+    the improve agent's own definition. None when GitHub cannot say."""
     owner = repository.split("/")[0]
-    try:
-        pulls = rest.get(f"repos/{repository}/pulls?state=all&head={owner}:"
-                         f"{plan_['branch']}&per_page=5")
-    except (RestError, ValueError):
-        return None
-    # Only a successful response with an empty list confirms no PR.
-    if not isinstance(pulls, list):
-        return None
-    if not pulls:
-        return plan_["key"]
-    number = pulls[0].get("number") if isinstance(pulls[0], dict) else None
-    return f"opened #{number}" if type(number) is int and number > 0 else None
+    branches = [plan_["branch"]]
+    if plan_.get("track") == improve_step.IDEAS:
+        branches.append(improve_step.own_branch(plan_["branch"]))
+    for branch in branches:
+        try:
+            pulls = rest.get(f"repos/{repository}/pulls?state=all&head="
+                             f"{owner}:{branch}&per_page=5")
+        except (RestError, ValueError):
+            return None
+        # Only a successful response with an empty list confirms no PR.
+        if not isinstance(pulls, list):
+            return None
+        if pulls:
+            number = (pulls[0].get("number") if isinstance(pulls[0], dict)
+                      else None)
+            return (f"opened #{number}" if type(number) is int and number > 0
+                    else None)
+    return plan_["key"]
 
 
 def pull_facts(rest, repository, number):
@@ -2304,6 +2328,19 @@ def research_turns(env, log, now):
                   if found.get("phase") else []),
                 *([owed.TURN] if scheduled_due(now, log) else [])), (
                     found.get("held", [])), named(asked)
+
+
+def settles_next(step, log, now, main):
+    """Whether the review loop would take this `settle` step, now or once a
+    usage limit is over: not when the owner holds the pull request, nor when
+    its agents or the day's failures are at their cap."""
+    held = {str(step["pr"]), f"{step['pr']}@{step['head'][:12]}"}
+    if held & set(held_prs(log)):
+        return False
+    planned = plan(step, kind="event", mode="live", log=log, now=now,
+                   main_sha=main, head=step["head"],
+                   pr_branch=step.get("branch"))
+    return bool(planned["agent"] or planned.get("quota_wait"))
 
 
 def improvements(env, everything, log, now, main):
@@ -2508,18 +2545,23 @@ def command_decide(arguments, now=None):
         # (improve_step.waited), and the hours of this one make no
         # improvement stuck.
         paused = any(choice.get("waits") for choice in found)
-        # The loop whose turn it is with that pull request, when it is not
-        # this one's. At most one of the two holds, so neither wakes the
-        # other in turns.
-        start = any(choice["start"] for choice in found)
+        # The other loop, when a pull request is its to move. Two may be
+        # open, so each loop can have one. They still do not wake each other
+        # in turns: an evaluation is started once, and the review loop is
+        # woken only for a step that it takes, which moves the pull request
+        # or goes to the owner after STEP_ATTEMPTS.
         if improving:
-            wake = "review" if settles and not start else ""
+            wake = "review" if any(
+                choice["step"] and not choice["start"] and
+                settles_next(choice["step"], log, now, current_main)
+                for choice in found) else ""
             settles, holds = [], set()
             evals = [{key: choice[key] for key in (
                 "pr", "head", "start", "comments")}
                 for choice in found if choice["pr"]]
         else:
-            wake = owed.SELF_IMPROVE if start else ""
+            wake = owed.SELF_IMPROVE if any(
+                choice["start"] for choice in found) else ""
         if holds and not failed:
             # The proofs come before its reviews and fixes, but not before
             # a merge of main: a conflict stops the CI they wait for. When

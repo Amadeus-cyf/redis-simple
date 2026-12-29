@@ -160,13 +160,14 @@ Do what `reason` says, on the same pull request, then mark it ready when
   another branch gets `none` and waits for its base branch's pull request
   to merge. Cancel only a run of this pull request.
 - A merge (`reason` starts "the branch conflicts", "the base branch's
-  PR", or "GitHub moved the pull request"): the merge comes first,
-  since no CI runs on a conflicted pull request, and `also` lists the
-  answers the pull request owes as well (the owner's comment, a review
-  round, a final check's must-fix, its CI failure), which this run does
-  too. `merge.branch` is the base to merge, the one `reason` names (below,
-  `<base>`): `main`, a stacked pull request's base branch, or, after its
-  base branch's pull request merged, the branch that one merged into.
+  PR", "GitHub moved the pull request", or "the agents' rules changed"):
+  the merge comes first, since no CI runs on a conflicted pull request, and
+  `also` lists the answers the pull request owes as well (the owner's
+  comment, a review round, a final check's must-fix, its CI failure), which
+  this run does too. `merge.branch` is the base to merge, the one `reason`
+  names (below, `<base>`): `main`, a stacked pull request's base branch, or,
+  after its base branch's pull request merged, the branch that one merged
+  into.
   1. When `merge.retarget` is true (the base branch's pull request merged
      and its branch was kept), move this one to that base first:
      `gh api -X PATCH repos/Amadeus-cyf/erukv/pulls/<n> -f
@@ -181,6 +182,12 @@ Do what `reason` says, on the same pull request, then mark it ready when
      meant. Look past the hunks for semantic overlap, where the merge is
      clean but the code is not: a function the base renamed or changed that
      the branch calls, a constant or doc line both change, a test both add.
+     After "the agents' rules changed" (an `improve/` branch) the merge is
+     often clean, and this is the work: read each definition `reason` names
+     whole, and correct what the two sides now say twice or against each
+     other. Main's newer rule holds, and the branch's change stays beside it.
+     Do that in the merge commit: a commit of its own has no proof, so the
+     loop would revert it.
      When a hunk cannot keep both (the two sides want different things, and
      only the owner can choose), abort the merge (`git merge --abort`),
      push nothing, and post one comment whose first line is

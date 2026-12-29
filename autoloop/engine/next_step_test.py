@@ -1680,9 +1680,33 @@ class NextStepTest(unittest.TestCase):
                 "files": [{"filename": name} for name in names]}
             decision = self.decide_review()
             self.assertEqual(decision.get("merge"), merge, names)
+            self.assertEqual(
+                "the agents' rules changed on main too "
+                f"({rules}), and the evaluations compare the branch's copy "
+                "with them: merge origin/main" in self.step_reason(decision),
+                bool(merge))
         # Any other pull request is reviewed as it is.
         self.assertEqual(review_step.outdated(None, REPOSITORY, {
             "head": {"ref": "auto/x"}, "base": {"ref": "main"}}), [])
+
+    def test_the_fix_agent_knows_every_reason_for_a_merge(self):
+        with open(os.path.join(review_step.ROOT, ".claude", "agents",
+                               "auto-fix.md"), encoding="utf-8") as file:
+            text = " ".join(file.read().split())
+        starts = re.findall(r'"([^"]+)"', re.search(
+            r"- A merge \(`reason` starts (.*?)\): the merge", text)[1])
+        clean = {"base": "main", "base_merged": None, "conflict": False,
+                 "retargeted": None, "outdated": []}
+        found = [review_step.merge_needed(dict(clean, **needs))[0]
+                 for needs in (
+                     {"conflict": True},
+                     {"base_merged": {"number": 7, "into": "main"}},
+                     {"retargeted": "d" * 40},
+                     {"outdated": [".claude/agents/auto-fix.md"]})]
+        self.assertIsNone(review_step.merge_needed(clean))
+        self.assertEqual([[start for start in starts if
+                           reason.startswith(start)] for reason in found],
+                         [[start] for start in starts])
 
     def test_only_an_improvement_before_its_review_gets_merges_alone(self):
         conflict = {"mergeable_state": "dirty", "mergeable": False}

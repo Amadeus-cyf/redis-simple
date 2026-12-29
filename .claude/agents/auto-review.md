@@ -237,7 +237,8 @@ waits for its answer.
   gate met: an LGTM given before holds, so post it again for the new head
   (both parts below), saying it covers the merge. A wrong resolution is a
   must-fix as any other. Whether a branch needs a merge (it conflicts
-  with its base, or its base branch's pull request merged) is
+  with its base, its base branch's pull request merged, or main changed a
+  definition that an `improve/` branch changes too) is
   `next_step.py`'s to find, from GitHub, never a review's.
 
 ## LGTM

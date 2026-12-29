@@ -148,8 +148,8 @@ counts as failed for your branch, and the scorecard says why:
    agent moves on, usually none. Check that each is still open and has no
    newer push or post, then close it with a comment: its `why`, and that
    this turn takes its causes again. Nothing judged them, so they come
-   first (step 4), and a change of it that you take again gets its own
-   proof.
+   first (step 4, or step 7 for ideas), and a change of it that you take
+   again gets its own proof.
    **Then read the evidence.** Each item has a `kind`, a time, its step or
    pull request, and a link. A step's action names its agent:
    `implement` and `upgrade` are research's, `review` and `final-check`
@@ -204,9 +204,15 @@ counts as failed for your branch, and the scorecard says why:
 7. **Read the latest posts, and try what fits.** Read what Anthropic and
    OpenAI published on building agents (prompting, tools, context, memory,
    subagents, evaluations) and on their models, starting at the brief's
-   sources; search those sites when a page has moved. The brief's Notes list
-   the posts earlier turns read (`post` lines): leave those out. With none
-   listed, read the last three months.
+   sources; search those sites when a page has moved. The brief's Notes say
+   how far earlier turns read each page (`read` lines): go on from there. Of a
+   page without one, read the last three months. The `post` lines are what
+   earlier turns tried, proposed or turned down: leave those out, except what
+   no evaluation has judged. That comes first:
+   - the practices of a PR that you closed as stuck (step 1);
+   - those that an earlier ideas PR (`earlier`) reverted with "no result, not
+     judged", under its `## Dropped` or in its closing comment, unless a later
+     PR took them up.
    Take the one or two practices that matter most here and that these agents
    lack, each in a commit of its own that cites the post (title, date, link)
    and carries its proof. The best case is one an agent got wrong lately:
@@ -219,7 +225,7 @@ counts as failed for your branch, and the scorecard says why:
    - when no task can show it (a new agent, another order of steps), it goes
      in your report's `proposals`;
    - when main already passes every case you can think of, it helps nothing
-     here: say so in the post's ledger line.
+     here: say so in a `post` line.
 8. **Check the models.** A newer model is one of this turn's two changes.
    Compare the newest Claude models
    (the models page and release notes) with what the automation runs:
@@ -271,18 +277,24 @@ marks it ready when its changes are proven, which puts it in review.
 ## Report
 
 Report the PR number, branch, head, and each cause or practice with its
-failing case. If you opened no PR, say why. The ledger gets, for `fixes`:
+failing case. When you opened only the PR for your own definition, report
+that one. If you opened no PR, say why. The ledger gets, for `fixes`:
 - a line for each cause you looked at, `<date> · improve · <cause> · <what
   you found or changed>`;
 - one for each verdict of step 2, `<date> · improve · <held, recurred or too
   early> · #<pr> <cause>`.
 
-For `ideas`:
-- a line for each post you read, `<date> · improve · post · <link> · <what you
-  took from it, proposed, or why it does not fit>`, so that no later turn
-  reads it again;
+For `ideas`, in this order:
+- a line for each of the brief's pages, `<date> · improve · read · <the page's
+  link as in the brief> · to <the date of the newest post you read there>`,
+  so that the next turn goes on from there. A page without dated posts gets
+  today's date, and one you did not open gets no line;
 - one for the models, `<date> · improve · models · <the newest of each lab,
-  and what changed>`.
+  and what changed>`;
+- one for each post you tried, proposed or turned down for a reason that a
+  later turn should know, `<date> · improve · post · <link> · <what came of
+  it>`, the ten that matter most at most. A post that has nothing for these
+  agents needs none.
 
 Put what only the owner can do, such as a workflow's
 pin, in `left_for_owner`.

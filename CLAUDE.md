@@ -755,10 +755,11 @@ Before committing, run the relevant build and tests.
   (or, on a labeled one, reverting) the commit that lost it, unless that
   commit fixes a bug; keep `auto-fix.md`'s `close` and `fix` in step
   with it. Merges are found by `next_step.py` from GitHub (a conflict from
-  `mergeable`, drafts too, or a base branch whose pull request merged) and
-  come before every other pull request's step, but for one the owner
-  released with `auto-research-retry` (`coordinator.released_first`), whose
-  own merge still waits for main's `fix-ci`. An improvement that waits
+  `mergeable`, drafts too, a base branch whose pull request merged, or a
+  definition that main and an improvement both changed) and come before
+  every other pull request's step, but for one the owner released with
+  `auto-research-retry` (`coordinator.released_first`), whose own merge
+  still waits for main's `fix-ci`. An improvement that waits
   for its proofs gets merges and nothing else from it
   (`review_step.proving_drafts`). The fix agent merges the
   base and the reviewer checks only the resolution. Keep `auto-fix.md`'s
