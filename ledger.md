@@ -618,3 +618,9 @@
 - 2026-12-29 · mimalloc 3.7.3 · 3,000 idle clients are unchanged; a first reading of +2.8% with the offset at 0 was noise · 4 runs each: main 2,896 to 3,032 KiB, 3.7.3 2,872 to 3,024, offset 0 2,888 to 3,112
 - 2026-12-29 · release build · GCC's -Walloc-size-larger-than warning in DynamicBuffer::Resize when linking the integration clients is on main too, and the link has no -Werror · seen at 07fee268 and 6ec8b5e
 - 2026-12-29 · benchmark coverage · the memory rows stop at 100-byte values and small lists, so a 6 to 7% cost at 4 and 8 KiB blocks does not reach the verdict · reported to the owner
+- 2026-12-29 · #279 · a research turn held by plan() is logged as outcome none, and scheduled_due counts it as done, so the turn is lost · must-fix
+- 2026-12-29 · #279 · AUTO_IMPROVE=off is ignored for an improve dispatch and for remembered improve requests; main respects it for the dispatch · must-fix
+- 2026-12-29 · #279 · an owed hint that plan() holds after three tries blocks all other owed work until main moves · should-fix
+- 2026-12-29 · #279 · GitHub ends a timed-out run as cancelled, so owed.withdrawn drops the owner's request after one try; cancelling a later wake does not withdraw it · should-fix
+- 2026-12-29 · #279 · a workflow_run whose job is skipped still replaces the waiting run of its concurrency group (runs 51024426387 and 51024444490) · should-fix
+- 2026-12-29 · #279 · improve_step.py, coordinator.py and CLAUDE.md:965 still describe the Sunday-only improvement and the once-a-day turn · should-fix
