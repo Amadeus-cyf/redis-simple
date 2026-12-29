@@ -206,6 +206,39 @@ class PublicationTest(unittest.TestCase):
         self.assertIn("LGTM · head bbbbbbb", first.args[2]["body"])
         self.assertTrue(second.args[2]["body"].startswith(review_step.LGTM_COMMENT))
 
+    def test_a_phase_that_waits_for_the_owner_says_why(self):
+        phase = dict(STEP, branch="auto/phase-pub-sub-2-7")
+        said = dict(verdict="owner", body="**Round 1, checked**\n"
+                    "- Must-fix 1: left for the owner\n\n"
+                    "The owner asked to wait for the next release.")
+        text, comment = review.render(phase, self.pull, said)
+        self.assertIsNone(comment)
+        self.assertIn("The owner asked to wait", text)
+        self.assertNotIn("LGTM", text)
+        event = review_step.review_events([self.writer.send.side_effect(
+            "", "", {"body": text})])[0]
+        # Neither a fix nor another round follows: it is the owner's.
+        self.assertTrue(event["not_ready"])
+        self.assertFalse(event["out_of_rounds"])
+        self.assertFalse(review_step.asks_fix(event))
+        # Another pull request waits for them anyway, and a point that can
+        # be fixed is the fix agent's.
+        for step, body in ((STEP, said["body"]),
+                           (phase, "- **must-fix** f:1 Wrong result.")):
+            with self.assertRaises(ValueError):
+                review.render(step, self.pull, dict(said, body=body))
+        # A thread left for them stays open, which no LGTM allows.
+        context = json.dumps({
+            "step": dict(phase, open_threads=1), "blocking_threads": [9],
+            "pulls/{}/comments": [{"id": 9, "node_id": "n"}]})
+        answer = dict(said, threads=[
+            dict(id=9, status="open", evidence="contested twice")])
+        self.assertEqual(review.review_threads.checked(context, answer),
+                         (said, {}))
+        with self.assertRaises(ValueError):
+            review.review_threads.checked(context,
+                                          dict(answer, verdict="clean"))
+
     def test_changes_enter_the_existing_fix_loop(self):
         change = dict(verdict="changes", body="- **must-fix** f:1 Wrong result.")
         with patch.object(review.subprocess, "run") as run:

@@ -122,6 +122,10 @@ those threads and repeats the gates. An open finding blocks an LGTM.
 For body-only findings the reviewer must check each outstanding label
 and give evidence.
 
+An LGTM merges a phase of a design. When the owner has something to decide
+first, the reviewer answers `owner`, which posts a not-ready final check with
+the reason. No other PR gets that answer.
+
 Fixes still use `claude[bot]`. Reviews are comments. Retain the
 original `🔍 **Review agent**` and `🛠️ **Implementation agent**` tags for
 existing threads. On a design the answers are the design agent's, tagged

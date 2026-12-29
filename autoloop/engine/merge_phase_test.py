@@ -171,6 +171,15 @@ class MergeTest(unittest.TestCase):
                  ".clang-tidy, CMakePresets.json"),
                 (["autoloop/x.py", "scripts/measure/x.py"],
                  "autoloop/, scripts/measure/"),
+                # What every agent loads, hooks and servers among it.
+                ([".claude/settings.json"], ".claude/settings.json"),
+                ([".claude/skills/pre-pr-check/SKILL.md"],
+                 ".claude/skills/pre-pr-check/SKILL.md"),
+                (["server/.claude/skills/x/SKILL.md", ".agents/skills"],
+                 ".agents/skills, server/.claude/skills/x/SKILL.md"),
+                # A link in the folder's place.
+                (["server/.claude"], "server/.claude"),
+                ([".mcp.json", ".claude.json"], ".claude.json, .mcp.json"),
                 # Moved out of the folder it is judged from.
                 ([{"filename": "server/x.py",
                    "previous_filename": "autoloop/engine/designs.py"}],
@@ -183,6 +192,7 @@ class MergeTest(unittest.TestCase):
         # What a command needs: its tests and its cases against Redis.
         self.assertIsNone(self.why(files=phase + [
             "CMakeLists.txt", "integration/commands/a.cpp",
+            "docs/x.claude/a.md", "server/a.mcp.json",
             "scripts/compare_with_redis.py",
             "scripts/compare_side_effects.py", "scripts/README.md"]))
         for name in merge_phase.project.CI_GATE + merge_phase.project.CI_CASES:

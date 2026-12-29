@@ -147,8 +147,9 @@ flowchart LR
 - **A phase merges by itself** once the review agent's LGTM is on its last
   commit and every check has passed ([merge_phase.py](../merge_phase.py)).
   No agent takes part. The owner still merges designs, their corrections, a
-  phase that changes the automation or what CI checks with, and one with a
-  point that the reviewer left for them.
+  phase that changes the automation, what agents load (`.claude/`,
+  `.mcp.json`) or what CI checks with, and one with a point that the
+  reviewer left for them.
 - **To stop a phase,** close it, or keep every merge for the owner:
   `gh variable set AUTO_MERGE_PHASES --body off`.
   - A comment of the owner's before the LGTM holds a phase only until the

@@ -1458,6 +1458,8 @@ class ImproveTest(unittest.TestCase):
                          "in the same run" if text is definition else
                          "in this same run"):
                 self.assertIn(part, words)
+        self.assertIn("return a verdict, answer `owner`",
+                      " ".join(coordinator.PHASE_REVIEW.split()))
 
     def facts(self, files, head_source="", base_source=None):
         """pull_facts() of an improve pull request whose branch left main

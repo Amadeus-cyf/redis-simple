@@ -118,13 +118,20 @@ def parse(text):
                 for name, body in zip(parts[1::2], parts[2::2])}
     problems += [f"no text under `## {name}`" for name in SECTIONS
                  if not sections.get(name, "").strip()]
+    names = [name.strip() for name in parts[1::2]]
+    problems += [f"more than one `## {name}`" for name in SECTIONS
+                 if names.count(name) > 1]
     rows = re.split(r"^### Phase (\d+): (\S.*)$", sections.get("Phases", ""),
                     flags=re.M)
     phases = []
     for number, name, body in zip(rows[1::3], rows[2::3], rows[3::3]):
-        fields = {key: " ".join(value.split()) for key, value in re.findall(
+        lines = re.findall(
             r"^- \*\*(\w+):\*\* *(.*?)(?=^- \*\*|^\s*$|\Z)", body,
-            flags=re.S | re.M)}
+            flags=re.S | re.M)
+        fields = {key: " ".join(value.split()) for key, value in lines}
+        keys = [key for key, _ in lines]
+        problems += [f"phase {number} has more than one `- **{key}:**` line"
+                     for key in FIELDS if keys.count(key) > 1]
         phases.append({"number": int(number), "title": name.strip(),
                        **{key.lower(): fields.get(key, "")
                           for key in FIELDS}})
@@ -190,13 +197,16 @@ def kept(before, after, number):
     """What is wrong with a design (parse()'s answer) after the pull request
     that builds its phase `number`: the owner approved all of its phases at
     once, so their targets are not the builder's to change. Other details
-    may be corrected with evidence, which its review judges."""
+    may be corrected with evidence, which its review judges. The document has
+    to stay a good one: only one copy of a section, a phase or a line is
+    compared here, and a second could say something else."""
     old = {phase["number"]: phase for phase in before["phases"]}
     new = {phase["number"]: phase for phase in after["phases"]}
     if old.keys() != new.keys():
         return ["it adds or removes a phase"]
-    found = [f"it changes phase {n}'s `{key.capitalize()}`"
-             for n in old for key in APPROVED if old[n][key] != new[n][key]]
+    found = after["problems"] + [
+        f"it changes phase {n}'s `{key.capitalize()}`"
+        for n in old for key in APPROVED if old[n][key] != new[n][key]]
     if before["performance"] != after["performance"]:
         found.append("it changes `## Performance`, which holds the targets")
     found += [f"it changes phase {n}'s `Status`" for n in old

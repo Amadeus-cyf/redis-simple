@@ -103,7 +103,9 @@ def checked(context, result):
         if (not node or not reason or len(reason) > 1200 or
                 any(tag in reason for tag in ("<!--", "🔍", "🧭", "**Conclusion:", "\0"))):
             raise ValueError("invalid verification evidence")
-        if item["status"] == "open" and result.get("verdict") == "changes":
+        # `owner` (review_publish.verdicts): the point is left for them.
+        if (item["status"] == "open" and
+                result.get("verdict") in ("changes", "owner")):
             continue
         if item["status"] == "verified":
             status = "verified in " + data["step"]["head"][:7]

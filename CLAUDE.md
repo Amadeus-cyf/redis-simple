@@ -870,7 +870,8 @@ Before committing, run the relevant build and tests.
   `merge_phase.py` merges one at its LGTM with every check passed, then
   starts `main`'s CI, and nothing else merges without the owner. It leaves to
   them a phase that changes what decides CI's result (`project.CI_GATE`: add
-  a new gate file there), one with a point the reviewer left for them, and
+  a new gate file there) or what agents load (`merge_phase.AGENT_FILES`:
+  `.claude/`, `.mcp.json`), one with a point the reviewer left for them, and
   one they commented on without an LGTM after the answer. A phase that misses
   its `Speed` after two more tries opens a correction of the design in place
   of its code.

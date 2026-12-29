@@ -432,9 +432,10 @@ when it does not hold:
 Your LGTM merges the phase in this same run (`merge_phase.py`): nobody reads
 it first. So give it only when nothing is left for the owner to decide, no
 point left for them and no post of theirs that asks to wait. Else post a
-final check that is `not ready: the owner decides <what>`, or answer `blocked`
-when you only return a verdict. Another open pull request that conflicts with
-this one is no such decision: it merges main afterwards."""
+final check that is `not ready: the owner decides <what>`. When you only
+return a verdict, answer `owner` and say in the body what they decide; a
+thread left for them stays `open`. Another open pull request that conflicts
+with this one is no such decision: it merges main afterwards."""
 FOCUS_BRIEFS = briefs.FOCUS
 PHASE_BRIEF = briefs.PHASE
 DESIGN_BRIEF = briefs.DESIGN

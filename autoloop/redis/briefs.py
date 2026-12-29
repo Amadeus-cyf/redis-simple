@@ -63,8 +63,9 @@ command family). Do not look for another idea.
    under `## Design changes` with the evidence. Leave every phase's title,
    `Needs` and `Speed`, and all of `## Performance`, as they are: the owner
    approved them, and CI fails when they change. The phase merges by itself
-   after its review, unless it changes `.github/` or a script that CI runs:
-   beside new cases for the comparisons with Redis, leave those alone.
+   after its review, unless it changes `.github/`, a script that CI runs, or
+   what agents load (`.claude/`, `.mcp.json`): beside new cases for the
+   comparisons with Redis, leave those alone.
 4. If the design is wrong in what a later phase needs, in its scope or in
    the numbers behind a target, build nothing. Open the pull request with
    the corrected design alone, titled `[autoresearch] Design: ...`, and the

@@ -8,10 +8,10 @@ merged when the review loop would leave it to the owner to merge
 green, the benchmark lets it go on, nothing is unanswered) and every check on
 the head has passed. All else stays the owner's:
 - a design, a correction of one, and every pull request that is no phase;
-- a phase that changes a PROTECTED path or the checks that judge it
-  (project.CI_GATE), or that leaves what the owner approved
-  (designs.departs). A pull request's CI runs its own copy of that check, so
-  main's copy looks again here;
+- a phase that changes a PROTECTED path, what every agent loads
+  (AGENT_FILES) or the checks that judge it (project.CI_GATE), or that
+  leaves what the owner approved (designs.departs). A pull request's CI runs
+  its own copy of that check, so main's copy looks again here;
 - a phase with a point that the reviewer left for the owner, or with a post
   of the owner's that came after the LGTM or was answered only after it: an
   answer without a new review does not take the owner's word back;
@@ -31,6 +31,7 @@ Usage:
 import base64
 import datetime
 import os
+import re
 import subprocess
 import sys
 
@@ -49,6 +50,13 @@ REPOSITORY = coordinator.REPOSITORY
 FINE = ("success", "skipped", "neutral")
 # GitHub starts a push's own CI within seconds.
 GRACE = datetime.timedelta(minutes=5)
+# What Claude Code loads from the checkout before an agent's first step, or
+# from any folder it works in: settings, whose hooks are commands that run
+# beside its token, the servers it starts, and skills (.agents holds the same
+# ones). CLAUDE.md is left out: a phase keeps it up to date, and it is text
+# that the reviewer reads.
+AGENT_FILES = re.compile(r"(^|/)(\.claude|\.agents)(/|$)"
+                         r"|(^|/)(\.mcp|\.claude)\.json$")
 RERUN = os.path.join(coordinator.ROOT, "scripts", "rerun_unacquired_jobs.sh")
 
 
@@ -84,8 +92,8 @@ def left_to_the_owner(rest, pull, approved, now, repository=REPOSITORY):
     if designs.is_design(branch, names):
         return "a correction of the design is the owner's to approve"
     judges = coordinator.protected_paths(names) or sorted(
-        {name for name in names if name.startswith(project.CI_GATE) and
-         name not in project.CI_CASES})
+        {name for name in names if AGENT_FILES.search(name) or
+         name.startswith(project.CI_GATE) and name not in project.CI_CASES})
     if judges:
         return f"it changes {', '.join(judges)}"
     path = f"{designs.FOLDER}/{phase[0]}.md"

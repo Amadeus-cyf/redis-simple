@@ -78,7 +78,12 @@ class DocumentTest(unittest.TestCase):
                 ("- **Checks:** a test\n", "", "phase 1 has no `- **Checks"),
                 ("Status:** planned", "Status:** done", "status is not one"),
                 ("Needs:** 1", "Needs:** 2", "itself or a later"),
-                ("Needs:** 1", "Needs:** the first", "not `none` or")):
+                ("Needs:** 1", "Needs:** the first", "not `none` or"),
+                ("## Risks", "## Goal\n\nMore.\n\n## Risks",
+                 "more than one `## Goal`"),
+                ("- **Speed:** a target\n",
+                 "- **Speed:** less\n- **Speed:** a target\n",
+                 "phase 1 has more than one `- **Speed:**`")):
             with self.subTest(said=said):
                 self.assertIn(old, good)
                 self.assertIn(said, "; ".join(
@@ -343,6 +348,25 @@ class ApprovedTest(unittest.TestCase):
                  "it changes phase 2's `Speed`")):
             self.assertEqual(self.problems(after), [said])
 
+    def test_a_second_copy_does_not_hide_a_change(self):
+        # Each keeps what was approved, once, beside a lower target.
+        good = document("built", "built", "planned")
+        phases = good[good.index("## Phases"):]
+        third = good[good.index("### Phase 3"):]
+        lower = good.replace(third, third.replace("a target", "less"))
+        self.assertEqual(self.problems(lower),
+                         ["it changes phase 3's `Speed`"])
+        for after, said in (
+                (good + "## Performance\n\nHalf as fast.\n",
+                 "more than one `## Performance`"),
+                (lower + phases, "more than one `## Phases`"),
+                (lower + third,
+                 "its phases are not numbered 1, 2, 3 in order"),
+                (good.replace(third, third.replace(
+                    "- **Speed:**", "- **Speed:** less\n- **Speed:**")),
+                 "phase 3 has more than one `- **Speed:**` line")):
+            self.assertEqual(self.problems(after), [said])
+
     def test_the_targets_that_a_speed_names_are_approved_too(self):
         targets = ("## Performance\n\nA table.\n\n### Targets\n\n- At least as "
                    "fast,\n  within 20%.\n\n```sh\n## run\nbench --clients 50\n"
@@ -377,6 +401,7 @@ class ApprovedTest(unittest.TestCase):
             root = Path(folder)
             (root / designs.FOLDER).mkdir(parents=True)
             file, code = root / designs.FOLDER / "a.md", root / "code.cpp"
+            another = root / designs.FOLDER / "b.md"
 
             def git(*arguments):
                 return subprocess.run(
@@ -386,18 +411,19 @@ class ApprovedTest(unittest.TestCase):
 
             git("init", "-q")
             file.write_text(document("planned", "planned"))
+            another.write_text(document("planned"))
             code.write_text("1")
             git("add", "-A")
             git("commit", "-qm", "base")
             base = git("rev-parse", "HEAD").strip()
             lower = document("built", "planned").replace("a target", "less")
 
-            def run(text, built, branch="auto/phase-a-1-7", other=None):
+            def run(text, built, branch="auto/phase-a-1-7",
+                    change=lambda: None):
                 git("reset", "-q", "--hard", base)
                 file.write_text(text)
                 code.write_text(built)
-                if other:
-                    (root / designs.FOLDER / other).write_text("x")
+                change()
                 git("add", "-A")
                 git("commit", "-qm", "change")
                 said = io.StringIO()
@@ -417,9 +443,13 @@ class ApprovedTest(unittest.TestCase):
             self.assertEqual(run(lower, "1"), (0, ""))
             # Another branch is no phase's, and another design no part of it.
             self.assertEqual(run(lower, "2", branch="feature")[0], 0)
-            self.assertIn("docs/designs/b.md: another design's document",
-                          run(document("built", "planned"), "2",
-                              other="b.md")[1])
+            for change in (lambda: another.write_text("x"),
+                           # Git names only the new place of a moved file,
+                           # unless it is told to look for none.
+                           lambda: another.rename(root / "b.md")):
+                self.assertIn("docs/designs/b.md: another design's document",
+                              run(document("built", "planned"), "2",
+                                  change=change)[1])
 
     def test_ci_runs_it_on_a_phase_s_pull_request(self):
         text = (designs.ROOT / ".github/workflows/ci.yml").read_text()
