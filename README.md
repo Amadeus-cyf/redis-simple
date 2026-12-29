@@ -152,10 +152,10 @@ The code follows Google C++ style without exceptions.
 `CLAUDE.md` holds the full conventions, and `.claude/skills/` the agent
 skills.
 
-[Eru Research](autoloop/engine/auto-research/README.md), the research agent,
-opens PRs for optimizations, Redis features and upgrades. A separate [review
-and fix loop](autoloop/engine/review-fix/README.md) handles reviews, CI repairs
-and benchmark follow-up. Only the owner merges.
+[Eru Research](autoloop/engine/auto-research/README.md), the research agent
+(auto-research in the code), opens PRs for optimizations, Redis features and
+upgrades. A separate [review and fix loop](autoloop/engine/review-fix/README.md)
+handles reviews, CI repairs and benchmark follow-up. Only the owner merges.
 
 [Evaluate Eru Research](autoloop/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use. Compare agent

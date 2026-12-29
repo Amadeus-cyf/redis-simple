@@ -26,7 +26,7 @@ PORT = 6379
 MAX_SERVER = 1 << 28  # bytes
 
 
-def name(source):
+def server_name(source):
     """The server's target and binary in a checkout: its CMake project's
     name. Tasks on commits from before the rename say redis_simple."""
     try:
@@ -123,7 +123,7 @@ def reach(address, tries=200):
 def build(folder=Path("/tmp/build"), source="/source"):
     """Builds `source` in `folder` and writes the server to stdout. One over
     MAX_SERVER is the code's failure."""
-    target = name(source)
+    target = server_name(source)
     try:
         subprocess.run(["cmake", "-S", source, "-B", folder,
                         "-DCMAKE_BUILD_TYPE=Debug",

@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 
-from eval_commands import name
+from eval_commands import server_name
 
 # The container that builds and runs the server of an edit task.
 IMAGE = "erukv-edit-check"
@@ -26,17 +26,18 @@ def jobs():
 
 def release(run, tree, log):
     """Builds the server as it is measured, and whether it did."""
+    server = server_name(tree)
     return (run(["cmake", "--preset", "release",
-                 f"-D{name(tree).upper()}_HASH_SEED_FROM_ENVIRONMENT=ON"],
+                 f"-D{server.upper()}_HASH_SEED_FROM_ENVIRONMENT=ON"],
                 tree, log)[0] and
             run(["cmake", "--build", "--preset", "release", "--target",
-                 name(tree), "--parallel", jobs()], tree, log)[0])
+                 server, "--parallel", jobs()], tree, log)[0])
 
 
 def count(run, scripts, tree, log, workloads):
     """{workload: instructions} of release()'s server in `tree`, measured by
     the scripts of the checkout `scripts`."""
-    server = name(tree)
+    server = server_name(tree)
     done, output = run(
         [os.path.join(scripts, "scripts", "measure", "profile_server.sh"),
          "-w", ",".join(workloads),
@@ -64,7 +65,7 @@ def tests(run, tree, log):
 
 def again(source):
     """Builds the server in a configured checkout, and its path."""
-    server = name(source)
+    server = server_name(source)
     subprocess.run(["cmake", "--build", source / "build", "--target", server,
                     "-j", "8"], check=True, stdout=subprocess.DEVNULL)
     return source / "build" / server
