@@ -137,7 +137,10 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   as after a limit. Decide reads it from the newest agent transcript,
   only when an agent or a model judge's grading would start. The run's
   summary and log line show it (`weekly`) for an agent. No reading holds
-  nothing, and a PR the owner released (`retry`) does not wait.
+  nothing. A PR the owner released (`retry`) does not wait, and neither
+  does the next phase of a design that the owner asks for by name:
+  `gh workflow run auto-research.yml -f design="pub/sub"`. One request
+  covers one phase, also when the run that was to do it is lost.
 
 ## Review publisher
 

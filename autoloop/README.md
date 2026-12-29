@@ -134,8 +134,9 @@ and token. Pause it before enabling live Actions runs.
 Outside scheduled turns, one pull request gets at most 8 agents a Tokyo
 day. Then it waits for tomorrow, and the others go on. No total caps the
 day: agents wait at a usage limit, and while the week's quota is used
-ahead of an even pace. Three failures pause agents for the day. Three
-failed attempts at a step hand it to the owner.
+ahead of an even pace, unless the owner asked for a design by name.
+Three failures pause agents for the day. Three failed attempts at a step
+hand it to the owner.
 
 After a usage limit, [resume.yml](../.github/workflows/resume.yml) sleeps
 until the reset and starts the loop again

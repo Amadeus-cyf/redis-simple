@@ -754,7 +754,8 @@ def tries(log, key, action, hint=None):
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
-         ref="main", retry=None, refuse=None, weekly=None, hint=None):
+         ref="main", retry=None, refuse=None, weekly=None, hint=None,
+         asked=False):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
     its branch, and why. A run on a branch other than main is a feature
@@ -764,7 +765,9 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     run's own inputs were refused, which holds it. `weekly` is a function
     that gives the week's quota reading (weekly_reading), called only when
     an agent would otherwise start. `hint` is what asks for a research
-    step (owed.py), whose tries are counted apart (tries)."""
+    step (owed.py), whose tries are counted apart (tries). `asked` says
+    that the owner asked for this design by name: it does not wait for the
+    week's pace."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
     if ref != "main" and kind != "smoke" and mode == "live":
@@ -869,8 +872,9 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     "waits for tomorrow (Asia/Tokyo)")
     # The week's quota has to last the week. While what is used runs ahead
     # of an even pace, every agent waits, as after a usage limit, until the
-    # pace reaches it. The owner can release a pull request early.
-    if (weekly and not (pr and retry == pr) and
+    # pace reaches it. The owner can release a pull request early, or a
+    # design by asking for it.
+    if (weekly and not (pr and retry == pr) and not asked and
             (action, pr) not in refused_steps(log)):
         reading = weekly()
         resume = model_quota.pace(reading, now)
@@ -2134,8 +2138,9 @@ def design_turn(step, log, now, asked):
 
 def research_turns(env, log, now):
     """What a run of the research loop may take, the most urgent first, each
-    as the hint that asks for it (owed.py), and why the owner has to say
-    whether a design goes on, one reason a design. The owner's dispatch has
+    as the hint that asks for it (owed.py), why the owner has to say whether
+    a design goes on, one reason a design, and the names of the designs that
+    the owner asked for and no agent has answered. The owner's dispatch has
     named its own. Any other run looks for all that is owed, so that nothing
     is lost with the run that was to do it. While the owner has AUTO_IMPROVE
     off, nothing asks for an improvement, their own requests included."""
@@ -2148,12 +2153,17 @@ def research_turns(env, log, now):
                 found.setdefault(owed.name_of(hint), hint)
         return list(found.values())
 
+    def named(hints):
+        return {owed.name_of(hint) for hint in hints
+                if designs.requested(hint)}
+
     improve = [owed.IMPROVE] if improve_step.due(log, now) else []
     if asks(env["event"], env["requested"]):
         hint = env["hint"]
         if hint == owed.IMPROVE:
-            return each(hint, owed.TURN), []
-        return (each(hint) if hint else each(*improve, owed.TURN)), []
+            return each(hint, owed.TURN), [], set()
+        return (each(hint) if hint else each(*improve, owed.TURN)), [], (
+            named([hint]))
     rest, asked, found = Rest(), [], {}
     try:
         asked = owed.requests(rest, REPOSITORY, log, now)
@@ -2165,7 +2175,8 @@ def research_turns(env, log, now):
     return each(*owed.cut_short(log), *asked, *improve,
                 *([owed.TURN] if scheduled_due(now, log) else []),
                 *([f"design:{found['phase']['design']}"]
-                  if found.get("phase") else [])), found.get("held", [])
+                  if found.get("phase") else [])), (
+                      found.get("held", [])), named(asked)
 
 
 def research_steps(hint, decisions, everything, log, now):
@@ -2262,12 +2273,12 @@ def command_decide(arguments, now=None):
     skip = [] if research else held_prs(log + retried)
     # Why the week's improvement did not go first (improve_step.py), and why
     # an approved design waits for the owner.
-    improve_why, waits_for_owner = "", []
+    improve_why, waits_for_owner, by_name = "", [], set()
     current_main = main_sha()
     if research:
         turns = []
         if env["mode"] != "off":
-            turns, waits_for_owner = research_turns(env, log, now)
+            turns, waits_for_owner, by_name = research_turns(env, log, now)
             if os.environ.get("AUTO_IMPROVE", "") == "off":
                 improve_why = "off (the AUTO_IMPROVE variable)"
         kind = "scheduled" if turns else "hourly"
@@ -2377,7 +2388,8 @@ def command_decide(arguments, now=None):
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
                   retry=retry, refuse=refuse, weekly=weekly,
-                  hint=env["hint"] if research else None)
+                  hint=env["hint"] if research else None,
+                  asked=research and owed.name_of(env["hint"]) in by_name)
     paused = paused or bool(result.get("paused"))
     # A paused agent cannot use slot one, the only slot that dispatches
     # benchmarks. Consider the other due steps with all normal checks.

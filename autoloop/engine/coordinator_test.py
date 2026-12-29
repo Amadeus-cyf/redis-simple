@@ -3082,6 +3082,44 @@ class OwedTest(unittest.TestCase):
             self.assertEqual(self.line(plan_, "success")["asked"],
                              "design:pub/sub")
 
+    def test_a_design_the_owner_asks_for_does_not_wait_for_the_pace(self):
+        reset = MONDAY_1500 + datetime.timedelta(days=6, hours=12)
+        self.cmd.weekly.return_value = (0.3, int(reset.timestamp()))
+        coordinator.design_state.return_value = self.phase
+        by_hand = {"EVENT": "workflow_dispatch", "KIND": "scheduled"}
+        asked = coordinator.owed.requests
+        # A request that no agent answered, whatever run finds it, and the
+        # owner's dispatch itself.
+        asked.return_value = ["design:Pub/Sub"]
+        for environment in ({}, {"EVENT": "schedule"},
+                            {"EVENT": "workflow_dispatch", "KIND": "resume"}):
+            plan_ = self.wake(**environment)
+            self.assertEqual((plan_["agent"], plan_["phase"]),
+                             ("auto-research", "pub-sub/2"), environment)
+        asked.return_value = []
+        plan_ = self.wake(**by_hand, HINT="design:pub/sub")
+        self.assertEqual(plan_["agent"], "auto-research")
+        # What the loop finds by itself waits, and so does a plain turn or an
+        # improvement that the owner asked for.
+        self.cmd.improve.return_value = (IMPROVE, IMPROVE["reason"])
+        for requests, environment in (
+                ([], {}), ([""], {}), (["improve"], {}), ([], by_hand),
+                ([], dict(by_hand, HINT="improve"))):
+            asked.return_value = requests
+            with unittest.mock.patch.dict(os.environ, {"AUTO_IMPROVE": ""}):
+                plan_ = self.wake(**environment)
+            self.assertIsNone(plan_["agent"], (requests, environment))
+            self.assertIn("weekly quota pace: 30%", plan_["why"])
+        # Nor does a request go past what else holds an agent.
+        asked.return_value = ["design:pub/sub"]
+        failures = [record(MONDAY_1500 - datetime.timedelta(minutes=minutes),
+                           loop="review", action="fix", pr=300 + minutes,
+                           agent="auto-fix", outcome="failure")
+                    for minutes in (50, 40, 30)]
+        plan_ = self.wake(log=[*self.done, *failures])
+        self.assertIsNone(plan_["agent"])
+        self.assertIn("3 agents failed or made no progress", plan_["why"])
+
     def test_the_next_phase_needs_no_request(self):
         self.assertIsNone(self.wake()["agent"])
         coordinator.design_state.return_value = self.phase

@@ -830,7 +830,8 @@ Before committing, run the relevant build and tests.
   has worked on the pull request.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
-  limit, except on a pull request the owner released (`retry`). Decide
+  limit, except on a pull request the owner released (`retry`) and for a
+  design the owner asked for by name, one phase a request. Decide
   reads it from the newest agent transcript, only when an agent or a
   model judge's grading would start. A missing reading holds nothing.
 - A change to the benchmark judge (`scripts/measure/`) is scored on recorded
