@@ -672,3 +672,6 @@
 - 2026-12-30 · #287 · designs.kept() misses the design's Targets section, which the Speed of pub-sub phases 4, 5 and 9 refers to: exit 0 with the targets lowered, exit 1 with Speed changed · must-fix
 - 2026-12-30 · #287 · a flaky or timed-out job in the main CI run started by merge_phase.py is never rerun, and after 20 minutes a fix-ci agent is due · should-fix
 - 2026-12-30 · #287 · the phase review brief and auto-review.md do not say that an LGTM merges a phase with nobody in between · should-fix
+- 2026-12-30 · #285 · cause found: the regression rule read the widened interval's better end, so one stalled base round hid a slowdown in every head round; it now reads the median round's interval alone · 15 lost p99 regressions (4, 7, 2, 1, 1 at x1.3, 1.4, 1.5, 1.75, 2; 215 rows per factor) are back, 0 p99 rows differ from main
+- 2026-12-30 · #285 · judge with the widened latency interval, replayed on saved runs · 13 no-change runs: 12 unclear without step 6, 0 with it; stall in one workload: 19 of 20 workloads unclear without step 6, 15 with it (main 7); corpus stall 36 of 38 rows flagged (main 9)
+- 2026-12-30 · #285 · margins of REPEAT_LIMIT (3.5 times the tolerance) under the new judge · noise reaches 2.9 times; the one-workload stall gives 4.0 to 23.1 times on the 30 p99 rows that stay unclear, 1.1 to 2.7 on the 6 that pass
