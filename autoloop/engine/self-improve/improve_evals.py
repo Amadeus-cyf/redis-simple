@@ -70,6 +70,7 @@ Usage:
 import argparse
 import base64
 import datetime
+import functools
 import hashlib
 import io
 import json
@@ -110,7 +111,6 @@ UNITS = "Improve proofs"
 UNPROVEN = re.compile(r"unproven ([0-9a-f]{40})")
 PROSE = re.compile(r"text only ([0-9a-f]{40})")
 REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{40})\b", re.MULTILINE)
-CHANGES = 3           # that need a proof, in one pull request
 PROOF_ATTEMPTS = 3
 MAIN_MAY_PASS = 1
 AGAIN_ATTEMPTS = 3
@@ -619,12 +619,13 @@ def assess(pull, found, files, runs, *, model, live, approved, units=None,
                     model=model)
 
     verdicts, measured = [], 0
+    most = improve_step.CHANGES[improve_step.track_of(pull["head"]["ref"])]
     for part in found:
         if part["unmeasured"]:
             said = [(UNMEASURED, "no evaluation runs a skill, a doc or a "
                      "brief")]
-        elif not approved and measured >= CHANGES:
-            said = [("unproven", f"more than {CHANGES} changes at once")]
+        elif not approved and measured >= most:
+            said = [("unproven", f"more than {most} changes at once")]
         else:
             said = [*(definition_verdicts(part) if part["definitions"]
                       else ()), *(model_verdicts() if part["model"] else ()),
@@ -784,86 +785,99 @@ def to_post(verdicts, approved, head, issue_comments, asks=False):
 
 def pending(rest, waits=None, released=None, repository=REPOSITORY,
             root=models.ROOT, hidden=False):
-    """(What the open improve pull request needs now, why): {"pr", "head",
-    "start", "step", "comments", "holds"}, or None. `waits()` says why
-    Claude waits, or None: reading the week's quota downloads a transcript,
-    so it is asked only when a run would start. `released` maps a pull
-    request to when the owner last released it. `hidden`: the hidden check
-    has to pass too. `holds`: its proofs come before its review, so the
-    loop's other steps on it wait. On an error "pr" is None and
-    nothing starts: an evaluation never fails a run of the loop, and one
-    unread page does not let a review come before the proofs."""
-    base = f"repos/{repository}"
+    """(What each open improve pull request needs now, the oldest first,
+    why): [{"pr", "head", "start", "step", "comments", "holds", "waits"}].
+    `waits()` says why Claude waits, or None: reading the week's quota
+    downloads a transcript, so it is asked only when a run would start.
+    `released` maps a pull request to when the owner last released it.
+    `hidden`: the hidden check has to pass too. `holds`: its proofs come
+    before its review, so the loop's other steps on it wait. On an error
+    "pr" is None and nothing starts: an evaluation never fails a run of the
+    loop, and one unread page does not let a review come before the
+    proofs."""
+    waits = functools.cache(waits or (lambda: None))
+    found, whys, busy = [], [], set()
     try:
-        pulls = [pull for pull in rest.get_all(f"{base}/pulls?state=open")
-                 if improve_step.improves(pull, repository)]
-        if not pulls:
-            return None, "no improve pull request is open"
-        # One is open at a time (improve_step.pending).
-        pull = min(pulls, key=lambda pull: pull["number"])
-        number, head = pull["number"], pull["head"]["sha"]
-        reviews = rest.get_all(f"{base}/pulls/{number}/reviews")
-        inline = rest.get_all(f"{base}/pulls/{number}/comments")
-        comments = rest.get_all(f"{base}/issues/{number}/comments")
-        approved = review_step.lgtm(pull, reviews, inline, comments)
-        # The proofs come before the first review, also when it was marked
-        # ready too early. After that a draft is the fix agent's turn, and
-        # a ready one without the LGTM the reviewer's.
-        if not approved and review_step.review_events(reviews, inline):
-            return None, f"#{number} is in review"
-        commits = [rest.get(f"{base}/commits/{commit['sha']}")
-                   for commit in rest.get_all(
-                       f"{base}/pulls/{number}/commits")]
-        found = parts(commits)
-        verdicts, start = [], []
-        if found:
-            files = rest.get_all(f"{base}/pulls/{number}/files")
-            model = None
-            try:
-                data = rest.get(f"{base}/contents/{models.FILE}?ref={head}")
-                model = models.named(base64.b64decode(data["content"])
-                                     .decode())
-            except (RestError, KeyError, ValueError):
-                pass
-            listed = {name: rest.get(
-                f"{base}/actions/workflows/{name}.yml/runs?event="
-                "workflow_dispatch&branch=main&per_page=100"
-            )["workflow_runs"] for name in EVALUATIONS}
-            runs = Runs(number, listed,
-                        lambda run: read_results(rest, repository, run),
-                        released=(released or {}).get(number))
-            verdicts, start = assess(pull, found, files, runs, model=model,
-                                     live=models.live(root),
-                                     approved=approved, root=root,
-                                     units=None if approved else
-                                     read_units(
-                                         rest, repository, head,
-                                         commits[-1]["commit"].get(
-                                             "committer", {}).get("date")))
-        asks = (hidden and approved and
-                {part["state"] for part in verdicts} <=
-                {"proven", UNMEASURED} and
-                any(part["definitions"] for part in verdicts))
-        if asks:
-            verdicts = add_hidden(verdicts, read_hidden(
-                rest, repository, head, comments))
-            asks = any(part["state"] == "running" for part in verdicts)
-        said = (", ".join(f"{part['sha'][:7]} {part['state']}"
-                          for part in verdicts) or "nothing needs a proof")
-        waiting = waits() if start and waits else None
-        step = settle_step(pull, verdicts, approved)
-        holds = not approved and (step is not None or any(
-            part["state"] == "running" for part in verdicts))
-        return {"pr": number, "head": head, "start": [] if waiting else start,
-                "waits": waiting, "step": step, "holds": holds,
-                "comments": to_post(verdicts, approved, head, comments,
-                                    asks)
-                }, f"#{number}: {said}" + (
-                    f"; Claude waits: {waiting}" if waiting else "")
+        # One of each track is open at a time (improve_step.pending).
+        pulls = sorted((pull for pull in
+                        rest.get_all(f"repos/{repository}/pulls?state=open")
+                        if improve_step.improves(pull, repository)),
+                       key=lambda pull: pull["number"])
+        for pull in pulls:
+            choice, why = needs(rest, pull, busy, waits, released or {},
+                                repository, root, hidden)
+            whys.append(why)
+            if choice:
+                found.append(choice)
+                # A second run of an evaluation would wait for the first,
+                # and a third would cancel it.
+                busy |= {run["workflow"].removesuffix(".yml")
+                         for run in choice["start"]}
     except (RestError, KeyError, TypeError, ValueError, OSError) as error:
-        return {"pr": None, "head": None, "start": [], "step": None,
-                "holds": True, "comments": []
-                }, f"GitHub could not say: {error}"
+        return [{"pr": None, "head": None, "start": [], "step": None,
+                 "holds": True, "comments": [], "waits": None}
+                ], f"GitHub could not say: {error}"
+    return found, "; ".join(whys) or "no improve pull request is open"
+
+
+def needs(rest, pull, busy, waits, released, repository, root, hidden):
+    """(What one open improve pull request needs now, or None, why): see
+    pending(). `busy`: the evaluations that another one starts now."""
+    base = f"repos/{repository}"
+    number, head = pull["number"], pull["head"]["sha"]
+    reviews = rest.get_all(f"{base}/pulls/{number}/reviews")
+    inline = rest.get_all(f"{base}/pulls/{number}/comments")
+    comments = rest.get_all(f"{base}/issues/{number}/comments")
+    approved = review_step.lgtm(pull, reviews, inline, comments)
+    # The proofs come before the first review, also when it was marked
+    # ready too early. After that a draft is the fix agent's turn, and
+    # a ready one without the LGTM the reviewer's.
+    if not approved and review_step.review_events(reviews, inline):
+        return None, f"#{number} is in review"
+    commits = [rest.get(f"{base}/commits/{commit['sha']}")
+               for commit in rest.get_all(f"{base}/pulls/{number}/commits")]
+    found = parts(commits)
+    verdicts, start = [], []
+    if found:
+        files = rest.get_all(f"{base}/pulls/{number}/files")
+        model = None
+        try:
+            data = rest.get(f"{base}/contents/{models.FILE}?ref={head}")
+            model = models.named(base64.b64decode(data["content"]).decode())
+        except (RestError, KeyError, ValueError):
+            pass
+        listed = {name: rest.get(
+            f"{base}/actions/workflows/{name}.yml/runs?event="
+            "workflow_dispatch&branch=main&per_page=100"
+        )["workflow_runs"] for name in EVALUATIONS}
+        runs = Runs(number, listed,
+                    lambda run: read_results(rest, repository, run),
+                    released=released.get(number))
+        runs.busy |= busy
+        verdicts, start = assess(
+            pull, found, files, runs, model=model, live=models.live(root),
+            approved=approved, root=root,
+            units=None if approved else read_units(
+                rest, repository, head,
+                commits[-1]["commit"].get("committer", {}).get("date")))
+    asks = (hidden and approved and
+            {part["state"] for part in verdicts} <= {"proven", UNMEASURED} and
+            any(part["definitions"] for part in verdicts))
+    if asks:
+        verdicts = add_hidden(verdicts, read_hidden(rest, repository, head,
+                                                    comments))
+        asks = any(part["state"] == "running" for part in verdicts)
+    said = (", ".join(f"{part['sha'][:7]} {part['state']}"
+                      for part in verdicts) or "nothing needs a proof")
+    waiting = waits() if start else None
+    step = settle_step(pull, verdicts, approved)
+    holds = not approved and (step is not None or any(
+        part["state"] == "running" for part in verdicts))
+    return {"pr": number, "head": head, "start": [] if waiting else start,
+            "waits": waiting, "step": step, "holds": holds,
+            "comments": to_post(verdicts, approved, head, comments, asks)
+            }, f"#{number}: {said}" + (
+                f"; Claude waits: {waiting}" if waiting else "")
 
 
 def main(argv=None):

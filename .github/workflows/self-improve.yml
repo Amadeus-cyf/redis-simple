@@ -13,13 +13,17 @@ run-name: >-
 # loop reviews its pull request, and this loop starts the evaluations that
 # prove its changes (improve_evals.py). So it wakes when one of them or the
 # pull request's CI ends, when the review loop finds one to start, and
-# hourly, since GitHub skips many of those hours. A dispatch asks for an
-# improvement any day. The AUTO_IMPROVE variable set to off proposes none.
+# hourly, since GitHub skips many of those hours. An evaluation that a loop
+# started wakes it through its own last job (restart.py ended): GitHub starts
+# nothing for the end of such a run, only for that of one the owner started.
+# The hidden check runs in the owner's private repository, so its answer
+# waits for the next wake. A dispatch asks for an improvement any day. The
+# AUTO_IMPROVE variable set to off proposes none.
 on:
   schedule:
     - cron: '22 * * * *'
   workflow_run:
-    workflows: [ci, review-eval, edit-eval, implementation-eval, hidden-check]
+    workflows: [ci, review-eval, edit-eval, implementation-eval]
     types: [completed]
     branches: [main, 'improve/**']
   workflow_dispatch:

@@ -755,10 +755,11 @@ Before committing, run the relevant build and tests.
   (or, on a labeled one, reverting) the commit that lost it, unless that
   commit fixes a bug; keep `auto-fix.md`'s `close` and `fix` in step
   with it. Merges are found by `next_step.py` from GitHub (a conflict from
-  `mergeable`, drafts too, or a base branch whose pull request merged) and
-  come before every other pull request's step, but for one the owner
-  released with `auto-research-retry` (`coordinator.released_first`), whose
-  own merge still waits for main's `fix-ci`. An improvement that waits
+  `mergeable`, drafts too, a base branch whose pull request merged, or a
+  definition that main and an improvement both changed) and come before
+  every other pull request's step, but for one the owner released with
+  `auto-research-retry` (`coordinator.released_first`), whose own merge
+  still waits for main's `fix-ci`. An improvement that waits
   for its proofs gets merges and nothing else from it
   (`review_step.proving_drafts`). The fix agent merges the
   base and the reviewer checks only the resolution. Keep `auto-fix.md`'s
@@ -770,8 +771,10 @@ Before committing, run the relevant build and tests.
   it. `auto-review-fix.yml` handles reviews, repairs and retries. Its
   `AUTO_REVIEW_MODE` defaults to `AUTO_RESEARCH_MODE`, which the other two
   follow. All three call `automation.yml` and share one quota and writer.
-  Restrict the planners and the publisher to the caller's loop. Test the
-  rules in code,
+  Restrict the planners and the publisher to the caller's loop. The end of
+  a run that a workflow's own token started wakes no workflow, so its last
+  job, `wake`, starts the loops (`ci.yml` and the evaluations;
+  `restart.py`). Test the rules in code,
   as `next_step.py`'s are. Every trigger runs main's workflow file, and
   every job checks out `main`. `auto-loop.yml` is the one a pull request
   runs from its own copy, so its dispatch starts nothing, and passes, while
@@ -976,27 +979,34 @@ Before committing, run the relevant build and tests.
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
   step.
 - Once a week the self-improve loop (`self-improve.yml`) improves the
-  automation's agents; research is for the server. The improvement is due
-  from Sunday 01:00 in Tokyo until an agent takes it, on whatever day that
-  is, or when the owner starts the workflow. It goes to the improve agent
-  once `autoloop/engine/self-improve/improve_step.py` finds room for it: no
-  `improve/` pull request open or opened in the last six days, and green CI
-  on main. An open one that nothing moved for 72 hours (a push, a post of
-  the agents or the owner, an agent's run, the owner's release), without the
-  loop's LGTM, is stuck: the improve agent closes it and takes its causes
-  again. Hours in which Claude waited do not count. Its evidence is what
-  went wrong in the last two weeks
-  (failed or held runs, repeated usage limits, the owner's posts on
-  driven pull requests, and driven ones closed unmerged), with the
-  agents' notes for the owner and the pull requests merged by hand that
-  changed the automation. It opens one draft pull request on an
-  `improve/` branch, in any loop's agents or what drives them
-  (definitions, briefs, skills, the scripts that plan and check their
-  steps, and the model in `autoloop/engine/models.json`), with at
-  most three changes, a commit each: fixes for causes it finds,
-  practices that Anthropic's and OpenAI's latest agent guidance, read
-  on their own pages (`improve_step.GUIDANCE`), shows the agents lack,
-  citing the post, and a newer Claude model.
+  automation's agents; research is for the server. The improve agent gets two
+  turns (`improve_step.TRACKS`), side by side in one run: `fixes` for what
+  went wrong, `ideas` for the labs' latest posts and a newer model. Neither
+  waits for the other. Each has its own branch (`improve/fixes-…`,
+  `improve/ideas-…`), pull request and proofs, and up to three fixes or two
+  ideas (`CHANGES`). A turn is due from Sunday 01:00 in Tokyo until an agent
+  takes it, on whatever day that is, or when the owner starts the workflow.
+  It starts once `autoloop/engine/self-improve/improve_step.py` finds room
+  for it: no pull request of that track open or opened in the last six days,
+  and green CI on main. An open one that nothing moved for 72 hours (a push,
+  a post of the agents or the owner, an agent's run, the owner's release),
+  without the loop's LGTM, is stuck: the improve agent closes it and takes
+  its causes again. Hours in which Claude waited do not count. Its evidence
+  is what went wrong in the last two weeks (failed or held runs, repeated
+  usage limits, the owner's posts on driven pull requests, and driven ones
+  closed unmerged), with the agents' notes for the owner and the pull
+  requests merged by hand that changed the automation. A turn changes any
+  loop's agents or what drives them (definitions, briefs, skills, the scripts
+  that plan and check their steps, and for ideas the model in
+  `autoloop/engine/models.json`), a commit for each change. An idea cites its
+  post, from the labs' own pages (`improve_step.GUIDANCE`). One for the
+  improve agent's own definition comes alone, on an `improve-own/` branch
+  with the label `self-improve: own rules`: no evaluation covers it, so only
+  the owner merges it. One that no task can prove becomes an issue for the
+  owner (`coordinator.proposals`).
+- When both turns' pull requests change one definition, the second takes main
+  in once the first is merged (`review_step.outdated`), and its evaluations
+  run again: they compare its copy with main's.
 - A change to the automation's agents that the improve agent proposes
   stays only if it passes its own test in real runs, which does not make
   it good: the review and the owner judge that (`improve_evals.py`, from a live
@@ -1051,14 +1061,14 @@ Before committing, run the relevant build and tests.
     or when the variable `IMPROVE_EVALS` is `off`.
   - A branch supplies data only: definitions, a model's name and new
     task files (`eval_tasks.py`). Main's workflows and scorers run them.
-- Each later improve turn gets the improve pull requests merged in the
+- Each later turn for fixes gets the improve pull requests merged in the
   last two weeks (`improve_step.merged_improvements`), with how each step
   ran since (only the runs whose agent did its work), and gives each of
   their causes a verdict from the runs: held, recurred (a cause again,
   first in line), or too early. When nothing is left to change, the turn
   completes as `rejected` with a
-  ledger line per cause, per verdict, one for the guidance and one for
-  the models, which the next turn's brief carries. An improve pull
+  ledger line per cause and per verdict, or per page read and one for the
+  models, which the next turn's brief carries. An improve pull
   request changes only `.claude/agents/`, `autoloop/`,
   `.claude/skills/` and docs outside `.github/` and `scripts/measure/`,
   and never `REVIEW.md`, the step's own files, rules that no evaluation

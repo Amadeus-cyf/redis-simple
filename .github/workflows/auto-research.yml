@@ -9,11 +9,12 @@ run-name: >-
 
 # Only new work on the server. Every wake works out what is owed (owed.py):
 # what a run left half done, the owner's dispatches that no agent has
-# answered, the turn of the schedule (coordinator.scheduled_due: Sunday, Tuesday, and Thursday from
-# 01:00 Asia/Tokyo), and the next phase of an approved design. Work that
-# cannot start stays owed until a later wake, on whatever day. So the loop
-# wakes when main's CI passes, which is what new work waits for and what
-# follows each merge, and hourly, since GitHub skips many of those hours.
+# answered, the turn of the schedule (coordinator.scheduled_due: Sunday,
+# Tuesday, and Thursday from 01:00 Asia/Tokyo), and the next phase of an
+# approved design. Work that cannot start stays owed until a later wake, on
+# whatever day. So the loop wakes when main's CI passes, which is what new
+# work waits for and what follows each merge, and hourly, since GitHub skips
+# many of those hours.
 # A dispatch starts a turn any time. One with `design` asks for a feature's
 # design, or for the next phase of an approved one (designs.py).
 on:

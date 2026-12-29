@@ -29,7 +29,8 @@ Project management files are checked in:
   review, a comment, the `auto-loop` label, or a change from draft to ready
   for review on a pull request the automation drives, and, when main moves,
   for the first such pull request that now needs a merge (it conflicts with
-  its base, or its base branch's pull request merged), whose implementation
+  its base, its base branch's pull request merged, or main changed a
+  definition that an improvement changes too), whose implementation
   agent merges its base; the others follow as each merge's CI run ends
   (`rerun.yml`).
 - `.github/workflows/benchmark.yml` for performance and memory measurements

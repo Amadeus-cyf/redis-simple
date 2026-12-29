@@ -828,15 +828,36 @@ def retargeted(rest, repository, pull):
     return then[0]["sha"]
 
 
+def outdated(rest, repository, pull):
+    """The agents' definitions that both an improve/ pull request and its
+    base have changed since the branch left it. Its evaluations compare its
+    copy with main's, so a copy without main's newer rules would look worse,
+    or be proven without them."""
+    if not pull["head"]["ref"].startswith(IMPROVE_PREFIX):
+        return []
+    base, into = f"repos/{repository}", pull["base"]["ref"]
+    mine = {name for name in changed_names(rest.get_all(
+        f"{base}/pulls/{pull['number']}/files"))
+        if name.startswith(".claude/agents/")}
+    if not mine:
+        return []
+    left = rest.get(f"{base}/compare/{into}...{pull['head']['sha']}"
+                    "?per_page=1")["merge_base_commit"]["sha"]
+    since = rest.get(f"{base}/compare/{left}...{into}?per_page=1")
+    return sorted(mine & set(changed_names(since.get("files") or [])))
+
+
 def merge_state(rest, repository, pull):
     """What merge_needed reads of the pull request: whether it conflicts
-    with its base, and whether its base branch's pull request merged."""
+    with its base, whether its base branch's pull request merged, and what
+    is outdated()."""
     return {"base": pull["base"]["ref"],
             "mergeable_state": pull.get("mergeable_state"),
             "mergeable_unknown": mergeable_unknown(pull),
             "conflict": conflicts(pull),
             "base_merged": base_merged(rest, repository, pull),
-            "retargeted": retargeted(rest, repository, pull)}
+            "retargeted": retargeted(rest, repository, pull),
+            "outdated": outdated(rest, repository, pull)}
 
 
 def pr_state(rest, repository, number, root, sleep=time.sleep):
@@ -1220,6 +1241,11 @@ def merge_needed(pr):
                 f"merged {pr['retargeted'][:7]} since, so its diff still "
                 "shows that pull request's commits: merge "
                 f"origin/{pr['base']}", {"branch": pr["base"]})
+    if pr.get("outdated"):
+        return (f"the agents' rules changed on {pr['base']} too "
+                f"({', '.join(pr['outdated'])}), and the evaluations compare "
+                f"the branch's copy with them: merge origin/{pr['base']}",
+                {"branch": pr["base"]})
     return None
 
 

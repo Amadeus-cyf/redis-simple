@@ -59,13 +59,15 @@ def hint_of(row):
     return TURN
 
 
-def runs_of(log, loop=RESEARCH):
-    """The lines of that loop's runs that had an agent. The older lines of an
-    improvement say `research`: it took a turn of that loop until
-    2026-12."""
+def runs_of(log, loop=RESEARCH, track=None):
+    """The lines of that loop's runs that had an agent, or of one of its
+    tracks (improve_step.TRACKS). The older lines of an improvement say
+    `research` and no track: it took a turn of that loop until 2026-12, and
+    fixes came first in it."""
     return [row for row in log if row.get("loop") in WORKFLOWS and
             row.get("agent") and
-            (row.get("action") == "improve") == (loop == SELF_IMPROVE)]
+            (row.get("action") == "improve") == (loop == SELF_IMPROVE) and
+            track in (None, row.get("track", "fixes"))]
 
 
 def done(rows):
@@ -105,10 +107,10 @@ def withdrawn(rest, repository, run, rows):
     return False
 
 
-def requests(rest, repository, log, now, loop=RESEARCH):
-    """The hints of the owner's dispatches of a loop that no agent has
-    answered since, the oldest first. restart.py's are the bot's, and ask
-    for nothing."""
+def requests(rest, repository, log, now, loop=RESEARCH, track=None):
+    """The hints of the owner's dispatches of a loop that no agent, or none
+    on that track, has answered since, the oldest first. restart.py's are
+    the bot's, and ask for nothing."""
     owner = repository.split("/")[0]
     runs = rest.get(f"repos/{repository}/actions/workflows/"
                     f"{WORKFLOWS[loop]}/runs"
@@ -121,7 +123,7 @@ def requests(rest, repository, log, now, loop=RESEARCH):
         if not title or at < now - WINDOW:
             continue
         hint = f"design:{title['design']}" if title["design"] else TURN
-        since = [row for row in runs_of(log, loop)
+        since = [row for row in runs_of(log, loop, track)
                  if moment(row["time"]) >= at and
                  (hint_of(row) == name_of(hint) or
                   # A design's older lines do not name what was asked for.

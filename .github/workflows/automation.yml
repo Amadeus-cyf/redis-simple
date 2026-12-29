@@ -195,7 +195,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          jq -c '.evals | .pr as $pr | .start[] |
+          jq -c '.evals[] | .pr as $pr | .start[] |
             {workflow, body: {ref: "main", inputs:
               (.inputs + {pr: ($pr | tostring), key})}}' plan/plan.json > runs.jsonl
           while read -r run; do
@@ -206,7 +206,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          jq -c '.evals | .pr as $pr | .comments[] | {body: {body}, target:
+          jq -c '.evals[] | .pr as $pr | .comments[] | {body: {body}, target:
             (if .id then "PATCH issues/comments/\(.id)"
              else "POST issues/\($pr)/comments" end)}' plan/plan.json > comments.jsonl
           while read -r comment; do
@@ -393,13 +393,14 @@ jobs:
 
   # The other agent's step, beside the first on another pull request
   # (coordinator.plan_second): the review agent reviews one while the
-  # fix agent fixes another. Research takes only one slot.
+  # fix agent fixes another, or one improve agent tries ideas while another
+  # fixes what went wrong. Research takes only one slot.
   agent_2:
     name: Agent 2
     needs: decide
     if: >-
-      inputs.loop == 'review' && needs.decide.outputs.run_2 == 'true' &&
-      (contains(fromJSON('["auto-fix", "auto-design", "auto-design-review"]'), needs.decide.outputs.agent_2) ||
+      inputs.loop != 'research' && needs.decide.outputs.run_2 == 'true' &&
+      (contains(fromJSON('["auto-fix", "auto-design", "auto-design-review", "auto-improve"]'), needs.decide.outputs.agent_2) ||
       needs.decide.outputs.agent_2 == 'auto-review' && needs.decide.outputs.review_mode == 'agent')
     environment:
       name: ${{ github.ref == 'refs/heads/main' && 'agents' || 'agents-test' }}
@@ -994,10 +995,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 autoloop/engine/design_progress.py --plan "${RUNNER_TEMP}/plan/plan.json" --line "${RUNNER_TEMP}/record/line.json"
       - name: Go on with what else the loop owes
-        if: inputs.loop != 'review' && steps.record.outputs.chain == 'true' && github.ref == 'refs/heads/main'
+        if: inputs.loop != 'review' && (steps.record.outputs.chain == 'true' || steps.record_2.outputs.chain == 'true') && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 autoloop/engine/restart.py now --plan "${RUNNER_TEMP}/plan/plan.json"
+      # What a lab's post suggests and no task can prove: one issue for
+      # each, which the title names (coordinator.proposals).
+      - name: Hand the owner the ideas that no task can prove
+        if: inputs.loop == 'self-improve' && inputs.mode == 'live' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: 'self-improve: idea'
+        run: |
+          cat "${RUNNER_TEMP}"/record*/proposals.jsonl > "${RUNNER_TEMP}/ideas.jsonl"
+          [[ -s "${RUNNER_TEMP}/ideas.jsonl" ]] || exit 0
+          gh label create "${LABEL}" --repo "${GITHUB_REPOSITORY}" --color c2e0c6 \
+            --description "An idea from Anthropic's or OpenAI's posts that no evaluation can prove" 2> /dev/null || :
+          told="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state all --label "${LABEL}" --limit 200 --json title --jq '.[].title')"
+          while IFS= read -r idea; do
+            title="$(jq -r .title <<< "${idea}")"
+            grep -Fxq -- "${title}" <<< "${told}" ||
+              jq -r .body <<< "${idea}" | gh issue create --repo "${GITHUB_REPOSITORY}" --label "${LABEL}" --title "${title}" --body-file -
+          done < "${RUNNER_TEMP}/ideas.jsonl"
       # Its proofs are to start (self-improve), or are in (review).
       - name: Start the loop whose turn it is with an improvement
         if: needs.decide.outputs.wake != '' && github.ref == 'refs/heads/main'

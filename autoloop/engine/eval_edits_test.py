@@ -417,8 +417,13 @@ class EditEvaluation(unittest.TestCase):
         self.assertNotIn("pull_request:", workflow)
         # Only the job that posts the scorecard on a pull request writes,
         # and only there: it runs no repository code and holds no token of
-        # the model's.
+        # the model's. The last job may only start a workflow.
         workflow, publish = workflow.split("\n  publish:\n")
+        publish, wake = publish.split("\n  wake:\n")
+        self.assertEqual(wake.count(": write"), 1)
+        self.assertIn("\n      actions: write ", wake)
+        for held in ("secrets.", "environment:"):
+            self.assertNotIn(held, wake)
         self.assertNotIn(": write", workflow)
         self.assertEqual(publish.count(": write"), 1)
         self.assertIn("\n      pull-requests: write\n", publish)

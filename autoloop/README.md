@@ -32,8 +32,9 @@ The engine imports `project.py` and nothing else from `redis/`.
 | `[self-improve: model]` | `self-improve: model` | the agents: a newer Claude model |
 | `[auto-fix]` | `auto-fix: ci fix` | failing CI on main or a flaky test |
 
-An improvement with changes of several kinds names each. A PR without a
-tag was opened by hand.
+An improvement with changes of several kinds names each. A PR with the label
+`self-improve: own rules` changes the improve agent itself. A PR without a tag
+was opened by hand.
 
 **Only the owner merges**, with one exception: the phases of
 [a design they approved](engine/auto-research/README.md#large-features)
@@ -79,7 +80,7 @@ Each definition in [.claude/agents](../.claude/agents/) is the full rule. In sho
 | [auto-design-review](../.claude/agents/auto-design-review.md) | Starts four reviewers that know nothing of each other: Redis, this server, speed, phases. Checks each point again, posts one review. | `auto-design`, or the owner once both agree |
 | [auto-review](../.claude/agents/auto-review.md) | Reviews the whole change in round 1, then only the fixes. Checks tests, Redis parity and the benchmark's verdict. Never edits. | `auto-fix`, or the owner at the LGTM |
 | [auto-fix](../.claude/agents/auto-fix.md) | Answers each review point with a fix or evidence. Merges main, repairs CI, follows up on the benchmark, closes a PR that gains nothing. | `auto-review` |
-| [auto-improve](../.claude/agents/auto-improve.md) | Once a week finds what went wrong in the agents' runs. Changes their definitions or scripts, and names each change's proof: an evaluation task, a unit test, or none for text. | `auto-review` |
+| [auto-improve](../.claude/agents/auto-improve.md) | Once a week, in two turns side by side: fixes what went wrong in the agents' runs, and tries ideas from Anthropic's and OpenAI's latest agent posts. Changes definitions or scripts, and names each change's proof: an evaluation task, a unit test, or none for text. | `auto-review` |
 
 ### When it runs
 
@@ -90,9 +91,10 @@ Each definition in [.claude/agents](../.claude/agents/) is the full rule. In sho
   `main` commit and fewer than two open research PRs. A new turn is due on
   Sunday, Tuesday and Thursday from 01:00 Tokyo time. A manual dispatch
   requests one directly.
-- **Self-improve** has [one improvement a week](engine/self-improve/README.md#when-it-runs),
-  due from Sunday 01:00 Tokyo time. It wakes hourly at minute 22, and when an
-  evaluation or the improvement's CI ends.
+- **Self-improve** has
+  [two turns a week](engine/self-improve/README.md#when-it-runs), one for
+  fixes and one for ideas, due from Sunday 01:00 Tokyo time. It wakes hourly
+  at minute 22, and when an evaluation or the improvement's CI ends.
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
   completion, main pushes, relevant PR events and manual dispatch.
 
@@ -314,8 +316,8 @@ that a change is good: the review and the owner judge that.
 | Model ([models.json](engine/models.json)) | Every evaluation, against main's model | No task does worse |
 | Brief, skill, docs (not a script's regex or f-string) | None: "not measured" | It fixes a run issue; new guidance here is reverted |
 
-1. The improve agent opens a draft: at most three changes, a commit each,
-   with a `Proof: <evaluation> <task>` line.
+1. The improve agent opens a draft: at most three fixes or two ideas, a
+   commit each, with a `Proof: <evaluation> <task>` line.
 2. The self-improve loop starts the runs. One without a full result runs again
    five hours later, up to three times. Until every result is in, the
    review loop's other steps on the PR wait, except a merge of main.

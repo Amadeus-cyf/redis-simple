@@ -50,7 +50,7 @@ REVIEW = {"action": "review", "pr": 175, "round": 1,
           "reason": "ready for its first review"}
 IMPLEMENT = {"action": "implement", "pr": None,
              "reason": "no auto/ pull request is open"}
-IMPROVE = {"action": "improve", "pr": None,
+IMPROVE = {"action": "improve", "pr": None, "track": "fixes",
            "reason": "1 item of evidence since 2026-11-29 of what the "
                      "automation could do better",
            "evidence": [{"kind": "run", "step": "fix-flake main",
@@ -189,8 +189,8 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(coordinator.branch_for(
             "fix-ci", {}, None, MAIN, MONDAY_1500, 7), "auto/fix-ci-cb27a00")
         self.assertEqual(coordinator.branch_for(
-            "improve", {}, None, MAIN, MONDAY_1500, 7),
-            "improve/2026-12-14-7")
+            "improve", {"track": "ideas"}, None, MAIN, MONDAY_1500, 7),
+            "improve/ideas-2026-12-14-7")
 
     def test_read_log_skips_damaged_lines(self):
         text = "\n".join([json.dumps(record(MONDAY_1500)), "{not json",
@@ -209,6 +209,34 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(lines[0], "a b")
         self.assertEqual(len(lines[1]), coordinator.LEDGER_LINE_LENGTH)
         self.assertEqual(len(lines), coordinator.LEDGER_LINES)
+
+    def test_a_long_report_loses_no_page_that_was_read(self):
+        pages = coordinator.improve_step.GUIDANCE
+        read = [f"2026-12-13 · improve · read · {url} · to 2026-12-{day}"
+                for day in (10, 12) for url in pages]
+        # A line is cut at its end, so what it leaves for the next turn
+        # stands at its start.
+        left = ("2026-12-13 · improve · post · https://x/y · "
+                "left for next week: ")
+        posts = [left + "a rule " * 90] + [
+            f"2026-12-13 · improve · post · https://x/{number} · no"
+            for number in range(44)]
+        models = "2026-12-13 · improve · models · nothing newer"
+        # Wherever the agent put them in the report.
+        for ledger in (posts + read + [models], [models] + read + posts):
+            lines = coordinator.ledger_lines({"ledger": ledger})
+            self.assertEqual(len(lines),
+                             len(pages) + coordinator.LEDGER_LINES)
+            text = coordinator.improve_notes(
+                "".join(f"- {line}\n" for line in lines), "ideas")
+            for line in read[len(pages):]:
+                self.assertEqual(text.count(f"- {line}"), 1)
+            self.assertIn(f"- {left}a rule", text)
+        self.assertIn(models, text)
+        # As the agent's definition has it write them.
+        definition = coordinator.agent_definition("auto-improve")
+        for line in (coordinator.READ_LINE, coordinator.POST_LINE):
+            self.assertIn(f"`<date>{line}<", definition)
 
     def test_agent_definition_drops_front_matter(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1281,11 +1309,12 @@ class JudgeJobTest(unittest.TestCase):
                 os.makedirs(os.path.join(folder, "plan"))
                 with open(os.path.join(folder, "plan", "plan.json"),
                           "w") as file:
-                    json.dump({"evals": {
-                        "pr": 240, "start": [start, dict(
+                    json.dump({"evals": [{
+                        "pr": 240, "start": [start], "comments": [
+                            {"id": number, "body": body}]}, {
+                        "pr": 241, "start": [dict(
                             start, workflow="review-eval.yml")],
-                        "comments": [{"id": number, "body": body},
-                                     {"id": None, "body": last}]}}, file)
+                        "comments": [{"id": None, "body": last}]}]}, file)
                 # A gh that keeps its arguments and what it was sent.
                 with open(os.path.join(folder, "gh"), "w") as file:
                     file.write('#!/usr/bin/env bash\necho "$*" >> calls\n'
@@ -1305,8 +1334,9 @@ class JudgeJobTest(unittest.TestCase):
                     calls = file.read().splitlines()
             self.assertEqual(sent[0], {"ref": "main", "inputs": dict(
                 start["inputs"], pr="240", key=start["key"])})
+            self.assertEqual(sent[1]["inputs"]["pr"], "241")
             self.assertEqual(sent[2:], [{"body": body}, {"body": last}])
-            self.assertIn("-X POST --input - repos/o/r/issues/240/comments ",
+            self.assertIn("-X POST --input - repos/o/r/issues/241/comments ",
                           calls[3])
             self.assertIn("repos/o/r/actions/workflows/edit-eval.yml/"
                           "dispatches", calls[0])
@@ -1316,9 +1346,10 @@ class JudgeJobTest(unittest.TestCase):
 
 
 class EvalPublishTest(unittest.TestCase):
-    """The evaluations the review loop starts for an improve pull request
-    (improve_evals.py): what names their runs, and the job that posts
-    each one's scorecard on the pull request."""
+    """The evaluations the self-improve loop starts for an improve pull
+    request (improve_evals.py): what names their runs, the job that posts
+    each one's scorecard on the pull request, and the one that wakes the
+    loop."""
 
     SCORERS = {"review-eval": "score", "edit-eval": "report",
                "implementation-eval": "score"}
@@ -1400,7 +1431,31 @@ class EvalPublishTest(unittest.TestCase):
                          "python3", "claude-code-action"):
                 self.assertNotIn(held, job, name)
             self.assertIn(f'marker="<!-- {name} -->"', job, name)
+            # Two loops start it: the key says for what.
+            self.assertIn('started="by the automation, as ', job, name)
             self.assertIn('[[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]', job, name)
+
+    def test_the_end_of_one_that_a_loop_started_wakes_the_loop(self):
+        # GitHub starts nothing for the end of a run that a workflow's own
+        # token started (runs 52445539626 and 52452048963).
+        for name in self.SCORERS:
+            _, jobs = self.jobs(name)
+            job = jobs.pop("wake")
+            # It waits for every other job: one that is left out could
+            # still run when the loop looks.
+            needs = re.search(r"\n    needs: \[(.*)\]\n", job)[1].split(", ")
+            self.assertEqual(sorted(needs), sorted(jobs), name)
+            self.assertIn("\n    if: always() && inputs.key != '' && "
+                          "github.ref == 'refs/heads/main'\n", job, name)
+            permissions = job.split("    permissions:\n", 1)[1].split(
+                "\n    steps:")[0]
+            self.assertEqual(re.findall(r"^      ([\w-]+: \w+)", permissions,
+                                        re.MULTILINE),
+                             ["actions: write", "contents: read"], name)
+            self.assertIn("        run: python3 autoloop/engine/restart.py "
+                          "ended\n", job, name)
+            for held in ("secrets.", "environment:", "claude-code-action"):
+                self.assertNotIn(held, job, name)
 
     def test_the_agents_know_whose_the_evaluations_comments_are(self):
         markers = [f"<!-- {name} -->" for name in self.SCORERS] + [
@@ -1425,8 +1480,8 @@ class ImproveTest(unittest.TestCase):
     def test_a_scheduled_turn_takes_it_on_an_improve_branch(self):
         plan_ = self.plan()
         self.assertEqual(plan_["agent"], "auto-improve")
-        self.assertEqual(plan_["branch"], "improve/2026-12-13-42")
-        self.assertEqual(plan_["key"], "improve main cb27a0000000")
+        self.assertEqual(plan_["branch"], "improve/fixes-2026-12-13-42")
+        self.assertEqual(plan_["key"], "improve fixes main cb27a0000000")
         # It opens a pull request, so it waits for a scheduled run.
         held = self.plan(kind="event")
         self.assertIsNone(held["agent"])
@@ -1436,7 +1491,7 @@ class ImproveTest(unittest.TestCase):
         week = SUNDAY_0107 - datetime.timedelta(days=7)
         failures = [record(week + datetime.timedelta(hours=hour),
                            kind="scheduled", action="improve",
-                           key="improve main cb27a0000000",
+                           key="improve fixes main cb27a0000000",
                            outcome="failure") for hour in range(3)]
         held = self.plan(log=failures)
         self.assertIsNone(held["agent"])
@@ -1587,13 +1642,14 @@ class ImproveTest(unittest.TestCase):
     def test_its_brief_has_the_rules_of_an_improvement(self):
         plan_ = self.plan()
         text = coordinator.brief(plan_, IMPROVE, "You improve.",
-                                 notes=coordinator.improve_notes(LEDGER))
+                                 notes=coordinator.improve_notes(LEDGER,
+                                                                 "fixes"))
         self.assertTrue(text.startswith("You improve."))
-        self.assertIn("## This run: the week's improvement", text)
+        self.assertIn("## This run: the week's fixes", text)
         self.assertIn("`autoloop/engine/self-improve/improve_step.py` "
                       "defines your task", text)
-        self.assertIn("Push only to the branch `improve/2026-12-13-42`",
-                      text)
+        self.assertIn("Push only to the branch "
+                      "`improve/fixes-2026-12-13-42`. ", text)
         for line in coordinator.ATTRIBUTION:
             self.assertIn(line, text)
         self.assertIn(coordinator.PR_FOOTER, text)
@@ -1606,13 +1662,108 @@ class ImproveTest(unittest.TestCase):
         self.assertIn('"evidence"', text)
         self.assertIn("with at most\n  3 changes", text)
         self.assertIn("leave it a draft", text)
+        # New guidance and models are the other turn's.
+        self.assertNotIn("https://openai.com", text)
+        self.assertNotIn("report's `proposals`", text)
+        self.assertIn("- 2026-12-06 · improve · retries · added a test", text)
+        self.assertNotIn("a finding", text)
+        self.assertNotIn("an optimization, Redis feature", text)
+
+    def test_a_turn_for_ideas_reads_the_posts(self):
+        step = dict(IMPROVE, track="ideas", own_open=[])
+        plan_ = dict(make_plan(step, kind="scheduled", now=SUNDAY_0107),
+                     loop="self-improve")
+        self.assertEqual((plan_["branch"], plan_["key"], plan_["label"]), (
+            "improve/ideas-2026-12-13-42", "improve ideas main cb27a0000000",
+            "improve ideas"))
+        text = coordinator.brief(plan_, step, "You improve.")
+        self.assertIn("## This run: the week's ideas", text)
+        self.assertIn("with at most\n  2 changes", text)
         # Where it reads the latest agent guidance, one page a line.
         for url in coordinator.improve_step.GUIDANCE:
             self.assertIn(f"\n  - {url}\n", text)
         self.assertIn(f"`{coordinator.models.live()}`", text)
-        self.assertIn("- 2026-12-06 · improve · retries · added a test", text)
-        self.assertNotIn("a finding", text)
-        self.assertNotIn("an optimization, Redis feature", text)
+        self.assertIn("`improve-own/2026-12-13-42`", text)
+        # Only this turn hands the owner what no task can prove.
+        self.assertIn("proposals",
+                      coordinator.report_schema(plan_)["required"])
+        self.assertNotIn("proposals",
+                         coordinator.report_schema(self.plan())["properties"])
+
+    def test_the_owner_gets_an_issue_for_an_idea_no_task_can_prove(self):
+        idea = {"title": "A planner\nagent", "post": "https://x", "text": "It"}
+        found = list(coordinator.proposals({"proposals": [
+            idea, dict(idea, text=" "), dict(idea, title="")]}))
+        self.assertEqual([title for title, _ in found],
+                         ["[self-improve: idea] A planner agent"])
+        self.assertTrue(found[0][1].startswith("It\n\nFrom: https://x\n"))
+        self.assertEqual(len(list(coordinator.proposals(
+            {"proposals": [idea] * 9}))), 3)
+        for nothing in ({}, {"proposals": None}):
+            self.assertEqual(list(coordinator.proposals(nothing)), [])
+
+    def test_its_own_definition_comes_alone(self):
+        own = coordinator.improve_step.OWN
+        rest = unittest.mock.Mock()
+        rest.get.return_value = {"head": {
+            "sha": "b" * 40, "ref": "improve-own/2026-12-13-42"}}
+        for files, protected in (
+                ([{"filename": own}], []),
+                ([{"filename": own}, {"filename": "CLAUDE.md"}],
+                 ["CLAUDE.md"]),
+                ([{"filename": own, "previous_filename": "x.md"}],
+                 ["x.md"])):
+            rest.get_all.return_value = files
+            _, branch, found = coordinator.pull_facts(
+                rest, coordinator.REPOSITORY, 230)
+            self.assertEqual(found, protected)
+            plan_ = make_plan(dict(REVIEW, pr=230), pr_branch=branch,
+                              protected=found)
+            self.assertEqual(plan_["needs_owner"], bool(protected))
+            if protected:
+                self.assertIn("#230 changes more than the improve agent's own "
+                              f"definition ({protected[0]})", plan_["why"])
+
+    def test_a_turn_that_opened_only_that_one_did_its_work(self):
+        step = dict(IMPROVE, track="ideas", own_open=[])
+        plan_ = dict(make_plan(step, kind="scheduled", now=SUNDAY_0107),
+                     loop="self-improve")
+        opened = {}
+        rest = unittest.mock.Mock()
+        rest.get.side_effect = lambda path: [
+            {"number": number} for branch, number in opened.items()
+            if f":{branch}&" in path]
+        done = {"done": True, "summary": "one idea", "pr": 241,
+                "ledger": ["a line"]}
+
+        def outcome(plan_, result="success", report=done, **ending):
+            key = coordinator.opened_key(rest, plan_, report)
+            return key, coordinator.classify(plan_, result, False, key,
+                                             report=report, **ending)
+        # It may open that one first, so a turn that was cut off after it
+        # is not over: GitHub refused the other push, the job ended without
+        # a report, or it ran out of time.
+        cut_off = (("success", dict(done, done=False), {"refused": True},
+                    "refused"),
+                   ("failure", {}, {}, "failure"),
+                   ("cancelled", {}, {}, "cancelled"))
+        self.assertEqual(outcome(plan_), (plan_["key"], "no-progress"))
+        opened["improve-own/2026-12-13-42"] = 241
+        self.assertEqual(outcome(plan_), ("opened #241", "success"))
+        for result, report, ending, expected in cut_off:
+            self.assertEqual(outcome(plan_, result, report, **ending),
+                             (plan_["key"], expected))
+            self.assertIn(expected, coordinator.RETRIED)
+        # The one with the turn's changes comes first, however it ended.
+        opened[plan_["branch"]] = 240
+        for result, report, ending, _ in (("success", done, {}, None),
+                                          *cut_off):
+            self.assertEqual(outcome(plan_, result, report, **ending),
+                             ("opened #240", "success"))
+        # A turn for fixes has no such pull request.
+        rest.get.reset_mock()
+        self.assertEqual(outcome(self.plan())[1], "no-progress")
+        rest.get.assert_called_once()
 
     def test_the_hard_rules_allow_the_step_that_settles_it(self):
         # An improvement's draft is on no auto/ branch and has no label yet,
@@ -1663,27 +1814,51 @@ class ImproveTest(unittest.TestCase):
         # review agent's turn depends on the review mode.
         for agent in set(coordinator.AGENTS.values()) - {"auto-review"}:
             self.assertIn(f'"{agent}"', condition)
-        self.assertNotIn("auto-improve", jobs["agent_2"])
+        # Its other track is slot two's.
+        self.assertIn('"auto-improve"', jobs["agent_2"])
+        self.assertIn("inputs.loop != 'research'", jobs["agent_2"])
         self.assertIn("AUTO_IMPROVE: ${{ vars.AUTO_IMPROVE }}", jobs["decide"])
         with open(os.path.join(workflows, "self-improve.yml"),
                   encoding="utf-8") as file:
             wakes = file.read().split("\non:\n")[1].split("\n\n")[0]
         # What proves an improvement, and its CI, wake the loop that waits.
+        # The hidden check runs in the owner's private repository: this one
+        # has no run of it whose end could.
         named = wakes.split("workflows: [", 1)[1].split("]")[0].split(", ")
-        self.assertEqual(set(named), {"ci", "hidden-check",
-                                      *improve_evals.EVALUATIONS})
+        self.assertEqual(sorted(named), sorted(
+            {"ci", *improve_evals.EVALUATIONS}))
         prefix = coordinator.improve_step.BRANCH_PREFIX
         self.assertIn(f"branches: [main, '{prefix}**']", wakes)
 
     def test_its_notes_are_the_earlier_improvements_ledger_lines(self):
-        self.assertEqual(coordinator.improve_notes(LEDGER).splitlines()[1:],
+        def notes(ledger, track="fixes", **options):
+            return coordinator.improve_notes(ledger, track, **options)
+        self.assertEqual(notes(LEDGER).splitlines()[1:],
                          ["", "- 2026-12-06 · improve · retries · added a "
                           "test"])
-        self.assertEqual(coordinator.improve_notes("# Ledger\n"),
-                         "(none yet)")
+        self.assertEqual(notes("# Ledger\n"), "(none yet)")
+        # The posts read are for the turn that reads them, and crowd out no
+        # cause.
+        post = "- 2026-12-06 · improve · post · https://x · no task\n"
+        self.assertEqual(notes(post), "(none yet)")
+        self.assertEqual(notes(LEDGER + post * 9, "ideas", lines=2)
+                         .splitlines()[2:], [
+                             "- 2026-12-06 · improve · retries · added a test",
+                             *[post.strip()] * 2])
+        # How far a page was read is there however long ago, once a page.
+        read = "- 2026-{} · improve · read · {} · to 2026-{}\n"
+        ledger = (read.format("11-29", "https://a", "11-20") +
+                  read.format("12-06", "https://b", "12-01") + LEDGER +
+                  post * 40 + read.format("12-13", "https://a", "12-10"))
+        self.assertEqual(notes(ledger, "ideas").splitlines()[2:], [
+            "- 2026-12-06 · improve · retries · added a test",
+            read.format("12-13", "https://a", "12-10").strip(),
+            read.format("12-06", "https://b", "12-01").strip(),
+            *[post.strip()] * 30])
+        self.assertNotIn("https://a", notes(ledger))
         many = "".join(f"- 2026-11-{day:02d} · improve · c{day} · x\n"
                        for day in range(1, 31)) + "- x · improve · y · z\n"
-        lines = coordinator.improve_notes(many, lines=5).splitlines()
+        lines = notes(many, lines=5).splitlines()
         self.assertEqual(lines[2:], ["- 2026-11-27 · improve · c27 · x",
                                      "- 2026-11-28 · improve · c28 · x",
                                      "- 2026-11-29 · improve · c29 · x",
@@ -1736,7 +1911,7 @@ class CommandsTest(unittest.TestCase):
         self.addCleanup(judge.stop)
         evals = unittest.mock.patch.object(
             coordinator.improve_evals, "pending",
-            return_value=(None, "no improve pull request is open"))
+            return_value=([], "no improve pull request is open"))
         self.evals = evals.start()
         self.addCleanup(evals.stop)
         rules = unittest.mock.patch.object(
@@ -2673,10 +2848,10 @@ class CommandsTest(unittest.TestCase):
 
     def improvement(self, step=None):
         """What improve_evals.pending says of an improve pull request."""
-        return {"pr": 240, "head": "e" * 40, "step": step,
-                "start": [{"workflow": "review-eval.yml", "inputs": {},
-                           "key": "proof-0123456789ab"}],
-                "comments": [{"id": None, "body": "said"}], "holds": True}
+        return [{"pr": 240, "head": "e" * 40, "step": step,
+                 "start": [{"workflow": "review-eval.yml", "inputs": {},
+                            "key": "proof-0123456789ab"}],
+                 "comments": [{"id": None, "body": "said"}], "holds": True}]
 
     def test_a_live_review_run_starts_a_small_set(self):
         choice = {"pr": 7, "head": "e" * 40, "comments": [], "start": [
@@ -2686,14 +2861,14 @@ class CommandsTest(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ,
                                       {"AUTOMATION_LOOP": "review"}):
             plan_, _ = self.decide(REVIEW)
-            self.assertEqual(plan_["evals"], choice)
+            self.assertEqual(plan_["evals"], [choice])
             self.assertIn("evals=true\n", self.outputs())
             with open(self.summary, encoding="utf-8") as file:
                 self.assertIn("a small set for #7; starts critic-eval",
                               file.read())
             # An improve pull request's own are the self-improve loop's.
             self.evals.return_value = (self.improvement(), "#240: running")
-            self.assertEqual(self.decide(REVIEW)[0]["evals"], choice)
+            self.assertEqual(self.decide(REVIEW)[0]["evals"], [choice])
             self.rules.reset_mock()
             with unittest.mock.patch.dict(os.environ,
                                           {"IMPROVE_EVALS": "off"}):
@@ -2708,7 +2883,7 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual((plan_["action"], plan_["agent"]), ("none", None))
         self.rules.assert_not_called()
         self.judge.assert_not_called()
-        self.assertEqual(plan_["evals"]["comments"][0]["body"], "said")
+        self.assertEqual(plan_["evals"][0]["comments"][0]["body"], "said")
         _, options = self.evals.call_args
         self.assertEqual(options["released"], {})
         self.assertIsNone(options["waits"]())
@@ -2724,8 +2899,10 @@ class CommandsTest(unittest.TestCase):
             self.assertIn("| Evaluations | #240: running; starts review-eval "
                           "(`proof-0123456789ab`) |", file.read())
         line, _ = self.record(plan_, REVIEW)
-        self.assertEqual(line["evals"], {"pr": 240, "head": "e" * 40, "runs": [
-            {"workflow": "review-eval.yml", "key": "proof-0123456789ab"}]})
+        self.assertEqual(line["evals"], [
+            {"pr": 240, "head": "e" * 40, "runs": [
+                {"workflow": "review-eval.yml",
+                 "key": "proof-0123456789ab"}]}])
 
     def test_each_loop_starts_the_other_when_it_is_that_ones_turn(self):
         step = {"action": "settle", "pr": 240, "reason": "", "draft": True,
@@ -2733,7 +2910,7 @@ class CommandsTest(unittest.TestCase):
         def wakes(loop, step, start):
             choice = self.improvement(step)
             if not start:
-                choice["start"] = []
+                choice[0]["start"] = []
             self.evals.return_value = choice, "#240: x"
             with unittest.mock.patch.dict(os.environ,
                                           {"AUTOMATION_LOOP": loop}):
@@ -2807,12 +2984,14 @@ class CommandsTest(unittest.TestCase):
                               ("the week's quota runs ahead of an even pace",
                                True), (None, False)):
             for loop in ("self-improve", "review"):
-                self.evals.return_value = (dict(self.improvement(),
-                                                waits=waits), "#240: running")
+                self.evals.return_value = ([dict(self.improvement()[0],
+                                                 waits=waits)],
+                                           "#240: running")
                 with unittest.mock.patch.dict(os.environ,
                                               {"AUTOMATION_LOOP": loop}):
                     plan_, _ = self.decide({"action": "none", "reason": "x"})
-                self.assertNotIn("waits", plan_["evals"] or {})
+                self.assertFalse(any("waits" in choice for choice in
+                                     plan_["evals"] or ()))
                 line, _ = self.record(plan_, REVIEW)
                 self.assertEqual(line.get("paused", False), paused, waits)
 
@@ -2822,8 +3001,9 @@ class CommandsTest(unittest.TestCase):
         lines = {}
         for waits in ("the week's quota runs ahead of an even pace", None):
             for loop in ("review", "research", "self-improve"):
-                self.evals.return_value = (dict(self.improvement(),
-                                                waits=waits), "#240: running")
+                self.evals.return_value = ([dict(self.improvement()[0],
+                                                 waits=waits)],
+                                           "#240: running")
                 with unittest.mock.patch.dict(os.environ,
                                               {"AUTOMATION_LOOP": loop}):
                     plan_, _ = self.decide({"action": "none", "reason": "x"})
@@ -2864,6 +3044,77 @@ class CommandsTest(unittest.TestCase):
         self.assertIsNone(plan_["agent"])
         self.assertIn("#240: running", plan_["reason"])
 
+    def test_each_of_two_improvements_goes_its_own_way(self):
+        def settle(number):
+            return {"action": "settle", "pr": number, "reason": "",
+                    "draft": True, "head": "e" * 40}
+        ready = {"action": "review", "pr": 241, "round": 1, "reason": "r",
+                 "branch": "improve/ideas-2026-12-20-41"}
+        waits, = self.improvement()
+        passed = dict(waits, pr=241, start=[], holds=False)
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            # #240 waits for its proofs, #241 has them.
+            self.evals.return_value = [waits, passed], "x"
+            self.assertEqual(self.decide([dict(ready, pr=240), ready]
+                                         )[0]["pr"], 241)
+            # Both are to be settled: one after the other, also when the
+            # first is the owner's.
+            self.evals.return_value = [
+                dict(waits, step=settle(240)),
+                dict(passed, step=settle(241))], "x"
+            self.assertEqual(self.decide(REVIEW)[0]["pr"], 240)
+            with unittest.mock.patch.object(coordinator, "held_prs",
+                                            return_value=["240"]):
+                self.assertEqual(self.decide(REVIEW)[0]["pr"], 241)
+        # The self-improve loop starts what either still needs.
+        self.evals.return_value = [passed, waits], "x"
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "self-improve"}):
+            plan_, _ = self.decide(REVIEW)
+        self.assertEqual([len(choice["start"]) for choice in plan_["evals"]],
+                         [0, 1])
+        self.assertIn("evals=true\n", self.outputs())
+
+    def test_one_improvements_evaluation_does_not_delay_the_others_settling(
+            self):
+        settle = {"action": "settle", "pr": 240, "reason": "", "draft": True,
+                  "head": "e" * 40, "branch": "improve/fixes-2026-12-20-41"}
+        waits, = self.improvement()
+        ready = dict(waits, start=[], step=settle)
+        proving = dict(waits, pr=241)
+
+        def wakes(loop, *found):
+            self.evals.return_value = list(found), "x"
+            with unittest.mock.patch.dict(os.environ,
+                                          {"AUTOMATION_LOOP": loop}):
+                return self.decide({"action": "none", "reason": "none"}
+                                   )[0].get("wake")
+        for found in ((ready, proving), (proving, ready)):
+            self.assertEqual(wakes("self-improve", *found), "review")
+            self.assertEqual(wakes("review", *found), "self-improve")
+        # Once #241's evaluation runs, the review loop wakes nothing.
+        running = dict(proving, start=[])
+        self.assertIsNone(wakes("review", ready, running))
+        self.assertIsNone(wakes("self-improve", running))
+        # Nor is it woken for a step it would not take, or the two would
+        # start each other for as long as an evaluation does not start.
+        with unittest.mock.patch.object(coordinator, "held_prs",
+                                        return_value=["240@" + "e" * 12]):
+            self.assertIsNone(wakes("self-improve", ready, proving))
+        with unittest.mock.patch.object(
+                coordinator, "capped",
+                lambda step, log, now: step.get("pr") == 240):
+            self.assertIsNone(wakes("self-improve", ready, proving))
+        with unittest.mock.patch.object(coordinator, "tries",
+                                        return_value=3):
+            self.assertIsNone(wakes("self-improve", ready, proving))
+        # A usage limit ends, and its Record then starts the loop again.
+        with unittest.mock.patch.object(
+                coordinator, "usage_wait",
+                return_value=MONDAY_1500 + datetime.timedelta(hours=1)):
+            self.assertEqual(wakes("self-improve", ready), "review")
+
     def test_a_merge_of_main_does_not_wait_for_the_proofs(self):
         # A conflict stops the CI that the scripts' proofs wait for.
         merge = {"action": "fix", "pr": 240, "reason": "conflicts",
@@ -2892,7 +3143,7 @@ class CommandsTest(unittest.TestCase):
                  "branch": "improve/2026-12-20-41"}
         unread = {"pr": None, "head": None, "start": [], "step": None,
                   "holds": True, "comments": []}
-        self.evals.return_value = (unread, "GitHub could not say: HTTP 502")
+        self.evals.return_value = ([unread], "GitHub could not say: HTTP 502")
         with unittest.mock.patch.dict(os.environ,
                                       {"AUTOMATION_LOOP": "review"}):
             plan_, _ = self.decide([early, REVIEW])
@@ -2999,12 +3250,13 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual((plan_["action"], plan_["agent"], plan_["loop"]),
                          ("improve", "auto-improve", "self-improve"))
         self.assertEqual(plan_["reason"], IMPROVE["reason"])
-        (_, log, now), _ = self.improve.call_args
-        self.assertEqual((log, now), ([], SUNDAY_0107))
+        self.assertEqual([call.args[1:] for call in
+                          self.improve.call_args_list], [
+            ([], SUNDAY_0107, "fixes"), ([], SUNDAY_0107, "ideas")])
         self.assertIn("agent=auto-improve\n", self.outputs())
         with open(os.path.join(out, "brief.md"), encoding="utf-8") as file:
             text = file.read()
-        self.assertIn("## This run: the week's improvement", text)
+        self.assertIn("## This run: the week's fixes", text)
         self.assertIn("- 2026-12-06 · improve · retries · added a test", text)
         self.assertNotIn("a finding", text)
         with open(self.summary, encoding="utf-8") as file:
@@ -3016,7 +3268,7 @@ class CommandsTest(unittest.TestCase):
                                         return_value="opened #240") as opened:
             line, _ = self.record(plan_, IMPLEMENT, AGENT_RESULT="success",
                                   REPORT=json.dumps(report))
-        opened.assert_called_once()
+        opened.assert_called_once_with(unittest.mock.ANY, plan_, report)
         self.assertEqual((line["action"], line["outcome"]),
                          ("improve", "success"))
         with unittest.mock.patch.object(coordinator, "opened_key",
@@ -3048,10 +3300,21 @@ class CommandsTest(unittest.TestCase):
             self.write("state/runs.jsonl", json.dumps(record(
                 SUNDAY_0107, action="improve", agent="auto-improve",
                 loop=loop, kind="scheduled")) + "\n")
+            self.improve.reset_mock()
             plan_ = self.improving(now=MONDAY_1500)
-            self.assertEqual((plan_["agent"], plan_["kind"], plan_["reason"]),
-                             (None, "hourly",
-                              "this week's improvement is done"))
+            self.assertEqual((plan_["agent"], plan_["kind"]),
+                             ("auto-improve", "scheduled"))
+            # The other track's turn is still to be done.
+            self.assertEqual([call.args[-1] for call in
+                              self.improve.call_args_list], ["ideas"])
+            self.improve.reset_mock()
+        self.write("state/runs.jsonl", "".join(json.dumps(record(
+            SUNDAY_0107, action="improve", agent="auto-improve", track=track,
+            loop="self-improve", kind="scheduled")) + "\n"
+            for track in ("fixes", "ideas")))
+        plan_ = self.improving(now=MONDAY_1500)
+        self.assertEqual((plan_["agent"], plan_["kind"], plan_["reason"]), (
+            None, "hourly", "fixes: done this week; ideas: done this week"))
 
     def test_its_proofs_are_the_next_run_and_nothing_runs_beside_it(self):
         self.improve.return_value = (dict(IMPROVE), IMPROVE["reason"])
@@ -3061,18 +3324,66 @@ class CommandsTest(unittest.TestCase):
                                ("failure", False)):
             self.assertIs(coordinator.should_chain(plan_, outcome, None),
                           chain)
-        with unittest.mock.patch.object(coordinator, "second_step") as second:
-            self.assertIsNone(coordinator.plan_second(
-                [REVIEW], dict(IMPROVE), plan_, kind="scheduled",
-                env={"mode": "live"}, log=[], now=SUNDAY_0107))
-        second.assert_not_called()
+        # No other loop's step runs beside it.
+        self.assertIsNone(coordinator.plan_second(
+            [IMPROVE, REVIEW], dict(IMPROVE), plan_, kind="scheduled",
+            env={"mode": "live", "run_number": 42, "ref": "main"}, log=[],
+            now=SUNDAY_0107))
+
+    def tracks(self, **whys):
+        """pending() for both tracks: a step, or why there is none."""
+        def pending(rest, log, now, track):
+            why = whys.get(track)
+            return (None, why) if why else (
+                dict(IMPROVE, track=track), IMPROVE["reason"])
+        self.improve.side_effect = pending
+
+    def test_fixes_and_ideas_run_side_by_side(self):
+        self.tracks()
+        with unittest.mock.patch.dict(os.environ, {
+                "AUTOMATION_LOOP": "self-improve", "EVENT": "schedule"}):
+            plan_, out = self.decide(IMPLEMENT, now=SUNDAY_0107)
+        with open(os.path.join(out, "plan-2.json"), encoding="utf-8") as file:
+            second = json.load(file)
+        with open(os.path.join(out, "brief-2.md"), encoding="utf-8") as file:
+            self.assertIn("## This run: the week's ideas", file.read())
+        self.assertEqual(
+            [(one["track"], one["agent"], one["branch"]) for one in (
+                plan_, second)],
+            [("fixes", "auto-improve", "improve/fixes-2026-12-13-42"),
+             ("ideas", "auto-improve", "improve/ideas-2026-12-13-42")])
+        self.assertIn("run_2=true\n", self.outputs())
+        self.assertEqual((second["loop"], second["slot"]),
+                         ("self-improve", 2))
+        with unittest.mock.patch.object(coordinator, "opened_key",
+                                        return_value=second["key"]):
+            line, _ = self.record(second, IMPLEMENT, AGENT_RESULT="failure")
+        self.assertEqual((line["track"], line["slot"]), ("ideas", 2))
+
+    def test_neither_track_waits_for_the_other(self):
+        for there, gone in (("ideas", "fixes"), ("fixes", "ideas")):
+            self.tracks(**{gone: "#240 is still open"})
+            plan_ = self.improving()
+            self.assertEqual((plan_["track"], plan_["agent"]),
+                             (there, "auto-improve"))
+            self.assertIn("run_2=false\n", self.outputs())
+        # Three agents left the fixes where they were: the ideas go first.
+        os.makedirs(os.path.join(self.root, "state"), exist_ok=True)
+        self.tracks()
+        self.write("state/runs.jsonl", "".join(json.dumps(record(
+            SUNDAY_0107 - datetime.timedelta(days=3), action="improve",
+            agent="auto-improve", loop="self-improve", track="fixes",
+            key=plan_["key"], kind="scheduled",
+            outcome="failure")) + "\n" for _ in range(3)))
+        self.assertEqual(self.improving()["track"], "ideas")
 
     def test_the_owner_asks_for_one_any_day(self):
         os.makedirs(os.path.join(self.root, "state"))
         self.improve.return_value = (dict(IMPROVE), IMPROVE["reason"])
-        self.write("state/runs.jsonl", json.dumps(record(
-            SUNDAY_0107, action="improve", agent="auto-improve",
-            loop="self-improve", kind="scheduled")) + "\n")
+        self.write("state/runs.jsonl", "".join(json.dumps(record(
+            SUNDAY_0107, action="improve", agent="auto-improve", track=track,
+            loop="self-improve", kind="scheduled")) + "\n"
+            for track in ("fixes", "ideas")))
         asked = {"EVENT": "workflow_dispatch", "KIND": "scheduled"}
         self.assertEqual(self.improving(now=MONDAY_1500, **asked)["agent"],
                          "auto-improve")
@@ -3081,7 +3392,8 @@ class CommandsTest(unittest.TestCase):
         requests.return_value = [""]
         self.assertEqual(self.improving(now=MONDAY_1500)["agent"],
                          "auto-improve")
-        self.assertEqual(requests.call_args.args[-1], "self-improve")
+        self.assertEqual(requests.call_args.args[-2:],
+                         ("self-improve", "ideas"))
         requests.side_effect = coordinator.RestError("502")
         self.assertIn("GitHub could not say",
                       self.improving(now=MONDAY_1500)["reason"])
@@ -3109,9 +3421,9 @@ class CommandsTest(unittest.TestCase):
         line = record(SUNDAY_0107, action="implement", agent="auto-research",
                       loop="research", kind="scheduled")
         self.assertFalse(coordinator.scheduled_due(MONDAY_1500, [line]))
-        self.assertTrue(coordinator.improve_step.due([line], MONDAY_1500))
-        self.assertFalse(coordinator.improve_step.due([improve],
-                                                      MONDAY_1500))
+        for rows, due in (([line], True), ([improve], False)):
+            self.assertIs(coordinator.improve_step.due(
+                rows, MONDAY_1500, "fixes"), due)
 
     def record(self, plan_, after, **environment):
         out = os.path.join(self.root, "record")
@@ -4333,6 +4645,14 @@ class KindLabelTest(unittest.TestCase):
         self.assertEqual(coordinator.improve_names(
             self.improvement("x", ref="feature")), [])
 
+    def test_a_change_to_its_own_rules_gets_the_owners_label(self):
+        ref = "improve-own/2026-12-20-41"
+        self.assertEqual(
+            coordinator.improve_names(self.improvement("x", ref=ref)),
+            [(240, [coordinator.OWN_LABEL], [], None)])
+        self.assertEqual(coordinator.improve_names(self.improvement(
+            "x", coordinator.improve_step.OWN_LABEL, ref=ref)), [])
+
     @unittest.skipUnless(shutil.which("jq") and shutil.which("bash"),
                          "needs jq and bash")
     def test_record_sends_the_names(self):
@@ -4382,7 +4702,8 @@ class KindLabelTest(unittest.TestCase):
         self.assertEqual(tuple(coordinator.IMPROVE_LABELS),
                          improve_evals.KINDS)
         self.assertFalse([name for name in names if len(name) > 50])
-        for _, _, description in coordinator.IMPROVE_LABELS.values():
+        for _, _, description in [*coordinator.IMPROVE_LABELS.values(),
+                                  coordinator.OWN_LABEL]:
             self.assertLessEqual(len(description), 100)    # GitHub's limit
 
     def test_the_definitions_name_the_kind_labels(self):

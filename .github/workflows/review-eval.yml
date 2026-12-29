@@ -10,12 +10,13 @@ run-name: >-
 # a review varies from run to run, and the scorecard compares them over
 # every attempt. The owner starts it, for a change to
 # .claude/agents/auto-review.md before merging it, since every run spends
-# model usage (Opus at xhigh). The review loop starts it too, with `pr`
-# and `key`, for an improve pull request, to prove its changes and to
-# check that nothing got worse (improve_evals.py, which reads the
-# `results` artifact). On a pull request, a job that runs no repository
-# code and holds no model token posts the scorecard as one comment,
-# edited in place.
+# model usage (Opus at xhigh). The automation starts it too, with `pr`
+# and `key`: the self-improve loop for an improve pull request, to prove
+# its changes and to check that nothing got worse (improve_evals.py, which
+# reads the `results` artifact), and the review loop for a small set of
+# any other one's (rule_evals.py). On a pull request, a job that runs no
+# repository code and holds no model token posts the scorecard as one
+# comment, edited in place.
 #
 # The job holds the model's token, so the agent only reads and searches
 # files in its checkout: --tools leaves it Read, Grep, and Glob, and
@@ -53,11 +54,11 @@ on:
         required: false
         default: ''
       pr:
-        description: "Post the scorecard on this pull request (the review loop sets it for an improve pull request, improve_evals.py)"
+        description: "Post the scorecard on this pull request (the automation sets it on the runs it starts)"
         required: false
         default: ''
       key:
-        description: "With pr: what the review loop asked for, its purpose and version (empty for the owner's runs)"
+        description: "With pr: what the automation asked for, its purpose and version (empty for the owner's runs)"
         required: false
         default: ''
 
@@ -205,7 +206,7 @@ jobs:
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The review loop starts this workflow as github-actions, and the
+          # The automation starts this workflow as github-actions, and the
           # action refuses a bot it is not told of (automation.yml, evals).
           allowed_bots: github-actions
           # A read-only token, so the action needs no GitHub App token.
@@ -313,7 +314,8 @@ jobs:
           name: scorecard
           path: scorecard.md
           retention-days: 90
-      # Each attempt's outcome, for the review loop (improve_evals.py).
+      # Each attempt's outcome, for the self-improve loop
+      # (improve_evals.py).
       - uses: actions/upload-artifact@v7
         if: always() && hashFiles('results.json') != ''
         with:
@@ -372,7 +374,7 @@ jobs:
             fi
             echo
             started="by the owner"
-            [[ -n "${KEY}" ]] && started="by the review loop, as \`${KEY}\`"
+            [[ -n "${KEY}" ]] && started="by the automation, as \`${KEY}\`"
             echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}), started ${started}, $(date -u '+%Y-%m-%d %H:%M UTC'). Edited in place on every run. A branch's own new tasks run too, under main's scorer.</sub>"
           } > comment.md
           id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
@@ -385,3 +387,27 @@ jobs:
             gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
               -F body=@comment.md --jq .html_url
           fi
+
+  # The end of a run that a workflow's own token started wakes no other
+  # workflow, so one that a loop started (it has a `key`) says itself that
+  # it is done. The self-improve loop then reads its results, or starts the
+  # evaluation of an improvement that waited for this one to end.
+  wake:
+    name: Start the self-improve loop
+    needs: [plan, review, score, publish]
+    if: always() && inputs.key != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # starts resume.yml
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Start the loop once this run has ended
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 autoloop/engine/restart.py ended
