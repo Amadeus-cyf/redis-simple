@@ -1,0 +1,71 @@
+name: self-improve
+run-name: >-
+  Self-improve loop:
+  ${{ github.event_name == 'schedule' && 'the hourly check'
+  || github.event_name == 'workflow_run' && format('{0} ended on {1}',
+  github.event.workflow_run.path == '.github/workflows/ci.yml' && 'ci' ||
+  github.event.workflow_run.name, github.event.workflow_run.head_branch)
+  || inputs.resume && 'goes on' || 'started by hand' }}
+
+# The agents and what drives them; auto-research.yml works on the server.
+# One improvement a week (improve_step.py), due from Sunday 01:00
+# Asia/Tokyo until an agent has taken it, on whatever day that is. The review
+# loop reviews its pull request, and this loop starts the evaluations that
+# prove its changes (improve_evals.py). So it wakes when one of them or the
+# pull request's CI ends, when the review loop finds one to start, and
+# hourly, since GitHub skips many of those hours. A dispatch asks for an
+# improvement any day. The AUTO_IMPROVE variable set to off proposes none.
+on:
+  schedule:
+    - cron: '22 * * * *'
+  workflow_run:
+    workflows: [ci, review-eval, edit-eval, implementation-eval, hidden-check]
+    types: [completed]
+    branches: [main, 'improve/**']
+  workflow_dispatch:
+    inputs:
+      resume:
+        description: 'Do what is owed, as any wake (restart.py starts this)'
+        type: boolean
+        default: false
+
+# One run at a time; a newer wake replaces one waiting, and each plans again
+# from GitHub. A fork's run, which the job below skips, gets a group of its
+# own and replaces none. The other loops run beside it (automation.yml).
+concurrency:
+  group: >-
+    self-improve-loop-${{ github.ref }}${{
+    github.event_name == 'workflow_run' &&
+    !(github.event.workflow_run.head_repository.full_name ==
+    github.repository) && format('-skipped-{0}', github.run_id) || '' }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  improve:
+    # A fork's branch may be called main too.
+    if: >-
+      contains(fromJSON('["dry-run", "live"]'), vars.AUTO_RESEARCH_MODE) &&
+      (github.event_name != 'workflow_run' ||
+      github.event.workflow_run.head_repository.full_name ==
+      github.repository)
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      id-token: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    uses: ./.github/workflows/automation.yml
+    # The worker reads only the secrets passed here, so every one it uses
+    # is named. They are the agents environment's: the worker's jobs
+    # that name that environment get its values, and no other job does.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      REVIEW_PUBLISH_TOKEN: ${{ secrets.REVIEW_PUBLISH_TOKEN }}
+    with:
+      loop: self-improve
+      mode: ${{ vars.AUTO_RESEARCH_MODE }}
+      kind: ${{ inputs.resume && 'resume' || github.event_name == 'workflow_dispatch' && 'scheduled' || 'auto' }}

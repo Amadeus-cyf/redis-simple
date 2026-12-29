@@ -119,6 +119,7 @@ class ForbiddenTest(unittest.TestCase):
             "autoloop/engine/self-improve/improve_step.py",
             "autoloop/engine/change_judge.py",
             "autoloop/engine/self-improve/improve_evals.py",
+            "autoloop/engine/self-improve/improve_units.py",
             "autoloop/engine/rule_evals.py",
             "autoloop/redis/case-check.md",
             "autoloop/engine/eval_change.py",
@@ -136,6 +137,7 @@ class ForbiddenTest(unittest.TestCase):
             "autoloop/engine/rule_evals.py",
             "autoloop/engine/self-improve/improve_evals.py",
             "autoloop/engine/self-improve/improve_step.py",
+            "autoloop/engine/self-improve/improve_units.py",
             "autoloop/redis/case-check.md",
             "scripts/measure/"])
 
@@ -495,14 +497,15 @@ class PendingTest(unittest.TestCase):
                          "could do better, and the week's agent guidance "
                          "and models")
         self.assertEqual(step["changed_by_hand"], [])
-        # The research loop takes it: no field marks it a repair.
-        self.assertTrue(coordinator.in_loop(step, "research"))
+        # Its own loop takes it: no field marks it a repair.
+        self.assertTrue(coordinator.in_loop(step, "self-improve"))
+        self.assertFalse(coordinator.in_loop(step, "research"))
         self.assertFalse(coordinator.in_loop(step, "review"))
 
     def test_it_is_due_from_sunday_until_an_agent_takes_it(self):
         def line(time, outcome, **fields):
-            return dict({"loop": "research", "action": "improve", "agent":
-                         "auto-improve", "time": time.isoformat(),
+            return dict({"loop": "self-improve", "action": "improve",
+                         "agent": "auto-improve", "time": time.isoformat(),
                          "outcome": outcome}, **fields)
         hour = datetime.timedelta(hours=1)
         week = line(SUNDAY - 7 * 24 * hour, "success")

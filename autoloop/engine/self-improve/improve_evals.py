@@ -33,10 +33,11 @@ nothing but a proof speaks for it.
 
 The order:
 
-  1. The pull request is a draft, and the loop's other steps on it wait,
-     also when it was marked ready too early. Each proof runs. Then the
-     `settle` step has the fix agent revert every commit that is not proven
-     and mark the pull request ready, or close it when nothing is left.
+  1. The pull request is a draft, and the review loop's other steps on it
+     wait, also when it was marked ready too early. The self-improve loop
+     starts each proof. Then the review loop's `settle` step has the fix
+     agent revert every commit that is not proven and mark the pull request
+     ready, or close it when nothing is left.
   2. The review loop reviews what is left.
   3. At the loop's LGTM, the proofs run again if the review changed a
      definition, and every task of each changed definition's evaluations

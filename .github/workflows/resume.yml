@@ -12,7 +12,7 @@ on:
       loop:
         description: 'The loop to start'
         type: choice
-        options: [review, research]
+        options: [review, research, self-improve]
         default: review
       until:
         description: 'When the quota is back, in Unix seconds'

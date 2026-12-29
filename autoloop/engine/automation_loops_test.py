@@ -378,9 +378,7 @@ class Coordinator(unittest.TestCase):
         self.assertEqual(c.MAX_AUTO, 2)
 
     def test_research_wakes_every_hour_and_when_mains_ci_passes(self):
-        # Owed work may start on any day, so no hour is left out.
         text = (Path(c.ROOT) / ".github/workflows/auto-research.yml").read_text()
-        crons = re.findall(r"- cron: '([^']+)'", text)
         self.assertIn("  workflow_run:\n    workflows: [ci]\n"
                       "    types: [completed]\n    branches: [main]\n", text)
         condition = " ".join(text.split("\n    if: >-\n")[1].split(
@@ -400,29 +398,74 @@ class Coordinator(unittest.TestCase):
             group, "auto-research-loop-${{ github.ref }}${{ github.event_name "
             "== 'workflow_run' && !" + works.removesuffix(")") +
             " && format('-skipped-{0}', github.run_id) || '' }}")
+        # So is a fork's run in the self-improve loop.
+        own = " ".join((Path(c.ROOT) / ".github/workflows/self-improve.yml"
+                        ).read_text().split())
+        same = ("github.event.workflow_run.head_repository.full_name == "
+                "github.repository)")
+        self.assertIn(f"(github.event_name != 'workflow_run' || {same}", own)
+        self.assertIn(f"github.event_name == 'workflow_run' && !({same} && "
+                      "format('-skipped-{0}', github.run_id) || '' }}", own)
         # The worker takes a run for each event that starts the caller.
         worker = (Path(c.ROOT) / ".github/workflows/automation.yml").read_text()
-        taken = re.search(r"inputs\.loop == 'research' &&\n\s+contains\("
+        taken = re.search(r"'\[\"research\", \"self-improve\"\]'\), "
+                          r"inputs\.loop\) &&\n\s+contains\("
                           r"fromJSON\('([^']+)'\),\n\s+github\.event_name\)",
                           worker.split("\n  decide:\n")[1])
-        events = re.findall(r"^  (\w+):$", text.split("\non:\n", 1)[
-            1].split("\n\n")[0], re.MULTILINE)
-        self.assertEqual(sorted(json.loads(taken[1])), sorted(events))
+        for caller in ("auto-research", "self-improve"):
+            wakes = (Path(c.ROOT) / f".github/workflows/{caller}.yml"
+                     ).read_text().split("\non:\n", 1)[1].split("\n\n")[0]
+            events = re.findall(r"^  (\w+):$", wakes, re.MULTILINE)
+            self.assertEqual(sorted(json.loads(taken[1])), sorted(events))
+
+    def test_the_loops_that_open_work_wake_every_hour(self):
+        # Owed work may start on any day, so no hour is left out.
         def field(spec, value):
             for part in spec.split(","):
                 low, _, high = part.partition("-")
                 if part == "*" or int(low) <= value <= int(high or low):
                     return True
             return False
-        def fires(moment):
+        def fires(crons, moment):
             return any(all(field(spec, value) for spec, value in zip(
                 cron.split(), (moment.minute, moment.hour, moment.day,
                                moment.month, (moment.weekday() + 1) % 7)))
                 for cron in crons)
-        start = datetime.datetime(2026, 12, 14, 0, 7, tzinfo=datetime.timezone.utc)
-        for hours in range(7 * 24):
-            moment = start + datetime.timedelta(hours=hours)
-            self.assertTrue(fires(moment), moment)
+        for caller, minute in (("auto-research", 7), ("self-improve", 22)):
+            crons = re.findall(r"- cron: '([^']+)'", (
+                Path(c.ROOT) / f".github/workflows/{caller}.yml").read_text())
+            start = datetime.datetime(2026, 12, 14, 0, minute,
+                                      tzinfo=datetime.timezone.utc)
+            for hours in range(7 * 24):
+                moment = start + datetime.timedelta(hours=hours)
+                self.assertTrue(fires(crons, moment), (caller, moment))
+
+    def test_each_caller_grants_its_mode_and_what_the_worker_needs(self):
+        def read(name):
+            return (Path(c.ROOT) / f".github/workflows/{name}.yml").read_text()
+        def granted(block):
+            return dict(re.findall(r"^      ([\w-]+): (read|write)\b",
+                                   block.split("\n\n")[0], re.MULTILINE))
+        needed = {}
+        for block in read("automation").split("\n    permissions:\n")[1:]:
+            for scope, level in granted(block.split("\n    steps:")[0].split(
+                    "\n    outputs:")[0]).items():
+                needed[scope] = max(level, needed.get(scope, ""))
+        self.assertEqual(needed["statuses"], "read")
+        research = "${{ vars.AUTO_RESEARCH_MODE }}"
+        # GitHub refuses the run of a caller that grants a job of the worker
+        # less than it asks for.
+        for caller, mode in (("auto-research", research),
+                             ("self-improve", research),
+                             ("auto-review-fix", None)):
+            text = read(caller)
+            block = text.split("\n    permissions:\n")[1].split(
+                "\n    uses:")[0]
+            self.assertEqual(granted(block), needed, caller)
+            if mode:
+                self.assertIn(f"\n      mode: {mode}\n", text, caller)
+                self.assertIn("contains(fromJSON('[\"dry-run\", \"live\"]'), "
+                              "vars.AUTO_RESEARCH_MODE) &&", text, caller)
 
     def test_entry_points_and_protected_files(self):
         workflows = Path(c.ROOT) / ".github/workflows"
@@ -431,12 +474,16 @@ class Coordinator(unittest.TestCase):
             self.assertIn(path, c.PROTECTED)
             return (workflows / (name + ".yml")).read_text()
         research, review = read("auto-research"), read("auto-review-fix")
+        improve = read("self-improve")
         worker, relay = read("automation"), read("auto-loop")
         self.assertIn("loop: research", research)
         self.assertIn("loop: review", review)
+        self.assertIn("loop: self-improve", improve)
+        self.assertNotIn("improve", research.split("\non:\n")[1])
         self.assertIn("    workflows: [ci, benchmark, change-eval]\n", review)
         for event in ("issue_comment:", "push:", "retry:", "benchmark"):
             self.assertNotIn(event, research)
+            self.assertNotIn(event, improve)
             self.assertIn(event, review)
         for job in (worker, relay):
             self.assertNotIn("gh workflow run auto-research.yml", job)
@@ -452,9 +499,11 @@ class Coordinator(unittest.TestCase):
                      "'auto-research-state'" in b]
         self.assertEqual(shared, ["decide", "record"])
         self.assertIn("queue: max", worker)
-        for caller in (research, review):
-            self.assertIn("\nconcurrency:\n", caller)
-        self.assertNotIn("secrets: inherit", review + research)
+        groups = [re.search(r"\nconcurrency:\n  group: (?:>-\n    )?(\S+)-\$",
+                            caller)[1]
+                  for caller in (research, review, improve)]
+        self.assertEqual(len(set(groups)), 3)
+        self.assertNotIn("secrets: inherit", review + research + improve)
 
 
 class WaitingDesignTest(unittest.TestCase):
@@ -509,7 +558,8 @@ class RelayTest(unittest.TestCase):
 
     REVIEW = ".github/workflows/auto-review-fix.yml"
     OTHERS = [".github/workflows/auto-loop.yml",
-              ".github/workflows/auto-research.yml"]
+              ".github/workflows/auto-research.yml",
+              ".github/workflows/self-improve.yml"]
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

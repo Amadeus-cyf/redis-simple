@@ -155,11 +155,13 @@ skills.
 [Eru Research](autoloop/engine/auto-research/README.md), the research agent
 (auto-research in the code), opens PRs for optimizations, Redis features and
 upgrades. A separate [review and fix loop](autoloop/engine/review-fix/README.md)
-handles reviews, CI repairs and benchmark follow-up. The owner merges, or
-approves a large feature's design, whose phases then merge by themselves.
+handles reviews, CI repairs and benchmark follow-up. Once a week a
+[self-improve loop](autoloop/engine/self-improve/README.md) improves the agents
+themselves. The owner merges, or approves a large feature's design, whose
+phases then merge by themselves.
 
 [Evaluate Eru Research](autoloop/README.md#agent-evaluation)
 for experiment outcomes, review quality and resource use. Compare agent
 definitions with [known fixes, Redis features and upgrades](autoloop/README.md#evaluating-edits).
-When Claude reaches its quota, both loops [wait for the reset](autoloop/operations.md#recovery-and-alerts).
+When Claude reaches its quota, the loops [wait for the reset](autoloop/operations.md#recovery-and-alerts).
 Benchmark runs can continue during the wait.

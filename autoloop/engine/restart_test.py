@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coordinator  # noqa: E402
 from gh_rest import RestError  # noqa: E402
+import owed  # noqa: E402
 import restart  # noqa: E402
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
@@ -118,6 +119,12 @@ class LaterTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
+    def test_one_loop_starts_another(self):
+        with unittest.mock.patch.object(restart, "gh") as gh:
+            for loop in restart.LOOPS:
+                restart.main(["now", "--loop", loop])
+                gh.assert_called_with(restart.start(loop))
+
     def main(self, *arguments, plan=None):
         with tempfile.TemporaryDirectory() as folder, \
                 unittest.mock.patch.object(restart, "gh") as gh, \
@@ -157,7 +164,7 @@ class MainCiTest(unittest.TestCase):
     """The end of a ci run that a workflow's own token started wakes nothing,
     so its last job does."""
 
-    def test_both_loops_start_once_it_has_ended(self):
+    def test_each_loop_starts_once_it_has_ended(self):
         calls = []
         with unittest.mock.patch.object(restart, "Rest") as rest, \
                 unittest.mock.patch.object(restart, "gh", calls.append), \
@@ -166,7 +173,16 @@ class MainCiTest(unittest.TestCase):
             rest.return_value.get.return_value = {"workflow_runs": []}
             self.assertEqual(restart.main(["main-ci"]), 0)
         self.assertEqual([call[6] for call in calls],
-                         ["loop=review", "loop=research"])
+                         ["loop=review", "loop=research", "loop=self-improve"])
+        # An evaluation is only the self-improve loop's to go on with.
+        with unittest.mock.patch.object(restart, "Rest") as rest, \
+                unittest.mock.patch.object(restart, "gh", calls.append), \
+                unittest.mock.patch.object(restart.time, "time",
+                                           return_value=1798560000.5):
+            rest.return_value.get.return_value = {"workflow_runs": []}
+            self.assertEqual(restart.main(["ended"]), 0)
+        self.assertEqual([call[6] for call in calls[3:]],
+                         ["loop=self-improve"])
         for call in calls:
             # resume.yml adds SPARE, by when the run has ended.
             self.assertEqual(call[:5], ["workflow", "run", "resume.yml",
@@ -202,8 +218,17 @@ class RecordTest(unittest.TestCase):
                      "github.ref == 'refs/heads/main'",
                      "continue-on-error: true", "restart.py later"):
             self.assertIn(part, wait)
-        turn = steps["Go on with what else research owes"]
-        for part in ("inputs.loop == 'research'", "restart.py now",
+        turn = steps["Go on with what else the loop owes"]
+        for part in ("inputs.loop != 'review'", "restart.py now",
+                     "--plan"):
+            self.assertIn(part, turn)
+        other = steps["Start the loop whose turn it is with an improvement"]
+        for part in ("needs.decide.outputs.wake != ''",
+                     "github.ref == 'refs/heads/main'",
+                     'restart.py now --loop "${LOOP}"'):
+            self.assertIn(part, other)
+        self.assertIn("      wake: ${{ steps.plan.outputs.wake }}\n", text)
+        for part in ("restart.py now",
                      "steps.record.outputs.chain == 'true'"):
             self.assertIn(part, turn)
         # The run log has the run by then: the next one reads it.
@@ -239,9 +264,32 @@ class RecordTest(unittest.TestCase):
                 self.assertEqual(title in calls.read_text().split("\n"),
                                  opens, told)
 
-    def test_a_resumed_research_turn_is_told_apart(self):
-        text = (WORKFLOWS / "auto-research.yml").read_text()
-        self.assertIn("kind: ${{ inputs.resume && 'resume' || ", text)
+    def test_a_resumed_turn_is_told_apart_from_the_owners_request(self):
+        for name in owed.WORKFLOWS.values():
+            text = (WORKFLOWS / name).read_text()
+            self.assertIn("      kind: ${{ inputs.resume && 'resume' || "
+                          "github.event_name == 'workflow_dispatch' && "
+                          "'scheduled' || 'auto' }}\n", text, name)
+
+    def test_the_owners_requests_are_found_by_their_runs_names(self):
+        # owed.requests finds a request that could not start by the name
+        # that GitHub gave its run.
+        for loop, name in owed.WORKFLOWS.items():
+            text = (WORKFLOWS / name).read_text()
+            title = " ".join(text.split("\nrun-name: >-\n")[1].split(
+                "\n\n")[0].split())
+            prefix, choices = title.split("${{ ")
+            self.assertTrue(choices.endswith(" || 'started by hand' }}"),
+                            name)
+            self.assertIn(" || inputs.resume && 'goes on' || ", choices)
+            found = owed.TITLE.fullmatch(prefix + "started by hand")
+            self.assertTrue(found and not found["design"], name)
+            self.assertIsNone(owed.TITLE.fullmatch(prefix + "goes on"))
+            if loop == owed.RESEARCH:
+                self.assertIn("inputs.design && format('design {0}', "
+                              "inputs.design)", choices)
+                self.assertEqual(owed.TITLE.fullmatch(
+                    prefix + "design pub/sub")["design"], "pub/sub")
 
 
 if __name__ == "__main__":

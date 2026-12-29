@@ -1,8 +1,8 @@
 # Operating the automation
 
-[Overview](README.md) · [Research](engine/auto-research/README.md) · [Review and fix](engine/review-fix/README.md)
+[Overview](README.md) · [Research](engine/auto-research/README.md) · [Review and fix](engine/review-fix/README.md) · [Self-improve](engine/self-improve/README.md)
 
-The two GitHub Actions workflows share [one worker](../.github/workflows/automation.yml).
+The three GitHub Actions workflows share [one worker](../.github/workflows/automation.yml).
 An [older cloud routine](#owner-setup) can run the same decision scripts.
 Use one live deployment at a time. The setup commands below change
 configuration. The [queue previews](README.md#scripts) are read-only.
@@ -76,7 +76,7 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 ## Recovery and alerts
 
-- Each loop runs one run at a time, and the two loops run side by side:
+- Each loop runs one run at a time, and the loops run side by side:
   only their Decide and Record jobs, which read and append to the shared
   state branch, wait for each other.
   Branch tests and dry runs have separate accounting. An ordinary dry
@@ -177,7 +177,7 @@ since GitHub starts nothing for such a merge.
 
 Check these boundaries when changing an agent, workflow or token. The
 [routing tests](engine/automation_loops_test.py)
-cover both callers and the agent assignments.
+cover every caller and the agent assignments.
 
 | Practice | Implementation and limits |
 | --- | --- |
@@ -197,7 +197,7 @@ this handoff to `auto/` PRs. The Claude action is pinned to a commit
 and uses auto mode for code work. Read-only review uses `dontAsk`. After an action update, smoke-test
 the tools before the next live turn.
 
-- **Weekly improvement:** an `improve/` PR may change only the automation
+- **Self-improve:** an `improve/` PR may change only the automation
   and docs, and not the workflows, `scripts/measure/`, the step's own files,
   the design agents' definitions, an evaluation's scorer, sandbox or
   existing input, or the coordinator's caps, guardrails and its check and
@@ -211,8 +211,9 @@ the tools before the next live turn.
   ([Proving an improvement](README.md#proving-an-improvement)), and the
   next turns check its fixes against the runs since it merged.
 - `gh variable set AUTO_IMPROVE --body off --repo Amadeus-cyf/erukv`
-  leaves every turn to research. `gh workflow run auto-research.yml --repo
-  Amadeus-cyf/erukv -f improve=true` asks for an improvement any day.
+  stops new improvements. `gh workflow run self-improve.yml --repo
+  Amadeus-cyf/erukv` asks for one any day. Its runs are named
+  "Self-improve loop", and the run log's lines say `self-improve`.
 
 ## Reading the outcome report
 
@@ -308,7 +309,7 @@ the diff, expected rows and controls where available.
   version again.
   Start it by hand, which counts toward neither:
   `gh workflow run change-eval.yml -f pr=<number> -f attempts=2`.
-- **The loop's evaluations of an improve PR:** a live review run on main
+- **The loop's evaluations of an improve PR:** a live self-improve run on main
   starts them ([improve_evals.py](engine/self-improve/improve_evals.py)): at
   most ten runs of each evaluation per PR, none while Claude waits, and none
   while that evaluation has a run queued or running. The run's **Evaluations** row
@@ -384,7 +385,7 @@ the diff, expected rows and controls where available.
 ## Switching the model
 
 [models.json](engine/models.json) names the one model every agent and evaluation
-runs. The weekly improvement proposes a newer one itself, and
+runs. The self-improve loop proposes a newer one itself, and
 [its proof](README.md#proving-an-improvement) runs every evaluation on both.
 To measure one by hand:
 

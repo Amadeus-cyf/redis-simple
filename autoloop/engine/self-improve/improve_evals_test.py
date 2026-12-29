@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of improve_evals.py: which evaluations the review loop starts for
-the week's improvement, and what it drops for their results.
+"""Tests of improve_evals.py: which evaluations the self-improve loop starts
+for the week's improvement, and what is dropped for their results.
 
 Run with: python3 -m unittest discover -s autoloop/engine -p '*_test.py'
 """

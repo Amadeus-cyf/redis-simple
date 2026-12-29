@@ -1,37 +1,34 @@
-"""What the research loop still owes, whatever ended the runs that were to
-do it.
+"""What the loops that open new work still owe, research and self-improve,
+whatever ended the runs that were to do it.
 
 No run hands its work to the next one in a message, since a message is lost
 with the run that carries it: when main's CI is red, GitHub cannot answer,
 or a newer run takes the place of one that waits. Every wake works it out
 again, from what outlasts a run:
 
-- the owner's dispatches, which GitHub keeps as runs of auto-research.yml;
+- the owner's dispatches, which GitHub keeps as the workflow's runs;
 - the run log, which says what an agent has taken since;
 - main's designs and the open pull requests (designs.py).
 
 Each piece of work is named by the hint that asks for it, as a dispatch
-would: `design:<feature or design>`, IMPROVE, or TURN for an ordinary turn.
+would: `design:<feature or design>`, or TURN for the loop's ordinary turn.
 """
 
 import datetime
-import os
 import re
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(
-    __file__))))
-import loop_paths  # noqa: E402
+import loop_paths
 
 loop_paths.include(loop_paths.REVIEW)
 import ci_failures  # noqa: E402
 import designs  # noqa: E402
 
-IMPROVE, TURN = "improve", ""
-WORKFLOW = "auto-research.yml"
-# auto-research.yml's run-name for a dispatch.
-TITLE = re.compile(r"Research loop: (?:design (?P<design>.+)|"
-                   r"(?P<improve>improve the automation)|started by hand)")
+TURN = ""
+RESEARCH, SELF_IMPROVE = "research", "self-improve"
+WORKFLOWS = {RESEARCH: "auto-research.yml", SELF_IMPROVE: "self-improve.yml"}
+# Their run-names for a dispatch.
+TITLE = re.compile(r"(?:Research|Self-improve) loop: "
+                   r"(?:design (?P<design>.+)|started by hand)")
 # How long a request is remembered. GitHub keeps its runs for longer.
 WINDOW = datetime.timedelta(days=30)
 # An agent that ended so has taken its turn, or has lost one try of TRIES.
@@ -57,17 +54,18 @@ def hint_of(row):
     it (`asked`): its step does."""
     if "asked" in row:
         return name_of(row["asked"])
-    if row.get("action") == "improve":
-        return IMPROVE
     if row.get("phase"):
         return f"design:{row['phase'].split('/')[0]}"
     return TURN
 
 
-def runs_of(log):
-    """The lines of the research loop's runs that had an agent."""
-    return [row for row in log if row.get("loop") == "research" and
-            row.get("agent")]
+def runs_of(log, loop=RESEARCH):
+    """The lines of that loop's runs that had an agent. The older lines of an
+    improvement say `research`: it took a turn of that loop until
+    2026-12."""
+    return [row for row in log if row.get("loop") in WORKFLOWS and
+            row.get("agent") and
+            (row.get("action") == "improve") == (loop == SELF_IMPROVE)]
 
 
 def done(rows):
@@ -107,11 +105,13 @@ def withdrawn(rest, repository, run, rows):
     return False
 
 
-def requests(rest, repository, log, now):
-    """The hints of the owner's dispatches that no agent has answered since,
-    the oldest first. restart.py's are the bot's, and ask for nothing."""
+def requests(rest, repository, log, now, loop=RESEARCH):
+    """The hints of the owner's dispatches of a loop that no agent has
+    answered since, the oldest first. restart.py's are the bot's, and ask
+    for nothing."""
     owner = repository.split("/")[0]
-    runs = rest.get(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs"
+    runs = rest.get(f"repos/{repository}/actions/workflows/"
+                    f"{WORKFLOWS[loop]}/runs"
                     f"?event=workflow_dispatch&branch=main&actor={owner}"
                     "&per_page=100")["workflow_runs"]
     open_ = {}
@@ -120,9 +120,9 @@ def requests(rest, repository, log, now):
         at = moment(run["created_at"])
         if not title or at < now - WINDOW:
             continue
-        hint = (f"design:{title['design']}" if title["design"] else
-                IMPROVE if title["improve"] else TURN)
-        since = [row for row in runs_of(log) if moment(row["time"]) >= at and
+        hint = f"design:{title['design']}" if title["design"] else TURN
+        since = [row for row in runs_of(log, loop)
+                 if moment(row["time"]) >= at and
                  (hint_of(row) == name_of(hint) or
                   # A design's older lines do not name what was asked for.
                   "asked" not in row and row["action"] == "design" and

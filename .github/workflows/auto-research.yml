@@ -5,19 +5,17 @@ run-name: >-
   || github.event_name == 'workflow_run' && 'CI passed on main'
   || inputs.resume && 'goes on'
   || inputs.design && format('design {0}', inputs.design)
-  || inputs.improve && 'improve the automation' || 'started by hand' }}
+  || 'started by hand' }}
 
-# Only new work. Every wake works out what is owed (owed.py): what a run left
-# half done, the owner's dispatches that no agent has answered, the week's
-# improvement to the automation (improve_step.py, from Sunday), the turn of
-# the schedule (coordinator.scheduled_due: Sunday, Tuesday, and Thursday from
+# Only new work on the server. Every wake works out what is owed (owed.py):
+# what a run left half done, the owner's dispatches that no agent has
+# answered, the turn of the schedule (coordinator.scheduled_due: Sunday, Tuesday, and Thursday from
 # 01:00 Asia/Tokyo), and the next phase of an approved design. Work that
 # cannot start stays owed until a later wake, on whatever day. So the loop
 # wakes when main's CI passes, which is what new work waits for and what
 # follows each merge, and hourly, since GitHub skips many of those hours.
-# A dispatch starts a turn any time. One with `improve` asks for the week's
-# improvement, one with `design` for a feature's design, or for the next
-# phase of an approved one (designs.py).
+# A dispatch starts a turn any time. One with `design` asks for a feature's
+# design, or for the next phase of an approved one (designs.py).
 on:
   schedule:
     - cron: '7 * * * *'
@@ -27,10 +25,6 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      improve:
-        description: "Propose the week's improvement to the automation, if one is due, whatever the day"
-        type: boolean
-        default: false
       design:
         description: 'A large Redis feature to design, such as "replication", or an approved design to go on with'
         type: string
@@ -42,8 +36,8 @@ on:
 
 # One research run at a time; a newer fire replaces one waiting, and each
 # plans again from GitHub. A CI run that the job below skips would plan
-# nothing, so it gets a group of its own and replaces none. The review loop
-# runs beside it (automation.yml).
+# nothing, so it gets a group of its own and replaces none. The other loops
+# run beside it (automation.yml).
 concurrency:
   group: >-
     auto-research-loop-${{ github.ref }}${{
@@ -85,4 +79,4 @@ jobs:
       loop: research
       mode: ${{ vars.AUTO_RESEARCH_MODE }}
       kind: ${{ inputs.resume && 'resume' || github.event_name == 'workflow_dispatch' && 'scheduled' || 'auto' }}
-      hint: ${{ inputs.design && format('design:{0}', inputs.design) || inputs.improve && 'improve' || '' }}
+      hint: ${{ inputs.design && format('design:{0}', inputs.design) || '' }}
