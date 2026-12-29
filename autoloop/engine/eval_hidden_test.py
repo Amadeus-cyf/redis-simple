@@ -391,7 +391,7 @@ class GradeTest(unittest.TestCase):
                 patch.object(hidden, "tasks_of", side_effect=(
                     lambda agent: tasks if agent == "fix" else
                     {"seen": BUG})), \
-                patch.object(hidden, "checkout"), \
+                patch.object(hidden.eval_edits, "checkout"), \
                 patch.object(hidden, "summary") as said, \
                 patch.object(hidden, "grade_edit", side_effect=graded):
             root = Path(folder)
@@ -826,7 +826,7 @@ class WriteTest(Tasks):
     def vet(self, agent, new, **ran):
         """The log of vet(), when the graders say `ran`."""
         with patch.object(write.eval_edits, "image"), \
-                patch.object(hidden, "checkout"), \
+                patch.object(hidden.eval_edits, "checkout"), \
                 patch.object(write.eval_edits, "replies",
                              side_effect=ran.get("replies")), \
                 patch.object(hidden.eval_edits, "unit_passes",

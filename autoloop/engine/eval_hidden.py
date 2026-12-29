@@ -337,11 +337,6 @@ def answered(asked, judged):
     return found
 
 
-def checkout(source, base):
-    subprocess.run(["git", "-C", str(source), "checkout", "--quiet",
-                    "--force", "--recurse-submodules", base], check=True)
-
-
 def grade_edit(case, answer, source):
     """Whether an answer is right. It raises when nothing could tell, since
     Docker or the machine failed."""
@@ -566,7 +561,7 @@ def grade(arguments):
                 continue                       # no answer: no result
             case, source = tasks[name], Path(arguments.source)
             try:
-                checkout(source, case["base"])
+                eval_edits.checkout(source, case["base"])
                 passed = grade_edit(case, answer, source)
             except (RuntimeError, OSError, subprocess.SubprocessError):
                 # Docker or git failed: no result for this one, and the

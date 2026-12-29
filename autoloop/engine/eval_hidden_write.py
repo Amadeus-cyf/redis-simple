@@ -301,7 +301,7 @@ def tells(case, source):
     """Whether the task's grader refuses the broken files, if there are any,
     and accepts the good ones. A plant that keeps CMake from configuring
     does not count as refused: no check ran."""
-    hidden.checkout(source, case["base"])
+    eval_edits.checkout(source, case["base"])
     if case["plant"]:
         return eval_edits.tells(case, source)
     return eval_edits.replies(case, eval_edits.original(case),

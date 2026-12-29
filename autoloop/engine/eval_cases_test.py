@@ -70,6 +70,21 @@ class Folder(unittest.TestCase):
         (folder / "task.json").write_text(json.dumps(content))
         (folder / "change.diff").write_text(diff)
 
+    def candidate(self, name, kind, number, diff="the real change\n",
+                  **fields):
+        folder = self.root / "candidates" / cases.AGENTS[
+            cases.GROUPS[kind]] / name
+        folder.mkdir(parents=True)
+        (folder / "candidate.json").write_text(json.dumps(
+            task(kind, number, **fields)))
+        (folder / "change.diff").write_text(diff)
+
+    def vet(self, new):
+        with patch.object(write, "vet") as form:
+            cases.main(["vet", "--from", str(self.root / "candidates"),
+                        "--new", str(new), "--source", "x"])
+        return form
+
     def outputs(self):
         text = self.output.read_text() if self.output.exists() else ""
         return dict(re.findall(r"(\w+)<<(?:EOF_\w+)\n(.*?)\nEOF_", text,
@@ -83,9 +98,10 @@ class FindTest(Folder):
         self.git("init", "--quiet", "-b", "main", str(self.repo),
                  cwd=self.root)
         self.commit("Start", a="1\n" * 20)
-        changed = patch.object(cases, "ROOT", self.repo)
-        changed.start()
-        self.addCleanup(changed.stop)
+        for changed in (patch.object(cases, "ROOT", self.repo),
+                        patch.object(cases.eval_edits, "HERE", self.repo)):
+            changed.start()
+            self.addCleanup(changed.stop)
 
     def git(self, *arguments, cwd=None):
         return subprocess.run(
@@ -187,15 +203,20 @@ class FindTest(Folder):
     REPAIRED = "one\ntwo is right\nthree\n"
 
     def repairs(self, *severities, answer="fixed in {}", path="x.py",
-                checked="verified", after=None):
+                checked="verified", after=None, renamed=False):
         """What repair() makes of a pull request whose points were
-        repaired in one commit, that changed `path` and its test."""
+        repaired in one commit, that changed `path` and its test. Another
+        may then change or rename the file."""
         self.git("switch", "--quiet", "-C", "feature", "main")
         self.commit("Add x", **{path: "one\ntwo is wrong\nthree\n"})
         head = self.commit("Repair", x_test__py="tested\n",
                            **{path: self.REPAIRED})
         if after:
             self.commit("More", **{path: after})
+        if renamed:
+            self.git("mv", path, "renamed.py")
+            self.commit("Rename x")
+        commits = self.git("rev-list", "main..feature").split()
         self.git("switch", "--quiet", "main")
         self.git("merge", "--quiet", "--squash", "feature")
         merge = self.commit("Add x (#5)")
@@ -210,8 +231,9 @@ class FindTest(Folder):
             events=[{"kind": "round", "points": points, "checked": {}},
                     {"kind": "lgtm", "points": [], "checked": {
                         point["label"]: checked for point in points}}],
-            fix=lambda index: {"answers": answers}, full_sha=lambda short:
-            self.git("rev-parse", short))
+            fix=lambda index: {"answers": answers}, commits=commits,
+            full_sha=lambda short: next((
+                sha for sha in commits if sha.startswith(short)), short))
         found = cases.repair({"merge_commit_sha": merge}, loop, {
             "pull": {"head": {"sha": self.git("rev-parse", "feature")}},
             "review_comments": [{"id": number, "path": path,
@@ -219,13 +241,14 @@ class FindTest(Folder):
                                 for number in range(1, len(points) + 1)]})
         return found, merge, head
 
-    def taken_back(self, case, before, after):
+    def taken_back(self, case, path, before, after):
         """A task of the case is real with this plant, and not with one of
         something that the pull request never did."""
-        for text, wanted in ((before, True), ("never there", False)):
+        for text, wanted in ((after, True), ("never there\n" * 9, False)):
             self.assertIs(cases.real("fix", "x", {
-                "source": case, "plant": [
-                    {"path": "x", "before": text, "after": after}]}), wanted)
+                "source": case, "base": case["base"], "plant": [
+                    {"path": path, "before": before, "after": text}]}),
+                          wanted)
 
     def test_a_point_that_was_repaired(self):
         (case, evidence), merge, head = self.repairs("should-fix", "must-fix")
@@ -233,7 +256,7 @@ class FindTest(Folder):
                          (merge, head, "must-fix"))
         self.assertIn("+two is right", case["diff"])
         self.assertNotIn("tested", case["diff"])
-        self.taken_back(case, "two is right", "two is wrong")
+        self.taken_back(case, "x.py", "two is right", "two is wrong")
         for part in ("Point 2", "fixed in", "+tested"):
             self.assertIn(part, evidence)
         self.assertNotIn("Point 1", evidence)
@@ -244,7 +267,12 @@ class FindTest(Folder):
                 ("must-fix", {"checked": "accepted"}),
                 ("must-fix", {"path": "notes.md"}),
                 ("must-fix", {"path": "y_test.py"}),
-                ("must-fix", {"after": "all of it is new\n"}))):
+                ("must-fix", {"after": "all of it is new\n"}),
+                # Indented again: no plant could take the repair out.
+                ("must-fix", {"after": "one\n  two is right\nthree\n"}),
+                # git knows neither the file nor the commit.
+                ("must-fix", {"renamed": True}),
+                ("must-fix", {"answer": "fixed in abcdef1"}))):
             if number:                      # a repository of its own
                 FindTest.setUp(self)
             self.assertIsNone(self.repairs(severity, **wrong)[0], wrong)
@@ -263,9 +291,78 @@ class FindTest(Folder):
         self.assertEqual((case["kind"], case["base"]), ("feature", added))
         self.assertIn('+    ReadCommand("HSCAN", c)', case["diff"])
         self.assertNotIn("case", case["diff"])
-        self.taken_back(case, '    ReadCommand("HSCAN", c),\n', "")
+        self.taken_back(case, name.replace("__", "/"),
+                        '    ReadCommand("HSCAN", c),\n', "")
         self.assertIn("It added HSCAN.", evidence)
         self.assertIn("+case", evidence)
+
+    def test_a_command_whose_name_is_on_the_next_line(self):
+        name = "server__commands__command.cpp"
+        old = ('    ReadCommand("GET", a),\n    Immediately(ReadCommand("EXEC",'
+               ' b)),\n')
+        self.commit("Start commands (#1)", **{name: old})
+        self.commit("Wrap (#2)", **{name: old.replace(
+            '("EXEC"', '(\n        "EXEC"')})
+        self.commit("Add DISCARD (#3)", **{
+            name: old + '    Immediately(ReadCommand(\n        "DISCARD", c'
+                        ')),\n'})
+        found = cases.features(SINCE)
+        self.assertEqual(set(found), {1, 3})
+        self.assertIn("It added DISCARD.", found[3][1])
+
+    def test_a_plant_undoes_what_was_really_done(self):
+        same = "    a()\n    b()\n    if c:\n        return 1\n"
+        good = ("def f():\n    is_right()\n    is_even()\n    is_new()\n" +
+                same)
+        before = self.commit("Add x", z="if a:\n    b()\n    c()\n",
+                             x="def f():\n    was_wrong()\n    was_odd()\n" +
+                             same, y=good)
+        base = self.commit("Repair (#5)", x=good, z="if a:\n    b()\nc()\n")
+        diff = cases.diff_of(before, base)
+        right = "is_right()", "was_wrong()"
+
+        def plant(*edits, path="x"):
+            return [{"path": path, "before": good, "after": bad}
+                    for good, bad in edits]
+        for wanted, planted in (
+                (True, plant(right)), (True, plant(("    is_new()\n", ""))),
+                (True, plant(("is_right()\n    is_even()\n    is_new()",
+                              "was_wrong()\n    was_odd()"))),
+                (False, plant(("is_right", "never_there"))),
+                (False, plant(("a()", "was_wrong()"))),
+                # One line in five may join the others.
+                (True, plant(("is_right()\n    is_even()\n    is_new()",
+                              "was_wrong()\n    joined()"))),
+                (False, plant(("is_right()\n    is_even()",
+                               "was_wrong()\n    joined()"))),
+                # Order, indentation and the file count.
+                (False, plant(("is_right()\n    is_even()",
+                               "was_odd()\n    was_wrong()"))),
+                (False, plant(right, ("a()\n    b()", "b()\n    a()"))),
+                (False, plant(right, ("        return 1", "    return 1"))),
+                (False, plant(("    is_right()", "        was_wrong()"))),
+                (False, plant(right, path="y")),
+                (True, plant(("\nc()", "\n    c()"), path="z"))):
+            self.assertIs(cases.undoes({"base": base, "plant": planted}, diff),
+                          wanted, planted)
+
+        new = self.root / "new"
+        for number, planted in enumerate((
+                plant(right), plant(("is_right", "mine")), "none", [{}],
+                plant(("not there", "was_wrong()")),
+                plant(right, path="no/file")), 1):
+            self.candidate(f"real-{number}-repair", "repair", number, diff,
+                           base=base)
+            self.put_edit(new / "fix", f"real-{number}-repair", task(
+                "repair", 88, base="c" * 40, about="Mine", plant=planted))
+        self.put_edit(new / "fix", "real-9-repair", task("repair", 9))
+        self.assertEqual(self.vet(new).call_args.args[0].source, "x")
+        self.assertEqual([path.name for path in (new / "fix").iterdir()],
+                         ["real-1-repair.json"])
+        kept = json.loads((new / "fix/real-1-repair.json").read_text())
+        self.assertEqual((kept["base"], kept["source"]["pr"], kept["about"]),
+                         (base, 1, "Mine"))
+        self.assertEqual(self.outputs()["agents"], '["fix"]')
 
     def choose(self, pulls, later=(), rounds=None, requests=0, **more):
         """{pull request: kind} of what a run takes. `later` are the ones
@@ -300,7 +397,8 @@ class FindTest(Folder):
                              create=True), \
                 patch.object(cases, "clean",
                              side_effect=lambda *_: case("clean")), \
-                patch.object(cases, "change", return_value="diff"):
+                patch.object(cases, "change",
+                             return_value="diff") as self.compared:
             found = [(pull["number"], found["kind"]) for pull, found, _ in
                      cases.candidates(
                          SimpleNamespace(requests=requests), SINCE, NOW)]
@@ -323,6 +421,8 @@ class FindTest(Folder):
                 (4, "missed"), (4, "repair"), (6, "feature")])
         # Last week's run has looked at the repairs of an older one.
         self.assertEqual(self.choose({2: 8}, repaired=(2,)), [(2, "clean")])
+        self.choose({2: 1}, repaired=(2,), features=(2,))
+        self.compared.assert_not_called()       # each has its own diff
 
     def test_no_more_than_there_is_room_for(self):
         many = {number: 1 for number in range(1, 40, 2)} | {
@@ -455,14 +555,6 @@ class DueTest(unittest.TestCase):
 
 
 class AnswersTest(Folder):
-    def candidate(self, name, kind, number, diff="the real change\n"):
-        folder = self.root / "candidates" / cases.AGENTS[
-            cases.GROUPS[kind]] / name
-        folder.mkdir(parents=True)
-        (folder / "candidate.json").write_text(json.dumps(
-            task(kind, number)))
-        (folder / "change.diff").write_text(diff)
-
     def test_only_the_answer_is_the_agents(self):
         new = self.root / "new"
         for name, kind in (("real-1", "caught"), ("real-2", "clean"),
@@ -494,44 +586,6 @@ class AnswersTest(Folder):
         self.assertEqual([path.name for path in self.tasks.iterdir()],
                          ["real-8"])
         self.assertEqual(self.outputs()["agents"], '["review"]')
-
-    def vet(self, new):
-        with patch.object(write, "vet") as form:
-            cases.main(["vet", "--from", str(self.root / "candidates"),
-                        "--new", str(new), "--source", "x"])
-        return form
-
-    def test_a_plant_undoes_what_was_really_done(self):
-        diff = ("--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n same\n-was wrong\n"
-                "-was odd\n+is right\n+is even\n+is new\n")
-        for before, after, wanted in (
-                ("is right", "was wrong", True),
-                ("same\n  is right\n", "same\n  was wrong\n", True),
-                ("is new\n", "", True),
-                ("is right", "never there", False),
-                ("same", "was wrong", False), ("same", "same", False),
-                ("is right\nis even\nis new", "was wrong\njoined", True),
-                ("is right\nis even", "was wrong\njoined", False)):
-            self.assertIs(cases.undoes(
-                [{"path": "x", "before": before, "after": after}], diff),
-                          wanted, (before, after))
-
-        new = self.root / "new"
-        plant = [{"path": "x", "before": "is right", "after": "was wrong"}]
-        for number, planted in ((1, plant), (2, [dict(plant[0],
-                                                      after="mine")]),
-                                (3, "none"), (4, [{}])):
-            self.candidate(f"real-{number}-repair", "repair", number, diff)
-            self.put_edit(new / "fix", f"real-{number}-repair", task(
-                "repair", 88, base="c" * 40, about="Mine", plant=planted))
-        self.put_edit(new / "fix", "real-9-repair", task("repair", 9))
-        self.assertEqual(self.vet(new).call_args.args[0].source, "x")
-        self.assertEqual([path.name for path in (new / "fix").iterdir()],
-                         ["real-1-repair.json"])
-        kept = json.loads((new / "fix/real-1-repair.json").read_text())
-        self.assertEqual((kept["base"], kept["source"]["pr"], kept["about"]),
-                         ("a" * 40, 1, "Mine"))
-        self.assertEqual(self.outputs()["agents"], '["fix"]')
 
     def keep(self, *kinds, right=True, later=None):
         """The outcome with a proven case of each kind, numbered from 201.
@@ -657,14 +711,13 @@ class RealTasksTest(unittest.TestCase):
         """The review agent cannot run git: it relies on this in CI."""
         for (agent, name), one in cases.real_tasks().items():
             with self.subTest(name):
-                before = one["source"].get("before", one["base"])
-                there = [subprocess.run(
-                    ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
-                    cwd=ROOT, capture_output=True, check=False).returncode
-                    for commit in (before, one["source"]["head"])]
-                if any(there) and os.environ.get("CI") != "true":
+                source = one["source"]
+                there = all(map(cases.there, {
+                    one["base"], source.get("before", one["base"]),
+                    source["head"]}))
+                if not there and os.environ.get("CI") != "true":
                     self.skipTest("a commit is not in this clone")
-                self.assertEqual(there, [0, 0], "CI fetches both commits")
+                self.assertTrue(there, "CI fetches each commit")
                 self.assertTrue(cases.real(agent, name, one),
                                 "it is not what the pull request did")
 
@@ -729,8 +782,8 @@ class RulesTest(unittest.TestCase):
                      "The grader is fair", "`plant` puts back",
                      "do not do its work of proving again"):
             self.assertIn(part, section)
-        self.assertIn("Never edit `change.diff`, `base`, `truth` or "
-                      "`source`", " ".join(
+        self.assertIn("Never edit `change.diff`, `plant`, `base`, `truth` "
+                      "or `source`", " ".join(
                           (ROOT / ".claude/agents/auto-fix.md"
                            ).read_text().split()))
 

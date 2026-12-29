@@ -281,6 +281,11 @@ def replies(case, files, source):
                            stderr=subprocess.DEVNULL)
 
 
+def checkout(source, base):
+    subprocess.run(["git", "-C", str(source), "checkout", "--quiet",
+                    "--force", "--recurse-submodules", base], check=True)
+
+
 def scripts_of(tree):
     """Where a checkout has the engine's scripts: older commits have them in
     another folder."""
@@ -444,12 +449,31 @@ def results(rows, folder, refused=None):
     return eval_tasks.outcomes(found, refused or {})
 
 
+def unit_passes_here(unit, source):
+    """unit_passes() on the scripts in `source`, without a container. A test
+    that hangs does not pass."""
+    test = scripts_of(source) / "hidden_test.py"
+    test.write_text(unit["test"])
+    try:
+        return subprocess.run(
+            [sys.executable, "-m", "unittest", f"hidden_test.{unit['run']}"],
+            cwd=test.parent, timeout=UNIT_SECONDS, check=False,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            ).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+    finally:
+        test.unlink()
+
+
 def verify(case, source):
     """Whether the checks tell the broken files from the good ones, on a
-    server built here from `source`, a checkout at the task's base. Only
-    for tasks you wrote: it runs their code without a container."""
+    server built here in `source`, a clone in which the task's base is
+    checked out first: real tasks have one each. Only for tasks you wrote:
+    it runs their code without a container."""
     if case.get("exact"):
         return True
+    checkout(source, case["base"])
     states = {"broken": planted(case)} if case["plant"] else {}
     states["good"] = original(case)
     passed = {}
@@ -459,13 +483,8 @@ def verify(case, source):
             if (source / path).read_text() != content:
                 (source / path).write_text(content)
         if case.get("unit"):
-            test = scripts_of(source) / "hidden_test.py"
-            test.write_text(case["unit"]["test"])
-            passed[name] = matches(case, files) and not subprocess.run(
-                [sys.executable, "-B", "-m", "unittest",
-                 f"hidden_test.{case['unit']['run']}"], cwd=test.parent,
-                timeout=UNIT_SECONDS, check=False).returncode
-            test.unlink()
+            passed[name] = matches(case, files) and unit_passes_here(
+                case["unit"], source)
             continue
         try:
             eval_commands.check(eval_build.again(source), case["checks"])
@@ -508,6 +527,12 @@ def main():
     elif args.action == "schema":
         print(json.dumps(SCHEMA, separators=(",", ":")))
     elif args.action == "verify":
+        # It checks out and edits files there, which would lose yours.
+        top = [subprocess.check_output(
+            ["git", "-C", where, "rev-parse", "--show-toplevel"])
+            for where in (args.source or HERE, HERE)]
+        if top[0] == top[1]:
+            parser.error("--source needs a clone of its own")
         wrong = [name for name in ([args.task] if args.task else names())
                  if not verify(task(name), args.source)]
         print("\n".join(f"{name}: its checks do not tell broken from good"

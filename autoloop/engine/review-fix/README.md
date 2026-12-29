@@ -176,7 +176,7 @@ See [retries and alerts](../../operations.md#recovery-and-alerts) for the
 
 ```mermaid
 flowchart LR
-  F["Scripts find: missed, caught, clean"] --> W["An agent writes the answers"]
+  F["Scripts find: missed, caught, clean, repair, feature"] --> W["An agent writes the answers"]
   W --> D["Another tries to prove them wrong"]
   D --> P["Pull request on cases/"]
   P --> R["Review agent, by its rules for cases"]

@@ -58,6 +58,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import coordinator
@@ -106,18 +107,26 @@ EVIDENCE = 60_000                           # characters of a later correction
 BRANCH = "cases/"                           # as real-cases.yml names them
 FOUND = "candidates"                        # the artifact of a run that began
 # A plant only undoes the real change: this share of the lines that it
-# changes. The rest joins what is around them.
+# changes. The rest joins what is around them. auto-review.md tells the
+# reviewer that CI lets the rest through.
 REAL = 0.8
 CODE = re.compile(r"(?!.*test)(server/.*\.(cpp|h)|.*\.py)$", re.IGNORECASE)
 TESTS = ":(icase,exclude)*test*"
 FIXED_IN = re.compile(r"\bfixed in ([0-9a-f]{7,40})\b")
-COMMAND = re.compile(r'(?:Command\(|^\s*\{)\s*"([A-Z]{2,})"')
+# clang-format may put the name on the line after.
+COMMAND = re.compile(r'(?:Command\(|^\s*\{)\s*"([A-Z]{2,})"', re.MULTILINE)
 
 
 def git(*arguments):
     return subprocess.run(["git", *arguments], cwd=ROOT, check=True,
                           capture_output=True).stdout.decode(
                               errors="replace")
+
+
+def there(name):
+    """Whether this clone has a commit, or a file at one."""
+    return subprocess.run(["git", "cat-file", "-e", name], cwd=ROOT,
+                          capture_output=True, check=False).returncode == 0
 
 
 def merged(rest, since):
@@ -244,10 +253,32 @@ def clean(pull, loop):
         "corrected it since.")
 
 
-def lines(diff, sign):
-    """The lines that a diff adds or removes, without their indent."""
-    return {line[1:].strip() for line in diff.split("\n")
-            if line[:1] == sign and line[:4] not in ("+++ ", "--- ")} - {""}
+def sides(diff):
+    """{(file, "+" or "-"): the lines that a diff adds or removes there}, in
+    order and with their indentation, without the blank ones."""
+    found = {}
+    for part in re.split(r"^diff --git ", diff, flags=re.MULTILINE)[1:]:
+        head, *hunks = re.split(r"^(?=@@ )", part, flags=re.MULTILINE)
+        names = dict(re.findall(r"^(---|\+\+\+) (?:[ab]/)?(.*?)\t?$", head,
+                                re.MULTILINE))
+        name = names.get("+++")
+        if name == "/dev/null":
+            name = names["---"]
+        for line in "".join(hunks).split("\n"):
+            if line[:1] in ("+", "-") and line[1:].strip():
+                found.setdefault((name, line[0]), []).append(line[1:])
+    return found
+
+
+def common(some, others):
+    """How many of some lines are among others in the same order."""
+    row = [0] * (len(others) + 1)
+    for one in some:
+        above, row = row, [0]
+        for index, other in enumerate(others):
+            row.append(above[index] + 1 if one == other else
+                       max(above[index + 1], row[index]))
+    return row[-1]
 
 
 def work(kind, before, head):
@@ -255,10 +286,6 @@ def work(kind, before, head):
     this back."""
     return git("diff", "--no-color", "--no-ext-diff", before, head, "--",
                *(("server",) if kind == "feature" else ()), TESTS)
-
-
-def share(some, all_of_them):
-    return len(some & all_of_them) / len(some) if some else 1
 
 
 def repair(pull, loop, data):
@@ -280,14 +307,17 @@ def repair(pull, loop, data):
         commit = FIXED_IN.search(answer)
         if not commit:
             continue
-        head, main = loop.full_sha(commit[1]), pull["merge_commit_sha"]
+        path, main = comment["path"], pull["merge_commit_sha"]
+        head = loop.full_sha(commit[1])
         git("fetch", "--quiet", "origin", data["pull"]["head"]["sha"])
+        # A force-push took the commit off the branch, or a later commit
+        # renamed or deleted the file.
+        if head not in loop.commits or not there(f"{main}:{path}"):
+            continue
         before = git("rev-parse", f"{head}^").strip()
-        here = git("diff", "--no-color", f"{head}^", head, "--",
-                   comment["path"])
-        if not lines(here, "+") or share(lines(here, "+"), {
-                line.strip() for line in git(
-                    "show", f"{main}:{comment['path']}").split("\n")}) < REAL:
+        fixed = sides(diff_of(before, head)).get((path, "+"), [])
+        if not fixed or common(fixed, git("show", f"{main}:{path}").split(
+                "\n")) < REAL * len(fixed):
             continue                    # a later commit changed it again
         tests = git("diff", "--no-color", f"{head}^", head, "--",
                     ":(icase)*test*")
@@ -295,7 +325,7 @@ def repair(pull, loop, data):
                 "head": head, "diff": work("repair", before, head),
                 "severity": point["severity"]}, (
             f"A review found this ({point['severity']}), at "
-            f"{comment['path']}:\n\n{comment['body']}\n\nThe answer:\n\n"
+            f"{path}:\n\n{comment['body']}\n\nThe answer:\n\n"
             f"{answer}\n\nThe tests of the repair:\n\n{tests[:EVIDENCE]}")
     return None
 
@@ -303,11 +333,10 @@ def repair(pull, loop, data):
 def commands(commit):
     """The names of the commands that the server had at a commit."""
     found = subprocess.run(
-        ["git", "grep", "-h", "-E", r'(Command\(|\{) *"[A-Z]+"', commit, "--",
-         "server/commands", TESTS], cwd=ROOT, check=False,
+        ["git", "grep", "-h", "-A1", "-E", r'(Command\(|\{) *("[A-Z]+"|$)',
+         commit, "--", "server/commands", TESTS], cwd=ROOT, check=False,
         capture_output=True, text=True).stdout
-    return {name for line in found.split("\n")
-            for name in COMMAND.findall(line)}
+    return set(COMMAND.findall(found))
 
 
 def features(since):
@@ -365,13 +394,13 @@ def name_of(number, kind):
 def real(agent, name, task):
     """Whether a real task still is its pull request's: a review task's
     change.diff is its change, and an edit task's plant takes back what it
-    did."""
+    did (undoes)."""
     source = task["source"]
     if agent == "review":
         return (HOMES[agent] / name / "change.diff").read_bytes() == diff_of(
             task["base"], source["head"]).encode()
-    return undoes(task["plant"], work(source["kind"], source["before"],
-                                      source["head"]))
+    return undoes(task, work(source["kind"], source["before"],
+                             source["head"]))
 
 
 def standing(later):
@@ -450,9 +479,11 @@ def candidates(rest, since, now):
     for pull, case, evidence in filter(None, itertools.chain(
             *itertools.zip_longest(*found.values()))):
         one = GROUPS[case["kind"]]
-        case.setdefault("diff", change(case["base"], case["head"])
-                        if room[one] else None)
-        if room[one] and case["diff"]:
+        if not room[one]:
+            continue
+        if "diff" not in case:
+            case["diff"] = change(case["base"], case["head"])
+        if case["diff"]:
             room[one] -= 1
             kept.append((pull, case, evidence))
     return kept
@@ -521,10 +552,11 @@ about two minutes. Finish one task before you start the next: a usage limit
 can stop you at any time, and only finished tasks count then.
 """
 PLANTED = """\
-- **Only what was there.** The lines that a `before` holds and its `after`
-  does not are ones that `change.diff` added, and the new ones in an `after`
-  are ones that it removed. A script checks this. Take only what this one
-  %s, and what is of no use without it.
+- **Only what was there.** The lines that `plant` takes out of a file are
+  ones that `change.diff` added to that file, and those it puts in are ones
+  that it removed there, in the same order and with the same indentation. A
+  script checks this. Take only what this one %s, and what is
+  of no use without it.
 - **The brief does not say how.** It says what is wrong or missing, and what
   is right instead where that is not plain.
 - **The grader asks for behavior only**, so that it accepts every right
@@ -579,17 +611,30 @@ def brief(arguments):
     hidden.output("model", models.live(str(ROOT)))
 
 
-def undoes(plant, diff):
-    """Whether a plant puts back what a change took out and takes out what
-    it added, but for a few lines that join them (REAL)."""
-    out, into = set(), set()
-    for edit in plant:
-        before, after = ({line.strip() for line in edit[key].split("\n")} -
-                         {""} for key in ("before", "after"))
-        out |= before - after
-        into |= after - before
-    real = len(out & lines(diff, "+")) + len(into & lines(diff, "-"))
-    return bool(out | into) and real >= REAL * (len(out) + len(into))
+def undoes(task, diff):
+    """Whether an edit task's plant only takes back what a change did: in
+    each file it takes out lines that the change added there, and puts in
+    ones that it removed there, in their order and with their indentation,
+    but for a few that join them (REAL). It does not see where in the file
+    they are."""
+    task = {"files": [], **task}
+    with tempfile.TemporaryDirectory() as folder:
+        for side, files in (("a", eval_edits.planted(task)),
+                            ("b", eval_edits.original(task))):
+            for name, text in files.items():
+                path = Path(folder) / side / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, newline="")
+        # From the broken files to the good ones, as the change went: the
+        # other way round, git may show other lines as the ones that moved.
+        # It exits with 1 when the files differ.
+        planted = sides(subprocess.run(
+            ["git", "diff", "--no-index", "--no-color", "--no-ext-diff",
+             "--no-prefix", "a", "b"], cwd=folder, check=False,
+            capture_output=True).stdout.decode())
+    real, count = sides(diff), sum(map(len, planted.values()))
+    return count > 0 and REAL * count <= sum(
+        common(some, real.get(where, [])) for where, some in planted.items())
 
 
 def restored(agent, path, candidate):
@@ -600,7 +645,7 @@ def restored(agent, path, candidate):
     task = hidden.read(file)
     if not known or not isinstance(task, dict):
         return "not a candidate, or no task"
-    diff = (candidate / "change.diff").read_text()
+    task.update(base=known["base"], source=known["source"])
     if agent == "review":
         if task.get("truth") != known["truth"]:
             return "another answer than its own"
@@ -609,11 +654,11 @@ def restored(agent, path, candidate):
         shutil.copyfile(candidate / "change.diff", path / "change.diff")
     else:
         try:
-            if not undoes(task["plant"], diff):
+            if not undoes(task, (candidate / "change.diff").read_text()):
                 return "it plants what was never there"
-        except (AttributeError, KeyError, TypeError):   # a model wrote it
-            return "its plant cannot be read"
-    task.update(base=known["base"], source=known["source"])
+        except (AttributeError, KeyError, TypeError, ValueError,
+                subprocess.CalledProcessError):     # a model wrote it
+            return "its plant does not apply"
     file.write_text(json.dumps(task, indent=1, ensure_ascii=False) + "\n")
     return ""
 
