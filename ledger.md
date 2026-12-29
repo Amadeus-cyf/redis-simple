@@ -747,3 +747,6 @@
 - 2026-12-30 · #293 · opened_key counts an improve-own/ PR however the run ended: refused, failure and cancelled all became success, which ends the week's turn for ideas · should-fix
 - 2026-12-30 · #293 · auto-improve.md step 7 has no rule for good practices beyond the turn's two, nor for a PR that an earlier turn closed as stuck · should-fix
 - 2026-12-30 · #293 · round 1's 5 points verified in 28bd081; 16 of 16 broken lines caught by the tests; 1,218 engine and 81 redis automation tests pass · verified
+- 2026-12-30 · #293 · review round 2 answered in 772d7f8: CLAUDE.md's old ledger form, a cut-off ideas turn counted as done, ideas without room or in a PR closed as stuck lost · 3 of 3 should-fix fixed, 1,368 tests pass, 6 of 6 broken lines caught
+- 2026-12-30 · #293 · cause: a PR that a turn can open before its main one shows progress only when the report says done, or a cut-off turn counts as over · 3 endings tested (refused, failure, cancelled)
+- 2026-12-30 · #293 · cause: ledger lines are cut at their end (500 characters, 300 in the improve notes), so fixed words that a later turn looks for belong right after the link · covered by test_a_long_report_loses_no_page_that_was_read
