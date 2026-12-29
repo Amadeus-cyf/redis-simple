@@ -727,12 +727,16 @@ def attempted_finds(log):
             for name in row["attempted_finds"] if isinstance(name, str)}
 
 
-def tries(log, key, action):
+def tries(log, key, action, hint=None):
     """How many agents left the step `key` where it was, since the last one
-    that completed it."""
+    that completed it. An ordinary turn and a design's phase start from the
+    same main commit, so their keys are one: with the `hint` that asks for
+    a research step, only the runs of that work count."""
     count = 0
     for record in reversed(log):
-        if record.get("key") != key:
+        if record.get("key") != key or (
+                hint is not None and
+                owed.hint_of(record) != owed.name_of(hint)):
             continue
         # The next idea, or next week's improvement, may start from the
         # same main commit. A completed turn ends the previous one's retry
@@ -750,7 +754,7 @@ def tries(log, key, action):
 
 def plan(decision, *, kind, mode, log, now, main_sha, head=None,
          pr_branch=None, protected=(), failed=False, run_number=0,
-         ref="main", retry=None, refuse=None, weekly=None):
+         ref="main", retry=None, refuse=None, weekly=None, hint=None):
     """Whether an agent may take `decision` (next_step.py's) now, and
     which. Returns the plan: the step, its key, the agent (None for none),
     its branch, and why. A run on a branch other than main is a feature
@@ -759,7 +763,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
     released: its step's earlier tries no longer count. `refuse` is why the
     run's own inputs were refused, which holds it. `weekly` is a function
     that gives the week's quota reading (weekly_reading), called only when
-    an agent would otherwise start."""
+    an agent would otherwise start. `hint` is what asks for a research
+    step (owed.py), whose tries are counted apart (tries)."""
     action = decision.get("action") or "none"
     pr = decision.get("pr")
     if ref != "main" and kind != "smoke" and mode == "live":
@@ -814,7 +819,7 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     "owner reviews it before any agent takes another step",
                     needs_owner=True)
     history = since_retry(log, pr, retry)
-    stalled = tries(history, result["key"], action)
+    stalled = tries(history, result["key"], action, hint)
     if stalled >= STEP_ATTEMPTS:
         return hold(f"{stalled} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
@@ -2185,14 +2190,15 @@ def first_that_starts(turns, decisions, everything, log, now, main):
     whether next_step.py failed, why the improvement among them waits or
     starts, or ""). One that waits, or that STEP_ATTEMPTS agents left where
     it was, holds up no other: the next run finds it again. When none can
-    start, it is the most urgent one, with the reason of each. What holds
+    start, it is the first that agents left, which plan() hands to the
+    owner, or else the most urgent one, with the reason of each. What holds
     back every agent, such as the quota, is plan()'s to say."""
-    waits, first, improve_why = {}, None, ""
+    waits, first, left, improve_why = {}, None, None, ""
     for hint in turns:
         steps, failed = research_steps(hint, decisions, everything, log, now)
         step = steps[0]
         stalled = tries(log, step_key(step["action"], step.get("pr"), main),
-                        step["action"])
+                        step["action"], hint)
         why = (f"{stalled} agents left it where it was"
                if stalled >= STEP_ATTEMPTS else step.get("reason", ""))
         if hint == owed.IMPROVE:
@@ -2201,8 +2207,10 @@ def first_that_starts(turns, decisions, everything, log, now, main):
                       stalled < STEP_ATTEMPTS):
             return hint, steps, failed, improve_why
         first = first or (hint, step)
+        if stalled >= STEP_ATTEMPTS:
+            left = left or (hint, step)
         waits.setdefault(why, []).append(hint or "a turn")
-    hint, step = first
+    hint, step = left or first
     return hint, [dict(step, reason="; ".join(
         f"{', '.join(names)}: {why}" for why, names in waits.items()))
         ], False, improve_why
@@ -2368,7 +2376,8 @@ def command_decide(arguments, now=None):
                   main_sha=current_main, head=head, pr_branch=branch,
                   protected=protected, failed=failed,
                   run_number=env["run_number"], ref=env["ref"],
-                  retry=retry, refuse=refuse, weekly=weekly)
+                  retry=retry, refuse=refuse, weekly=weekly,
+                  hint=env["hint"] if research else None)
     paused = paused or bool(result.get("paused"))
     # A paused agent cannot use slot one, the only slot that dispatches
     # benchmarks. Consider the other due steps with all normal checks.

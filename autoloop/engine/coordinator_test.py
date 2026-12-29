@@ -3172,6 +3172,89 @@ class OwedTest(unittest.TestCase):
                          (None, True))
         self.assertIn("3 agents left this step where it was", plan_["why"])
 
+    def test_one_that_three_agents_left_is_reported_behind_one_that_waits(
+            self):
+        # The improvement is the more urgent, and its pull request of last
+        # week is still open.
+        self.cmd.improve.return_value = (None, "#240 is still open")
+        lost = self.line(self.wake(log=[]), "failure")
+        self.assertEqual((lost["action"], lost["asked"]), ("implement", ""))
+        # One since the turn became due, so the turn is still owed.
+        days = [dict(lost, time=(MONDAY_1500 - datetime.timedelta(
+            days=number)).isoformat()) for number in (3, 2, 1)]
+        plan_ = self.wake(log=days)
+        self.assertEqual((plan_["agent"], plan_["action"]),
+                         (None, "implement"))
+        self.assertEqual((plan_["needs_owner"], plan_["notify"]),
+                         (True, True))
+        self.assertIn("3 agents left this step where it was", plan_["why"])
+        self.assertEqual(plan_["reason"],
+                         "improve: #240 is still open; a turn: 3 agents left "
+                         "it where it was")
+        # The log says so too, and what the step was asked for.
+        line = self.line(plan_, "none")
+        self.assertEqual((line["needs_owner"], line["asked"]), (True, ""))
+        self.assertNotIn("research_wait", line)
+        # With two such steps, it is the more urgent one.
+        self.cmd.improve.return_value = (IMPROVE, IMPROVE["reason"])
+        coordinator.owed.requests.return_value = ["improve"]
+        improvements = [dict(day, asked="improve", action="improve",
+                             key=day["key"].replace("implement", "improve"))
+                        for day in days]
+        plan_ = self.wake(log=[*improvements, *days])
+        self.assertEqual((plan_["agent"], plan_["needs_owner"],
+                          plan_["hint"]), (None, True, "improve"))
+
+    def test_a_pull_request_s_tries_count_whatever_the_run_s_hint(self):
+        # Only the research loop's hints name work.
+        lines = [record(MONDAY_1500 - datetime.timedelta(days=number),
+                        loop="review", action="review", pr=175,
+                        agent="auto-review", outcome="failure",
+                        key=self.cmd.decide(REVIEW)[0]["key"])
+                 for number in (3, 2, 1)]
+        for hint in ("", "after run 5"):
+            plan_ = self.wake(REVIEW, log=lines, AUTOMATION_LOOP="review",
+                              HINT=hint)
+            self.assertEqual((plan_["agent"], plan_["needs_owner"]),
+                             (None, True))
+
+    def test_a_phase_s_failures_are_not_the_turn_s(self):
+        # Both start from main's head, so their steps have one key.
+        def lost(plan_, *days):
+            line = self.line(plan_, "failure")
+            return [dict(line, time=(MONDAY_1500 - datetime.timedelta(
+                days=number)).isoformat()) for number in days]
+        turn = lost(self.wake(log=[]), 1)
+        coordinator.design_state.return_value = self.phase
+        built = self.wake()
+        self.assertEqual((built["hint"], built["phase"]),
+                         ("design:pub-sub", "pub-sub/2"))
+        phase = lost(built, 4, 3, 2)
+        self.assertEqual(turn[0]["key"], phase[0]["key"])
+        # Three failures of the phase leave the turn its three tries.
+        for log in (phase, [*phase[1:], *turn]):
+            plan_ = self.wake(log=log)
+            self.assertEqual((plan_["agent"], plan_["hint"]),
+                             ("auto-research", ""))
+        # Also when the owner asked for the phase, so that it comes first.
+        # Another name of its design is no way around its failures.
+        coordinator.owed.requests.return_value = ["design:Pub/Sub"]
+        plan_ = self.wake(log=phase)
+        self.assertEqual((plan_["agent"], plan_["hint"]),
+                         ("auto-research", ""))
+        # The turn is done, and the phase alone is stalled.
+        held = self.wake(log=[*self.done, *phase])
+        self.assertEqual((held["agent"], held["needs_owner"]), (None, True))
+        self.assertIn("3 agents left this step where it was", held["why"])
+        # A phase that was built does not clear the turn's failures.
+        completed = dict(phase[-1], outcome="success", time=(
+            MONDAY_1500 - datetime.timedelta(hours=1)).isoformat())
+        self.assertEqual(coordinator.tries(
+            [*turn * 3, completed], completed["key"], "implement", ""), 3)
+        self.assertEqual(coordinator.tries(
+            [*phase, completed], completed["key"], "implement",
+            "design:pub/sub"), 0)
+
     def test_a_run_that_starts_nothing_says_why_for_each(self):
         coordinator.owed.requests.return_value = ["design:pub/sub"]
         self.cmd.improve.return_value = (None, "#240 is still open")

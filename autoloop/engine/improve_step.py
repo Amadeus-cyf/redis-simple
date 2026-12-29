@@ -11,10 +11,10 @@ one pull request on an improve/ branch: it fixes every cause of what went
 wrong in either loop's runs of the last WINDOW; it adopts what
 Anthropic's and OpenAI's latest agent guidance shows they lack (GUIDANCE);
 and it moves them to a newer model (models.json). Each change that needs a
-proof names the test or the evaluation task that main fails. The pull request stays a draft until
-those have run: what they do not prove is reverted (improve_evals.py,
-improve_units.py). Then the review loop reviews and fixes it like any
-pull request labeled auto-loop, the model judge grades it
+proof names the test or the evaluation task that main fails. The pull
+request stays a draft until those have run: what they do not prove is
+reverted (improve_evals.py, improve_units.py). Then the review loop reviews
+and fixes it like any pull request labeled auto-loop, the model judge grades it
 (change_judge.py), the evaluations check at the loop's LGTM that nothing
 got worse, and the owner merges it or not. When the step is not due or
 cannot start, the turn is research's.
