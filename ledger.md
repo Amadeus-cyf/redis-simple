@@ -695,3 +695,6 @@
 - 2026-12-30 · #288 · review round 1 answered in 7ab84d0 · 9 of 9 inline points and 1 of 2 body nits fixed; 44 test files pass; 20 of 20 planted breakages caught
 - 2026-12-30 · #288 · a push that touches .github/workflows/ is refused: the Claude GitHub App has no `workflows` permission, so workflow fixes go to the owner · 1 push refused, the same commit without workflow files accepted
 - 2026-12-30 · #288 · claude-code-action passes the prompt twice, as PROMPT and JSON-escaped in ALL_INPUTS, so the 128 KiB limit for one variable applies to the escaped text · limit set to 120,000 bytes; 8 reviews of 20 points at 400 characters fit, 12 do not
+- 2026-12-30 · #287 · a phase could merge agent settings by itself: neither PROTECTED nor CI_GATE had .claude/settings.json, skills or .mcp.json; now merge_phase.AGENT_FILES, in any folder · 1 should-fix fixed in 966b058
+- 2026-12-30 · #287 · a repeated section, phase or field line in a design hid a lowered Speed or target from designs.kept(), which compares one copy; a repeat is now an error of the design · 4 of 4 such copies of pub-sub.md passed before, 0 after
+- 2026-12-30 · #287 · automation tests run one process per file on 4 cores, through unittest discover: 8 of 43 test files have no unittest.main(), so running them directly runs nothing · 1,264 tests in 14 s
