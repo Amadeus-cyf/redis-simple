@@ -1106,9 +1106,11 @@ Before committing, run the relevant build and tests.
   hot helpers it inlines within a single file, which made list edits 27%
   slower; `-fopt-info-inline-missed` at link time names them. Mark such a
   helper `[[gnu::always_inline]]` (the request parser's, `SeededHash`,
-  `Listpack::DecodeEntry` and `MatchEntry`, the RDB encoder's `Length` and
-  `Raw`, the commands' `LookupTyped` and `MutableLookupTyped`), and compare
-  an LTO build with one without it when adding hot-path code. Such a
+  `DynamicBuffer::Reserve`, `Listpack::DecodeEntry` and `MatchEntry`, the
+  RDB encoder's `Length` and `Raw`, the commands' `LookupTyped` and
+  `MutableLookupTyped`), and compare an LTO build with one without it when
+  adding hot-path code or updating mimalloc, whose code shares that budget
+  (3.7.3 alone put `DynamicBuffer::Reserve` out of line). Such a
   decision can also flip with code elsewhere: the measurement builds' seed
   code alone made GCC stop inlining `LookupTyped` on arm64. The attribute
   goes on a function this repository defines, and what it inlines must not
@@ -1161,10 +1163,15 @@ Before committing, run the relevant build and tests.
   back through `MI_EXTRA_CPPDEFS`: with `MI_PAGE_META_IDX_MUL=5`, 3,000 idle
   clients kept 0.3 MiB more than under mimalloc 2, and with
   `MI_PAGE_META_SMALL_IS_ALIGNED=1` every page of 1, 2, 4, or 8 KiB blocks
-  held one block fewer (a 4 KiB value took 6.6% more memory). Keep
+  held one block fewer (a 4 KiB value took 6.6% more memory). mimalloc 3.7.3
+  made both values its defaults, except the first on Apple arm64. Keep
   `MI_PAGE_LARGE_CACHE_OFFSET` at its default: 0 saves another 0.1 to 0.3%
   of a loaded server's memory, but doubled the first-level cache misses of
-  the `list-edits` workload in callgrind's cache simulation.
+  the `list-edits` workload in callgrind's cache simulation. Since 3.7.3
+  the default also offsets the first block of 4 and 8 KiB pages, so most
+  hold one block fewer, and it costs more than that: 6.3% more memory for
+  4,095-byte values, 6.8% for 8,191-byte ones, and 6.9% for a long list,
+  whose nodes are 8 KiB, all of which 0 gives back.
   `CMakeLists.txt` also sets `MI_DEFAULT_PAGE_FULL_RETAIN=0`: mimalloc 3
   leaves two full pages of each class up to 10 KiB (more while other
   threads' frees revive them) in the queue that every search of the class
@@ -1184,9 +1191,10 @@ Before committing, run the relevant build and tests.
   page back). With `--io-threads 4`, whose threads free the replies the
   main thread allocates, a GET load of a 12,000-byte value took a server
   holding 2M keys from 397 to 772 MiB. When updating mimalloc, measure
-  idle clients and values of 4 KiB as well as the benchmark's rows, whose
-  values stop at 100 bytes, and that threaded GET load, which the
-  benchmark's memory rows, run without I/O threads, do not cover.
+  idle clients, values of 4 and 8 KiB, and a list of a million members as
+  well as the benchmark's rows, whose values stop at 100 bytes, and that
+  threaded GET load, which the benchmark's memory rows, run without I/O
+  threads, do not cover.
   mimalloc keeps its default purge delay, so a busy server reuses freed
   pages instead of returning each one with a system call (with a delay of
   0, a 64 KiB `SET` cost 3.5 times the CPU). mimalloc returns a page only

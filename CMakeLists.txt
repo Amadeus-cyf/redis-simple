@@ -164,8 +164,10 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   # mimalloc 3 keeps each page's 128-byte header in an array at the start of
   # the page's 256 MiB area, and never returns the array to the OS. Two
-  # defaults of that layout cost memory here and are set back (measured on
-  # Linux arm64 with mimalloc 3.7.1):
+  # defaults of that layout cost memory here and were set back (measured on
+  # Linux arm64 with mimalloc 3.7.1). 3.7.3 made both values its own
+  # defaults, except the first on Apple arm64, where it is still 5. Both stay
+  # set, so a release that changes a default again cannot bring its cost back:
   # - MI_PAGE_META_IDX_MUL=5 spreads neighbouring pages' headers over the
   #   array, so 3,000 clients' first read buffers touched all 512 KiB of it:
   #   idle, the clients held 3,304 KiB where mimalloc 2 held 2,960. 1 keeps
@@ -175,9 +177,16 @@ if(REDIS_SIMPLE_MIMALLOC_ALLOWED AND
   #   up to 1 KiB finds it without the array. A 64 KiB page of 4 KiB blocks
   #   then holds 15, not 16: a key with a 4,095-byte value took 4,477 bytes
   #   where mimalloc 2 took 4,198. 0 takes 4,202.
-  # mimalloc documents neither name (its MI_OPT_FREE_SMALL option, which sets
-  # the second, is marked deprecated), so a version that renames one must
-  # fail here instead of dropping the setting unnoticed.
+  # mimalloc does not document the first name, and its MI_OPT_FREE_SMALL
+  # option sets the second, so a version that renames one must fail here
+  # instead of dropping the setting unnoticed.
+  #
+  # 3.7.3 brought most of the second one's cost back another way: it starts
+  # the first block of a page of 4 or 8 KiB blocks at an offset too, so that
+  # their headers do not share one cache set (microsoft/mimalloc#1543), and
+  # most of those pages lose a block to it. Only MI_PAGE_LARGE_CACHE_OFFSET=0
+  # turns that off, with every other page's offset; CLAUDE.md has what each
+  # choice costs.
   set(REDIS_SIMPLE_MIMALLOC_LAYOUT
       "MI_PAGE_META_IDX_MUL=1;MI_PAGE_META_SMALL_IS_ALIGNED=0")
   file(READ "third_party/mimalloc/include/mimalloc/config.h"
