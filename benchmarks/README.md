@@ -144,7 +144,8 @@ benchmarks/compare_pubsub.py build/release/erukv
 benchmarks/compare_pubsub.py build/release/erukv --rows '1 MiB' --io-threads 4
 ```
 
-- Three rounds of every row take about four minutes. Run nothing else meanwhile.
+- Three rounds of every row take five to six minutes. Run nothing else
+  meanwhile.
 - It exits with 1 when a row misses its target, and at once when a message is
   missing.
 - CPU times come from Linux's `/proc`. Elsewhere those rows are not measured.

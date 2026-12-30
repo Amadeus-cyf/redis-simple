@@ -10,7 +10,7 @@ limit of their own.
 
 Exits with 1 when a row misses its target, when a client is closed where
 Redis closes none, and at once when a message is missing. Run it with nothing
-else running. Three rounds of every row take about four minutes; name some
+else running. Three rounds of every row take five to six minutes; name some
 rows to take less.
 
   benchmarks/compare_pubsub.py build/release/erukv
