@@ -903,11 +903,11 @@ Before committing, run the relevant build and tests.
   `auto-research.md` then builds one a pull request (`designs.py`), without
   another request and before the loop's own ideas. CI fails one that changes the approved list of
   phases, `Needs`, `Speed` or `## Performance` (`designs.kept`).
-  `merge_phase.py` merges one at its LGTM with every check passed (the
-  `Report` of a benchmark run that a later full pass on the same commit
-  replaced does not count), then
-  starts `main`'s CI, and nothing else merges without the owner. It leaves to
-  them a phase that changes what decides CI's result (`project.CI_GATE`: add
+  `merge_phase.py` merges one at its LGTM with every check passed (once a
+  later full benchmark run on the commit passed, an older run's jobs do not
+  count, except one, its `Report` aside, that failed at a step or ran out of
+  time), then starts `main`'s CI, and nothing else merges without the owner.
+  It leaves to them a phase that changes what decides CI's result (`project.CI_GATE`: add
   a new gate file there) or what agents load (`merge_phase.AGENT_FILES`:
   `.claude/`, `.mcp.json`), one with a point the reviewer left for them, and
   one they commented on without an LGTM after the answer. A phase that misses

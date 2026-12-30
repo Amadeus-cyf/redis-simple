@@ -32,8 +32,14 @@ def pull(branch=BRANCH, number=301, repository=HOME):
         "ref": branch, "sha": HEAD, "repo": {"full_name": repository}}}
 
 
-def check(conclusion, name="Quality / Ubuntu"):
-    return {"name": name, "conclusion": conclusion}
+def check(conclusion, name="Quality / Ubuntu", number=1):
+    return {"id": number, "name": name, "conclusion": conclusion}
+
+
+def job(conclusion, name, step=None):
+    """The job of check 9. One that no runner took has no steps."""
+    return {**check(conclusion, name, 9), "steps": [
+        {"name": step, "conclusion": conclusion}] if step else []}
 
 
 def reviewed():
@@ -71,8 +77,10 @@ class Rest:
         self.jobs = answers.get("jobs", [])
         self.notes = answers.get("notes", [])
         self.statuses = answers.get("statuses", [])
-        self.report = {"id": 40, "path": merge_phase.review_step.
-                       BENCHMARK_WORKFLOW, **answers.get("report", {})}
+        # What replaced() reads of an older benchmark run.
+        self.runs_on_head = answers.get("runs_on_head", [])
+        self.old_jobs = answers.get("old_jobs", [])
+        self.old_notes = answers.get("old_notes", [])
 
     def get_all(self, path, key=None):
         if path == f"{BASE}/pulls?state=open&base=main":
@@ -85,6 +93,13 @@ class Rest:
             return self.jobs
         if path == f"{BASE}/check-runs/7/annotations":
             return self.notes
+        if (path, key) == (f"{BASE}/actions/runs?head_sha={HEAD}",
+                           "workflow_runs"):
+            return self.runs_on_head
+        if (path, key) == (f"{BASE}/actions/runs/40/jobs", "jobs"):
+            return self.old_jobs
+        if path == f"{BASE}/check-runs/9/annotations":
+            return self.old_notes
         assert (path, key) == (f"{BASE}/commits/{HEAD}/check-runs",
                                "check_runs"), path
         return self.checks
@@ -95,10 +110,6 @@ class Rest:
                 "date": self.pushed}}}
         if path == f"{BASE}/git/ref/heads/main":
             return {"object": {"sha": MAIN}}
-        if path == f"{BASE}/actions/jobs/9":
-            return {"run_id": self.report["id"]}
-        if path == f"{BASE}/actions/runs/{self.report['id']}":
-            return self.report
         if path == f"{BASE}/commits/{HEAD}/status":
             return {"statuses": self.statuses}
         name = f"{BASE}/contents/docs/designs/pub-sub.md?ref="
@@ -134,8 +145,9 @@ class MergeTest(unittest.TestCase):
             self.addCleanup(change.stop)
 
     def why(self, branch=BRANCH, **answers):
-        return merge_phase.left_to_the_owner(
-            Rest(**answers), pull(branch), self.approved, NOW)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return merge_phase.left_to_the_owner(
+                Rest(**answers), pull(branch), self.approved, NOW)
 
     def test_a_phase_that_only_waits_for_its_merge(self):
         self.assertIsNone(self.why())
@@ -170,12 +182,19 @@ class MergeTest(unittest.TestCase):
         self.state["ci"] = {"state": "pending", "started": at(5)}
         self.assertEqual(self.why(), "CI is pending on the head")
 
-    def test_a_replaced_benchmarks_report_holds_nothing(self):
-        # #298: a run said "regression", and a later full one passed.
+    def replace(self, **run):
+        """A run that said "regression", as #298's first, and what GitHub
+        answers about it once a later full run passed."""
         self.state.update(mergeable_state="unstable",
                           benchmark={"status": "pass", "run": 50})
-        old = {**check("failure", "Report"), "id": 9,
-               "app": {"slug": "github-actions"}}
+        return {"runs_on_head": [{
+            "id": 40, "status": "completed",
+            "path": merge_phase.review_step.BENCHMARK_WORKFLOW, **run}],
+                "old_jobs": [job("failure", "Report",
+                                 merge_phase.ci_failures.VERDICT_STEP)]}
+
+    def test_a_replaced_benchmarks_report_holds_nothing(self):
+        old = self.replace()
         red = "not passed: Report"
         for answers, said in (
                 ({}, None),
@@ -184,28 +203,64 @@ class MergeTest(unittest.TestCase):
                                {"context": "y", "state": "pending"}]},
                  "not passed: x, y"),
                 # The verdict that counts is its own, or an older run's.
-                ({"report": {"id": 50}}, red), ({"report": {"id": 60}}, red),
-                # Another workflow's job may have that name.
-                ({"report": {"path": ".github/workflows/ci.yml"}}, red),
-                ({"checks": [{**old, "app": {"slug": "claude"}}]}, red),
-                ({"checks": [{**old, "conclusion": "cancelled"}]}, red),
-                ({"checks": [{**old, "name": "Fuzz"}]}, "not passed: Fuzz"),
-                ({"checks": [old, check("failure", "Fuzz")]},
+                (self.replace(id=50), red), (self.replace(id=60), red),
+                # Another workflow's job, or another app's check, may have
+                # that name.
+                (self.replace(path=".github/workflows/ci.yml"), red),
+                ({"checks": [check("failure", "Report", 8)]}, red),
+                # It is being run again.
+                (self.replace(status="in_progress"), red),
+                ({"checks": [check("failure", "Report", 9),
+                             check("failure", "Fuzz")]},
                  "not passed: Fuzz")):
-            self.assertEqual(self.why(**{"checks": [check("success"), old],
-                                         **answers}), said, answers)
+            self.assertEqual(self.why(**{
+                "checks": [check("success"), check("failure", "Report", 9)],
+                **old, **answers}), said, answers)
+        old["checks"] = [check("success"), check("failure", "Report", 9)]
         # A Linux-only pass is no full one, and lets no phase go on.
         for status in ("pass-partial", "none", "not-needed"):
             with unittest.mock.patch.object(
                     merge_phase.review_step, "decide_pr",
                     return_value=("none", WAITS, {})):
                 self.state["benchmark"] = {"status": status, "run": 50}
-                self.assertEqual(self.why(checks=[old]), red)
+                self.assertEqual(self.why(**old), red)
         # Unstable for no reason that is seen here.
         self.state["benchmark"] = {"status": "pass", "run": 50}
         self.assertEqual(self.why(), "GitHub calls it unstable")
         self.state["mergeable_state"] = "dirty"
-        self.assertIsNotNone(self.why(checks=[check("success"), old]))
+        self.assertIsNotNone(self.why(**old))
+
+    def test_which_jobs_of_a_replaced_benchmark_hold_a_phase(self):
+        name = "Measure (macOS arm64, memory)"
+        held = f"not passed: {name}"
+        late = [{"message": "The job has exceeded the maximum execution time "
+                 "of 1h30m0s"}]
+        for old, notes, said in (
+                # No runner took it, or its run was cancelled.
+                (job("failure", name), [], None),
+                (job("cancelled", name), [], None),
+                (job("cancelled", name, "Measure"), [], None),
+                # The server may have crashed or hung.
+                (job("failure", name, "Measure"), [], held),
+                (job("cancelled", name, "Measure"), late, held),
+                # The Report runs no server.
+                (job("cancelled", "Report"), [], None),
+                (job("failure", "Report", "Judge the runs"), [], None),
+                # No job, and a later run's may be listed with this one's.
+                (job("failure", "Benchmark verdict"), [],
+                 "not passed: Benchmark verdict")):
+            self.assertEqual(self.why(**{
+                **self.replace(), "old_jobs": [old], "old_notes": notes,
+                "checks": [check("success"), check(
+                    old["conclusion"], old["name"], 9)]}), said, old)
+
+    def test_the_log_names_the_replaced_run(self):
+        calls, said = self.run_it(**self.replace(), checks=[
+            check("success"), check("failure", "Report", 9)])
+        self.assertIn(f"{BASE}/pulls/301/merge", calls[0])
+        self.assertIn("#301: benchmark run 40's red checks do not count: run "
+                      "50 passed later on the same commit\n", said)
+        self.assertNotIn("do not count", self.run_it()[1])
 
     def test_a_phase_that_changes_what_judges_it(self):
         phase = ["server/a.cpp", "docs/designs/pub-sub.md", "CLAUDE.md"]

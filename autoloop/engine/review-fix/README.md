@@ -163,7 +163,7 @@ up to twice for the same head, and once more after the fix agent's comment
 | `unclear` | Remeasure. If a dispatched run is still unclear, investigate the rows and tolerances. |
 | `regression` | Investigate and attempt a repair, at most twice. |
 | Either of these, and the fix agent showed that the change has no slowdown | Measure the head once more. If the verdict is no better, the PR goes to the owner and the other PRs go on. |
-| `pass` from a later run, on a phase of a design whose earlier run failed | The review goes on. The earlier run's failed `Report` check stays on the commit, but does not hold [the phase's merge](../auto-research/README.md#large-features). |
+| `pass` from a later run, on a phase of a design whose earlier run failed | The review goes on. The earlier run's failed `Report`, or a job that no runner took, stays red on the commit, but does not hold [the phase's merge](../auto-research/README.md#large-features). |
 | Linux-only `no-gain` | Request a full run before acting. |
 | Full `no-gain` on the declared targets | Close with the numbers unless the earlier-head exception below applies. |
 

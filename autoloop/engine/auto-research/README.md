@@ -145,12 +145,14 @@ flowchart LR
   [the week's pace](../../operations.md#recovery-and-alerts).
 - **A phase merges by itself** once the review agent's LGTM is on its last
   commit and every check has passed ([merge_phase.py](../merge_phase.py)).
-  A benchmark's red `Report` does not hold it once a later full run on the
-  same commit passed.
   No agent takes part. The owner still merges designs, their corrections, a
   phase that changes the automation, what agents load (`.claude/`,
   `.mcp.json`) or what CI checks with, and one with a point that the
   reviewer left for them.
+- **An older benchmark run holds no phase** once a later full run on the same
+  commit passed: not its red `Report`, nor a job that no runner took. A
+  `Measure` job that failed at a step still does: the server may have
+  crashed there.
 - **To stop a phase,** close it, or keep every merge for the owner:
   `gh variable set AUTO_MERGE_PHASES --body off`.
   - A comment of the owner's before the LGTM holds a phase only until the
