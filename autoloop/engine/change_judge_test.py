@@ -76,6 +76,10 @@ class KeyTest(unittest.TestCase):
                  "previous_filename": ".claude/agents/auto-fix.md",
                  "sha": "1" * 40}
         self.assertIsNotNone(change_judge.key([moved]))
+        # But not the judge's own, which no grading shows wherever it goes.
+        self.assertIsNone(change_judge.key([dict(
+            moved, filename="notes/task.json", previous_filename=(
+                "autoloop/redis/eval/change-tasks/x/task.json"))]))
 
 
 class StartedTest(unittest.TestCase):

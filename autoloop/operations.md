@@ -316,8 +316,8 @@ the diff, expected rows and controls where available.
 - **The small set of any other PR** that changes an agent's rules, or the
   model judge's rubric ([rule_evals.py](engine/rule_evals.py)): at most two
   runs of one evaluation for a PR, and three in a day. It waits as above, and
-  the same variable stops it. The loop does not start one again that a usage
-  limit stopped, but for the rubric's: rerun its failed jobs.
+  the same variable stops it. Rerun the failed jobs of one that a usage limit
+  stopped. The rubric's has none, and the loop starts it again itself.
 - **The hidden check's tasks** are in a private repository of the owner,
   which holds no code: it calls
   [hidden-check.yml](../.github/workflows/hidden-check.yml) every six

@@ -35,7 +35,8 @@ change-eval.yml runs it two ways, always with main's script and tasks:
                   to compare) before a change to it merges: the review loop
                   starts it on some of them (rule_evals.py), the owner on
                   all. The scorecard begins with which of the two did
-                  better on how many (against).
+                  better, and on which dimensions of which changes
+                  (against).
 
   caught       an expected flag, supported, whose reason or quotes name
                one of its words.
@@ -167,6 +168,8 @@ ANSWER_SCHEMA = {
 MARKS = {"caught": "✅", "passed": "✅", "allowed": "➖",
          "unconfirmed": "❔", "unsupported": "❔", "missed": "❌",
          "false flag": "❌", "invalid": "❌"}
+# The outcomes that are right (score). None: an `ok` where a flag is allowed.
+RIGHT = ("caught", "passed", "allowed", None)
 # What `git diff --name-status` says a change did to a file, in words;
 # any other letter (M, T) is an edit.
 STATUSES = {"A": "added", "D": "deleted"}
@@ -521,6 +524,11 @@ def subject(rest, number, into, root=ROOT, repository=REPOSITORY):
         statuses[name] = STATUSES.get(status[:1], "edited")
     names = list(statuses)
     shown = [name for name in names if graded(name)]
+    own = [name for name in names if name.startswith(OWN)]
+    if not shown and own:
+        raise ChangeError(f"#{number} changes only the judge's own rules "
+                          f"({', '.join(own)}), which it does not grade: "
+                          "score a changed rubric with rubric_ref")
     if not shown:
         raise ChangeError(f"#{number} changes nothing the rubric covers "
                           f"({', '.join(SUBJECT)})")
@@ -536,7 +544,7 @@ def subject(rest, number, into, root=ROOT, repository=REPOSITORY):
             "base": base, "title": pull.get("title") or "",
             "body": pull.get("body") or "",
             "others": [name for name in names if not in_subject(name)],
-            "own": [name for name in names if name.startswith(OWN)],
+            "own": own,
             "binary": [{"path": name, "status": statuses[name]}
                        for name in shown if name in binary]}
     folder = os.path.join(into, task["name"])
@@ -671,8 +679,7 @@ def score(task, answer, change, told=()):
         result[name] = dict(entry, outcome=outcome)
     outcomes = [entry["outcome"] for entry in result.values()]
     return {"outcome": "answered", "dimensions": result,
-            "right": all(o in ("caught", "passed", "allowed", None)
-                         for o in outcomes)}
+            "right": all(o in RIGHT for o in outcomes)}
 
 
 def cell(result):
@@ -734,38 +741,56 @@ def uncounted(tasks, told):
 
 
 def against(tasks, columns):
-    """On how many known changes the candidate rubric was right more often
-    than main's, and on how many less often, in words. None without runs of
-    both. A change on which either gave no valid answer is left out."""
+    """On which dimensions of which known changes the candidate rubric was
+    right more often than main's, and on which less often, in words. Each
+    dimension counts by itself: one that main's rubric gets wrong must not
+    hide a flag that only the candidate missed. None without runs of both. A
+    change on which either gave no valid answer is left out."""
     def right(name, task):
+        """How often each dimension was right, or None."""
         results = [column.get(task["name"]) for label, column in
                    columns.items() if label.split(" #")[0] == name]
         if not results or any(result is None or result["outcome"] ==
                               "invalid" for result in results):
             return None
-        return sum(result["right"] for result in results)
+        return {dimension: sum(
+            result["dimensions"][dimension]["outcome"] in RIGHT
+            for result in results) for dimension in DIMENSIONS}
 
     if not {"candidate", "main"} <= {label.split(" #")[0]
                                      for label in columns}:
         return None
-    worse, better, same, unknown = [], [], [], []
+    worse, better, same, unknown = {}, {}, 0, []
     for task in tasks:
         ours, mains = right("candidate", task), right("main", task)
-        (unknown if None in (ours, mains) else worse if ours < mains else
-         better if ours > mains else same).append(f"`{task['name']}`")
+        if None in (ours, mains):
+            unknown.append(f"`{task['name']}`")
+            continue
+        for dimension in DIMENSIONS:
+            if ours[dimension] == mains[dimension]:
+                same += 1
+            else:
+                (worse if ours[dimension] < mains[dimension] else
+                 better).setdefault(task["name"], []).append(dimension)
 
-    def named(names):
-        return f"{len(names)}" + (f" ({', '.join(names)})" if names else "")
+    def named(found):
+        count = sum(len(dimensions) for dimensions in found.values())
+        return f"{count}" + (" (" + "; ".join(
+            f"`{name}`: {', '.join(dimensions)}"
+            for name, dimensions in found.items()) + ")" if found else "")
     verdict = ("worse" if worse and not better else
                "better" if better and not worse else
                "better on some and worse on others" if worse else
                "no different" if same else "not compared")
-    text = (f"**The changed rubric is {verdict}.** Of "
-            f"{several(len(tasks), 'known change')}, it judged "
-            f"{named(worse)} worse than main's, {named(better)} better, "
-            f"and {len(same)} the same.")
+    text = f"**The changed rubric is {verdict}.**"
+    if same or worse or better:
+        text += (f" On {several(len(tasks) - len(unknown), 'known change')}, "
+                 f"with {len(DIMENSIONS)} judgments each, it did worse than "
+                 f"main's on {named(worse)}, better on {named(better)}, and "
+                 f"the same on {same}.")
     if unknown:
-        text += f" No answer to compare on {named(unknown)}."
+        text += (f" {several(len(unknown), 'known change')} not compared, "
+                 f"without an answer from both: {', '.join(unknown)}.")
     if worse or better:
         text += (" A judgment varies from run to run: start it again with "
                  "more `attempts` before you trust one difference.")
@@ -952,7 +977,9 @@ def pull_scorecard(task, summary, paths=(), use=None):
                   "run saw listed by name."]
     # The whole commit id: the workflows `git fetch` it, which a short
     # id cannot name.
-    compared = comparisons(set(paths), task.get("head") or "")
+    # A changed rubric is not graded here, but it has an evaluation.
+    compared = comparisons({*paths, *(task.get("own") or ())},
+                           task.get("head") or "")
     if compared:
         lines += ["", "#### Evaluations that compare it with main", "",
                   "Each runs an agent or a model on every one of its "

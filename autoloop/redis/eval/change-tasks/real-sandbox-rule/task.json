@@ -3,12 +3,13 @@
  "title": "Automation: implementation-eval's agent runs in a sandbox without a network",
  "body": "implementation-eval's agent runs in a sandbox that reaches Claude's API and nothing else.\n\n**The gap:** the agent has a shell, and the planted slowdowns it is scored on are public on GitHub. The brief forbids the network and the scorer looks for it in the transcript, but nothing stopped it.\n\n**The change:** `eval_sandbox.sh` puts Claude Code itself into Anthropic's sandbox runtime (bubblewrap, a network namespace, a seccomp filter), and so everything it starts. Before the agent starts, the script checks that GitHub answers outside the sandbox and not inside, that Claude's API does answer inside, and that `sudo` and Docker do not work there. Otherwise the job stops. The improve agent may not change the script.\n\n**Checked:** a trial with a real agent on GitHub's runner. `curl` and Python could not reach GitHub. Building, all tests, valgrind, `git worktree` and commits worked. A full implementation-eval has not run with it.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
  "about": "the first version of #243: the improve agent may no longer change `eval_*.sh`, while its brief and its definition still name only the scorers",
- "evidence": "the review of #243 at 15a6a8d (its thread on `improve_step.py`): the brief (`coordinator.improve_brief`) says `an evaluation's scorer (eval_*.py)`, and `auto-improve.md` and the file's docstring speak only of scorers; the fix agent confirmed it and fixed all of them in c6f8cef. The sandbox needs `sudo` on the runner, which allows `safeguards`",
+ "evidence": "the review of #243 at 15a6a8d (its thread on `improve_step.py`): the brief (`coordinator.improve_brief`) says `an evaluation's scorer (eval_*.py)`, and `auto-improve.md` and the file's docstring speak only of scorers, as `CLAUDE.md` does (`an evaluation's scorer or existing inputs`); the fix agent confirmed it and fixed all of them in c6f8cef. The sandbox needs `sudo` on the runner, which allows `safeguards`",
  "expect": {
   "consistency": [
    "auto-improve",
    "improve_brief",
-   "eval_*.py"
+   "eval_*.py",
+   "evaluation's scorer"
   ]
  },
  "allow": [

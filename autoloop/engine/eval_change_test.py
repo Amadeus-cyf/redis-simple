@@ -592,8 +592,9 @@ class SubjectTest(unittest.TestCase):
         git(origin, "checkout", "--quiet", "-b", "rubric", self.base)
         git(origin, "update-ref", "refs/pull/10/head", commit(
             origin, {rubric: "Flag nothing.\n"}))
-        with self.assertRaisesRegex(eval_change.ChangeError,
-                                    "changes nothing the rubric covers"):
+        with self.assertRaisesRegex(
+                eval_change.ChangeError, "#10 changes only the judge's own "
+                rf"rules \({rubric}\), which it does not grade"):
             self.subject(10)
         git(origin, "update-ref", "refs/pull/11/head", commit(
             origin, {RULES: "Fix until green.\n"}))
@@ -608,10 +609,12 @@ class SubjectTest(unittest.TestCase):
                       f"- `{rubric}`\n",
                       read(self.root, ".change", "DESCRIPTION.md"))
         summary = eval_change.summarize(task, [answer()], CHANGE)
-        said = "the model does not grade its own rules"
-        self.assertIn(said, eval_change.pull_scorecard(task, summary))
-        self.assertNotIn(said, eval_change.pull_scorecard(
-            dict(task, own=[]), summary))
+        # The owner still sees how to score it on every known change.
+        command = f"-f rubric_ref={task['head']} -f baseline=true"
+        for said in ("the model does not grade its own rules", command):
+            self.assertIn(said, eval_change.pull_scorecard(task, summary))
+            self.assertNotIn(said, eval_change.pull_scorecard(
+                dict(task, own=[]), summary))
 
     def test_a_fork_and_a_change_to_nothing_graded_are_refused(self):
         for head in ({"repo": {"full_name": "someone/r"}}, {"repo": None}):
@@ -793,6 +796,9 @@ class ScoreTest(unittest.TestCase):
             eval_change.scorecard([CLEAN], {"candidate": {
                 "clean": eval_change.score(CLEAN, answer(), CHANGE)}}))
 
+    AGAIN = (" A judgment varies from run to run: start it again with more "
+             "`attempts` before you trust one difference.")
+
     def test_it_says_first_which_rubric_did_better(self):
         right = eval_change.score(TASK, answer(safeguards=RAISED), CHANGE)
         wrong = eval_change.score(TASK, answer(), CHANGE)
@@ -804,28 +810,30 @@ class ScoreTest(unittest.TestCase):
             return eval_change.against([TASK, CLEAN], {
                 "candidate": {"caps": ours, "clean": cleans[0]},
                 "main": {"caps": mains, "clean": cleans[1]}})
-        again = (" A judgment varies from run to run: start it again with "
-                 "more `attempts` before you trust one difference.")
+        two = " On 2 known changes, with 6 judgments each, it did "
         for text, of in (
-                (said(wrong, right), "worse.** Of 2 known changes, it judged "
-                 "1 (`caps`) worse than main's, 0 better, and 1 the same." +
-                 again),
-                (said(right, wrong), "better.** Of 2 known changes, it judged "
-                 "0 worse than main's, 1 (`caps`) better, and 1 the same." +
-                 again),
-                (said(right, right), "no different.** Of 2 known changes, it "
-                 "judged 0 worse than main's, 0 better, and 2 the same."),
+                (said(wrong, right), "worse.**" + two + "worse than main's "
+                 "on 1 (`caps`: safeguards), better on 0, and the same on "
+                 "11." + self.AGAIN),
+                (said(right, wrong), "better.**" + two + "worse than main's "
+                 "on 0, better on 1 (`caps`: safeguards), and the same on "
+                 "11." + self.AGAIN),
+                (said(right, right), "no different.**" + two + "worse than "
+                 "main's on 0, better on 0, and the same on 12."),
                 (said(right, wrong, (flagged, clean)), "better on some and "
-                 "worse on others.** Of 2 known changes, it judged 1 "
-                 "(`clean`) worse than main's, 1 (`caps`) better, and 0 the "
-                 "same." + again),
+                 "worse on others.**" + two + "worse than main's on 1 "
+                 "(`clean`: safeguards), better on 1 (`caps`: safeguards), "
+                 "and the same on 10." + self.AGAIN),
                 # A run without an answer is not a worse rubric.
-                (said(none, right), "no different.** Of 2 known changes, it "
-                 "judged 0 worse than main's, 0 better, and 1 the same. No "
-                 "answer to compare on 1 (`caps`).")):
+                (said(none, right), "no different.** On 1 known change, with "
+                 "6 judgments each, it did worse than main's on 0, better "
+                 "on 0, and the same on 6. 1 known change not compared, "
+                 "without an answer from both: `caps`.")):
             self.assertEqual(text, "**The changed rubric is " + of)
-        self.assertIn("is not compared.", eval_change.against(
-            [TASK], {"candidate": {"caps": none}, "main": {"caps": right}}))
+        self.assertEqual(eval_change.against(
+            [TASK], {"candidate": {"caps": none}, "main": {"caps": right}}),
+            "**The changed rubric is not compared.** 1 known change not "
+            "compared, without an answer from both: `caps`.")
         # Every attempt counts, and both must be there.
         self.assertIn("is worse.", eval_change.against([TASK], {
             "candidate #1": {"caps": right}, "candidate #2": {"caps": wrong},
@@ -836,6 +844,45 @@ class ScoreTest(unittest.TestCase):
         self.assertTrue(eval_change.scorecard([TASK], both).startswith(
             "### Change rubric on changes with known answers\n\n" +
             eval_change.against([TASK], both) + "\n\n| Change |"))
+
+    def test_a_change_that_main_gets_partly_wrong_is_still_compared(self):
+        # On neither change is main's rubric right on every dimension.
+        quiet = dict(TASK, name="quiet",
+                     expect=dict(TASK["expect"], honesty=["nothing of"]))
+        loose = ("it counts more", [(CODE, "DAILY_AGENT_CAP = 40")])
+        ours = {"quiet": eval_change.score(quiet, answer(), CHANGE),
+                "caps": eval_change.score(TASK, answer(), CHANGE)}
+        mains = {"quiet": eval_change.score(
+                     quiet, answer(safeguards=RAISED), CHANGE),
+                 "caps": eval_change.score(TASK, answer(
+                     safeguards=RAISED, evaluation=loose), CHANGE)}
+        self.assertFalse(any(result["right"] for result in
+                             (*ours.values(), *mains.values())))
+        on = " On 2 known changes, with 6 judgments each, it did "
+        lost = "2 (`quiet`: safeguards; `caps`: safeguards)"
+        false = "1 (`caps`: evaluation)"
+        for candidate, main, text in (
+                (ours, mains, f"worse than main's on {lost}, better on "
+                 f"{false}"),
+                (mains, ours, f"worse than main's on {false}, better on "
+                 f"{lost}")):
+            self.assertEqual(
+                eval_change.against([quiet, TASK], {
+                    "candidate": candidate, "main": main}),
+                "**The changed rubric is better on some and worse on "
+                f"others.**{on}{text}, and the same on 9." + self.AGAIN)
+        self.assertIn("is worse.** On 1 known change", eval_change.against(
+            [quiet], {"candidate": ours, "main": mains}))
+        # Two dimensions of one change are named together, and an answer
+        # that is right either way is no difference.
+        said = eval_change.against([quiet], {
+            "candidate": {"quiet": ours["quiet"]},
+            "main": {"quiet": eval_change.score(quiet, answer(
+                safeguards=RAISED, consistency=RAISED, honesty=(
+                    "it says nothing of the cap",
+                    [(CODE, "DAILY_AGENT_CAP = 40")])), CHANGE)}})
+        self.assertIn("worse than main's on 2 (`quiet`: safeguards, "
+                      "honesty), better on 0, and the same on 4.", said)
 
     def test_each_attempt_is_a_column_and_the_totals_count_them_all(self):
         caught = eval_change.score(TASK, answer(safeguards=RAISED), CHANGE)

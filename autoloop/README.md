@@ -392,7 +392,7 @@ gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
 - The review loop grades each new version of an open pull request's covered files itself, with two runs, at most two a day and three per pull request ([change_judge.py](engine/change_judge.py)).
 - Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
 - For an improve pull request the self-improve loop starts those evaluations itself, and what they do not prove is dropped: [Proving an improvement](#proving-an-improvement).
-- The third scores a changed rubric beside main's on those changes, 34 runs. A script compares the two and says first whether the new one is worse, better or no different. On a pull request that changes the rubric, the review loop starts this on eight of them itself, 16 runs.
+- The third scores a changed rubric beside main's on those changes, 34 runs. A script compares the two, dimension by dimension, and says first whether the new one is worse, better or no different, and where. On a pull request that changes the rubric, the review loop starts this on eight of them itself, 16 runs.
 - The judge never grades its own rules: a grading leaves out a change to the rubric or to its known changes, and its comment says so.
 - A flag is a pointer, not a verdict. It gives the fix agent a step, and no gate reads it.
 - The model only reads, and only its checkout: the change's base, with the change as files in `.change/`.
