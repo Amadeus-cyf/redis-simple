@@ -868,3 +868,5 @@
 - 2026-12-31 · #306 · answered() copies the saved file although only the report's row was proven · nit
 - 2026-12-31 · #304 · round 1 answered in 9007c70: a rule for hidden designs keyed on `source`, which a real case gets only after its writer's own check, so that writer could not pass; the caller now says `--real` · 8 of 8 points fixed, 9 of 9 undone fixes caught by a test
 - 2026-12-31 · #304 · GitHub refuses the Claude GitHub App's push of a commit that changes .github/workflows/ (no `workflows` permission); a fix that can live in a script goes there, the rest is the owner's · 1 push refused, 1 accepted without the workflow file
+- 2026-12-31 · #313 · pub-sub phase 3 of 9: load program that checks every message, comparison script, pushes in the CLI parser · server sources unchanged, not measured; debug and release 102/102 tests; 8 of 8 planted mistakes caught
+- 2026-12-31 · #313 · compare_pubsub.py, Redis 8.12.2 against the design's prototype (not this branch), 3 rounds, x86_64, 4 CPUs · 47 of 47 rows with a target met, 5 min 29 s; 100 bytes to 100 clients 5.37M or 8.50M deliveries/s (1 thread); own GET at 4 I/O threads 0.64 of Redis (accepted 0.55)
