@@ -798,3 +798,5 @@
 - 2026-12-30 · #297 · the rubric comparison's first line says "no different" when main's rubric was not fully right on a change either · must-fix, candidate 0 of 3 and main 2 of 3 expected flags caught
 - 2026-12-30 · #297 · known change real-extra-round pairs #263's description as edited after its fix with the diff from before it, so a correct honesty flag counts as false · must-fix, 1 of 3 new known changes
 - 2026-12-30 · #297 · real-extra-round has no sign for two of the five places that keep the old rule, so a right flag is unconfirmed · should-fix, 2 of 5 places
+- 2026-12-30 · #297 · review round 1 answered in 3709881: comparing two rubrics by whole changes hid lost catches wherever main's rubric was partly wrong, so each dimension now counts by itself · 6 of 6 points fixed; the reviewer's example goes from 0 worse, 0 better to 2 worse, 1 better, 9 the same
+- 2026-12-30 · #297 · a known change taken from a real pull request needs the description of the reviewed head: #263's was edited after its fix (GitHub's edit history keeps the first text) · 1 of 3 new tasks had the later text
