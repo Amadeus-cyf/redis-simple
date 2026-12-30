@@ -855,3 +855,7 @@
 - 2026-12-31 · #298 · phase 2 of pub/sub meets its Speed, measured again · 260 instructions a delivery (380), 962 to 1,025 a new name (1,350), 132 to drop one (215), 82.0 to 97.1 bytes a name (110)
 - 2026-12-31 · #298 · p99 of pipelined SET on Linux x86_64 failed one run and passed a later full run of the same commit · +39.8% in run 52695480781, +8.9% in run 52742265596, tolerance 25%
 - 2026-12-31 · #298 · a red Report check of an older benchmark run stays on the commit after a later pass, so merge_phase.py on main does not merge until #311 is in · run 52695480781
+- 2026-12-31 · #304 · real design cases' writer can no longer pass `eval_hidden_write.py check`: the new rules look for `source`, which is added only later in `vet` · must-fix; one-flaw case exit 0 on main, exit 1 on the head
+- 2026-12-31 · #304 · hidden check says "running" for good once a design review's rounds are used up, and a failed exam uses one up · should-fix; 6 rounds, 0 results, status pending
+- 2026-12-31 · #304 · a rewrite where scripts drop every design leaves no vetted artifact, so `keep` never starts for the other agents · should-fix; `vet` run, artifact steps read from the workflow only
+- 2026-12-31 · #304 · the writer is asked for designs that `HOLD` always drops · should-fix; 2 flawed stay: 1 flawed asked for, 0 can be kept
