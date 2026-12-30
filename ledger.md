@@ -885,3 +885,10 @@
 - 2026-12-31 · #307 · review round 1 answered in e11a4a1: 3 should-fix and 3 nits, all valid; the merge gate point was answered in the docs only · 1,249 + 81 + 83 tests pass, 6 of 6 undone changes caught
 - 2026-12-31 · #307 · cause: the "no slowdown" evidence held instructions to the failed row's tolerance; each metric now has its own · instructions 1% (key-expiry 2%) against 25% to 45% for the p99 rows
 - 2026-12-31 · #307 · cause: a full run dispatched from main leaves the first run's failed `Report` check on the PR's head, so merge_phase.py does not merge a phase that passes later; documented as the owner's merge · seen on #298 at fffc8dd
+- 2026-12-31 · #308 · claude-code-action sets safe.bareRepository=explicit while the agent runs, so a script that uses a bare repository there fails; -c safe.bareRepository=all or --git-dir gets past it · must-fix, unfinished_test.py: 1 failure and 11 errors of 35 with the setting, 0 without
+- 2026-12-31 · #308 · Decide's evals output ignores a choice that has only `again`, so the rerun of a failed small evaluation never starts · must-fix, evals= is empty with again=52 in the plan
+- 2026-12-31 · #308 · a rerun of a small evaluation skips the busy check and has no wait after a usage limit · should-fix, chosen 1 minute after the failure with 1 run going and 1 queued
+- 2026-12-31 · #308 · an implementation turn loses earlier saved work after a failure that saved nothing, since implement_focus switches the focus · should-fix, feature to performance, goes on from None
+- 2026-12-31 · #308 · an agent cut off by its step's time limit has ran=false, so a step that had moved on is logged as a failure · should-fix, classify gives success with ran=True and failure with ran=False
+- 2026-12-31 · #308 · checkpoints push the agent's command output to a public ref before the app token is revoked · should-fix, record() removes no credential
+- 2026-12-31 · #308 · the checkpoint hook works on the session's current folder, which can be a submodule · nit
