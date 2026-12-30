@@ -972,3 +972,5 @@
 - 2026-12-31 · #313 · LGTM for pub/sub phase 3 (load program) at b1bf294; round 1's six points verified · 4 should-fix and 2 nits fixed, 0 new points; benchmark pass, 342 rows, instructions -0.11% to +0.24% on Linux
 - 2026-12-31 · #313 · the load program's test catches a missing PUBLISH count check in every case that publishes · 8 of 8 mutants fail; the two causes of a false loss fail 6 of 8 and 7 of 8 runs; healthy 48 of 48
 - 2026-12-31 · #313 · conflicts with #312 in CLAUDE.md only; #313 goes first and #312 merges main afterwards · 1 file
+- 2026-12-31 · #316 · integration/pubsub_load_test.cpp: `fan size=300000 timeout=1` is the next scenario to fail on a slow machine · nit · fails 3 of 3 at 150 ms per server step, 0 of 3 at 140 ms, passes at 150 and 200 ms with timeout=20
+- 2026-12-31 · #316 · the description's table overstates two rows · nit · at 150 ms the whole test fails (the arrive checks pass), at 60 ms only the lost-message check failed before (4 of 4 runs)
