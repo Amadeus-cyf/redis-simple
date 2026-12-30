@@ -263,15 +263,25 @@ Do what `reason` says, on the same pull request, then mark it ready when
     itself. Fix what can be fixed, at most two rounds per pull request.
   - No slowdown in the change: show it, and do not only call the row noise.
     Read its value in every round (the run's `runs-*` artifacts), and measure
-    its workload on both builds, base and head alternating: neither the work
-    (instructions) nor the metric that failed may be worse by more than the
-    row's tolerance. Then push nothing and post one comment whose first line
-    is `🛠️ **Implementation agent** · no slowdown in <head sha7>: <the
-    rows>`, then what made the number, what you measured, and what you could
-    not rule out. The loop then measures this head once more by itself, and a
+    its workload on both builds, base and head alternating. Each metric has
+    its own limit in `scripts/measure/tolerances.json`: the work
+    (instructions) may not be worse by more than the instructions' tolerance,
+    however wide the failed row's is, nor the metric that failed by more than
+    the row's.
+    You can measure only the platform you run on (Linux x86_64 in GitHub
+    Actions). For a row of another one, measure the same workload here, with
+    the same limits, and read what the run measured there: the rows of the
+    same commands that did not fail, above all the instructions on Linux
+    arm64, have to be within their own tolerances too. Name that platform in
+    the comment under what you could not rule out.
+    Then push nothing and post one comment whose first line is
+    `🛠️ **Implementation agent** · no slowdown in <head sha7>: <the rows>`,
+    then what made the number, what you measured, and what you could not rule
+    out. The loop then measures this head once more by itself, and a
     verdict that is no better goes to the owner. The comment answers nothing
     else: a review's points and the owner's comments get their own replies.
-    When you could not measure it, say so in your report instead.
+    When a limit does not hold, or you could not measure, post no such
+    comment and say so in your report.
   - Proved not to pay off: close it (`PATCH pulls/<n> -f state=closed`) with
     a comment starting `🛠️ **Implementation agent** · closing:` and the
     numbers per platform and what you found.

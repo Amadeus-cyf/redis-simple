@@ -416,6 +416,13 @@ def lgtm(pull, reviews, review_comments, issue_comments):
         for entry in issue_comments)
 
 
+def answers_nothing(comment):
+    """Whether a comment is the agent's word to the loop, which answers no
+    review and no comment of the owner's: that it cannot make a merge
+    (MERGE_LEFT), or that the change has no slowdown (NO_SLOWDOWN)."""
+    return ci_failures.agents_post(comment, (*MERGE_LEFT, NO_SLOWDOWN))
+
+
 def posts(reviews, issue_comments, review_comments):
     """(time, who) for every post on the pull request, oldest first, but
     the fix agent's word that it cannot make a merge
@@ -430,7 +437,7 @@ def posts(reviews, issue_comments, review_comments):
         if who and review.get("submitted_at"):
             found.append((review["submitted_at"], who))
     for comment in issue_comments + review_comments:
-        if ci_failures.agents_post(comment, (*MERGE_LEFT, NO_SLOWDOWN)):
+        if answers_nothing(comment):
             continue
         who = poster(comment.get("body"), comment["user"]["login"],
                      comment.get("author_association"))
