@@ -54,7 +54,9 @@ DENIED = {"type": "system", "subtype": "permission_denied",
 
 
 class SavedTest(unittest.TestCase):
-    """Each run has a clone of its own, as each runner has."""
+    """Each run has a clone of its own, as each runner has, and git the
+    setting that the agent's action gives it while the agent works."""
+    REF = "refs/checkpoints/77/unfinished"
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -62,11 +64,21 @@ class SavedTest(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         self.root = Path(folder.name).resolve()
         self.origin = self.root / "origin"
+        config = self.root / "gitconfig"
+        config.write_text("[safe]\n\tbareRepository = explicit\n")
+        action = unittest.mock.patch.dict(os.environ,
+                                          GIT_CONFIG_GLOBAL=str(config))
+        action.start()
+        self.addCleanup(action.stop)
         git(self.root, "init", "--quiet", str(self.origin))
         commit(self.origin, "Main", a="1\n", b="1\n", **{".gitignore":
                                                          "build/\n"})
         self.head = git(self.origin, "rev-parse", "HEAD")
         self.runs = 0
+        sessions = unittest.mock.patch.object(
+            unfinished, "SESSIONS", self.root / "sessions")
+        sessions.start()
+        self.addCleanup(sessions.stop)
 
     def runner(self):
         """A new clone, with nothing of an earlier one, as the current
@@ -75,6 +87,7 @@ class SavedTest(unittest.TestCase):
         clone = self.root / f"clone-{self.runs}"
         git(self.root, "clone", "--quiet", str(self.origin), str(clone))
         os.chdir(clone)
+        os.environ["GITHUB_WORKSPACE"] = str(clone)     # setUp puts it back
         return clone
 
     def plan(self, **more):
@@ -99,7 +112,8 @@ class SavedTest(unittest.TestCase):
         brief = self.root / "brief.md"
         brief.write_text("The step.\n")
         unfinished.main(["restore", "--plan", self.plan(**plan), "--from",
-                         str(self.root / source), "--brief", str(brief)])
+                         str(self.root / source), "--ref", self.REF,
+                         "--brief", str(brief)])
         text = brief.read_text()
         self.assertTrue(text.startswith("The step.\n\n## Go on from"), text)
         return " ".join(text.split())
@@ -340,6 +354,166 @@ class SavedTest(unittest.TestCase):
                       self.restore())
         self.assertIn("<<<<<<<", git(clone, "show", "unfinished/1:a"))
 
+    def session(self, *events, name="project/one.jsonl"):
+        """What Claude Code has written of a session so far."""
+        file = self.root / "sessions" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("".join(f"{json.dumps(one)}\n" for one in events)
+                        + '{"type": "assis')       # cut off in a line
+
+    def cut_off(self, into="saved"):
+        """Its step is over, and its action wrote no transcript."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unittest.mock.patch.dict(
+                os.environ, LIMIT=""):
+            unfinished.main(["save", "--plan", self.plan(), "--transcript",
+                             "", "--into", str(self.root / into)])
+        return out.getvalue()
+
+    def test_an_agent_that_was_cut_off(self):
+        commit(self.runner(), "One", a="2\n")
+        # It never started, so there is nothing to go on from.
+        self.assertEqual(self.cut_off(), "")
+        self.assertFalse((self.root / "saved").exists())
+        self.session(*call("1", "Bash", {"command": "make"}, "built"),
+                     dict(call("2", "Bash", {"command": "inside"}, "")[0],
+                          isSidechain=True))
+        self.session({}, name="project/agent-2.jsonl")      # a subagent's
+        self.assertEqual(self.cut_off(), "saved=true\n")
+        clone = self.runner()
+        self.assertIn("was cut off in the middle of its work",
+                      self.restore())
+        self.assertEqual(git(clone, "log", "-1", "--format=%s",
+                             "unfinished/1"), "One")
+        record = (self.root / "saved/1.md").read_text()
+        self.assertIn("$ make\n\n> built", record)
+        self.assertNotIn("inside", record)
+
+    def checkpoint(self, minutes=5, source="unfinished", **plan):
+        """One that comes so long after the last. Returns the log."""
+        state = self.root / "state"
+        if minutes and (state / "last").is_file():
+            before = time.time() - minutes * 60
+            os.utime(state / "last", (before, before))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            unfinished.main(["checkpoint", "--plan", self.plan(**plan),
+                             "--from", str(self.root / source), "--ref",
+                             self.REF, "--state", str(state)])
+        self.assertEqual(out.getvalue(), "")        # the agent never hears
+        log = state / "log"
+        return re.sub(r"[\d:]{8} ", "", log.read_text()
+                      ) if log.is_file() else ""
+
+    def test_the_work_of_a_lost_runner_comes_back(self):
+        clone = self.runner()
+        self.session(*call("1", "Bash", {"command": "make"}, "built"))
+        self.assertEqual(self.checkpoint(), "")     # it has only begun
+        git(clone, "switch", "--quiet", "-c", "feature")
+        commit(clone, "One", a="2\n")
+        (clone / "b").write_text("2\n")
+        self.assertEqual(self.checkpoint(minutes=4), "")
+        # Too early, and it leaves the clock as it was.
+        self.assertGreater(time.time() - (
+            self.root / "state/last").stat().st_mtime, 200)
+        self.assertFalse(unfinished.there(self.REF, clone))
+        self.assertEqual(self.checkpoint(), "checkpoint: kept\n")
+        self.assertTrue(unfinished.there(self.REF, clone))
+        # Nothing of it shows in the agent's checkout, nor as a branch.
+        self.assertEqual(git(clone, "status", "--porcelain"), "M b")
+        for where in (clone, self.origin):
+            self.assertEqual(git(where, "branch", "--list", "unfinished/*"),
+                             "")
+        (clone / "b").write_text("3\n")
+        self.checkpoint()
+
+        # The runner is lost here, and so is the next: it has both's work.
+        clone = self.runner()
+        self.assertIn("was cut off", self.restore("unfinished"))
+        self.assertEqual(git(clone, "show", "unfinished/1:b"), "3")
+        self.assertEqual(git(clone, "show", "unfinished/1:a"), "2")
+        self.assertIn("built", (self.root / "unfinished/1.md").read_text())
+        commit(clone, "Two", c="2\n")
+        self.checkpoint()
+        clone = self.runner()
+        text = self.restore("lost twice")
+        for number, subject in ((1, "Unfinished: what was "
+                                 "not committed yet"), (2, "Two")):
+            self.assertIn(f"Branch `unfinished/{number}`, from run {number}",
+                          text)
+            self.assertEqual(git(clone, "log", "-1", "--format=%s",
+                                 f"unfinished/{number}"), subject)
+
+    def test_a_checkpoint_is_of_the_checkout_wherever_the_agent_is(self):
+        clone = self.runner()
+        self.session({})
+        self.checkpoint()
+        commit(clone, "One", a="2\n")
+        other = self.root / "third_party"
+        git(self.root, "init", "--quiet", str(other))
+        os.chdir(other)
+        self.assertEqual(self.checkpoint(), "checkpoint: kept\n")
+        clone = self.runner()
+        self.restore("from the ref")
+        self.assertEqual(git(clone, "log", "-1", "--format=%s",
+                             "unfinished/1"), "One")
+
+    def test_a_checkpoint_shows_no_credential(self):
+        token = "ghs_" + "a1B2" * 9
+        self.runner()
+        self.session(*call("1", "Bash", {"command": "env"},
+                           f"GH_TOKEN={token}"))
+        self.checkpoint()
+        self.checkpoint()
+        text = git(self.origin, "show", f"{self.REF}:1.md")
+        self.assertIn("> GH_TOKEN=[a credential]", text)
+        self.assertNotIn(token, text)
+
+    def test_a_checkpoint_that_fails_only_says_so(self):
+        clone = self.runner()
+        self.session({})
+        self.checkpoint()
+        git(clone, "remote", "set-url", "origin", str(self.root / "gone"))
+        self.assertRegex(self.checkpoint(), "^checkpoint: fatal: .*gone")
+        self.assertFalse(unfinished.there(self.REF, clone))
+        # The next one is only due after the same time again.
+        self.assertEqual(self.checkpoint(minutes=0).count("checkpoint"), 1)
+        with open(self.root / "state/lock", "w") as lock:
+            unfinished.fcntl.flock(lock, unfinished.fcntl.LOCK_SH)
+            self.assertEqual(self.checkpoint().count("checkpoint"), 1)
+        for agent in ("auto-review", "smoke"):
+            self.assertEqual(self.checkpoint(agent=agent).count(
+                "checkpoint"), 1)
+
+    def test_only_checkpoints_that_no_run_needs_go(self):
+        clone = self.runner()
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        def row(run, days=0, **more):
+            return dict(more, run=run, time=(now - datetime.timedelta(
+                days=days)).isoformat())
+        for run in (10, 20, 30, 40, 50, 60):
+            git(clone, "push", "--quiet", "origin",
+                f"HEAD:refs/checkpoints/{run}/unfinished")
+        git(clone, "push", "--quiet", "origin",
+            "HEAD:refs/checkpoints/40/unfinished-2")
+        log = self.root / "runs.jsonl"
+        log.write_text("".join(f"{json.dumps(one)}\n" for one in (
+            row(20, days=15, saved="checkpoint"), {"time": now.isoformat()},
+            row(30, days=13, saved="checkpoint"), row(40, saved="checkpoint"),
+            row(40, slot=2), row(50, saved=True))))
+        out = io.StringIO()
+        for said in ("Deleted 3 ", "Deleted 0 "):
+            with contextlib.redirect_stdout(out):
+                unfinished.main(["prune", "--log", str(log)])
+            self.assertIn(said, out.getvalue())
+        self.assertEqual(
+            re.findall("refs/checkpoints/(.*)", git(
+                clone, "ls-remote", "origin", "refs/checkpoints/*")),
+            # 60 is not in the log yet: it may be at work.
+            ["30/unfinished", "40/unfinished", "40/unfinished-2",
+             "60/unfinished"])
+
     def test_a_review_agents_work_is_not_kept(self):
         commit(self.runner(), "One", a="2\n")
         for agent in ("auto-review", "auto-design-review", "auto-improve",
@@ -390,6 +564,42 @@ class SavedTest(unittest.TestCase):
             self.assertNotIn(part, text)
         self.assertLess(len(text), 5000)
         self.assertEqual(unfinished.record(None), "")
+
+
+    def test_the_record_has_no_credential(self):
+        classic, app, pat, claude, runners, plain = (
+            "ghp_" + "a1B2" * 9, "ghs_12_eyJh.eyJi-" + "x_Y-" * 9,
+            "github_pat_" + "a1_B" * 20, "sk-ant-oat01-" + "a_B-" * 9,
+            "eyJhbGci.eyJzdWIi.c2ln-_x", "correct horse battery")
+        held = {"GH_TOKEN": classic, "ACTIONS_RUNTIME_TOKEN": runners,
+                "MY_PASSWORD": plain, "MY_TOKENS": "32000",
+                "MY_FOLDER": "/a/long/enough/folder"}
+        shown = " | ".join((classic, app, pat, claude, runners))
+        with unittest.mock.patch.dict(os.environ, held):
+            text = unfinished.record([
+                {"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": f"It is {plain}."}]}},
+                *call("1", "Bash", {"command": f"use {classic}"},
+                      [{"type": "text", "text": shown}]),
+                *call("2", "Write", {"file_path": "/x", "content": claude},
+                      ""),
+                *call("3", "Edit", {"new_string": f"\n{app}"}, ""),
+                # Half of one that a cut leaves could still be completed.
+                *call("4", "Bash", {"command": "cat"}, "-" * 1480 +
+                      classic + "-" * 1600),
+                *call("5", "Bash", {"command": "ls"},
+                      "/a/long/enough/folder 32000 ghs_short sk-ant-x")])
+        for secret in (classic, app, pat, claude, runners, plain):
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret[:20], text)
+        self.assertIn("It is [a credential].", text)
+        self.assertIn("$ use [a credential]", text)
+        self.assertIn("> " + " | ".join(["[a credential]"] * 5), text)
+        self.assertIn("/a/long/enough/folder 32000 ghs_short sk-ant-x", text)
+        # What it looks like is enough, as in the job's own `save`.
+        self.assertEqual(unfinished.without_credentials([
+            {"a": shown, "b": 1, "c": None}]), [{
+                "a": " | ".join(["[a credential]"] * 5), "b": 1, "c": None}])
 
 
 class RefusedTest(unittest.TestCase):
@@ -517,6 +727,7 @@ class WorkflowTest(unittest.TestCase):
             order = [at(start) for start in (
                 "name: plan\n", "name: Take the work of an earlier run",
                 "name: Bring it back", "name: Read the brief",
+                "name: Have its work kept while it goes on",
                 "name: Run the agent", "name: Tell a usage limit",
                 "name: Keep the work that is not pushed",
                 f"name: unfinished{file}\n")]
@@ -527,12 +738,26 @@ class WorkflowTest(unittest.TestCase):
                           f"{suffix} }}}}", take)
             self.assertIn(f"name: ${{{{ needs.decide.outputs.unfinished_from"
                           f"{suffix} }}}}", take)
-            self.assertIn("if: steps.earlier.outcome == 'success'", back)
+            # From the checkpoint too, when there is no artifact.
+            self.assertIn(f"if: needs.decide.outputs.unfinished{suffix} "
+                          "!= ''", back)
+            self.assertIn(f"REF: refs/checkpoints/${{{{ needs.decide.outputs."
+                          f"unfinished{suffix} }}}}/${{{{ needs.decide."
+                          f"outputs.unfinished_from{suffix} }}}}\n", back)
             for part in (f"plan/plan{file}.json", f"plan/brief{file}.md"):
                 self.assertIn(part, back)
-            keep = steps[order[6]]
+            # The agent is cut off while there is time to keep its work.
+            agent = steps[order[5]]
+            self.assertIn("settings: ${{ steps.checkpoints.outputs.settings "
+                          "}}\n", agent)
+            limits = [int(re.search(r"\n +timeout-minutes: (\d+)\n",
+                                    text)[1]) for text in (agent, steps[0])]
+            self.assertGreaterEqual(limits[1] - limits[0], 15)
+            keep = steps[order[7]]
             self.assertIn(
-                "always() && steps.claude.outputs.execution_file != '' &&\n"
+                "always() && (steps.claude.outputs.execution_file != '' ||\n"
+                "          contains(fromJSON('[\"failure\", \"cancelled\"]'), "
+                "steps.claude.outcome)) &&\n"
                 "          fromJSON(steps.claude.outputs.structured_output "
                 "|| '{}').done != true", keep)
             self.assertIn("LIMIT: ${{ steps.usage.outputs.limit }}", keep)
@@ -541,7 +766,7 @@ class WorkflowTest(unittest.TestCase):
                           'unfinished.py" | python3 -I - save', keep)
             self.assertIn(f"plan/plan{file}.json", keep)
             # None of it may fail the run: the agent then starts over.
-            for number in (*order[1:3], *order[6:]):
+            for number in (*order[1:3], *order[7:]):
                 self.assertIn("continue-on-error: true", steps[number])
             for name in ("saved", "refused"):
                 self.assertIn(f"{name}: ${{{{ steps.unfinished.outputs."
@@ -552,6 +777,38 @@ class WorkflowTest(unittest.TestCase):
                      "unfinished_from_2"):
             self.assertIn(f"{name}: ${{{{ steps.plan.outputs.{name} }}}}",
                           "\n".join(self.jobs["decide"]))
+
+    def test_the_hook_calls_the_checkpoint_of_its_own_job(self):
+        for job, file in (("agent", ""), ("agent_2", "-2")):
+            step, = (step for step in self.jobs[job]
+                     if "        id: checkpoints\n" in step)
+            with tempfile.TemporaryDirectory() as folder:
+                out = Path(folder) / "out"
+                subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", textwrap.dedent(
+                        step.split("        run: |\n")[1])],
+                    cwd=ROOT, check=True, env=dict(
+                        os.environ, RUNNER_TEMP=folder, GITHUB_RUN_ID="77",
+                        GITHUB_OUTPUT=str(out)))
+                name, settings = out.read_text().split("=", 1)
+                self.assertEqual((name, settings.count("\n")),
+                                 ("settings", 1))
+                hook, = json.loads(settings)["hooks"]["PostToolUse"]
+                call_, = hook["hooks"]
+                self.assertIs(call_["async"], True)
+                self.assertRegex("Bash", hook["matcher"])
+                # As Claude Code runs it, for an agent that keeps nothing.
+                plan = Path(folder) / f"plan/plan{file}.json"
+                plan.parent.mkdir()
+                plan.write_text('{"agent": "smoke"}')
+                subprocess.run(["sh", "-c", call_["command"]], check=True)
+                plan.write_text('{"agent": "auto-fix"}')
+                subprocess.run(["sh", "-c", call_["command"]], check=True)
+                self.assertTrue((Path(folder) / "checkpoint/last").is_file())
+                self.assertIn(unfinished.ref_of(
+                    77, coordinator.artifact_of(
+                        {"slot": 2} if file else {})) + "'",
+                    call_["command"])
 
     def test_only_a_usage_limit_leaves_a_failed_agents_job_green(self):
         for job in ("agent", "agent_2"):
@@ -602,13 +859,24 @@ class FoundTest(unittest.TestCase):
         self.assertEqual(self.found(stopped), 1)
         self.assertEqual(self.found(stopped, waited, waited), 1)
         self.assertEqual(self.found(stopped, dict(stopped, slot=2)), 2)
-        for outcome in ("success", "failure", "no-progress"):
+        for outcome in ("success", "no-progress"):
             self.assertIsNone(self.found(stopped, {"outcome": outcome}))
+        # A run that was lost before it saved anything hides nothing: what
+        # it went on from itself is still there.
+        for outcome in ("failure", "cancelled"):
+            lost = {"outcome": outcome}
+            self.assertIsNone(self.found(lost))
+            self.assertEqual(self.found(stopped, lost, lost), 1)
+            self.assertIsNone(self.found(stopped, {"outcome": "success"},
+                                         lost))
+            self.assertIsNone(self.found(stopped, dict(
+                lost, next="opened #9")))
         # Whatever its outcome, when its line says that work was saved.
         for outcome in ("refused", "unfinished", "no-progress", "success",
                         "failure"):
-            self.assertEqual(
-                self.found({"outcome": outcome, "saved": True}), 1)
+            for saved in (True, "checkpoint"):
+                self.assertEqual(
+                    self.found({"outcome": outcome, "saved": saved}), 1)
         # Its own push may have moved the head before the limit came.
         self.assertEqual(self.found(dict(stopped, head=MOVED)), 1)
 

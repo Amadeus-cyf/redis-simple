@@ -194,6 +194,9 @@ jobs:
             jq .body <<< "${run}" | gh api -X POST --input - --silent \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/$(jq -r .workflow <<< "${run}")/dispatches"
           done < runs.jsonl
+          for run in $(jq '.evals[].again // empty' plan/plan.json); do
+            gh api -X POST --silent "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/rerun-failed-jobs"
+          done
       - name: Post or edit the comments
         env:
           GH_TOKEN: ${{ github.token }}
@@ -272,8 +275,8 @@ jobs:
           name: plan
           path: ${{ runner.temp }}/plan
       # What an earlier run of this step had not pushed when it stopped
-      # (unfinished.py). Without it, or when a step here fails, the agent
-      # starts over.
+      # (unfinished.py), or its last checkpoint when it was cut off before it
+      # could keep that. Without either, the agent starts over.
       - name: Take the work of an earlier run
         id: earlier
         if: needs.decide.outputs.unfinished != ''
@@ -285,18 +288,28 @@ jobs:
           name: ${{ needs.decide.outputs.unfinished_from }}
           path: ${{ runner.temp }}/unfinished
       - name: Bring it back
-        if: steps.earlier.outcome == 'success'
+        if: needs.decide.outputs.unfinished != ''
         continue-on-error: true
+        env:
+          REF: refs/checkpoints/${{ needs.decide.outputs.unfinished }}/${{ needs.decide.outputs.unfinished_from }}
         run: >-
           python3 autoloop/engine/unfinished.py restore
           --plan "${RUNNER_TEMP}/plan/plan.json" --from "${RUNNER_TEMP}/unfinished"
-          --brief "${RUNNER_TEMP}/plan/brief.md"
+          --ref "${REF}" --brief "${RUNNER_TEMP}/plan/brief.md"
       - name: Read the brief
         id: brief
         env:
           BRIEF: ${{ runner.temp }}/plan/brief.md
         run: |
           python3 autoloop/engine/coordinator.py output --name text --file "${BRIEF}"
+      # Kept beside the checkout, since the agent may change its own copy.
+      - name: Have its work kept while it goes on
+        id: checkpoints
+        run: |
+          cp autoloop/engine/unfinished.py "${RUNNER_TEMP}/checkpoint.py"
+          jq -cn --arg command "python3 -I '${RUNNER_TEMP}/checkpoint.py' checkpoint --plan '${RUNNER_TEMP}/plan/plan.json' --from '${RUNNER_TEMP}/unfinished' --state '${RUNNER_TEMP}/checkpoint' --ref 'refs/checkpoints/${GITHUB_RUN_ID}/unfinished'" \
+            '"settings=" + ({hooks: {PostToolUse: [{matcher: "Bash|Edit|Write",
+            hooks: [{type: "command", async: true, command: $command}]}]}} | tojson)' -r >> "$GITHUB_OUTPUT"
       # Pinned to a commit: a new release once turned a default off without
       # notice. This one is the build the evaluations measured the model on,
       # as v1.0.298's Claude Code is too old for it. Dependabot proposes each
@@ -304,6 +317,8 @@ jobs:
       # next scheduled run.
       - name: Run the agent
         id: claude
+        # Less than the job's, which would leave no time to keep the work.
+        timeout-minutes: 220
         # The job's last step fails it, unless a usage limit was the reason.
         continue-on-error: true
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -318,6 +333,7 @@ jobs:
           # agents environment.
           allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
+          settings: ${{ steps.checkpoints.outputs.settings }}
           # allowed_bots turns the action's default, auto mode, off: it then
           # asks for approval no one can give, and refuses every command
           # that is not read-only. Auto mode is opted in again here; the
@@ -347,10 +363,13 @@ jobs:
           git show "${GITHUB_SHA}:autoloop/engine/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
       # For the next run of this step, but not for a review agent. Main's
       # copy of the script, as above: the agent may have changed this one.
+      # An agent that was cut off left no transcript: the script then takes
+      # Claude Code's own log. Not after a run that the action skipped.
       - name: Keep the work that is not pushed
         id: unfinished
         if: >-
-          always() && steps.claude.outputs.execution_file != '' &&
+          always() && (steps.claude.outputs.execution_file != '' ||
+          contains(fromJSON('["failure", "cancelled"]'), steps.claude.outcome)) &&
           fromJSON(steps.claude.outputs.structured_output || '{}').done != true
         continue-on-error: true
         env:
@@ -360,6 +379,7 @@ jobs:
           git show "${GITHUB_SHA}:autoloop/engine/unfinished.py" | python3 -I - save \
             --plan "${RUNNER_TEMP}/plan/plan.json" --transcript "${TRANSCRIPT}" \
             --into "${RUNNER_TEMP}/unfinished" >> "$GITHUB_OUTPUT"
+          cat "${RUNNER_TEMP}/checkpoint/log" 2> /dev/null || :
       - uses: actions/upload-artifact@v7
         if: always() && steps.unfinished.outputs.saved == 'true'
         continue-on-error: true
@@ -454,18 +474,28 @@ jobs:
           name: ${{ needs.decide.outputs.unfinished_from_2 }}
           path: ${{ runner.temp }}/unfinished
       - name: Bring it back
-        if: steps.earlier.outcome == 'success'
+        if: needs.decide.outputs.unfinished_2 != ''
         continue-on-error: true
+        env:
+          REF: refs/checkpoints/${{ needs.decide.outputs.unfinished_2 }}/${{ needs.decide.outputs.unfinished_from_2 }}
         run: >-
           python3 autoloop/engine/unfinished.py restore
           --plan "${RUNNER_TEMP}/plan/plan-2.json" --from "${RUNNER_TEMP}/unfinished"
-          --brief "${RUNNER_TEMP}/plan/brief-2.md"
+          --ref "${REF}" --brief "${RUNNER_TEMP}/plan/brief-2.md"
       - name: Read the brief
         id: brief
         env:
           BRIEF: ${{ runner.temp }}/plan/brief-2.md
         run: |
           python3 autoloop/engine/coordinator.py output --name text --file "${BRIEF}"
+      # Kept beside the checkout, since the agent may change its own copy.
+      - name: Have its work kept while it goes on
+        id: checkpoints
+        run: |
+          cp autoloop/engine/unfinished.py "${RUNNER_TEMP}/checkpoint.py"
+          jq -cn --arg command "python3 -I '${RUNNER_TEMP}/checkpoint.py' checkpoint --plan '${RUNNER_TEMP}/plan/plan-2.json' --from '${RUNNER_TEMP}/unfinished' --state '${RUNNER_TEMP}/checkpoint' --ref 'refs/checkpoints/${GITHUB_RUN_ID}/unfinished-2'" \
+            '"settings=" + ({hooks: {PostToolUse: [{matcher: "Bash|Edit|Write",
+            hooks: [{type: "command", async: true, command: $command}]}]}} | tojson)' -r >> "$GITHUB_OUTPUT"
       # Pinned to a commit: a new release once turned a default off without
       # notice. This one is the build the evaluations measured the model on,
       # as v1.0.298's Claude Code is too old for it. Dependabot proposes each
@@ -473,6 +503,8 @@ jobs:
       # next scheduled run.
       - name: Run the agent
         id: claude
+        # Less than the job's, which would leave no time to keep the work.
+        timeout-minutes: 220
         # The job's last step fails it, unless a usage limit was the reason.
         continue-on-error: true
         uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
@@ -487,6 +519,7 @@ jobs:
           # agents environment.
           allowed_bots: github-actions,github-actions[bot],claude,claude[bot]
           prompt: ${{ steps.brief.outputs.text }}
+          settings: ${{ steps.checkpoints.outputs.settings }}
           # allowed_bots turns the action's default, auto mode, off: it then
           # asks for approval no one can give, and refuses every command
           # that is not read-only. Auto mode is opted in again here; the
@@ -516,10 +549,13 @@ jobs:
           git show "${GITHUB_SHA}:autoloop/engine/model_quota.py" | python3 -I - >> "$GITHUB_OUTPUT"
       # For the next run of this step, but not for a review agent. Main's
       # copy of the script, as above: the agent may have changed this one.
+      # An agent that was cut off left no transcript: the script then takes
+      # Claude Code's own log. Not after a run that the action skipped.
       - name: Keep the work that is not pushed
         id: unfinished
         if: >-
-          always() && steps.claude.outputs.execution_file != '' &&
+          always() && (steps.claude.outputs.execution_file != '' ||
+          contains(fromJSON('["failure", "cancelled"]'), steps.claude.outcome)) &&
           fromJSON(steps.claude.outputs.structured_output || '{}').done != true
         continue-on-error: true
         env:
@@ -529,6 +565,7 @@ jobs:
           git show "${GITHUB_SHA}:autoloop/engine/unfinished.py" | python3 -I - save \
             --plan "${RUNNER_TEMP}/plan/plan-2.json" --transcript "${TRANSCRIPT}" \
             --into "${RUNNER_TEMP}/unfinished" >> "$GITHUB_OUTPUT"
+          cat "${RUNNER_TEMP}/checkpoint/log" 2> /dev/null || :
       - uses: actions/upload-artifact@v7
         if: always() && steps.unfinished.outputs.saved == 'true'
         continue-on-error: true
@@ -683,6 +720,11 @@ jobs:
           done
           echo "::error::could not append to the auto-research-state branch"
           exit 1
+      # One that a run may still go on from stays, for two weeks at most.
+      - name: Drop the checkpoints that no run needs
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: python3 autoloop/engine/unfinished.py prune --log "${RUNNER_TEMP}/state/runs.jsonl"
       # Three runs in a row without progress may mean every agent is stuck
       # (an expired token, a broken setup), which no pull request's notice
       # covers: one issue tells the owner, later failures only update it,
@@ -832,8 +874,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LOOP: ${{ needs.decide.outputs.wake }}
         run: python3 autoloop/engine/restart.py now --loop "${LOOP}"
-      # GitHub's schedule alone would find the reset hours late.
-      - name: Have the loop started again when the quota is back
+      # GitHub's schedule alone would do it hours late.
+      - name: Have the loop started again after a wait or a failure
         if: (steps.record.outputs.quota_back != '' || steps.record_2.outputs.quota_back != '') && github.ref == 'refs/heads/main'
         continue-on-error: true
         env:

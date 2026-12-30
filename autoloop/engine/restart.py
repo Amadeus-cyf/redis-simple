@@ -11,9 +11,11 @@ reset. Record asks this script for the next run instead:
          after a turn that opens new work, since more may be owed: starts
          the loop. The review and the self-improve loop also start each
          other when an improvement is the other's to move.
-  later  while the quota makes a step wait: starts resume.yml, which sleeps
-         until then and starts the loop. One waits for each loop, and
-         another time replaces it (resume.yml's concurrency group).
+  later  while the quota makes a step wait, and for a while after a failed
+         run: starts resume.yml, which sleeps until then and starts the
+         loop. One waits for each loop, and another time replaces it
+         (resume.yml's concurrency group): the run that starts asks for the
+         other wait again when it is still needed.
   main-ci  at the end of a ci run of main that merge_phase.py started: the
          end of such a run wakes nothing, so a minute later, when GitHub
          calls the run finished, each loop starts.
@@ -116,8 +118,9 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     if arguments.command == "wait":
         pause = seconds(arguments.until, time.time())
-        # A limit's reset, or the moment when the week's pace allows more.
-        print("Claude's agents wait until "
+        # A limit's reset, the moment when the week's pace allows more, or
+        # the next try after a failure.
+        print("The loop waits until "
               f"{tokyo(arguments.until):%Y-%m-%d %H:%M} (Asia/Tokyo). This "
               f"run sleeps for {pause / 60:.0f} minutes of that.", flush=True)
         time.sleep(pause)
@@ -146,7 +149,7 @@ def main(argv=None):
     wanted = later(Rest(), REPOSITORY, loop, arguments.until)
     if wanted:
         gh(wanted)
-    print("::notice title=Waiting for Claude's quota::Until "
+    print("::notice title=The loop waits::Until "
           f"{tokyo(arguments.until):%Y-%m-%d %H:%M} (Asia/Tokyo). "
           "resume.yml then starts the loop.")
     return 0

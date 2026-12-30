@@ -212,7 +212,7 @@ class RecordTest(unittest.TestCase):
         record = text.split("\n  record:\n")[1]
         steps = {step.split("\n")[0]: step
                  for step in record.split("\n      - name: ")}
-        wait = steps["Have the loop started again when the quota is back"]
+        wait = steps["Have the loop started again after a wait or a failure"]
         for part in ("steps.record.outputs.quota_back != ''",
                      "steps.record_2.outputs.quota_back != ''",
                      "github.ref == 'refs/heads/main'",

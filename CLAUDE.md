@@ -826,7 +826,9 @@ Before committing, run the relevant build and tests.
   the loop again. It never calls Claude. No run passes work on in a message,
   which red CI or a replaced run would lose: research and self-improve find
   what they owe on every wake (`owed.py`). A usage limit leaves the agent's
-  job green; any other failure must still fail it.
+  job green; any other failure must still fail it. After such a failure the
+  same wait starts the loop again, 10 minutes later and then an hour
+  (`coordinator.RETRY_AFTER`), within the limits on tries.
 - A fix, design or research agent (`unfinished.AGENTS`) that stops before
   it is done loses no work. The job keeps what it had not pushed, committed
   or not, and a record of what it ran, as the artifact `unfinished`. The
@@ -834,6 +836,18 @@ Before committing, run the relevant build and tests.
   (`coordinator.unfinished`), unless a review ran since or its pull request
   is open. When that fails, it starts over. The review agents always start
   over: a review judges the change as it is now. So does the improve agent.
+- An agent that is cut off loses at most the minutes since its last
+  checkpoint. Its step has a shorter time limit than its job, so that the
+  job still keeps the work, with Claude Code's own log as the record. On a
+  lost runner nothing runs afterwards, so a hook pushes the same work every
+  5 minutes while the agent goes on, to `refs/checkpoints/<run>/`, which is
+  no branch and starts no workflow. Record finds it there (`saved` is
+  `checkpoint` in the log line) and deletes those that no run needs. The
+  hook needs the agent's token, so nothing is pushed after its hour. Anyone
+  can read a checkpoint, so its record hides credentials
+  (`unfinished.without_credentials`). A run that was lost before it saved
+  anything counts in `stops` too, and the next one gets the work that it
+  had gone on from.
 - Such a run keeps its turn: the next research turn has the same focus,
   phase or design. When the agent said so itself (`done: false`, outcome
   `unfinished`), the next run starts at once and the day's failures do not

@@ -152,10 +152,12 @@ a step hand it to the owner.
 
 After a usage limit, [resume.yml](../.github/workflows/resume.yml) sleeps
 until the reset and starts the loop again
-([restart.py](engine/restart.py)).
+([restart.py](engine/restart.py)). After a failed run it does so 10 minutes
+later, then after an hour.
 
 A fix, design or research agent that stopped before it was done goes on
-from its own work ([unfinished.py](engine/unfinished.py)). That next run
+from its own work ([unfinished.py](engine/unfinished.py)), also when its
+runner was lost: its work is copied to GitHub every 5 minutes. The next run
 starts at once when the agent's time was over or GitHub had refused its
 token or its push. The third run in a row that stops on the same work ends
 its turn.

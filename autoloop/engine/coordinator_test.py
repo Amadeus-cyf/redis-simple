@@ -927,8 +927,22 @@ class ChainAndNoticeTest(unittest.TestCase):
         self.assertEqual(coordinator.wake_at(waits, "quota-wait"),
                          1798199400)
         for other in ({"mode": "dry-run"}, {"kind": "smoke"}):
-            self.assertIsNone(coordinator.wake_at(dict(waits, **other),
-                                                  "usage-limit", reset))
+            for outcome in ("usage-limit", "failure"):
+                self.assertIsNone(coordinator.wake_at(
+                    dict(waits, **other), outcome, reset))
+
+    def test_a_failed_step_is_tried_again_by_itself(self):
+        now, soon, later = int(MONDAY_1500.timestamp()), 600, 3600
+        for outcome, tried, wait in (
+                ("failure", 0, soon), ("cancelled", 0, soon),
+                ("no-progress", 0, soon), ("unverified", 0, soon),
+                ("failure", 1, later), ("decide-error", 0, later)):
+            plan_ = make_plan(REVIEW, log=[record(
+                MONDAY_1500, key=make_plan(REVIEW)["key"], pr=175,
+                agent="auto-review", outcome="failure")] * tried)
+            self.assertEqual(plan_.get("tried", 0), tried)
+            self.assertEqual(coordinator.wake_at(
+                plan_, outcome, now=MONDAY_1500), now + wait, outcome)
 
     def test_a_notice_that_did_not_arrive_is_sent_again(self):
         key = coordinator.step_key("fix", 179, "d" * 40)
@@ -1386,7 +1400,9 @@ class JudgeJobTest(unittest.TestCase):
                             {"id": number, "body": body}]}, {
                         "pr": 241, "start": [dict(
                             start, workflow="review-eval.yml")],
-                        "comments": [{"id": None, "body": last}]}]}, file)
+                        "comments": [{"id": None, "body": last}]}, {
+                        "pr": 242, "start": [], "comments": [],
+                        "again": 52}]}, file)
                 # A gh that keeps its arguments and what it was sent.
                 with open(os.path.join(folder, "gh"), "w") as file:
                     file.write('#!/usr/bin/env bash\necho "$*" >> calls\n'
@@ -1409,12 +1425,15 @@ class JudgeJobTest(unittest.TestCase):
             self.assertEqual(sent[1]["inputs"]["pr"], "241")
             self.assertEqual(sent[2:], [{"body": body}, {"body": last}])
             self.assertIn("-X POST --input - repos/o/r/issues/241/comments ",
-                          calls[3])
+                          calls[4])
+            self.assertEqual(
+                "api -X POST --silent repos/o/r/actions/runs/52/"
+                "rerun-failed-jobs", calls[2])
             self.assertIn("repos/o/r/actions/workflows/edit-eval.yml/"
                           "dispatches", calls[0])
             self.assertIn("workflows/review-eval.yml/", calls[1])
             method, path = target.split()
-            self.assertIn(f"-X {method} --input - {path} ", calls[2])
+            self.assertIn(f"-X {method} --input - {path} ", calls[3])
 
 
 class EvalPublishTest(unittest.TestCase):
@@ -2080,6 +2099,11 @@ class CommandsTest(unittest.TestCase):
             return_value=("b" * 40, "feature", []))
         facts.start()
         self.addCleanup(facts.stop)
+        # No test asks GitHub for a checkpoint.
+        there = unittest.mock.patch.object(
+            coordinator.unfinished_work, "there", return_value=False)
+        there.start()
+        self.addCleanup(there.stop)
         labeled = unittest.mock.patch.object(coordinator, "labeled_retry",
                                              return_value=None)
         self.labeled = labeled.start()
@@ -3044,6 +3068,52 @@ class CommandsTest(unittest.TestCase):
         self.record(plan_, {})
         self.assertIn("quota_back=1798199400\n", self.outputs())
 
+    def test_a_lost_runners_checkpoint_counts_as_saved_work(self):
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        plan_, _ = self.decide(fix)
+        for result, saved, there, logged in (
+                ("failure", "", True, "checkpoint"),
+                ("cancelled", "", True, "checkpoint"),
+                ("failure", "true", True, True),
+                ("failure", "", False, None), ("success", "", True, None)):
+            with unittest.mock.patch.object(
+                    coordinator.unfinished_work, "there",
+                    return_value=there) as look:
+                line, _ = self.record(plan_, fix, AGENT_RESULT=result,
+                                      SAVED=saved, REPORT="")
+            self.assertEqual(line.get("saved"), logged, (result, saved))
+            if logged == "checkpoint":
+                self.assertEqual(look.call_args[0][0],
+                                 "refs/checkpoints/99/unfinished")
+                self.assertEqual(line["outcome"], result)
+                lost = line
+        self.assertRegex(self.outputs(), r"quota_back=\d+\n")
+        self.write("state/runs.jsonl", lost)
+        os.remove(self.output)
+        plan_, _ = self.decide(fix)
+        self.assertEqual((plan_["unfinished"], plan_["tried"]), (99, 1))
+
+    def test_an_agent_cut_off_after_its_step_did_not_fail(self):
+        # The action writes no transcript then, so the job says that none
+        # ran. The work that was kept says that one did.
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        plan_, _ = self.decide(fix)
+        for result in ("failure", "cancelled"):
+            for saved, there, after, outcome in (
+                    ("true", False, REVIEW, "success"),
+                    ("", True, REVIEW, "success"), ("true", False, fix, result),
+                    # It never started: something else moved the step on.
+                    ("", False, REVIEW, result)):
+                with unittest.mock.patch.object(
+                        coordinator.unfinished_work, "there",
+                        return_value=there):
+                    line, _ = self.record(
+                        plan_, after, AGENT_RESULT=result, REPORT="",
+                        AGENT_RAN="false", SAVED=saved)
+                self.assertEqual((line["outcome"], line.get("no_report")), (
+                    outcome, True if saved or there else None),
+                                 (result, saved, there, after["action"]))
+
     def test_a_refused_run_is_logged_with_its_saved_work(self):
         fix = {"action": "fix", "pr": 175, "reason": "round 1"}
         plan_, _ = self.decide(fix)
@@ -3189,6 +3259,23 @@ class CommandsTest(unittest.TestCase):
                                           {"IMPROVE_EVALS": "off"}):
                 self.assertFalse(self.decide(REVIEW)[0].get("evals"))
             self.rules.assert_not_called()
+
+    def test_a_live_review_run_reruns_a_small_set_that_failed(self):
+        choice = {"pr": 7, "head": "e" * 40, "comments": [], "start": [],
+                  "again": 52}
+        self.rules.return_value = choice, ("the failed jobs of review-eval."
+                                           "yml's run 52 for #7 run again")
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            plan_, _ = self.decide(REVIEW)
+        # Without this output, the job that reruns it is skipped.
+        self.assertIn("evals=true\n", self.outputs())
+        with open(self.summary, encoding="utf-8") as file:
+            self.assertIn("| Evaluations | the failed jobs of review-eval."
+                          "yml's run 52 for #7 run again |", file.read())
+        line, _ = self.record(plan_, REVIEW)
+        self.assertEqual(line["evals"], [
+            {"pr": 7, "head": "e" * 40, "runs": [], "again": 52}])
 
     def test_a_live_self_improve_run_starts_an_improvements_evaluations(self):
         self.evals.return_value = (self.improvement(), "#240: running")
@@ -4377,8 +4464,8 @@ class DesignTest(unittest.TestCase):
     def runs(self, found, kind, results):
         """The log lines of runs in a row that saved their work and opened
         no pull request, each of the turn `kind` and with the work of the
-        one before. The days and main's commits differ, so that no cap for
-        failures holds the next."""
+        last that saved any: one "lost" saved none. The days and main's
+        commits differ, so that no cap for failures holds the next."""
         rows, last = [], None
         if kind[1] == "performance":
             rows.append(record(SUNDAY_0107 - datetime.timedelta(days=9),
@@ -4397,10 +4484,12 @@ class DesignTest(unittest.TestCase):
             with unittest.mock.patch.object(coordinator, "opened_key",
                                             return_value=plan_["key"]):
                 line, _ = self.cmd.record(
-                    plan_, {}, AGENT_RESULT=result, SAVED="true",
+                    plan_, {}, SAVED="" if result == "lost" else "true",
+                    AGENT_RESULT="failure" if result == "lost" else result,
                     RUN_ID=str(70 + number), REPORT=json.dumps(
                         {"done": False}) if result == "success" else "")
-            last = line["run"]
+            if result != "lost":
+                last = line["run"]
             rows.append(dict(line, key=f"k{number}", time=(
                 SUNDAY_0107 - datetime.timedelta(days=8 - number)
                 ).isoformat()))
@@ -4432,6 +4521,31 @@ class DesignTest(unittest.TestCase):
                 said = [line["outcome"] for line, _ in self.runs(
                     found, kind, ["failure", "success"])]
                 self.assertEqual(said, ["failure", "unfinished"])
+
+    def test_a_lost_run_keeps_the_turn_whose_work_it_had(self):
+        # The next one has the same focus, and the work of the run before
+        # the lost one (runs() checks both), three times at most.
+        for found, kind in self.TURNS:
+            for results, expected in (
+                    (["success", "lost", "success"],
+                     [("unfinished", 1), ("failure", 2), ("no-progress", 3)]),
+                    (["failure", "lost", "lost"],
+                     [("failure", 1), ("failure", 2), ("failure", 3)])):
+                if (kind[0] == "design" and results.count("success") <
+                        coordinator.designs.FAILURES):
+                    continue        # so many failures end a design's turn
+                with self.subTest(kind=kind, results=results):
+                    said = []
+                    for line, rows in self.runs(found, kind, results):
+                        said.append((line["outcome"], line["stops"]))
+                        self.assertEqual(coordinator.implement_focus(rows) !=
+                                         kind[1], line["stops"] == 3)
+                    self.assertEqual(said, expected)
+        # One that had no work to go on from took its turn, as before.
+        found, kind = self.TURNS[1]
+        (line, rows), = self.runs(found, kind, ["lost"])
+        self.assertNotIn("stops", line)
+        self.assertEqual(coordinator.implement_focus(rows), "performance")
 
     def test_a_limit_between_two_stops_does_not_start_the_count_again(self):
         def goes_on(line, **environment):

@@ -133,6 +133,16 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   in the log line counts such runs in a row on the same work. The third is
   `no-progress`: the work may be too large for one step. The label
   `auto-research-retry` starts the count again.
+- **An agent that was cut off** (its time limit, a cancel, a lost runner) has
+  the outcome `failure` or `cancelled`, and the loop starts again by itself
+  after 10 minutes, then after an hour. With `saved` in its log line, the next
+  run goes on from its work: `true` is the artifact, `checkpoint` the copy that
+  a hook pushed every 5 minutes to `refs/checkpoints/<run>/`
+  ([unfinished.py](engine/unfinished.py)). The step "Keep the work that is not
+  pushed" prints how each of those went. Without `saved`, the next run gets
+  the work that the lost one had gone on from (`unfinished`), if any. To stop
+  a loop for good, set `AUTO_RESEARCH_MODE`, since a cancelled run starts
+  again.
 - The week's quota is paced ([model_quota.py](engine/model_quota.py), `pace`):
   20% as the week's window opens, rising evenly to all of it at the
   reset. While the last reading runs ahead of that, every agent waits,
@@ -177,6 +187,7 @@ cover every caller and the agent assignments.
 | --- | --- |
 | [Independent review](https://claude.com/resources/articles/introducing-claude-ship) | The reviewer gets the PR and gate evidence. Research notes stay with the research agent. A separate fixer answers findings. |
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
+| [Checkpoints, and going on from them](https://openai.com/index/the-next-evolution-of-the-agents-sdk/) ([Anthropic's](https://www.anthropic.com/research/multi-agent-research-system)) | A fix, design or research agent's work is copied off the runner every 5 minutes, and the next run goes on from it. A review starts over, and so does the improve agent. |
 | [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The coordinator, which decides, records and tells the owner, runs in jobs of its own without the model. The agents' jobs hold the Claude GitHub App's token, with write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
 | [Model grading beside code grading](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | A model flags a [change to the agents](README.md#evaluating-a-change-to-the-agents) against a rubric. It only reads, a flag needs a quote from the change, and no gate reads the flags. |
@@ -318,8 +329,10 @@ the diff, expected rows and controls where available.
 - **The small set of any other PR** that changes an agent's rules, or the
   model judge's rubric ([rule_evals.py](engine/rule_evals.py)): at most two
   runs of one evaluation for a PR, and three in a day. It waits as above, and
-  the same variable stops it. Rerun the failed jobs of one that a usage limit
-  stopped. The rubric's has none, and the loop starts it again itself.
+  the same variable stops it. One that ended with failed jobs, as after a usage
+  limit, goes on by itself, three tries in all: after five hours at the
+  earliest, and once no run of that evaluation is queued or running. One that
+  you cancelled does not.
 - **The hidden check's tasks** are in a private repository of the owner,
   which holds no code: it calls
   [hidden-check.yml](../.github/workflows/hidden-check.yml) every six

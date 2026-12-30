@@ -79,10 +79,11 @@ IMPROVE_EVALS (the repository variable: "off" evaluates no pull request and
 settles no improve one), HIDDEN_CHECK (the repository variable: "on" waits
 for the hidden check of one too), and AUTO_IMPROVE (the repository
 variable: "off" proposes no improvement).
-record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("true"
-when claude-code-action started Claude, which it skips for a workflow file
-that differs from main's), USAGE_LIMIT ("true" when the transcript shows
-one), USAGE_RESET (Unix seconds if known) and REPORT (structured output).
+record also reads AGENT_RESULT (needs.agent.result), AGENT_RAN ("false"
+when claude-code-action left no transcript: it started no Claude, as for a
+workflow file that differs from main's, or was cut off), USAGE_LIMIT ("true" when the
+transcript shows one), USAGE_RESET (Unix seconds if known) and REPORT
+(structured output).
 GITHUB_OUTPUT and GITHUB_STEP_SUMMARY are used when GitHub Actions sets them.
 --decision reads next_step.py's decision from a file instead of running it.
 """
@@ -230,8 +231,9 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
 #   unverified   GitHub could not confirm the next step
 #   quota-wait   a known limit deferred this step without starting an agent
 #   rejected     a measured experiment ended without a publishable change
-#   failure, cancelled  the agent's job failed or was cancelled (a timeout
-#                is a cancel)
+#   failure, cancelled  the agent's job failed or was cancelled, and its step
+#                did not move on (the time limit of the agent's step is a
+#                failure, its job's a cancel)
 #   usage-limit  the agent stopped on a usage limit
 #   refused      GitHub refused the agent's token or its push, so its work is
 #                saved and the next run starts at once (unfinished.py). A
@@ -258,6 +260,10 @@ RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "unfinished"})
 # Outcomes after which the next run starts at once: the work waits for it.
 GOES_ON = frozenset({"refused", "unfinished"})
+# After any other failure it starts by itself too, but not at once, so that
+# what made it fail can pass: seconds to wait after the first failed try, and
+# after each later one. GitHub's own schedule can be eight hours late.
+RETRY_AFTER = (600, 3600)
 # How many runs in a row may stop with their work saved and keep their turn.
 # The next one is the last of STEP_ATTEMPTS, so its turn is over.
 STOPS = STEP_ATTEMPTS - 1
@@ -778,8 +784,9 @@ def label_for(plan_):
 
 
 def keeps_turn(record):
-    """Whether the run stopped with its work saved and the next one goes on
-    from it: `stops` counts such runs in a row on the same work."""
+    """Whether the run stopped and the next one goes on from its work, or
+    from the work that it went on from itself when it was lost before it
+    saved any: `stops` counts such runs in a row on the same work."""
     return 0 < (record.get("stops") or 0) <= STOPS
 
 
@@ -973,6 +980,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     needs_owner=True)
     history = since_retry(log, pr, retry)
     stalled = tries(history, result["key"], action, hint)
+    if stalled:
+        result["tried"] = stalled
     if stalled >= STEP_ATTEMPTS:
         return hold(f"{stalled} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
@@ -1079,8 +1088,10 @@ def unfinished(plan_, log):
     the last run of this step, when a usage limit stopped it or its line
     says that work was `saved`. It is the last run of the same agent on the
     same pull request, or on the same kind of new work, a repair of main on
-    the same commit. The pull request's head may have moved since, also by
-    what that run had pushed: the brief says so (unfinished.restore)."""
+    the same commit. One that failed and saved nothing is passed over: what
+    it went on from itself is still there. The pull request's head may have
+    moved since, also by what that run had pushed: the brief says so
+    (unfinished.restore)."""
     if plan_.get("agent") not in unfinished_work.AGENTS:
         return None
     same = same_work(plan_)
@@ -1095,14 +1106,33 @@ def unfinished(plan_, log):
         if (row.get("agent") != plan_["agent"] or
                 row.get("outcome") in NO_TRANSCRIPT):
             continue
-        if (not (row.get("outcome") == "usage-limit" or row.get("saved")) or
-                row.get("provider", "claude") != "claude" or
+        if (row.get("provider", "claude") != "claude" or
                 any(row.get(key) != plan_.get(key) for key in same) or
                 # Its pull request is open, and the review loop's now.
                 str(row.get("next")).startswith("opened #")):
             return None
-        return row
+        if row.get("outcome") == "usage-limit" or row.get("saved"):
+            return row
+        if row.get("outcome") not in ("failure", "cancelled"):
+            return None
     return None
+
+
+def stops_before(plan_, earlier, log):
+    """How many runs in a row stopped on the work of the log line `earlier`,
+    which this step goes on from: that run, and those lost since that had
+    gone on from it. The owner's release starts the count again, as it does
+    the step's tries."""
+    return max((row.get("stops") or 0 for row in since_retry(
+        log, plan_["pr"], plan_["retry"]) if row == earlier or (
+            row.get("unfinished") == earlier["run"] and all(
+                row.get(key) == plan_.get(key) for key in ("pr", "action")))),
+        default=0)
+
+
+def artifact_of(row):
+    """The name under which the job of a plan or log line keeps its work."""
+    return "unfinished-2" if row.get("slot") == 2 else "unfinished"
 
 
 def refused_steps(log):
@@ -1605,7 +1635,9 @@ def log_line(plan_, outcome, *, run, report, after):
         line["evals"] = [
             {"pr": choice["pr"], "head": choice["head"],
              "runs": [{key: run[key] for key in ("workflow", "key")}
-                      for run in choice["start"]]}
+                      for run in choice["start"]],
+             # The run whose failed jobs run again.
+             **({"again": choice["again"]} if choice.get("again") else {})}
             for choice in plan_["evals"]]
     line.update(run)
     line["outcome"] = outcome
@@ -1662,12 +1694,17 @@ def waiting(plan_, outcome, after_decision, path=None):
     return after_decision if failed else decision
 
 
-def wake_at(plan_, outcome, reset=None):
-    """When the loop has to be started again because Claude waits for its
-    quota, in Unix seconds, or None: the reset of the limit that stopped
-    this run's agent, or what Decide found."""
+def wake_at(plan_, outcome, reset=None, now=None):
+    """When the loop has to be started again, in Unix seconds, or None: the
+    reset of the limit that stopped this run's agent, a while after a
+    failure, or when Decide found that Claude has its quota back. The run
+    that starts then plans with every limit on tries."""
     if plan_["mode"] != "live" or plan_.get("kind") == "smoke":
         return None
+    if outcome in FAILED or outcome == "decide-error":
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        first = outcome in FAILED and not plan_.get("tried")
+        return int(now.timestamp()) + RETRY_AFTER[0 if first else 1]
     if outcome == "usage-limit":
         return int((reset or parse_time(plan_["time"]) +
                     model_quota.FALLBACK).timestamp())
@@ -2856,13 +2893,8 @@ def command_decide(arguments, now=None):
         source = ""
         if earlier:
             plan_["unfinished"] = earlier["run"]
-            # The owner's release starts the count again, as it does the
-            # step's tries.
-            plan_["stops"] = (earlier.get("stops", 0) if earlier in
-                              since_retry(log, plan_["pr"], plan_["retry"])
-                              else 0)
-            source = ("unfinished-2" if earlier.get("slot") == 2 else
-                      "unfinished")
+            plan_["stops"] = stops_before(plan_, earlier, log)
+            source = artifact_of(earlier)
         output = suffix.replace("-", "_")
         write_output(f"unfinished{output}", str(plan_.get("unfinished", "")))
         write_output(f"unfinished_from{output}", source)
@@ -2892,8 +2924,8 @@ def command_decide(arguments, now=None):
     write_output("judge_attempts", str(judge.get("attempts") or ""))
     # The evals job reads what to start and to post from plan.json.
     write_output("evals", "true" if any(
-        choice["start"] or choice["comments"] for choice in evals or ())
-        else "")
+        choice["start"] or choice["comments"] or choice.get("again")
+        for choice in evals or ()) else "")
     # One line for each design: the Record job opens an issue for each.
     write_output("waits_for_owner",
                  "\n".join(result.get("waits_for_owner", [])))
@@ -2956,10 +2988,20 @@ def command_record(arguments):
             opened = opened_key(Rest(), plan_)
             after_key = opened
     saved = os.environ.get("SAVED") == "true"
+    # A runner that was lost saved nothing at its end.
+    checkpoint = (not saved and ran and
+                  plan_["agent"] in unfinished_work.AGENTS and
+                  os.environ.get("AGENT_RESULT") in ("failure", "cancelled")
+                  and unfinished_work.there(unfinished_work.ref_of(
+                      env["run"]["run"], artifact_of(plan_)), ROOT))
+    # An agent that was cut off left no transcript, but its work shows that
+    # it ran.
+    started = (os.environ.get("AGENT_RAN", "true") != "false" or saved or
+               checkpoint)
     refused = os.environ.get("REFUSED") == "true"
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
                        os.environ.get("USAGE_LIMIT") == "true", after_key,
-                       ran=os.environ.get("AGENT_RAN", "true") != "false",
+                       ran=started,
                        report=report,
                        dispatched=os.environ.get("DISPATCHED"),
                        refused=refused, saved=saved)
@@ -2974,15 +3016,18 @@ def command_record(arguments):
             reset = model_quota.reset_time(int(raw), parse_time(plan_["time"]))
             if reset:
                 line["usage_reset"] = int(raw)
-    if (ran and plan_["agent"] != "smoke" and not report and
-            os.environ.get("AGENT_RAN", "true") != "false"):
+    if ran and plan_["agent"] != "smoke" and not report and started:
         line["no_report"] = True
     if refused:
         line["refused"] = True
-    if saved:
-        line["saved"] = True
-        # The runs in a row that left this work where it was. One that a
-        # limit or GitHub stopped is not the agent's: the count stays.
+    if saved or checkpoint:
+        line["saved"] = True if saved else "checkpoint"
+    if saved or checkpoint or (plan_.get("unfinished") and
+                               outcome in ("failure", "cancelled")):
+        # The runs in a row that left this work where it was, one that was
+        # lost before it saved anything too: what it went on from is still
+        # there, so the turn is not over (keeps_turn). One that a limit or
+        # GitHub stopped is not the agent's: the count stays.
         stops = 0 if outcome == "success" else plan_.get("stops", 0) + (
             outcome not in ("usage-limit", "refused"))
         if stops:
