@@ -760,3 +760,6 @@
 - 2026-12-30 · #294 · review round 1 answered in d5ecfaa: the list of what waits for a newer pin left out scripts/build_latest_redis.sh, and its test took the names from the list itself; a test now compares the list with what both workflows run · 1 should-fix and 3 nits, 4 of 4 fixed
 - 2026-12-30 · #294 · a pinned checkout of depth 1 makes fix and research tasks look broken, since eval_edits.original reads each task's own commit there; a test now holds fetch-depth 0 in the six jobs that read them · 4 of 4 public tasks tried failed from a clone of depth 1
 - 2026-12-30 · #294 · an engine script may not name Redis, a script's path included (boundary_test.py): such a path goes in autoloop/redis/project.py · 1 failure in the first full run, 0 after the move
+- 2026-12-30 · #294 · the list of scripts that wait for a newer pinned commit left out scripts/build_latest_redis.sh; fixed in d5ecfaa, and a test now compares the list with what both hidden workflows run · should-fix, verified
+- 2026-12-30 · #294 · no test held fetch-depth: 0 in the pinned checkouts, which eval_edits.original needs to read a task's commit; a test now covers six jobs · nit, verified
+- 2026-12-30 · #294 · LGTM at d5ecfaa in round 2 of 5 · 6 of 6 broken rules caught by the new tests; server unchanged, benchmark not needed
