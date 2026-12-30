@@ -892,3 +892,6 @@
 - 2026-12-31 · #308 · an agent cut off by its step's time limit has ran=false, so a step that had moved on is logged as a failure · should-fix, classify gives success with ran=True and failure with ran=False
 - 2026-12-31 · #308 · checkpoints push the agent's command output to a public ref before the app token is revoked · should-fix, record() removes no credential
 - 2026-12-31 · #308 · the checkpoint hook works on the session's current folder, which can be a submodule · nit
+- 2026-12-31 · #307 · LGTM in round 2 of 5 at e11a4a1: round 1's 3 should-fix and 3 nits settled (5 verified, 1 accepted) · 1,249 engine tests pass, 1,254 merged with main, 6 of 6 planted mistakes caught
+- 2026-12-31 · #307 · auto-fix.md: 'with the same limits' for a row of another platform does not say whose, and some rows have none · nit · throughput 25% on macOS, 8% on Linux x86_64, null for macOS p99
+- 2026-12-31 · #307 and #311 · a clean merge that leaves the docs contradicting each other: #311 merges a phase with a replaced red Report, #307 documents it as the owner's · 3 statements to remove in whichever merges second
