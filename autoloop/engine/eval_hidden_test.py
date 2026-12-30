@@ -1833,15 +1833,11 @@ class WorkflowTest(unittest.TestCase):
         for step in with_token:
             self.assertIn(
                 f"          {hidden.project.STATUS_TOKEN}: ${{{{ secrets."
-                f"{hidden.project.STATUS_TOKEN} || "
-                "secrets.REDIS_SIMPLE_STATUS_TOKEN }}\n", step)
-        # The caller passes one of the two names, whichever it has.
+                f"{hidden.project.STATUS_TOKEN} }}}}\n", step)
         declared = self.check.split("\n    secrets:\n")[1].split("\n\n")[0]
-        for name in (hidden.project.STATUS_TOKEN,
-                     "REDIS_SIMPLE_STATUS_TOKEN"):
-            self.assertRegex(
-                declared, rf"      {name}:\n +description: .+\n"
-                          r" +required: false\b")
+        self.assertRegex(
+            declared, rf"      {hidden.project.STATUS_TOKEN}:\n"
+                      r" +description: .+\n +required: false\b")
 
     def test_the_writers_reach_nothing_but_claude(self):
         jobs = re.split(r"\n  (?=\w+:\n    name:)", self.write)
