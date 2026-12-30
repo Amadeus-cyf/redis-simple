@@ -261,9 +261,9 @@ class ForbiddenTest(unittest.TestCase):
         self.assertEqual(set(improve_step.GUARDS), {
             "PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
             "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
-            "ALERT_STREAK", "keeps_turn", "capped", "ahead_of_pace", "paced",
-            "protected_paths", "pull_facts", "improve_brief", "TRACK_BRIEFS",
-            "proposals"})
+            "ALERT_STREAK", "keeps_turn", "capped", "tried_today",
+            "ahead_of_pace", "paced", "protected_paths", "pull_facts",
+            "improve_brief", "TRACK_BRIEFS", "proposals", "nits_brief"})
 
     def test_each_guard_is_defined_once_on_main(self):
         # A renamed constant or function would otherwise leave the check

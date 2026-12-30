@@ -1003,23 +1003,22 @@ jobs:
         run: python3 autoloop/engine/restart.py now --plan "${RUNNER_TEMP}/plan/plan.json"
       # What a lab's post suggests and no task can prove: one issue for
       # each, which the title names (coordinator.proposals).
-      - name: Hand the owner the ideas that no task can prove
-        if: inputs.loop == 'self-improve' && inputs.mode == 'live' && github.ref == 'refs/heads/main'
+      - name: Open the issues that an agent leaves the owner
+        if: inputs.loop != 'research' && inputs.mode == 'live' && github.ref == 'refs/heads/main'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          LABEL: 'self-improve: idea'
         run: |
-          cat "${RUNNER_TEMP}"/record*/proposals.jsonl > "${RUNNER_TEMP}/ideas.jsonl"
-          [[ -s "${RUNNER_TEMP}/ideas.jsonl" ]] || exit 0
-          gh label create "${LABEL}" --repo "${GITHUB_REPOSITORY}" --color c2e0c6 \
-            --description "An idea from Anthropic's or OpenAI's posts that no evaluation can prove" 2> /dev/null || :
-          told="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state all --label "${LABEL}" --limit 200 --json title --jq '.[].title')"
-          while IFS= read -r idea; do
-            title="$(jq -r .title <<< "${idea}")"
+          cat "${RUNNER_TEMP}"/record*/proposals.jsonl > "${RUNNER_TEMP}/issues.jsonl"
+          while IFS= read -r issue; do
+            title="$(jq -r .title <<< "${issue}")"
+            label="$(jq -r .label <<< "${issue}")"
+            gh label create "${label}" --repo "${GITHUB_REPOSITORY}" --color "$(jq -r .color <<< "${issue}")" \
+              --description "$(jq -r .about <<< "${issue}")" 2> /dev/null || :
+            told="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state all --label "${label}" --limit 200 --json title --jq '.[].title')"
             grep -Fxq -- "${title}" <<< "${told}" ||
-              jq -r .body <<< "${idea}" | gh issue create --repo "${GITHUB_REPOSITORY}" --label "${LABEL}" --title "${title}" --body-file -
-          done < "${RUNNER_TEMP}/ideas.jsonl"
+              jq -r .body <<< "${issue}" | gh issue create --repo "${GITHUB_REPOSITORY}" --label "${label}" --title "${title}" --body-file -
+          done < "${RUNNER_TEMP}/issues.jsonl"
       # Its proofs are to start (self-improve), or are in (review).
       - name: Start the loop whose turn it is with an improvement
         if: needs.decide.outputs.wake != '' && github.ref == 'refs/heads/main'

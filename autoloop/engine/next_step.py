@@ -80,10 +80,11 @@ The pull requests the automation drives are its auto/ ones from this
 repository, and any other from this repository labeled
 ci_failures.OPT_IN_LABEL ("opted_in"): auto-loop.yml labels each once it is
 ready for review, and only the owner's side can add or remove the label.
-An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py) and an
-opted-in one do not count toward the --max-auto auto/ pull requests below.
-They are handled first (fixes, then opted-in pull requests, oldest first),
-then the auto/ ones, each when the ones before it have nothing to do.
+An auto/fix-ci- or auto/fix-flake- pull request (ci_failures.py), the
+week's nits (auto/nits-, nits.py) and an opted-in one do not count toward
+the --max-auto auto/ pull requests below. They are handled first (fixes,
+then the nits' and opted-in pull requests, oldest first), then the auto/
+ones, each when the ones before it have nothing to do.
 --loop review also reads the week's improvement while it waits for its
 proofs (an unlabeled improve/ draft with no review,
 review_step.proving_drafts), only to merge its base: a conflict stops the

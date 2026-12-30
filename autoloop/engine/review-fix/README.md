@@ -11,7 +11,7 @@ research. Only the owner merges, except for
 | Agent | Steps | Responsibilities |
 | --- | --- | --- |
 | [auto-review](../../../.claude/agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
-| [auto-fix](../../../.claude/agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
+| [auto-fix](../../../.claude/agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake`, `fix-nits` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
 | [auto-design-review](../../../.claude/agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with independent reviewers, for speed too, look for a clearly better way, and name what is unclear or not settled. |
 | [auto-design](../../../.claude/agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |
 
@@ -147,9 +147,27 @@ can speak for the owner. A stranger's tag conveys no authority.
   main failure can open `auto/fix-ci-<sha7>`, also when the scan could not
   read main but main's latest run failed (`main_fix`). A flake seen on main
   or at least two branches in a week can open `auto/fix-flake-<sha7>`,
-  one attempt a Tokyo day. These are the only new PRs this loop can open.
+  one attempt a Tokyo day. Beside these, the loop opens only
+  [the week's nits](#nits).
 - Existing PR fixes stay on their branch. A `CI fix:` comment records the
   run and conclusion. A check stuck for 12 hours needs investigation.
+
+### Nits
+
+A nit never costs a round. The fix agent fixes the valid ones together with a
+round's other points, or says in the thread why not. Those that come with an
+LGTM do not hold up the merge: [nits.py](nits.py) collects them from the PRs
+merged in the last two weeks.
+
+- **Once a week**, when nothing else is due, the fix agent drops what no longer
+  applies and fixes the rest in one PR on an `auto/nits-` branch, with the
+  normal review.
+- **At most 20 in one PR**, unless one merged PR alone left more. When others
+  are left, the next PR comes once that one is merged.
+- **Nits in files only the owner changes**, such as workflows and the
+  benchmark's judge, go in one issue (`auto-fix: owner's nits`).
+- **Nits on such a PR itself**, or on one with evaluation cases, are not
+  collected: they are left for the owner.
 
 ### Benchmark follow-up
 

@@ -31,6 +31,7 @@ The engine imports `project.py` and nothing else from `redis/`.
 | `[self-improve: agent knowledge]` | `self-improve: agent knowledge` | the agents: new guidance from Anthropic or OpenAI |
 | `[self-improve: model]` | `self-improve: model` | the agents: a newer Claude model |
 | `[auto-fix]` | `auto-fix: ci fix` | failing CI on main or a flaky test |
+| `[auto-fix] Nits:` | `auto-fix: nits` | small points that reviews left with an LGTM, [once a week](engine/review-fix/README.md#nits) |
 
 An improvement with changes of several kinds names each. A PR with the label
 `self-improve: own rules` changes the improve agent itself. A PR without a tag

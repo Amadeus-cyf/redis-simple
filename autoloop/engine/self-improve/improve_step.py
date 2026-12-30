@@ -178,15 +178,16 @@ EVAL_INPUTS = tuple(loop_paths.PROJECT_PATH + folder for folder in (
 # The evaluations' scorers and the sandbox their agent runs in
 # (eval_sandbox.sh). Their tests may change with what they test.
 SCORER = re.compile(r"autoloop/(?:[\w-]+/){1,2}eval_\w+\.(?:py|sh)")
+OUTSIDE = " (not the automation's)"
 GUARDED = "autoloop/engine/coordinator.py"
 # The coordinator's caps and guardrails, and its check of an improve pull
 # request and brief for the improve agent, compared by every statement
 # that defines or binds them (bindings()).
 GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
           "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
-          "ALERT_STREAK", "keeps_turn", "capped", "ahead_of_pace", "paced",
-          "protected_paths", "pull_facts", "improve_brief", "TRACK_BRIEFS",
-          "proposals")
+          "ALERT_STREAK", "keeps_turn", "capped", "tried_today",
+          "ahead_of_pace", "paced", "protected_paths", "pull_facts",
+          "improve_brief", "TRACK_BRIEFS", "proposals", "nits_brief")
 
 
 def clip(text, limit=TEXT):
@@ -349,7 +350,7 @@ def forbidden(files, head_source=None, base_source=None):
             if SCORER.fullmatch(name) and not name.endswith("_test.py"):
                 found.add(name)
             if not ALLOWED.fullmatch(name) and not name.startswith(FORBIDDEN):
-                found.add(f"{name} (not the automation's)")
+                found.add(f"{name}{OUTSIDE}")
             if status != "added" and name.startswith(EVAL_INPUTS):
                 found.add(f"{name} ({status})")
     if head_source is not None and base_source is not None:

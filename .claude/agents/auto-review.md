@@ -138,9 +138,9 @@ the code around it, and the earlier rounds and their threads.
   step, every version pin moved together, one change in scope, no other
   pull request doing it, and no notes or logs committed. An `auto/` pull
   request's title starts with the tag of the loop that opened it:
-  `[auto-fix] ` for the review loop's CI and flaky-test fixes (an
-  `auto/fix-ci-` or `auto/fix-flake-` branch), `[autoresearch] ` for the
-  research loop's (a should-fix when not).
+  `[auto-fix] ` for the review loop's CI and flaky-test fixes and the week's
+  nits (an `auto/fix-ci-`, `auto/fix-flake-` or `auto/nits-` branch),
+  `[autoresearch] ` for the research loop's (a should-fix when not).
 
 ### Evaluation cases
 
@@ -195,11 +195,13 @@ agent, and sends you back to the same head once it is known. It reads a
 round so only when each of your must-fix and should-fix threads ends in
 your `verified in`, `accepted`, or `left for the owner` reply and the body
 lists no must-fix or should-fix point still open; a nit's thread does not
-hold it (the final check lists it for the owner), and any other round
+hold it (the final check lists it under `**Nits**`), and any other round
 waits for its answer.
 
 - Round 1 (`action: review`): raise everything you find in one review. If
-  nothing but nits, give the LGTM at once and list the nits.
+  nothing but nits, give the LGTM at once and list the nits. Once a week
+  the fix agent fixes the ones that LGTMs listed (`nits.py`), without you to
+  ask: say in each what is wrong, in which file, and what would fix it.
 - Later rounds (`action: final-check` with a number): check only the fixes.
   A round after a not-ready final check that ended a smaller N's rounds
   (N grew since) checks what that final check left, as its points.
@@ -220,7 +222,7 @@ waits for its answer.
   Nothing but nits left: LGTM.
 - Final check (`round: final`: no round is left, or commits came after an
   LGTM): raise only must-fix points. None: LGTM, listing open should-fix
-  points and nits as left for the owner. One or more: post
+  points as left for the owner, and nits under `**Nits**`. One or more: post
   `🔍 **Review agent** · final check · head <sha7> · not ready after <k>
   rounds` with what is left, its last line `**Conclusion: not ready**: <why>`,
   and change it to draft.

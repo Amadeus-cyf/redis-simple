@@ -881,15 +881,19 @@ Before committing, run the relevant build and tests.
   its `Speed` after two more tries opens a correction of the design in place
   of its code.
   Keep the existing `🛠️ **Implementation agent**` tag for fix replies.
-  A title's tag and kind label name the loop that opened the pull
-  request: the review loop's fix agent opens a CI or flaky-test fix as
+  A title's tag and kind label name the loop that opened the pull request:
+  the review loop's fix agent opens a CI or flaky-test fix as
   `[auto-fix] Area: what changes`, labeled `auto-fix: ci fix`
-  (`coordinator.KIND_LABELS`). Tests check both against
-  the definitions. `[autoresearch]` is for the server alone. A change to
-  the agents themselves is `[self-improve: <kinds>]`, with a label for each
-  kind (`coordinator.IMPROVE_LABELS`): `run issue`, `agent knowledge`,
-  `model`. Each commit's `Kind:` line gives it, and Record keeps the title
-  and the labels in step with the commits left (`improve_names`).
+  (`coordinator.KIND_LABELS`). Once a week it also fixes the nits that came
+  with an LGTM, on an `auto/nits-` branch labeled `auto-fix: nits`
+  (`review-fix/nits.py`). That one may change the automation, within the same
+  limits as an `improve/` pull request (`improve_step.forbidden`). Tests
+  check both against the definitions. `[autoresearch]` is for the server
+  alone. A change to the agents themselves is `[self-improve: <kinds>]`, with
+  a label for each kind (`coordinator.IMPROVE_LABELS`): `run issue`,
+  `agent knowledge`, `model`. Each commit's `Kind:` line gives it, and Record
+  keeps the title and the labels in step with the commits left
+  (`improve_names`).
   The Claude agents run on Opus at `xhigh` effort and refer to this file
   and the skills. The design agents never run on less (`designs_test.py`
   checks it). Research implementation turns alternate between a command the

@@ -615,8 +615,16 @@ class Loop:
         parts = []
         counts = severity_counts(points)
         if event["kind"] == "lgtm":
-            parts.append(f"{counts} left for the owner" if counts else
-                         "nothing left for the owner")
+            # Its nits are fixed with the week's others (nits.py), but on
+            # a branch that nits.py skips.
+            skipped = (self.pull["head"]["ref"] or "").startswith(
+                review_step.NITS_SKIPPED)
+            small = [p for p in points
+                     if p["severity"] == "nit" and not skipped]
+            left = severity_counts([p for p in points if p not in small])
+            parts.append(f"{left or 'nothing'} left for the owner")
+            if small:
+                parts.append(f"{severity_counts(small)} for the weekly fix")
         elif counts:
             parts.append(counts)
         elif event["kind"] == "round" and not checked:

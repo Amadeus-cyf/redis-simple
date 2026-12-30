@@ -59,6 +59,12 @@ REVIEWER_TAG = r"(?:🔍 \*\*Review agent|🧭 \*\*Design review agent)\*\*"
 # improve_step.BRANCH_PREFIX: the week's improvement to the agents, whose
 # evaluations check for harm after the LGTM (improve_evals.py).
 IMPROVE_PREFIX = "improve/"
+# The week's fixes for the nits that came with an LGTM (nits.py).
+NITS_PREFIX = "auto/nits-"
+# Whose own nits it does not collect, so they are the owner's: its own, or
+# each would bring the next, and the evaluation cases, which nobody may
+# change once merged.
+NITS_SKIPPED = (NITS_PREFIX, "cases/")
 
 
 def next_after_lgtm(branch):
@@ -973,6 +979,7 @@ def handled(pulls, repository, max_auto=1):
                     key=lambda p: p["number"])
     fixes = [p for p in driven if ci_failures.is_fix(p["head"]["ref"])]
     auto = [p for p in driven if p["head"]["ref"].startswith(BRANCH_PREFIX)
+            and not p["head"]["ref"].startswith(NITS_PREFIX)
             and p not in fixes]
     opted = [p for p in driven if p not in fixes and p not in auto]
     return fixes + opted + auto[:max_auto], auto
