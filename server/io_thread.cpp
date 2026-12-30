@@ -418,7 +418,7 @@ bool IoThread::ProcessInbox(bool last) {
         break;
       case Message::Kind::kOutput:
       case Message::Kind::kReply:
-        TakeOutput(message);
+        TakeOutput(message, last);
         break;
       case Message::Kind::kRelease:
         taken_bytes_ += sizeof(Message);
@@ -454,7 +454,7 @@ void IoThread::TakeBackClient(Client* const client) {
   WriteReplies(client);
 }
 
-void IoThread::TakeOutput(const Message& message) {
+void IoThread::TakeOutput(const Message& message, bool last) {
   QueuedFrame& frame = incoming_.frames[message.frame];
   const size_t cost = sizeof(Message) +
                       (frame.shared != nullptr ? kSharedFrameCost : frame.size);
@@ -484,8 +484,9 @@ void IoThread::TakeOutput(const Message& message) {
   }
   SetLagging(push, client->PendingReplyBytes() > PushState::kLagBytes);
   // With a write callback the last write filled the socket, so another try
-  // now would only walk the backlog. The callback writes once there is room.
-  if (!client->Connection()->HasWriteCallback()) {
+  // now would only walk the backlog. The callback writes once there is room,
+  // but none runs after the last pass, which therefore tries once more.
+  if (!client->Connection()->HasWriteCallback() || last) {
     output_list_.Add(push, cost);
   }
 }
@@ -597,12 +598,11 @@ size_t IoThread::WriteReplies(Client* const client) {
   }
   const ssize_t written = client_connection::WritePendingReplies(client);
   writes_processed_.fetch_add(1, std::memory_order_relaxed);
-  if (written < 0 &&
-      connection->State() != connection::ConnectionState::kConnected) {
+  if (written < 0) {
     Close(client);
     return 0;
   }
-  const size_t bytes = written < 0 ? 0 : static_cast<size_t>(written);
+  const auto bytes = static_cast<size_t>(written);
   if (push != nullptr && push->takes_entries) {
     SetLagging(push, client->PendingReplyBytes() > PushState::kLagBytes);
   }

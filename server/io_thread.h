@@ -229,8 +229,11 @@ class IoThread {
   bool TakeHandoffs();
   // Stops the thread for good; the main thread then owns every client. The
   // thread first takes its queue a last time and writes once to every client
-  // that has output, so what was sent to it before leaves. A batch that was
-  // not sent never does.
+  // that came back or got output in it, or that still waited for its write, so
+  // what was sent to the thread before leaves as far as the sockets take it.
+  // Left out is a client that got nothing new and whose last write filled its
+  // socket: only its write callback goes on with that. A batch that was not
+  // sent never leaves.
   void Stop();
   // Waits until the thread is idle between events, and keeps it there until
   // Resume, for work such as fork() that must not race the thread's
@@ -315,8 +318,9 @@ class IoThread {
   // Once the thread is told to stop, only the call with `last` does.
   bool ProcessInbox(bool last = false);
   void TakeBackClient(Client* client);
-  // Appends an entry's frame to its client's output, and lists the client.
-  void TakeOutput(const Message& message);
+  // Appends an entry's frame to its client's output, and lists the client. In
+  // the `last` pass, that includes one with a write callback.
+  void TakeOutput(const Message& message, bool last);
   // Whether output was taken that is not counted as tried: some client is
   // listed, or left the list since the last report.
   bool HasOutput() const {
@@ -412,7 +416,7 @@ class IoThread {
 
   std::atomic<uint64_t> reads_processed_{0};
   std::atomic<uint64_t> writes_processed_{0};
-  // This thread's flag, as Redis' IOThread.running: Send wakes it only
+  // This thread's flag, as Redis' IOThread.running: WakeForInbox wakes it only
   // when it is not awake, since it takes its inbox before it sleeps. The
   // main thread's flag, when given, does the same for SendHandoffs.
   RunningFlag running_;

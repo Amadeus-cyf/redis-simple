@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -19,6 +20,7 @@
 
 #include "containers/reply_buffer.h"
 #include "server/aof/aof.h"
+#include "server/client_connection/write_reply.h"
 #include "server/db/db.h"
 #include "server/reply.h"
 #include "tcp/tcp.h"
@@ -815,6 +817,43 @@ TEST(ClientTest, ExecRejectsQueuedWritesWhenTheAofFailsAfterQueueing) {
   aof.reset();
   std::error_code error;
   std::filesystem::remove_all(path, error);
+}
+
+TEST(ClientTest, WritingRepliesCountsWhatAFullSocketTook) {
+  // A write to a socket whose peer is gone fails, as in the server.
+  std::signal(SIGPIPE, SIG_IGN);
+  auto [socket, peer] = CreateSocketPair();
+  ASSERT_EQ(tcp::NonBlock(socket.Get()), tcp::TcpStatusCode::kOk);
+  // The first write fills this socket with less than an event may write, so
+  // a second one finds it full.
+  const int buffer_bytes = 8 * 1024;
+  ASSERT_EQ(setsockopt(socket.Get(), SOL_SOCKET, SO_SNDBUF, &buffer_bytes,
+                       sizeof(buffer_bytes)),
+            0);
+  ASSERT_EQ(setsockopt(peer.Get(), SOL_SOCKET, SO_RCVBUF, &buffer_bytes,
+                       sizeof(buffer_bytes)),
+            0);
+  auto connection = std::make_unique<connection::Connection>(
+      connection::Context{.loop = nullptr, .fd = socket.Release()});
+  connection->SetState(connection::ConnectionState::kConnected);
+  const std::unique_ptr<Client> client =
+      Client::Create(std::move(connection), TestServer());
+  constexpr size_t kReplyBytes = size_t{1024} * 1024;
+  ASSERT_EQ(client->AddReply(std::string(kReplyBytes, 'r')), kReplyBytes);
+  const ssize_t written = client_connection::WritePendingReplies(client.get());
+  EXPECT_GT(written, 0);
+  EXPECT_EQ(static_cast<size_t>(written),
+            kReplyBytes - client->PendingReplyBytes());
+  EXPECT_TRUE(client->HasPendingReplies());
+
+  // Nothing more fits, which is no failure. A peer that is gone is one.
+  EXPECT_EQ(client_connection::WritePendingReplies(client.get()), 0);
+  EXPECT_EQ(client->Connection()->State(),
+            connection::ConnectionState::kConnected);
+  close(peer.Release());
+  EXPECT_EQ(client_connection::WritePendingReplies(client.get()), -1);
+  EXPECT_NE(client->Connection()->State(),
+            connection::ConnectionState::kConnected);
 }
 
 TEST(ClientTest, ReleasesBuffersOnceIdleBetweenTwoSweeps) {

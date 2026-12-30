@@ -18,8 +18,7 @@ constexpr size_t kMaxBytesPerEvent = size_t{64} * 1024;
 
 void FinishWrite(Server* const server, Client* const client, ssize_t written) {
   connection::Connection* const connection = client->Connection();
-  if (written < 0 &&
-      connection->State() != connection::ConnectionState::kConnected) {
+  if (written < 0) {
     server->RemoveClient(client);
     return;
   }
@@ -54,10 +53,11 @@ ssize_t WritePendingReplies(Client* const client) {
   size_t total_written = 0;
   while (client->HasPendingReplies() && total_written < kMaxBytesPerEvent) {
     const ssize_t written = client->SendReply();
-    if (written < 0) {
+    if (written < 0 && client->Connection()->State() !=
+                           connection::ConnectionState::kConnected) {
       return -1;
     }
-    if (written == 0) {
+    if (written <= 0) {
       break;
     }
     total_written += static_cast<size_t>(written);

@@ -103,7 +103,8 @@ largest request and reply. So that an idle connection does not keep them,
 an `IdleClientSweeper` visits every client once a second, a tenth of them
 per 100 ms tick, and a client that has read nothing since its previous
 visit and holds no unparsed input or unsent reply frees them
-(`Client::ReleaseIdleBuffers`); its next request allocates them again. This
+(`Client::ReleaseIdleBuffers`), with the string that redirected replies
+collect in; its next request allocates them again. This
 is the job of Redis' `clientsCronResizeQueryBuffer` and
 `clientsCronResizeOutputBuffer`. Without threaded I/O the server cron runs
 the sweeper. With it, each I/O thread runs its own, from a timer on its
@@ -304,8 +305,10 @@ queue that returns clients. No command uses this yet: it is the first phase of
   Entries may still name it then, so the main thread sends it around once more
   with `QueueRelease`, and frees it when it comes back.
 - **Stopping.** `IoThread::Stop` lets the thread take its queue a last time and
-  write once to each client that has output. A batch that was not sent, as
-  after a failed AOF flush, never leaves.
+  write once to each client that came back or got output in it, also to one
+  whose last write filled its socket. Only a backlog that got nothing new is
+  left to its write callback. A batch that was not sent, as after a failed AOF
+  flush, never leaves.
 
 ## The append-only file
 

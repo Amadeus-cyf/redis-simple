@@ -62,6 +62,12 @@ struct PushState {
 
   explicit PushState(Client* owner) : client(owner) {}
 
+  // Bytes allocated for `replies`: none while they fit into the string itself.
+  [[nodiscard]] size_t ReplyCapacity() const {
+    const size_t capacity = replies.capacity();
+    return capacity > std::string().capacity() ? capacity : 0;
+  }
+
   // Main thread. Whether the client's replies go to `replies`, which its I/O
   // thread gets as an entry of its queue, instead of the output buffer. The
   // I/O thread reads it only while it holds the client.
@@ -71,6 +77,9 @@ struct PushState {
   // Its own replies passed the hard limit, so it closes without them.
   bool overflowed{false};
   IoThread* io_thread{nullptr};
+  // Its own replies to the requests of this read, until they are queued. Empty
+  // when the client goes back to the I/O thread, which frees the storage of an
+  // idle client while it holds it (Client::ReleaseIdleBuffers).
   std::string replies;
   // The bytes of its own replies in the requests of this read.
   size_t reply_bytes{0};

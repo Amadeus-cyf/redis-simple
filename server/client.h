@@ -98,18 +98,22 @@ class Client {
   bool HasPendingReplies() const { return !reply_buffer_.Empty(); }
   // Frees the buffers of a client that has read nothing since the previous
   // call: the query buffer and argument lists if it holds no unparsed input,
-  // and the reply buffer and block list if it holds no unsent reply.
-  // Otherwise one large request or reply would keep its memory for as long
-  // as the connection lives; Redis' clientsCron shrinks idle clients'
-  // buffers for the same reason. Whether the client read or not, it also
-  // frees the reply chunks kept for reuse once none of them was used since
-  // the previous call (ReplyBuffer::ReleaseUnusedSpares). Only the side that
-  // owns the client may call this. Returns whether it freed a buffer.
+  // the reply buffer and block list if it holds no unsent reply, and the
+  // string redirected replies collect in. Otherwise one large request or reply
+  // would keep its memory for as long as the connection lives; Redis'
+  // clientsCron shrinks idle clients' buffers for the same reason. Whether the
+  // client read or not, it also frees the reply chunks kept for reuse once
+  // none of them was used since the previous call
+  // (ReplyBuffer::ReleaseUnusedSpares). Only the side that owns the client may
+  // call this. Returns whether it freed a buffer.
   bool ReleaseIdleBuffers();
-  // Bytes allocated for the query buffer, the reply buffer's main block, and
-  // the reply chunks it keeps for reuse.
+  // Bytes allocated for the query buffer, the reply buffer's main block, the
+  // reply chunks it keeps for reuse, and the string redirected replies collect
+  // in. Only the side that owns the client may call this, and only the I/O
+  // thread for a client whose replies are redirected.
   size_t BufferCapacity() const {
-    return query_buffer_.Capacity() + reply_buffer_.BufferCapacity();
+    return query_buffer_.Capacity() + reply_buffer_.BufferCapacity() +
+           (push_ != nullptr ? push_->ReplyCapacity() : 0);
   }
   // The client's place in its IdleClientSweeper, which alone sets it.
   static constexpr size_t kNotSwept = std::numeric_limits<size_t>::max();

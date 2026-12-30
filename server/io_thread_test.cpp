@@ -243,6 +243,25 @@ void AllowDescriptors(rlim_t count) {
   }
 }
 
+// Waits until the thread's once-a-second sweeper has released the buffers of
+// a client that sends nothing, within two of its rounds, and returns the bytes
+// they still hold. A busy machine can delay its timer (CI's macOS Intel runner
+// once took longer than 2.5 s), so this waits for the release instead of a
+// fixed time. A paused thread touches no client, so this thread may read one.
+size_t WaitForReleasedBuffers(IoThread* const thread, Client* const client) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (true) {
+    thread->Pause();
+    const size_t capacity = client->BufferCapacity();
+    thread->Resume();
+    if (capacity == 0 || std::chrono::steady_clock::now() >= deadline) {
+      return capacity;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
+}
+
 // Plays the main thread of a server whose clients get messages: it runs
 // handed-over clients' commands, starts and ends subscriptions, and queues
 // numbered frames for the subscribers.
@@ -363,11 +382,13 @@ class Publisher {
     EXPECT_TRUE(RunUntil([subscriber] { return subscriber->held; }));
   }
 
-  // The next numbered frame, of at least `size` bytes, to every subscriber.
+  // The next numbered frame, of at least `size` bytes, to every subscriber but
+  // those that a reply of theirs is to close: nothing may follow that reply.
   void Publish(size_t size = 0) {
     const Frame frame(NextMessage(size));
     for (const std::unique_ptr<Subscriber>& subscriber : subscribers_) {
-      if (subscriber->subscribed) {
+      if (subscriber->subscribed &&
+          !subscriber->client->ShouldCloseAfterReply()) {
         subscriber->thread->QueueOutput(subscriber->client.get(), frame);
       }
     }
@@ -802,28 +823,44 @@ TEST(IoThreadTest, ReleasesAnIdleClientsBuffersOnItsThread) {
   Send(peer, "*1\r\n$4\r\nPING\r\n");
   EXPECT_EQ(Receive(&main, peer, 7), "+PONG\r\n");
 
-  // The thread's once-a-second sweeper releases the buffers within two of
-  // its rounds with no request. A busy machine can delay its timer (CI's
-  // macOS Intel runner once took longer than 2.5 s), so wait for the
-  // release instead of a fixed time. A paused thread touches no client, so
-  // this thread may read one.
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  size_t capacity = 0;
-  for (;;) {
-    main.RunFor(std::chrono::milliseconds(500));
-    thread->Pause();
-    capacity = client->BufferCapacity();
-    thread->Resume();
-    if (capacity == 0 || std::chrono::steady_clock::now() >= deadline) {
-      break;
-    }
-  }
-  EXPECT_EQ(capacity, 0);
+  EXPECT_EQ(WaitForReleasedBuffers(thread.get(), client.get()), 0);
 
   Send(peer, "*1\r\n$4\r\nPING\r\n");
   EXPECT_EQ(Receive(&main, peer, 7), "+PONG\r\n");
   thread->Stop();
+}
+
+TEST(IoThreadTest, ReleasesTheRedirectedRepliesOfAnIdleClient) {
+  Publisher main;
+  Publisher::Subscriber* const staying = main.ConnectSubscriber();
+  Publisher::Subscriber* const leaving = main.ConnectSubscriber();
+  // Below Frame::kMinSharedBytes, so the replies are copied into the queue and
+  // the string they were collected in keeps its storage.
+  std::string request;
+  std::string reply;
+  for (int i = 0; i < 80; ++i) {
+    request += Echo(i);
+    reply += EchoReply(i);
+  }
+  ASSERT_LT(reply.size(), Frame::kMinSharedBytes);
+  for (Publisher::Subscriber* const subscriber : {staying, leaving}) {
+    main.HoldWithRequest(subscriber, request);
+    if (subscriber == leaving) {
+      Publisher::Unsubscribe(subscriber);
+    }
+    main.Run(subscriber, /*keep=*/true);
+    EXPECT_GE(subscriber->client->Push()->ReplyCapacity(), reply.size());
+    Publisher::GiveBack(subscriber);
+    EXPECT_EQ(main.Read(subscriber, reply.size()), reply);
+  }
+  for (Publisher::Subscriber* const subscriber : {staying, leaving}) {
+    EXPECT_EQ(WaitForReleasedBuffers(&main.Thread(), subscriber->client.get()),
+              0);
+    // They come back with the next request.
+    main.HoldWithRequest(subscriber, request);
+    main.Run(subscriber);
+    EXPECT_EQ(main.Read(subscriber, reply.size()), reply);
+  }
 }
 
 TEST(IoThreadTest, StopsWithClientsStillAssigned) {
@@ -1056,6 +1093,7 @@ TEST(IoThreadTest, FreesASubscriberOnceWhereverItsPeerLeaves) {
 TEST(IoThreadTest, AReplyThatEndsTheConnectionFollowsTheFramesBeforeIt) {
   Publisher main;
   Publisher::Subscriber* const subscriber = main.ConnectSubscriber();
+  Publisher::Subscriber* const other = main.ConnectSubscriber();
   main.HoldWithRequest(subscriber, Echo(0) + "*1\r\n$4\r\nQUIT\r\n" + Echo(1));
   main.Publish();
   main.Publish(Frame::kMinSharedBytes);
@@ -1063,6 +1101,7 @@ TEST(IoThreadTest, AReplyThatEndsTheConnectionFollowsTheFramesBeforeIt) {
   // QUIT sets (ThreadSanitizer would tell).
   main.SendOutput();
   main.Run(subscriber, /*keep=*/true);
+  main.Publish();
   // The thread writes the replies while this thread still has the client, and
   // leaves the connection open until it comes back.
   const std::string expected = Publisher::Message(0) +
@@ -1073,9 +1112,20 @@ TEST(IoThreadTest, AReplyThatEndsTheConnectionFollowsTheFramesBeforeIt) {
   EXPECT_EQ(subscriber->closed, 0);
   EXPECT_TRUE(subscriber->client->ShouldCloseAfterReply());
   Publisher::GiveBack(subscriber);
+  // This thread has not heard yet that the connection is closed.
+  main.Publish();
+  main.SendOutput();
   EXPECT_EQ(main.ReadToEnd(subscriber), "");
   EXPECT_TRUE(
       main.RunUntil([subscriber] { return subscriber->released == 1; }));
+  EXPECT_EQ(subscriber->closed, 1);
+
+  // The other one got the frames before the QUIT and those after it.
+  const std::string all = Publisher::Message(0) +
+                          Publisher::Message(1, Frame::kMinSharedBytes) +
+                          Publisher::Message(2) + Publisher::Message(3);
+  EXPECT_EQ(main.Read(other, all.size()), all);
+  EXPECT_EQ(subscriber->released, 1);
 }
 
 TEST(IoThreadTest, RepliesBeforeARedirectStayFirst) {
@@ -1293,6 +1343,47 @@ TEST(IoThreadTest, StopWritesOnceToEveryClientWithQueuedOutput) {
     EXPECT_EQ(Publisher::ReadNow(main.At(i).peer),
               Publisher::Message(0) + (i == 0 ? EchoReply(0) : ""));
   }
+}
+
+TEST(IoThreadTest, StopWritesTheRepliesOfClientsGivenBackBefore) {
+  // Ordinary clients, whose replies no entry carries.
+  constexpr int kClients = 20;
+  Publisher main;
+  for (int i = 0; i < kClients; ++i) {
+    main.HoldWithRequest(main.Connect(), Echo(i));
+  }
+  main.Thread().Pause();
+  for (int i = 0; i < kClients; ++i) {
+    main.Run(&main.At(static_cast<size_t>(i)));
+  }
+  main.Stop();
+  for (int i = 0; i < kClients; ++i) {
+    EXPECT_EQ(Publisher::ReadNow(main.At(static_cast<size_t>(i)).peer),
+              EchoReply(i));
+  }
+}
+
+TEST(IoThreadTest, StopWritesToAClientWhoseSocketWasFull) {
+  Publisher main;
+  Publisher::Subscriber* const subscriber = main.ConnectSubscriber();
+  constexpr size_t kFrameBytes = size_t{1024} * 1024;
+  main.Publish(kFrameBytes);
+  main.SendOutput();
+  EXPECT_TRUE(main.RunUntil([&main] { return main.AllTried(); }));
+  // The peer makes room while the thread is paused, so its write callback
+  // cannot run, and one more frame comes before the stop.
+  main.Thread().Pause();
+  std::string received = Publisher::ReadNow(subscriber->peer);
+  EXPECT_LT(received.size(), kFrameBytes);
+  main.Publish();
+  main.SendOutput();
+  main.Stop();
+  const std::string last = Publisher::ReadNow(subscriber->peer);
+  EXPECT_FALSE(last.empty());
+  received += last;
+  const std::string expected =
+      Publisher::Message(0, kFrameBytes) + Publisher::Message(1);
+  EXPECT_TRUE(expected.starts_with(received));
 }
 
 TEST(IoThreadTest, AssigningAClientSendsNoQueuedOutput) {

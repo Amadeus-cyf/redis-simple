@@ -60,6 +60,9 @@ void ReleaseStorage(std::vector<T>* const values) {
   std::vector<T>().swap(*values);
 }
 
+// The same for a string, which assigning an empty one may keep.
+void ReleaseStorage(std::string* const text) { std::string().swap(*text); }
+
 // Pins the database clock for one command.
 class CommandTimeScope {
  public:
@@ -195,7 +198,7 @@ void Client::QueueDivertedReplies() {
 [[gnu::noinline]] void Client::FinishRedirectedRun() {
   // The I/O thread closes a client that overflowed when it comes back.
   if (push_->overflowed) {
-    push_->replies = std::string();
+    ReleaseStorage(&push_->replies);
   } else {
     QueueDivertedReplies();
   }
@@ -392,6 +395,10 @@ bool Client::ReleaseIdleBuffers() {
   if (reply_buffer_.Empty()) {
     reply_buffer_.ReleaseBuffer();
     ReleaseStorage(&reply_blocks_);
+  }
+  // The thread that runs the client's commands left it empty.
+  if (push_ != nullptr && push_->replies.empty()) {
+    ReleaseStorage(&push_->replies);
   }
   return released_spares || BufferCapacity() != capacity;
 }
