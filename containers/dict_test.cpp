@@ -591,7 +591,6 @@ TEST(DictIntTest, LookupsDuringIterationKeepEveryEntryVisitedOnce) {
 
 TEST(DictIntTest, DeleteEntryShrinksTheTable) {
   constexpr int kCount = 1024;
-  constexpr int kKept = 8;
   auto dict = Dict<int, int>::Create(kCount);
   std::vector<Dict<int, int>::EntryRef> entries;
   for (int key = 0; key < kCount; ++key) {
@@ -600,14 +599,30 @@ TEST(DictIntTest, DeleteEntryShrinksTheTable) {
     entries.push_back(inserted.entry);
   }
   EXPECT_EQ(ScanPositions(dict.get()), kCount);
-  for (int key = kCount - 1; key >= kKept; --key) {
-    dict->DeleteEntry(entries[key]);
+  // An eighth is left, so the last of these starts to shrink the table.
+  for (int key = 0; key < kCount; ++key) {
+    if (key % 8 != 0) {
+      dict->DeleteEntry(entries[key]);
+    }
   }
-  for (int round = 0; round < kCount / kKept; ++round) {
-    ExpectHolds(dict.get(), kKept);
+  EXPECT_TRUE(dict->IsRehashing());
+  // Then in the order in which entries move to the smaller table, so that
+  // these have just moved. One counted off the other table would end the
+  // rehash before the last entries have moved.
+  for (int key = 0; key < kCount; key += 8) {
+    if (key % 128 != 0) {
+      dict->DeleteEntry(entries[key]);
+    }
   }
+  for (int round = 0; round < kCount; ++round) {
+    const int key = round * 128 % kCount;
+    const int* const value = dict->FindValue(key);
+    ASSERT_NE(value, nullptr) << key;
+    EXPECT_EQ(*value, key);
+  }
+  EXPECT_EQ(dict->Size(), kCount / 128);
   EXPECT_FALSE(dict->IsRehashing());
-  EXPECT_LE(ScanPositions(dict.get()), 8 * kKept);
+  EXPECT_LT(ScanPositions(dict.get()), kCount / 8);
 }
 
 TEST(DictResizePolicyTest, AvoidGrowsOnlyAtFourEntriesPerBucket) {
