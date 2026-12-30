@@ -1180,8 +1180,11 @@ Before committing, run the relevant build and tests.
   commit outside the sandbox. The sandbox (`eval_sandbox.sh`) hides the
   event that started the run, which holds `main`'s last commit message:
   the runner writes its file again before each step, so a step cannot edit
-  it. The workflow writes to one issue and changes nothing in the loop: the
-  owner decides which reviewer stays.
+  it. The workflow writes to one issue and changes nothing in the loop.
+- `/code-review` also runs beside the review agent on a pull request's first
+  review (`second_review.py`, `automation.yml`'s `second-review` job). Keep it
+  from ever blocking a review, and keep its points from the review agent until
+  that agent's own list is done.
 - Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
   (`autoloop/redis/auto-research/eval/implement-tasks/`), in a snapshot without

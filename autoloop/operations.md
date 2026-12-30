@@ -387,6 +387,9 @@ the diff, expected rows and controls where available.
   `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
   run fails twice is left out. A usage limit counts as no try, and the next
   run waits for its reset.
+- **`/code-review` beside a PR's first review** is one more agent for 3 to 13
+  minutes. `gh variable set SECOND_REVIEW --body off --repo Amadeus-cyf/erukv`
+  stops it, and deleting the variable starts it again.
 - **Hidden designs for the design review agent:** any PR that changes
   `auto-design-review.md` gets the hidden check, an improve PR or not. Merge
   it only once the status `hidden-check` is there. Before the first rewrite

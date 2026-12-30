@@ -293,6 +293,13 @@ class Coordinator(unittest.TestCase):
             self.assertEqual(set(json.loads(names)),
                              ({*c.AGENTS.values(), c.designs.REVIEWER,
                                "smoke"} - left_out))
+        # What the review agent waits for (second_review.py).
+        second = jobs.split("\n  second_review:\n")[1].split("\n  judge:")[0]
+        self.assertTrue(second.startswith(
+            f"    name: {c.second_review.JOB}\n"))
+        self.assertIn(f"          name: {c.second_review.ARTIFACT}\n", second)
+        self.assertIn("    continue-on-error: true\n", second)
+        self.assertNotIn(": write", second)
         record = jobs.split("\n  record:\n")[1]
         self.assertIn("needs: [decide, judge, evals, agent, agent_2]\n",
                       record)

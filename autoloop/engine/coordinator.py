@@ -121,6 +121,7 @@ import nits  # noqa: E402
 import owed  # noqa: E402
 import review_step  # noqa: E402
 import rule_evals  # noqa: E402
+import second_review  # noqa: E402
 import unfinished as unfinished_work  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
@@ -1429,6 +1430,8 @@ def brief(plan_, decision, definition, *, notes="", run_url="",
                   "you post, after its first line and before any line your "
                   "rules say must come last, so that GitHub does not start "
                   "another run for your own review."]
+        if plan_.get("second_review"):
+            lines += ["", second_review.RULE]
     if (plan_["agent"] in ("auto-review", "auto-fix") and
             designs.phase_of(decision.get("branch"))):
         lines += ["", PHASE_REVIEW]
@@ -2895,6 +2898,14 @@ def command_decide(arguments, now=None):
             plan_["unfinished"] = earlier["run"]
             plan_["stops"] = stops_before(plan_, earlier, log)
             source = artifact_of(earlier)
+        # On its first review, /code-review reads the same head beside it.
+        if (runs_agent(plan_) and second_review.wanted(plan_, step) and
+                os.environ.get("SECOND_REVIEW", "") != "off"):
+            asked = second_review.request(Rest(), plan_)
+            if asked:
+                plan_["second_review"] = plan_["head"]
+                write_text(os.path.join(arguments.out, "second-review.md"),
+                           asked)
         output = suffix.replace("-", "_")
         write_output(f"unfinished{output}", str(plan_.get("unfinished", "")))
         write_output(f"unfinished_from{output}", source)
@@ -2933,6 +2944,12 @@ def command_decide(arguments, now=None):
     write_output("model", models.live())
     write_output("schema", json.dumps(report_schema(result), separators=(",", ":")))
     plan_2 = second[0] if second else None
+    # At most one of the two is the review agent's.
+    write_output("second_review", next((
+        plan_["second_review"] for plan_ in (result, plan_2)
+        if plan_ and plan_.get("second_review")), ""))
+    write_output("second_review_schema", json.dumps(
+        second_review.SCHEMA, separators=(",", ":")))
     write_output("agent_2", (plan_2["agent"] or "") if plan_2 else "")
     write_output("run_2", "true" if plan_2 and runs_agent(plan_2) else "false")
     write_output("branch_2", plan_2["branch"] if plan_2 else "")
