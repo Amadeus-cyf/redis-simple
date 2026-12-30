@@ -244,16 +244,18 @@ the agent in the sandbox and posts the result. The scripts are
 - The judge is asked among the points about two whose answer is known, for
   each flaw. A review where it gets one of them wrong does not count. One
   question has room for about eight reviews, so `plan` refuses more.
-- A sound design that `main` has corrected since fails `check`, so no run
-  scores on it: take it out, or list what was corrected as its flaws.
+- A sound design that `main` has corrected since fails
+  `eval_design_review.py check`, so no run scores on it: take it out, or list
+  what was corrected as its flaws.
 - A run that a usage limit stopped is scored on what it had answered. Rerun
   its failed jobs for the rest.
 - It is no agent that is scored here, and it is not told whose rules a
   review followed. No agent's own word makes a case of its own evaluation.
 - Run it only for a change to the rules. One design read once costs $13 to
-  $20. The first command is free:
+  $20. The two `check` commands are free:
 
 ```sh
+python3 autoloop/engine/eval_design_review.py check
 python3 autoloop/engine/eval_case_check.py check
 gh workflow run case-check-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true
 ```

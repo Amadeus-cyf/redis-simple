@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import coordinator
 import eval_case_check
 import eval_design_review
 import eval_transcript
@@ -120,8 +121,10 @@ class RunTest(Folder):
 
 class WorkflowTest(unittest.TestCase):
     def setUp(self):
-        flow = (ROOT / ".github/workflows/verdict-eval.yml").read_text()
-        parts = re.split(r"\n(?=  [a-z]+:\n)", flow.split("\njobs:")[1])
+        self.trigger, jobs = (
+            ROOT / ".github/workflows/verdict-eval.yml").read_text().split(
+                "\njobs:")
+        parts = re.split(r"\n(?=  [a-z]+:\n)", jobs)
         self.jobs = {part.split(":")[0].strip(): part for part in parts}
 
     def test_who_runs_a_model_and_with_what(self):
@@ -139,10 +142,8 @@ class WorkflowTest(unittest.TestCase):
                           if ": write" in job], ["publish"])
 
     def test_each_agent_has_an_evaluation_that_hands_on_every_input(self):
-        shared = (ROOT / ".github/workflows/verdict-eval.yml").read_text()
-        inputs = re.findall(r"\n      ([a-z_]+):\n", shared.split(
-            "\n    inputs:\n")[1].split("\npermissions:")[0].join(
-                ("\n", "\n")))
+        inputs = re.findall(r"^      ([a-z_]+):$", self.trigger.split(
+            "\n    inputs:\n")[1], re.MULTILINE)
         self.assertIn("definition_ref", inputs)
         for agent in AGENTS:
             flow = (ROOT / f".github/workflows/{agent}-eval.yml").read_text()
@@ -161,6 +162,32 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(
                 re.findall(r"\n      ([a-z_]+):(?=\n)", asked),
                 [name for name in inputs if name != "agent"])
+
+    def test_each_evaluation_hands_on_the_models_token(self):
+        # A secret that a caller leaves out is empty in the called workflow,
+        # with no error (coordinator_test.py has the same for the loops).
+        used = sorted(set(re.findall(r"\bsecrets\.(\w+)",
+                                     "".join(self.jobs.values()))))
+        self.assertEqual(used, ["CLAUDE_CODE_OAUTH_TOKEN"])
+        declared = self.trigger.partition("\n    secrets:\n")[2].partition(
+            "\n    inputs:\n")[0]
+        self.assertEqual(re.findall(r"^      (\w+):$", declared,
+                                    re.MULTILINE), used)
+        passed = "".join(f"      {name}: ${{{{ secrets.{name} }}}}\n"
+                         for name in used)
+        for agent in AGENTS:
+            flow = (ROOT / f".github/workflows/{agent}-eval.yml").read_text()
+            self.assertIn(f"\n    secrets:\n{passed}    with:\n", flow)
+        # The value is an environment's, so only a job that names it gets it.
+        for name, job in self.jobs.items():
+            if "secrets." in job:
+                self.assertIn("\n    environment:\n      name: agents\n",
+                              job, name)
+
+    def test_only_the_owner_changes_one(self):
+        for name in ("verdict", *AGENTS):
+            self.assertIn(f".github/workflows/{name}-eval.yml",
+                          coordinator.PROTECTED)
 
     def test_each_agent_has_a_script_of_its_own(self):
         # verdict-eval.yml makes the script's name from the agent's.

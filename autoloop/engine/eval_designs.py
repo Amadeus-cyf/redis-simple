@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The cases of the design review agent's evaluation (eval_design_review.py): what
-one is, and how the weekly collection (eval_cases.py) gets new ones from
-this repository's own designs.
+"""The cases of the design review agent's evaluation
+(eval_design_review.py): what one is, and how the weekly collection
+(eval_cases.py) gets new ones from this repository's own designs.
 
 A case (eval/design-tasks/<name>/task.json) is a document on the commit
 `base`: design.md beside it, or, in one made by hand, `path` at the commit
