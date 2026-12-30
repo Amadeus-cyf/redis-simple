@@ -797,6 +797,8 @@ class Loop:
                 used = max(e["round"] for e in self.pr["reviews"]
                            if e["kind"] == "round")
                 return due(f"review round {used + 1}")
+            if review_step.owner_goes_on(self.pr):
+                return due("the final check")
             if ends and review_step.without_agreement(self.pr):
                 return ("waiting for the design agent to close it: its "
                         "rounds ended without agreement" + draft)

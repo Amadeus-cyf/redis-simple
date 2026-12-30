@@ -489,7 +489,8 @@ class NextStepTest(unittest.TestCase):
         self.design()
         ends = ("🔍 **Review agent** · final check · head 5505e7a · not "
                 "ready after 3 rounds")
-        self.review(ends)
+        self.must_fix(3, "2026-12-02T14:00:00Z")
+        self.review(ends, time="2026-12-02T14:00:00Z")
         decision = self.decide()
         self.assertEqual(decision["action"], "close")
         self.assertIn("without agreement", decision["reason"])
@@ -635,6 +636,66 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual((decision["action"], decision["max_rounds"]),
                          ("close", 4))
 
+    def test_a_design_with_every_point_closed_is_not_closed(self):
+        # The design agent pushed its fix and was stopped before it posted,
+        # and the reviewer has closed the point but not posted its review.
+        thread = self.checked_design(1, check=self.CHECK.replace(
+            "5505e7a", "46ca30a"))
+        self.pull()["draft"] = False
+        self.reply(thread, "🧭 **Design review agent** · verified in 5505e7a",
+                   "2026-12-02T15:59:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("final-check", "final"))
+
+    def test_the_owners_comment_gives_an_ended_design_one_more_check(self):
+        def step():
+            decision = self.decide()
+            return decision["action"], self.now_line()
+
+        closes = ("close", "waiting for the design agent to close it: its "
+                  "rounds ended without agreement (draft)")
+        self.checked_design(3)
+        self.assertEqual(step(), closes)
+        for hour in (16, 19):        # each comment gives one
+            self.comment("Please go on.", time=f"2026-12-02T{hour}:00:00Z")
+            self.assertEqual(step(), (
+                "fix", "waiting for the fix agent to answer the owner's "
+                "comment (draft)"))
+            self.comment("📐 **Design agent** · fixed in 5505e7a",
+                         time=f"2026-12-02T{hour}:30:00Z")
+            self.assertEqual(step(), (
+                "ready", "waiting for the fix agent to mark it ready for "
+                "the final check"))
+            self.pull()["draft"] = False
+            self.assertEqual(step(), ("final-check",
+                                      "waiting for the final check"))
+            self.review(self.CHECK, time=f"2026-12-02T{hour + 1}:00:00Z")
+            self.pull()["draft"] = True
+            self.assertEqual(step(), closes)
+
+    def test_the_owners_comment_while_the_final_check_ran_counts_too(self):
+        self.checked_design(3)
+        self.assertEqual(self.decide()["action"], "close")
+        self.comment("Please go on.", time="2026-12-02T13:50:00Z")
+        self.assertEqual(self.own_reason(self.decide()),
+                         "the owner commented after the last answer")
+        self.comment("📐 **Design agent** · fixed in 5505e7a",
+                     time="2026-12-02T16:30:00Z")
+        self.assertEqual(self.decide()["action"], "ready")
+        self.pull()["draft"] = False
+        self.assertEqual(self.decide()["action"], "final-check")
+        # It gives one check.
+        self.review(self.CHECK, time="2026-12-02T17:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
+
+    def test_an_answered_comment_of_the_owner_does_not_go_on(self):
+        self.checked_design(3)
+        self.comment("Please change it.", time="2026-12-02T10:00:00Z")
+        self.comment("📐 **Design agent** · fixed in 5505e7a",
+                     time="2026-12-02T11:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
+
     def test_a_must_fix_only_the_final_checks_body_lists_counts(self):
         for threads, listed, action, rounds in (
                 (0, 1, "fix", 4), (0, 2, "fix", 4), (0, 3, "close", 3),
@@ -660,6 +721,7 @@ class NextStepTest(unittest.TestCase):
         self.design()
         self.tagged_rounds(3, 3)
         self.assertEqual(self.decide()["round"], "final")
+        self.must_fix(3, "2026-12-01T14:00:00Z")
         self.review("🔍 **Review agent** · final check · head 46ca30a · not "
                     "ready after 3 rounds", time="2026-12-01T14:00:00Z")
         self.comment("🛠️ **Implementation agent** · answered, no change",

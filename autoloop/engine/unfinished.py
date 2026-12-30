@@ -200,6 +200,16 @@ def lacking(repo, commit, kept=()):
                     "--remotes", *kept))
 
 
+def holds(repo, branch, commit):
+    """Whether a branch has a commit. It has none that the clone lacks:
+    those that main lacks came with the branch."""
+    try:
+        git(repo, "merge-base", "--is-ancestor", commit, branch)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 def of_commit(commit):
     """What a branch holds that no worktree has open, as snapshot() says
     it."""
@@ -341,7 +351,7 @@ GO_ON = """
 {work}
 
 - **Check that it still fits.** The decision above is newer than this work.
-  {moved}Drop what no longer fits, and say so in your report.
+  Drop what no longer fits, and say so in your report.
 - **What it pushed, posted or opened is still there.** Look at `{branch}`
   and at GitHub before you do any of it again. When it had opened the pull
   request of this step, do not open a second one: report that one.
@@ -368,6 +378,13 @@ def restore(arguments):
         text = (f"- Branch `{one['name']}`, from run {one['run']}"
                 + (f", which had it as `{one['branch']}`" if one["branch"]
                    else "") + f". Its head was {one['head'][:12]}.")
+        # Not by the run that made it: it may have gone on in the branch of
+        # a run before the head moved.
+        if plan.get("head") and not holds(Path.cwd(), one["name"],
+                                          plan["head"]):
+            text += (" It lacks the pull request's head, which is "
+                     f"{plan['head'][:12]} now: put this work on it, unless "
+                     "it drops a commit on purpose.")
         if one["uncommitted"]:
             text += (" The commit on top holds what was not committed: `git "
                      "reset HEAD^` in your worktree gives the files back "
@@ -387,14 +404,10 @@ def restore(arguments):
                      f"{number} said, ran and saw, planned at {run['time']}. "
                      "Read its end first.")
     last = work["runs"][-1]
-    moved = ("" if last["head"] == plan.get("head") else
-             f"The pull request's head was {(last['head'] or '')[:12]} then "
-             f"and is {(plan.get('head') or '')[:12]} now: put the work on "
-             "the new head. ")
     with open(arguments.brief, "a", encoding="utf-8") as file:
         file.write(GO_ON.format(
             why=STOPPED[last.get("why") or ""], work="\n".join(lines),
-            moved=moved, branch=last["branch"]))
+            branch=last["branch"]))
 
 
 def main(argv=None):

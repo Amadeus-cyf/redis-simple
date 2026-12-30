@@ -65,6 +65,7 @@ class SavedTest(unittest.TestCase):
         git(self.root, "init", "--quiet", str(self.origin))
         commit(self.origin, "Main", a="1\n", b="1\n", **{".gitignore":
                                                          "build/\n"})
+        self.head = git(self.origin, "rev-parse", "HEAD")
         self.runs = 0
 
     def runner(self):
@@ -79,7 +80,7 @@ class SavedTest(unittest.TestCase):
     def plan(self, **more):
         path = self.root / "plan.json"
         path.write_text(json.dumps({
-            "agent": "auto-fix", "action": "fix", "pr": 7, "head": HEAD,
+            "agent": "auto-fix", "action": "fix", "pr": 7, "head": self.head,
             "branch": "feature", "time": "2026-12-25T01:00:00+00:00", **more}))
         return str(path)
 
@@ -103,6 +104,13 @@ class SavedTest(unittest.TestCase):
         self.assertTrue(text.startswith("The step.\n\n## Go on from"), text)
         return " ".join(text.split())
 
+    def pushed(self):
+        """The head of the pull request after a push of the owner's."""
+        git(self.origin, "switch", "--quiet", "-C", "feature")
+        commit(self.origin, "The owner's", owners="1\n")
+        git(self.origin, "switch", "--quiet", "main")
+        return git(self.origin, "rev-parse", "feature")
+
     def test_commits_and_files_of_a_worktree_come_back(self):
         clone = self.runner()
         work = self.root / "work"
@@ -123,7 +131,7 @@ class SavedTest(unittest.TestCase):
                       "`feature`", text)
         self.assertIn(f"Not kept from `{work}` of run 1: `large` (too "
                       "large, or a repository of its own).", text)
-        self.assertNotIn("The pull request's head was", text)
+        self.assertNotIn("the pull request's head", text)
         git(clone, "switch", "--quiet", "-c", "feature", "unfinished/1")
         git(clone, "reset", "--quiet", "HEAD^")     # as the brief says
         self.assertEqual(git(clone, "log", "-1", "--format=%s"), "Half of it")
@@ -139,11 +147,9 @@ class SavedTest(unittest.TestCase):
         git(clone, "switch", "--quiet", "-c", "feature", "unfinished/1")
         self.save()
         clone = self.runner()
-        text = self.restore(head=MOVED)
+        text = self.restore()
         self.assertIn("`unfinished/1`", text)
         self.assertNotIn("`unfinished/2`", text)
-        self.assertIn("The pull request's head was aaaaaaaaaaaa then and is "
-                      "bbbbbbbbbbbb now", text)
         git(clone, "switch", "--quiet", "-c", "feature", "unfinished/1")
         commit(clone, "Two", b="2\n")
         self.save()
@@ -158,6 +164,38 @@ class SavedTest(unittest.TestCase):
         for number in (1, 2, 3):
             self.assertIn(f"saved/{number}.md`", text)
         self.assertIn("built", (self.root / "saved/1.md").read_text())
+
+    def test_each_branch_says_whether_it_lacks_the_new_head(self):
+        commit(self.runner(), "One", a="2\n")
+        self.save()
+        # Stopped at once, on the new head: the work is still the first's.
+        head = self.pushed()
+        lacks = f"It lacks the pull request's head, which is {head[:12]} now"
+        self.runner()
+        self.assertIn(lacks, self.restore(head=head))
+        self.save(head=head)
+        clone = self.runner()
+        self.assertEqual(self.restore(head=head).count(lacks), 1)
+        # Stopped again before it took the new head in, and then after.
+        git(clone, "switch", "--quiet", "-c", "feature", "unfinished/1")
+        commit(clone, "Two", b="2\n")
+        self.save(head=head)
+        clone = self.runner()
+        self.assertEqual(self.restore(head=head).count(lacks), 2)
+        git(clone, "switch", "--quiet", "-c", "feature", "unfinished/2")
+        git(clone, "merge", "--quiet", "--no-edit", head)
+        self.save(head=head)
+        self.runner()
+        text = self.restore(head=head)
+        self.assertEqual(text.count(lacks), 2)
+        self.assertLess(text.index("`unfinished/3`, from run 4"),
+                        text.index("`unfinished/2`, from run 3"))
+        self.assertLess(text.index("`unfinished/2`, from run 3"),
+                        text.index(lacks))
+        # A head that this clone does not have is in none of them. Work
+        # without a pull request has none.
+        self.assertEqual(self.restore(head=MOVED).count("It lacks"), 3)
+        self.assertNotIn("It lacks", self.restore(head=None))
 
     def test_an_earlier_branch_that_the_agent_deleted_is_done_with(self):
         commit(self.runner(), "One", a="2\n")

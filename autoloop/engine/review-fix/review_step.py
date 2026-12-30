@@ -305,12 +305,13 @@ def left_for_owner(reviews, review_comments):
 
 def design_events(events, posted, review_comments):
     """A design's reviews (review_events) with its one extra round: when its
-    first final check left one or two must-fix points (designs.EXTRA_POINTS)
+    first final check left at most designs.EXTRA_POINTS must-fix points
     and it never had an LGTM, that check is marked `extra` and asks for a
     fix, as a round does, instead of ending the rounds. The points are the
     must-fix threads open before the next review or answer (`posted`:
     posts()), or the must-fix points the check itself raised when those are
-    more, since its body may list one that has no thread."""
+    more, since its body may list one that has no thread. None are open
+    when the reviewer has closed them since, before its next review."""
     first = next((index for index, event in enumerate(events)
                   if event["kind"] == "final" and event["not_ready"]), None)
     if first is None or any(e["kind"] == "lgtm" for e in events[:first]):
@@ -322,7 +323,7 @@ def design_events(events, posted, review_comments):
     left = max(check["points"].count("must-fix"),
                len(open_thread_ids(review_comments, ("must-fix",),
                                    min(later, default=None))))
-    if not 1 <= left <= designs.EXTRA_POINTS:
+    if left > designs.EXTRA_POINTS:
         return events
     return [*events[:first], dict(check, extra=True, not_ready=False),
             *events[first + 1:]]
@@ -1146,6 +1147,21 @@ def without_agreement(pr):
     return pr["design"] and all(e["kind"] != "lgtm" for e in pr["reviews"])
 
 
+def owner_goes_on(pr):
+    """Whether the owner commented on a design after the final check that
+    ended its rounds, or while it ran, so that nobody had answered when it
+    was posted: they want it to go on, so what they asked for gets a final
+    check of its own instead of closing it. That one ends it again."""
+    events = pr["reviews"]
+    if not (without_agreement(pr) and events and
+            events[-1]["kind"] == "final" and events[-1]["not_ready"]):
+        return False
+    answered = max((when for when, who in pr["posts"]
+                    if who == "implementation" and
+                    when < events[-1]["time"]), default="")
+    return last_posts(pr).get("owner", "") > answered
+
+
 def grown_past(pr, max_rounds):
     """Whether the last review is a not-ready final check that ended the
     rounds of a smaller N ("not ready after <k> rounds", once round k of k
@@ -1168,7 +1184,7 @@ def review_capped(pr, max_rounds):
     the next one would count (it does not only re-check merges after an
     LGTM: rechecks_merge)."""
     events = pr["reviews"]
-    if not events:
+    if not events or owner_goes_on(pr):
         return False
     reviews, _ = counted(pr, max_rounds)
     return reviews >= max_rounds + 1 and not rechecks_merge(
@@ -1193,7 +1209,7 @@ def automation_draft(pr, max_rounds):
     events = pr["reviews"]
     if not events:
         return True
-    if grown_past(pr, max_rounds):
+    if grown_past(pr, max_rounds) or owner_goes_on(pr):
         return True
     return last_asks_fix(pr) and not fix_capped(pr, max_rounds)
 

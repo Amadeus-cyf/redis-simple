@@ -75,12 +75,15 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 | 301–1,000 | 5 | 6 | 5 |
 | Above 1,000 | 7 | 8 | 7 |
 | A design, at any length | 3 | 4 | 3 |
-| A design whose final check left one or two must-fix points | 4 | 5 | 4 |
+| A design whose final check left at most two must-fix points | 4 | 5 | 4 |
 
 - Once posted, the round allowance can grow but never shrink. The extra
   review is a final check. At a cap, the owner takes over.
 - A design is closed instead when its rounds end without an LGTM. One that
   had an LGTM is the owner's, like any other PR.
+- When the owner comments on a design after its rounds ended, or while the
+  final check that ends them runs, the design agent answers and one more final
+  check follows. Each such comment gives one.
 - Merges, CI repairs, benchmark fixes, answers to owner comments and a
   final check limited to a merge resolution do not consume those rounds.
 - A review with actionable findings returns the PR to draft. The fixer

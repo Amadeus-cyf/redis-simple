@@ -247,10 +247,21 @@ def caught(loop, data):
     fix = git("diff", "--no-color", head, data["pull"]["head"]["sha"], "--",
               comment["path"])
     line = comment.get("original_line") or comment.get("line")
+    comments = {one["id"]: one["body"] for one in data["review_comments"]}
+    reviews = {one["id"]: one["body"] or "" for one in data["reviews"]}
+    # A point that only its review's body lists has no comment.
+    said = list(dict.fromkeys(
+        reviews[event["id"]] if point["comment"] is None else
+        comments[point["comment"]] for event in loop.events[1:]
+        for point in event["points"] if point["severity"] == "must-fix"))
+    again = said and (
+        "\n\nLater reviews found these must-fix points. One that was in this "
+        "change already is a second defect: make no case then.\n\n" +
+        "\n\n".join(said)) or ""
     return {"kind": "caught", "base": base, "head": head}, (
         "Its first review found this, and it was fixed. The point is at "
         f"{comment['path']}:{line}:\n\n{comment['body']}\n\nWhat changed in "
-        f"that file afterwards:\n\n{fix[:EVIDENCE]}")
+        f"that file afterwards:\n\n{fix[:EVIDENCE]}" + again)
 
 
 def clean(pull, loop):

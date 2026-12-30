@@ -391,7 +391,8 @@ def vet(arguments):
 def answered(agent, new, earlier, run):
     """Puts the answers of an earlier attempt that still hold, and its
     transcripts, which prove them, where this attempt goes on. Returns how
-    many answers that are."""
+    many answers that are. One without its proof is asked for again: a job
+    that was cancelled or out of time leaves no transcript."""
     tasks, count = hidden.cases_of(agent, new), 0
     run.mkdir(parents=True, exist_ok=True)
     (run / DIGESTS).write_text(json.dumps(tasks) + "\n")
@@ -399,9 +400,11 @@ def answered(agent, new, earlier, run):
     if not earlier or not earlier.is_dir():
         return 0
     before = hidden.read(earlier / DIGESTS) or {}
-    for path in sorted((earlier / VERDICTS).glob("*.json")):
-        if path.stem in tasks and before.get(path.stem) == tasks[path.stem]:
-            shutil.copy(path, VERDICTS)
+    # The answer that is proven, which its last report may have changed.
+    for name, (row, ran) in sorted(verdicts(earlier).items()):
+        if ran and name in tasks and before.get(name) == tasks[name]:
+            (Path(VERDICTS) / f"{name}.json").write_text(
+                json.dumps(row) + "\n")
             count += 1
     transcripts = sorted(earlier.rglob(eval_transcript.FILE))
     for number, path in enumerate(transcripts if count else (), 1):

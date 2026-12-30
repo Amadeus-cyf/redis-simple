@@ -756,6 +756,30 @@ class ClassifyTest(unittest.TestCase):
                 ([first, line("quota-wait", agent=None)], True)):
             self.assertIs(coordinator.refused_before(self.plan, log),
                           expected, log)
+        # Work without a pull request starts from main, which moves on.
+        new = dict(self.plan, pr=None, action="implement",
+                   agent="auto-research", key="implement main bbb",
+                   focus="performance")
+        before = line("refused", refused=True, pr=None, action="implement",
+                      agent="auto-research", key="implement main aaa",
+                      focus="performance")
+        for change, expected in (
+                ({}, True), ({"outcome": "no-progress"}, True),
+                ({"refused": None}, False), ({"action": "upgrade"}, False),
+                ({"focus": "feature"}, False), ({"phase": "x/1"}, False),
+                # Its work was done, so the next idea is not the same work.
+                ({"outcome": "success"}, False),
+                ({"outcome": "rejected"}, False)):
+            self.assertIs(coordinator.refused_before(
+                new, [dict(before, **change)]), expected, change)
+        # Nor is the repair of another commit.
+        repair = dict(new, action="fix-ci", agent="auto-fix", focus=None,
+                      branch="auto/fix-ci-bbb")
+        for branch, expected in (("auto/fix-ci-bbb", True),
+                                 ("auto/fix-ci-aaa", False)):
+            self.assertIs(coordinator.refused_before(repair, [dict(
+                before, action="fix-ci", agent="auto-fix", focus=None,
+                branch=branch)]), expected, branch)
         # The owner's release starts that count again too.
         self.assertFalse(coordinator.refused_before(
             dict(self.plan, retry=175), [first]))
