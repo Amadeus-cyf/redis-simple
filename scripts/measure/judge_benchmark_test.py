@@ -680,6 +680,12 @@ class JudgeTest(unittest.TestCase):
         both = found["both"]
         self.assertLess(both["interval"][0], 0)
         self.assertGreater(both["better_bound"], found["tolerance"])
+        # The widened interval alone would not say why.
+        why = f", the median round at least {both['better_bound']:.2f}% worse"
+        self.assertIn(why, judge_benchmark.summary(verdict))
+        for changed in ({"repeated": False}, {"tolerance": 1000.0}):
+            self.assertNotIn("the median round", judge_benchmark.describe(
+                dict(found, **changed)))
 
     def test_a_percentile_of_zero_has_no_interval(self):
         # Half of the head's rounds are at 0, and so is the percentile of
