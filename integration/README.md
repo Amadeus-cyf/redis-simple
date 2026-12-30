@@ -8,6 +8,10 @@ End-to-end checks that start the real server. Run them with
 - `erukv_unit_<SuiteName>`: unit tests compiled into
   `erukv_tests` and registered in CTest by GoogleTest suite.
 - `erukv_integration_tcp`: TCP client/server integration check.
+- `erukv_integration_pubsub_load`: the pub/sub load program
+  ([benchmarks/README.md](../benchmarks/README.md#pubsub-against-redis))
+  against a small server of the test's own. Each case must pass, and must fail
+  when a message is lost, repeated, late, damaged, or miscounted.
 - `erukv_integration_server_lifecycle`: command-line option, nondefault
   bind, and graceful shutdown checks.
 - `erukv_integration_aof`: production-server append, background rewrite,
