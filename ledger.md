@@ -782,3 +782,5 @@
 - 2026-12-30 · #295 · review round 1 answered, all 12 points fixed in e83d024: nits were marked as read without reaching anyone (second LGTM, "left for the owner" replies, lists over 20) · 3 should-fix, 9 nits; 75 -> 80 nits found on 45 days of merged PRs
 - 2026-12-30 · #295 · cause found beyond the review: Record failed with KeyError 'nits' when a fix-nits step was held, since plan() set the list only for a step an agent takes · reproduced at the daily failure cap, test added
 - 2026-12-30 · #295 · known cost left as is: a week in which no merged PR left a nit logs no turn, so idle runs read those PRs again · about 2 requests per PR (62 for 29 PRs in the review's trial)
+- 2026-12-30 · #295 · LGTM at e83d024 in round 2 of 7: all 12 points of round 1 verified, no new must-fix or should-fix · 1 nit, 48 test files and 1,403 tests pass, 20 of 20 broken rules caught
+- 2026-12-30 · #295 · nits.py's POINTER can drop a nit that has no thread when an inline nit is open, for example a text with "(inline requests)" or a 1.3: label for a nit only a body listed · nit, 0 cases in 214 merged pull requests
