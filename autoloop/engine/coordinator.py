@@ -255,6 +255,10 @@ RETRIED = frozenset({"failure", "cancelled", "usage-limit", "decide-error",
                      "unfinished"})
 # Outcomes after which the next run starts at once: the work waits for it.
 GOES_ON = frozenset({"refused", "unfinished"})
+# After any other failure it starts by itself too, but not at once, so that
+# what made it fail can pass: seconds to wait after the first failed try, and
+# after each later one. GitHub's own schedule can be eight hours late.
+RETRY_AFTER = (600, 3600)
 # How many runs in a row may stop with their work saved and keep their turn.
 # The next one is the last of STEP_ATTEMPTS, so its turn is over.
 STOPS = STEP_ATTEMPTS - 1
@@ -964,6 +968,8 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                     needs_owner=True)
     history = since_retry(log, pr, retry)
     stalled = tries(history, result["key"], action, hint)
+    if stalled:
+        result["tried"] = stalled
     if stalled >= STEP_ATTEMPTS:
         return hold(f"{stalled} agents left this step where it was, so it "
                     "goes to the owner", needs_owner=True)
@@ -1058,8 +1064,10 @@ def unfinished(plan_, log):
     the last run of this step, when a usage limit stopped it or its line
     says that work was `saved`. It is the last run of the same agent on the
     same pull request, or on the same kind of new work, a repair of main on
-    the same commit. The pull request's head may have moved since, also by
-    what that run had pushed: the brief says so (unfinished.restore)."""
+    the same commit. One that failed and saved nothing is passed over: what
+    it went on from itself is still there. The pull request's head may have
+    moved since, also by what that run had pushed: the brief says so
+    (unfinished.restore)."""
     if plan_.get("agent") not in unfinished_work.AGENTS:
         return None
     same = ["action", "focus", "phase"]
@@ -1076,14 +1084,21 @@ def unfinished(plan_, log):
         if (row.get("agent") != plan_["agent"] or
                 row.get("outcome") in NO_TRANSCRIPT):
             continue
-        if (not (row.get("outcome") == "usage-limit" or row.get("saved")) or
-                row.get("provider", "claude") != "claude" or
+        if (row.get("provider", "claude") != "claude" or
                 any(row.get(key) != plan_.get(key) for key in same) or
                 # Its pull request is open, and the review loop's now.
                 str(row.get("next")).startswith("opened #")):
             return None
-        return row
+        if row.get("outcome") == "usage-limit" or row.get("saved"):
+            return row
+        if row.get("outcome") not in ("failure", "cancelled"):
+            return None
     return None
+
+
+def artifact_of(row):
+    """The name under which the job of a plan or log line keeps its work."""
+    return "unfinished-2" if row.get("slot") == 2 else "unfinished"
 
 
 def refused_steps(log):
@@ -1638,12 +1653,17 @@ def waiting(plan_, outcome, after_decision, path=None):
     return after_decision if failed else decision
 
 
-def wake_at(plan_, outcome, reset=None):
-    """When the loop has to be started again because Claude waits for its
-    quota, in Unix seconds, or None: the reset of the limit that stopped
-    this run's agent, or what Decide found."""
+def wake_at(plan_, outcome, reset=None, now=None):
+    """When the loop has to be started again, in Unix seconds, or None: the
+    reset of the limit that stopped this run's agent, a while after a
+    failure, or when Decide found that Claude has its quota back. The run
+    that starts then plans with every limit on tries."""
     if plan_["mode"] != "live" or plan_.get("kind") == "smoke":
         return None
+    if outcome in FAILED or outcome == "decide-error":
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        first = outcome in FAILED and not plan_.get("tried")
+        return int(now.timestamp()) + RETRY_AFTER[0 if first else 1]
     if outcome == "usage-limit":
         return int((reset or parse_time(plan_["time"]) +
                     model_quota.FALLBACK).timestamp())
@@ -2837,8 +2857,7 @@ def command_decide(arguments, now=None):
             plan_["stops"] = (earlier.get("stops", 0) if earlier in
                               since_retry(log, plan_["pr"], plan_["retry"])
                               else 0)
-            source = ("unfinished-2" if earlier.get("slot") == 2 else
-                      "unfinished")
+            source = artifact_of(earlier)
         output = suffix.replace("-", "_")
         write_output(f"unfinished{output}", str(plan_.get("unfinished", "")))
         write_output(f"unfinished_from{output}", source)
@@ -2934,6 +2953,12 @@ def command_record(arguments):
             opened = opened_key(Rest(), plan_)
             after_key = opened
     saved = os.environ.get("SAVED") == "true"
+    # A runner that was lost saved nothing at its end.
+    checkpoint = (not saved and ran and
+                  plan_["agent"] in unfinished_work.AGENTS and
+                  os.environ.get("AGENT_RESULT") in ("failure", "cancelled")
+                  and unfinished_work.there(unfinished_work.ref_of(
+                      env["run"]["run"], artifact_of(plan_)), ROOT))
     refused = os.environ.get("REFUSED") == "true"
     outcome = classify(plan_, os.environ.get("AGENT_RESULT", ""),
                        os.environ.get("USAGE_LIMIT") == "true", after_key,
@@ -2957,8 +2982,8 @@ def command_record(arguments):
         line["no_report"] = True
     if refused:
         line["refused"] = True
-    if saved:
-        line["saved"] = True
+    if saved or checkpoint:
+        line["saved"] = True if saved else "checkpoint"
         # The runs in a row that left this work where it was. One that a
         # limit or GitHub stopped is not the agent's: the count stays.
         stops = 0 if outcome == "success" else plan_.get("stops", 0) + (

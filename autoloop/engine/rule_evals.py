@@ -17,9 +17,11 @@ a pull request, and DAILY in all. Changed files that one evaluation scores
 share the run. GitHub holds the state: a run's name
 carries the pull request and the version (`review-eval #250
 small-0123456789ab on ...`).
-A run that a usage limit stopped is the owner's to start again, but for the
-rubric's: it ends without a failed job, and without a scorecard, so the loop
-starts that version again after the reset.
+A run that ended with failed jobs, as after a usage limit or a lost runner,
+goes on once Claude does not wait: its failed jobs run again, TRIES times in
+all, and the finished ones stay. The rubric's ends without a failed job at a
+limit, and without a scorecard, so the loop starts that version again after
+the reset. One that the owner cancelled stays so.
 
 Usage:
   rule_evals.py pending      what the loop would start now
@@ -48,6 +50,7 @@ RUBRIC = "rubric-eval.yml"
 TITLE = re.compile(r"[a-z-]+ #([1-9][0-9]*) (small-[0-9a-f]{12})(?: .+)?")
 DAILY = 3             # runs in a day (Asia/Tokyo)
 PER_PULL = 2
+TRIES = 3             # of one run, the first included
 
 
 def version(*files):
@@ -82,9 +85,19 @@ def started(runs):
             (match := TITLE.fullmatch(run.get("display_title") or ""))]
 
 
+def failed(runs, number, key):
+    """The run of this version whose failed jobs are to run again, or None:
+    its last one, when it has tries left."""
+    last = next((run for run in runs if started([run]) and
+                 started([run])[0][:2] == (number, key)), {})
+    return last if (last.get("conclusion") == "failure" and
+                    last.get("run_attempt", 1) < TRIES) else None
+
+
 def choose(pulls, files_of, runs_of, now):
     """What to start, as {"pr", "head", "start": [one run], "comments": []}
-    (improve_evals.pending's form), or None, and why. `files_of(number)`
+    (improve_evals.pending's form), or None, and why. A run that failed is
+    named as "again" instead, with nothing in "start". `files_of(number)`
     lists a pull request's files, `runs_of(workflow)` the latest runs."""
     day = now.astimezone(change_judge.TOKYO).date()
     names = sorted({one["workflow"] for one in SETS.values()})
@@ -106,6 +119,13 @@ def choose(pulls, files_of, runs_of, now):
         for changed, workflow, inputs in together(files):
             mine = [key for pr, key, _ in done[workflow] if pr == number]
             if version(*changed) in mine:
+                last = failed(runs[workflow], number, version(*changed))
+                if last:
+                    return {"pr": number, "head": pull["head"]["sha"],
+                            "comments": [], "start": [],
+                            "again": last["id"]}, (
+                        f"the failed jobs of {workflow}'s run {last['id']} "
+                        f"for #{number} run again")
                 continue
             if len(mine) >= PER_PULL:
                 whys.append(f"#{number} had {PER_PULL} runs of {workflow}")

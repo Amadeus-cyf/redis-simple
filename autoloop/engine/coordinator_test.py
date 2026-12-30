@@ -868,8 +868,22 @@ class ChainAndNoticeTest(unittest.TestCase):
         self.assertEqual(coordinator.wake_at(waits, "quota-wait"),
                          1798199400)
         for other in ({"mode": "dry-run"}, {"kind": "smoke"}):
-            self.assertIsNone(coordinator.wake_at(dict(waits, **other),
-                                                  "usage-limit", reset))
+            for outcome in ("usage-limit", "failure"):
+                self.assertIsNone(coordinator.wake_at(
+                    dict(waits, **other), outcome, reset))
+
+    def test_a_failed_step_is_tried_again_by_itself(self):
+        now, soon, later = int(MONDAY_1500.timestamp()), 600, 3600
+        for outcome, tried, wait in (
+                ("failure", 0, soon), ("cancelled", 0, soon),
+                ("no-progress", 0, soon), ("unverified", 0, soon),
+                ("failure", 1, later), ("decide-error", 0, later)):
+            plan_ = make_plan(REVIEW, log=[record(
+                MONDAY_1500, key=make_plan(REVIEW)["key"], pr=175,
+                agent="auto-review", outcome="failure")] * tried)
+            self.assertEqual(plan_.get("tried", 0), tried)
+            self.assertEqual(coordinator.wake_at(
+                plan_, outcome, now=MONDAY_1500), now + wait, outcome)
 
     def test_a_notice_that_did_not_arrive_is_sent_again(self):
         key = coordinator.step_key("fix", 179, "d" * 40)
@@ -1327,7 +1341,9 @@ class JudgeJobTest(unittest.TestCase):
                             {"id": number, "body": body}]}, {
                         "pr": 241, "start": [dict(
                             start, workflow="review-eval.yml")],
-                        "comments": [{"id": None, "body": last}]}]}, file)
+                        "comments": [{"id": None, "body": last}]}, {
+                        "pr": 242, "start": [], "comments": [],
+                        "again": 52}]}, file)
                 # A gh that keeps its arguments and what it was sent.
                 with open(os.path.join(folder, "gh"), "w") as file:
                     file.write('#!/usr/bin/env bash\necho "$*" >> calls\n'
@@ -1350,12 +1366,15 @@ class JudgeJobTest(unittest.TestCase):
             self.assertEqual(sent[1]["inputs"]["pr"], "241")
             self.assertEqual(sent[2:], [{"body": body}, {"body": last}])
             self.assertIn("-X POST --input - repos/o/r/issues/241/comments ",
-                          calls[3])
+                          calls[4])
+            self.assertEqual(
+                "api -X POST --silent repos/o/r/actions/runs/52/"
+                "rerun-failed-jobs", calls[2])
             self.assertIn("repos/o/r/actions/workflows/edit-eval.yml/"
                           "dispatches", calls[0])
             self.assertIn("workflows/review-eval.yml/", calls[1])
             method, path = target.split()
-            self.assertIn(f"-X {method} --input - {path} ", calls[2])
+            self.assertIn(f"-X {method} --input - {path} ", calls[3])
 
 
 class EvalPublishTest(unittest.TestCase):
@@ -2021,6 +2040,11 @@ class CommandsTest(unittest.TestCase):
             return_value=("b" * 40, "feature", []))
         facts.start()
         self.addCleanup(facts.stop)
+        # No test asks GitHub for a checkpoint.
+        there = unittest.mock.patch.object(
+            coordinator.unfinished_work, "there", return_value=False)
+        there.start()
+        self.addCleanup(there.stop)
         labeled = unittest.mock.patch.object(coordinator, "labeled_retry",
                                              return_value=None)
         self.labeled = labeled.start()
@@ -2963,6 +2987,31 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(plan_["quota_back"], 1798199400)
         self.record(plan_, {})
         self.assertIn("quota_back=1798199400\n", self.outputs())
+
+    def test_a_lost_runners_checkpoint_counts_as_saved_work(self):
+        fix = {"action": "fix", "pr": 175, "reason": "round 1"}
+        plan_, _ = self.decide(fix)
+        for result, saved, there, logged in (
+                ("failure", "", True, "checkpoint"),
+                ("cancelled", "", True, "checkpoint"),
+                ("failure", "true", True, True),
+                ("failure", "", False, None), ("success", "", True, None)):
+            with unittest.mock.patch.object(
+                    coordinator.unfinished_work, "there",
+                    return_value=there) as look:
+                line, _ = self.record(plan_, fix, AGENT_RESULT=result,
+                                      SAVED=saved, REPORT="")
+            self.assertEqual(line.get("saved"), logged, (result, saved))
+            if logged == "checkpoint":
+                self.assertEqual(look.call_args[0][0],
+                                 "refs/checkpoints/99/unfinished")
+                self.assertEqual(line["outcome"], result)
+                lost = line
+        self.assertRegex(self.outputs(), r"quota_back=\d+\n")
+        self.write("state/runs.jsonl", lost)
+        os.remove(self.output)
+        plan_, _ = self.decide(fix)
+        self.assertEqual((plan_["unfinished"], plan_["tried"]), (99, 1))
 
     def test_a_refused_run_is_logged_with_its_saved_work(self):
         fix = {"action": "fix", "pr": 175, "reason": "round 1"}

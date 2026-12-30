@@ -71,6 +71,25 @@ class ChooseTest(unittest.TestCase):
         self.assertIsNotNone(self.choose(
             [file(REVIEW, "2")], review=[run(7, rules)])[0])
 
+    def test_a_run_that_failed_goes_on(self):
+        rules = file(REVIEW)
+        for more, again in (({"conclusion": "failure"}, 5),
+                            ({"conclusion": "failure", "run_attempt": 2}, 5),
+                            ({"conclusion": "failure", "run_attempt": 3},
+                             None),
+                            # The owner stopped it, or it is at work again.
+                            ({"conclusion": "cancelled"}, None),
+                            ({"conclusion": None, "status": "in_progress"},
+                             None), ({"conclusion": "success"}, None)):
+            choice, why = self.choose([rules], review=[
+                dict(run(8, rules), id=9, conclusion="failure"),
+                dict(run(7, rules), id=5, **more),
+                dict(run(7, rules, days=1), id=4, conclusion="failure")])
+            self.assertEqual(choice and choice["again"], again, more)
+            if again:
+                self.assertEqual((choice["pr"], choice["start"]), (7, []))
+                self.assertIn("run 5 for #7 run again", why)
+
     def test_what_starts_nothing(self):
         rules = file(REVIEW)
         for pulls, files in (([pull(7, draft=True)], [rules]),
