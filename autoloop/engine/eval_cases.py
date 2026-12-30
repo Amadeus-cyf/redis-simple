@@ -586,7 +586,7 @@ The format, whose counts and advice on planting are for other tasks:
 $format
 
 Run `python3 autoloop/engine/eval_hidden_write.py check --agent $agent
---new new-tasks` until it finds nothing. Then another agent tries to prove
+--new new-tasks --real` until it finds nothing. Then another agent tries to prove
 each task wrong, and what fails there is dropped. A build in `/tmp` takes
 about two minutes. Finish one task before you start the next: a usage limit
 can stop you at any time, and only finished tasks count then.
@@ -745,7 +745,7 @@ def vet(arguments):
                 write.drop(path)
                 dropped[why] += 1
         write.vet(argparse.Namespace(agent=agent, new=arguments.new,
-                                     source=arguments.source))
+                                     source=arguments.source, real=True))
         for why, count in dropped.items():
             hidden.summary(f"- {count} dropped before: {why}")
         if any(folder.iterdir()):

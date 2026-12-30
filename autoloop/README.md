@@ -269,10 +269,12 @@ nothing. The model judge's [rubric](#evaluating-a-change-to-the-agents) has a
 small set too. The design agent and the improve agent have no evaluation yet.
 
 **Hidden designs.** A pull request that changes the design review agent's rules
-also gets the [hidden check](operations.md#evaluating-the-automation) at its
-LGTM, since the sessions that write those rules also wrote the public flaws.
-At most two flawed designs and a sound one are read once by its rules and
-twice by main's. The answer is the status `hidden-check`.
+also gets the [hidden check](operations.md#evaluating-the-automation), since the
+sessions that write those rules also wrote the public flaws. At most two flawed
+designs and a sound one are read twice by main's rules, from when the pull
+request is open and no draft, and once by its own, at its LGTM. The answer is
+the status `hidden-check`. None comes before the first hidden designs are
+written.
 
 ### Evaluating edits
 

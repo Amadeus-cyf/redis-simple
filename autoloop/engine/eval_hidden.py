@@ -26,7 +26,9 @@ there, called by its own check.yml.
            matched as in eval_design_review.py, and its judge passes an exam
            before a review starts
   verdict  a one-sided Fisher test at 5% for each count. Worse on one is
-           "fail". Anything else is "no clear harm found", or "better"
+           "fail". Anything else is "no clear harm found", or "better". One
+           whose rounds are used up before all its results are in is "no
+           result", and nothing more runs for it
   posted   on the head, by the token project.STATUS_TOKEN names, only when POST is on
   caught   the results also say on which task a definition that failed did
            worse than main's (catches), so that the monthly rewrite keeps
@@ -83,8 +85,9 @@ AGENTS = {"review": "auto-review", "fix": "auto-fix",
 ANY_PULL = ("design-review",)
 LOOPS = {"fix": "review-fix", "research": "auto-research"}
 # Part of every key: raise it when an answer starts to be graded in another
-# way, here or in eval_edits.py, eval_commands.py or eval_review.py, or
-# main's kept results would be compared with ones graded differently.
+# way, here or in eval_edits.py, eval_commands.py, eval_review.py or
+# eval_design_review.py, or main's kept results would be compared with ones
+# graded differently.
 GRADING = 1
 ROUNDS, BASE_ROUNDS = 3, 6
 MOST_ROUNDS = 10      # of one definition: a dead token must not go on
@@ -100,6 +103,8 @@ CONTEXT = "hidden-check"
 BOT = "github-actions[bot]"
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){1,5}")
 DUE = re.compile(r"<!-- improve-evals (?:done|hidden) ([0-9a-f]{12})\b")
+# The verdict once the rounds are used up and a result is still missing.
+NO_RESULT = "no result"
 # What counts for each agent, and whether more of it is worse.
 COUNTS = {"review": {"caught": False, "alarm": True, "stray": True},
           "fix": {"passed": False}, "research": {"passed": False},
@@ -150,16 +155,17 @@ def cases_of(agent, root=None):
     return found
 
 
-def problems(agent, root=None):
-    """What is wrong with an agent's tasks, as text."""
+def problems(agent, root=None, real=False):
+    """What is wrong with an agent's tasks, as text. `real`: they come from
+    this repository's own pull requests (eval_cases.py), and a design has the
+    flaws that it had, however few."""
     root = root or TASKS
     tasks, found = tasks_of(agent, root), []
     if agent == "design-review":
         return [f"{name}: {text}" for name, task in tasks.items()
                 for text in (*eval_designs.faults(name, task, root / agent), *(
                     [f"a flawed design needs {LEAST_FLAWS} flaws or more"]
-                    # A real one (eval_cases.py) has those it had.
-                    if "source" not in task and
+                    if not real and
                     0 < len(task["flaws"]) < LEAST_FLAWS else []))]
     if agent == "review":
         found = eval_review.check_tasks(list(tasks.values()),
@@ -231,12 +237,18 @@ def load(results, key):
     return {"rounds": 0, "attempts": {}}
 
 
-def short(tasks, kept, wanted, most=MOST_ROUNDS):
+def short(tasks, kept, wanted):
     """The tasks with fewer than `wanted` results."""
-    if kept["rounds"] >= most:
-        return []
     return [name for name in tasks
             if len(kept["attempts"].get(name, ())) < wanted]
+
+
+def used_up(agent, tasks, ours, theirs):
+    """Whether the change's results or main's lack one and get no more
+    rounds: then no verdict can follow."""
+    first, mains_first, most = sizes(agent)
+    return any(kept["rounds"] >= most and short(tasks, kept, wanted)
+               for kept, wanted in ((ours, first), (theirs, mains_first)))
 
 
 def changes(rest):
@@ -281,8 +293,9 @@ def definition(ref, agent):
 
 def decide(found, results, texts, model, digests, tasks, agents=None):
     """This run's rounds: for each changed agent one round of the changed
-    definition when the pull request is due, else one of main's.
-    `texts(label, agent)` gives a definition."""
+    definition when the pull request is due, else one of main's, and none
+    once either has used up its rounds. `texts(label, agent)` gives a
+    definition."""
     rounds, keys = [], {}
     for agent in agents or found["agents"]:
         if not tasks[agent]:
@@ -290,13 +303,16 @@ def decide(found, results, texts, model, digests, tasks, agents=None):
         keys[agent] = {label: key_of(agent, texts(label, agent), model,
                                      digests[agent])
                        for label in ("candidate", "main")}
-        ours, mains, most = sizes(agent)
+        kept = {label: load(results, key)
+                for label, key in keys[agent].items()}
+        if used_up(agent, tasks[agent], kept["candidate"], kept["main"]):
+            continue
+        ours, mains, _ = sizes(agent)
         wanted = [("main", mains)]
         if found["due"]:
             wanted.insert(0, ("candidate", ours))
         for label, count in wanted:
-            missing = short(tasks[agent], load(results, keys[agent][label]),
-                            count, most)
+            missing = short(tasks[agent], kept[label], count)
             if missing:
                 rounds.append({"agent": agent, "label": label,
                                "key": keys[agent][label], "tasks": missing})
@@ -441,8 +457,7 @@ def judge_counts(agent, tasks, ours, theirs):
     """{count: "worse", "better" or "same"}, or None while a result is
     missing."""
     first, mains_first, _ = sizes(agent)
-    if (short(tasks, dict(ours, rounds=0), first) or
-            short(tasks, dict(theirs, rounds=0), mains_first)):
+    if short(tasks, ours, first) or short(tasks, theirs, mains_first):
         return None
     said = {}
     for count, more_is_worse in COUNTS[agent].items():
@@ -454,11 +469,11 @@ def judge_counts(agent, tasks, ours, theirs):
 
 
 def judge_agent(agent, tasks, ours, theirs):
-    """"fail", "better", "no clear harm found", or None while a result is
-    missing."""
+    """"fail", "better", "no clear harm found", or while a result is missing
+    None, and NO_RESULT once no round will bring it."""
     said = judge_counts(agent, tasks, ours, theirs)
     if said is None:
-        return None
+        return NO_RESULT if used_up(agent, tasks, ours, theirs) else None
     return ("fail" if "worse" in said.values() else
             "better" if "better" in said.values() else "no clear harm found")
 
@@ -496,7 +511,8 @@ def status(verdicts):
     text = "; ".join(f"{agent}: {verdict or 'running'}"
                      for agent, verdict in sorted(verdicts.items()))
     state = ("pending" if None in verdicts.values() else
-             "failure" if "fail" in verdicts.values() else "success")
+             "failure" if "fail" in verdicts.values() else
+             "error" if NO_RESULT in verdicts.values() else "success")
     return state, text[:140]
 
 
@@ -652,13 +668,6 @@ def prepare(arguments):
     text = eval_review.prepare(task, Path(arguments.definition).read_text(),
                                arguments.into, str(TASKS / "review"))
     Path(arguments.brief).write_text(text)
-
-
-def read(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
 
 
 def grade(arguments):

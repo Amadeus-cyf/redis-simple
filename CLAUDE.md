@@ -1067,10 +1067,12 @@ Before committing, run the relevant build and tests.
     hours without an answer a comment tells the owner. A pull request that
     only switches the model has none. The improve agent may not change the
     design review agent's rules, so for that agent the check runs on every
-    pull request that does, from its LGTM on (`ANY_PULL`): merge none without
-    its answer. One design read costs $13 to $20, so there are at most three,
-    read once by the change's rules and twice by main's, and each of their
-    flaws counts (`SIZES`). Raise `eval_hidden.GRADING` when an
+    pull request that does (`ANY_PULL`): once there are hidden designs, merge
+    none without its answer. One design read costs $13 to $20, so there are
+    at most three, read twice by main's rules, as soon as the pull request is
+    open and no draft, and once by the change's, at its LGTM. Each of their
+    flaws counts (`SIZES`). The status `error` with "no result" means that the
+    rounds are used up, not that they run. Raise `eval_hidden.GRADING` when an
     answer starts to be graded differently. The scripts that read those
     tasks come from the commit that the private repository names
     (`job.workflow_sha` in `hidden-check.yml` and `hidden-write.yml`), so a

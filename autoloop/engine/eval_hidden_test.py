@@ -1328,11 +1328,12 @@ class DesignTest(Tasks):
         self.design("flawed-one")
         self.design("sound-one", flaws=[])
         self.assertEqual(hidden.problems("design-review"), [])
-        self.design("two-flaws", flaws=FLAWS[:2])
-        # A real design has the flaws it had.
-        self.design("real-5-reviewed", flaws=FLAWS[:1], source={"pr": 5})
+        # Whatever its writer says of where it comes from.
+        self.design("two-flaws", flaws=FLAWS[:2], source={"pr": 5})
         self.assertEqual(hidden.problems("design-review"), [
             "two-flaws: a flawed design needs 3 flaws or more"])
+        # A real design has the flaws it had.
+        self.assertEqual(hidden.problems("design-review", real=True), [])
 
     def test_it_is_read_once_and_mains_rules_twice(self):
         def rounds(due, **kept):
@@ -1356,7 +1357,41 @@ class DesignTest(Tasks):
         self.assertEqual(rounds(True, candidate=(1, 1), main=(2, 2)), [])
         # A reading that never gives a result is not paid for forever.
         self.assertEqual(rounds(True, candidate=(5, 0)), ["candidate"])
-        self.assertEqual(rounds(True, candidate=(6, 0)), ["main"])
+        # And then nor are main's, since no verdict can follow.
+        self.assertEqual(rounds(True, candidate=(6, 0)), [])
+        self.assertEqual(rounds(True, main=(6, 1)), [])
+        self.assertEqual(rounds(False, main=(6, 1)), [])
+        self.assertEqual(rounds(True, candidate=(6, 1)), ["main"])
+
+    def test_rounds_that_are_used_up_are_not_called_running(self):
+        def told(ours, theirs):
+            kept = {"ours": ours, "theirs": theirs}
+            with patch.object(hidden, "tasks_of", return_value=("a", "b")), \
+                    patch.object(hidden, "load", side_effect=lambda _, key:
+                                 kept[key]), \
+                    patch.object(hidden, "summary"), \
+                    patch.object(hidden, "post") as posted, \
+                    patch.dict(os.environ, POST="on"):
+                hidden.tell({"found": {"pr": 7, "head": "x", "due": True},
+                             "keys": {"design-review": {
+                                 "candidate": "ours", "main": "theirs"}}},
+                            "results")
+            return posted.call_args.args[1:]
+        good, mains = self.kept(4, False, 1), self.kept(4, False, 2)
+        none = {"rounds": 6, "attempts": {}}
+        for ours, theirs in ((none, none), (none, mains), (good, none)):
+            self.assertEqual(told(ours, theirs),
+                             ("error", "design-review: no result"))
+        self.assertEqual(told(dict(none, rounds=5), mains),
+                         ("pending", "design-review: running"))
+        # Used up with every result in is a verdict like any other.
+        self.assertEqual(told(dict(good, rounds=6), dict(mains, rounds=6)),
+                         ("success", "design-review: no clear harm found"))
+        # A failed one is one, whatever another agent's says.
+        for verdict, state in (("fail", "failure"), ("better", "error"),
+                               (None, "pending")):
+            self.assertEqual(hidden.status({
+                "fix": verdict, "design-review": hidden.NO_RESULT})[0], state)
 
     def kept(self, found, stray, times):
         """`times` readings of two designs with four flaws each, of which
@@ -1558,6 +1593,36 @@ class DesignTest(Tasks):
         # After a leak they go, whatever comes next.
         self.assertEqual(self.rewrite(c_flawed=FLAWS), ([], True))
 
+    def test_an_agent_without_a_design_left_stops_no_other(self):
+        new = self.root / "new"
+        self.design("two-flaws", new, flaws=FLAWS[:2])
+        with patch.object(hidden, "summary"):
+            write.main(["vet", "--agent", "design-review", "--new", str(new),
+                        "--source", "x"])
+        # GitHub makes no artifact without a file, and the doubter's job,
+        # which the last one needs, takes this one.
+        self.assertEqual([path.relative_to(new).as_posix() for path in
+                          new.rglob("*") if path.is_file()], [write.VETTED])
+
+        def brief():
+            with patch.object(hidden, "output") as output:
+                write.main(["doubt", "--agent", "design-review", "--new",
+                            str(new)])
+            return output.call_args_list[0].args[1]
+        self.assertIn(write.NOTHING_LEFT, brief())
+        self.design("own-feature", new)
+        self.assertNotIn(write.NOTHING_LEFT, brief())
+        # What it leaves then, and the others' new tasks are taken.
+        shutil.rmtree(new / "design-review")
+        (self.root / "written").mkdir()
+        shutil.copytree(new, self.root / "written/design-review")
+        self.assertEqual(self.rewrite(), ([], True))
+        workflow = (hidden.PUBLIC / ".github/workflows/hidden-write.yml"
+                    ).read_text()
+        step = next(one for one in workflow.split("\n      - ") if
+                    "name: vetted-" in one and "upload-artifact" in one)
+        self.assertIn("include-hidden-files: true", step)
+
     def test_a_public_design_is_not_written_again(self):
         public = write.public_tasks("design-review")
         self.assertGreater(len(public), 0)
@@ -1584,8 +1649,14 @@ class DesignTest(Tasks):
                       f"{words[counts['sound']]} are sound", text().lower())
         self.assertIn("plant three to five flaws", text())
         self.assertEqual(hidden.LEAST_FLAWS, 3)
-        self.assertIn("Of the 3, write 1 flawed and 2 sound.",
-                      text("--kept", '{"flawed": 2}'))
+        # None that could not be kept beside those that stay.
+        for kept, said in (('{"flawed": 2}', "Of the 2, write 2 sound."),
+                           ('{"flawed": 1, "sound": 1}',
+                            "Of the 2, write 2 flawed."),
+                           ('{"flawed": 1}',
+                            "Of the 4, write 2 flawed and 2 sound."),
+                           ('{"sound": 1}', "Of the 3, write 3 flawed.")):
+            self.assertIn(said, text("--kept", kept))
         # No more are kept than are read, and one of them is new.
         hold = write.HOLD["design-review"]
         self.assertLess(write.STAY["design-review"], sum(hold.values()))

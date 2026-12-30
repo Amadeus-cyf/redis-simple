@@ -5,6 +5,7 @@ import datetime
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -292,20 +293,42 @@ class CaseTest(Folder):
     def test_what_a_script_can_tell(self):
         self.restored()
         self.patch(write, "public_tasks", lambda _: {})
-        self.assertEqual(write.faults("design-review", self.root / "new"),
-                         {"real-5-reviewed": None})
+        self.assertEqual(write.faults("design-review", self.root / "new",
+                                      real=True), {"real-5-reviewed": None})
         for other, kind in (({"pr": 5, "kind": "reviewed"},
                              "it is like a public task"),
                             ({"pr": 5, "kind": "agreed"}, None),
                             ({"pr": 6, "kind": "reviewed"}, None)):
             with patch.object(write, "public_tasks", return_value={
                     "pub": {"source": other}}):
-                said = write.faults("design-review", self.root / "new")
+                said = write.faults("design-review", self.root / "new",
+                                    real=True)
             self.assertEqual((said["real-5-reviewed"] or [None])[0], kind)
         (self.path / "design.md").unlink()
         said = write.faults("design-review", self.root / "new")
         self.assertEqual(said["real-5-reviewed"][0],
                          "it does not hold together")
+
+    def test_the_writers_own_check_takes_a_real_design(self):
+        # Its `source` comes later (restored), and it is one flaw of a design
+        # that a public task has too.
+        self.restored()
+        file = self.path / "task.json"
+        task = json.loads(file.read_text())
+        del task["source"]
+        file.write_text(json.dumps(task))
+        asked = re.search(r"eval_hidden_write\.py (check [^`]*)`",
+                          cases.BRIEF)[1].replace("$agent", "design-review")
+        with patch.object(write, "public_tasks", return_value={"pub": {
+                "path": PATH, "source": {"pr": 5, "kind": "agreed"}}}), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            for arguments, wrong in ((asked.split(), 0), (
+                    asked.replace(" --real", "").split(), 1)):
+                arguments[arguments.index("new-tasks")] = str(
+                    self.root / "new")
+                self.assertEqual(write.main(arguments), wrong)
+        self.assertIn("1 tasks hold together\n", said.getvalue())
+        self.assertIn("needs 3 flaws or more", said.getvalue())
 
     def test_the_scripts_check_needs_no_build(self):
         (self.root / "from/design-review").mkdir(parents=True)
