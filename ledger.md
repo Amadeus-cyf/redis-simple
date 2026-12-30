@@ -833,3 +833,6 @@
 - 2026-12-30 · #303 · No test notices when rubric-eval.yml ignores definition_ref or drops main's label (2 planted mistakes pass all 28 modules; same gap on main) · nit
 - 2026-12-30 · #303 · review round 1 answered in 445c2a4, tests and docs only · 2 should-fix and 2 nits fixed, 0 declined
 - 2026-12-30 · #303 · cause: moving the model's action into a called workflow took its callers out of the test for the owner's list, so that test now follows `uses: ./.github/workflows/` too · 16 of 16 planted mistakes caught
+- 2026-12-30 · #303 · LGTM at 445c2a4 in round 2 of 7; round 1's four points verified and resolved · 2 should-fix, 2 nit fixed; 20 planted mistakes, all caught
+- 2026-12-30 · #303 · moving the model's step to a called workflow left its callers out of the test that holds PROTECTED; the test now finds callers by their `uses:` line · should-fix, fixed
+- 2026-12-30 · #303 · CLAUDE.md and the top of change-judge.yml say the rubric is always main's, but rubric-eval.yml grades by the branch's rubric · nit, open for the weekly nits
