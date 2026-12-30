@@ -969,3 +969,6 @@
 - 2026-12-31 · #315 · LGTM at 831750b in the first review: the second-review job's limit is 35 minutes, equal to GIVE_UP · 0 must-fix, 0 should-fix, 1 nit; 7 of 7 planted limits caught
 - 2026-12-31 · #315 · the test's comment says the job never outlives the agent's wait, but timeout-minutes counts from the job's start and GIVE_UP from its creation · nit
 - 2026-12-31 · #315 · first live second-review job worked beside the review agent · about 2 minutes, 1 point, the same as the review agent's
+- 2026-12-31 · #313 · LGTM for pub/sub phase 3 (load program) at b1bf294; round 1's six points verified · 4 should-fix and 2 nits fixed, 0 new points; benchmark pass, 342 rows, instructions -0.11% to +0.24% on Linux
+- 2026-12-31 · #313 · the load program's test catches a missing PUBLISH count check in every case that publishes · 8 of 8 mutants fail; the two causes of a false loss fail 6 of 8 and 7 of 8 runs; healthy 48 of 48
+- 2026-12-31 · #313 · conflicts with #312 in CLAUDE.md only; #313 goes first and #312 merges main afterwards · 1 file
