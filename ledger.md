@@ -940,3 +940,7 @@
 - 2026-12-31 · #311 · a Measure job that no runner took held a phase after a later full pass · should-fix, verified in 06f090c, seen on the real run 51063080533
 - 2026-12-31 · #311 · replaced() also leaves out a job whose runner GitHub lost in the middle of a step, which its docstring and tests do not name · nit
 - 2026-12-31 · #311 · tests against planted mistakes in merge_phase.py · 18 of 19 caught, the last one changes no behavior
+- 2026-12-31 · #313 · review round 1 answered in b1bf294: 4 should-fix and 2 nits fixed, none declined · 42 scenarios (was 35), 102 of 102 debug tests
+- 2026-12-31 · #313 · cause of the false loss in `arrive`: readers learned one after the other how many messages were due, and the wait loop tested the timeout before asking again whether all was there · a healthy scenario with timeout=1 fails in 7 of 8 and 8 of 8 runs with either cause put back; with timeout=2 it missed the second cause in 5 of 5 runs
+- 2026-12-31 · #313 · the pub/sub prototype in #250's two patch comments lacks the last patch (5216beb, pace 100 ns and 0.5 ns a byte): set PROTO_PACE_DELIVERY=100 PROTO_PACE_BYTE=500 or apply it, or the row past a 1 MiB/s reader misses its target · EPYC 9V74, 1 and 4 I/O threads: 0.67 and 0.80 without it, 1.16 and 1.31 with it
+- 2026-12-31 · #313 · one round of compare_pubsub.py shows that the cases run, but does not judge targets, since a single value has no range to overlap · 6 of 47 rows missed in one round (1 min 55 s)
