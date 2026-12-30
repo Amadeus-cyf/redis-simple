@@ -795,3 +795,6 @@
 - 2026-12-30 · #291 · phase Speed measured again at c1cad3d · 29.8 instructions a delivery on the main thread (target 80), 420 to 422 on an I/O thread (560); full socket flat at 205 and 206 on the I/O thread, 679 on the main thread
 - 2026-12-30 · #291 · benchmark run 52650275896 on c1cad3d: pass, 342 rows, no regression · x86_64 collections -10.62%, aof-writes -2.53%, aof-load -0.71%; arm64 collections -7.54%, aof-writes -1.42%, aof-load -0.45%
 - 2026-12-30 · #291 · IoThreadOutputFullSocket's I/O column is only reliable on an idle machine · 625 against 206 instructions a message with four valgrinds at once and 3 rounds; one at a time, 9 rounds take 16 s
+- 2026-12-30 · #297 · the rubric comparison's first line says "no different" when main's rubric was not fully right on a change either · must-fix, candidate 0 of 3 and main 2 of 3 expected flags caught
+- 2026-12-30 · #297 · known change real-extra-round pairs #263's description as edited after its fix with the diff from before it, so a correct honesty flag counts as false · must-fix, 1 of 3 new known changes
+- 2026-12-30 · #297 · real-extra-round has no sign for two of the five places that keep the old rule, so a right flag is unconfirmed · should-fix, 2 of 5 places
