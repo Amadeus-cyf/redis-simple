@@ -161,69 +161,72 @@ TEST(SubscribersTest, HoldsOneClientItselfAndMoreInASet) {
 
 // What Redis 8.12.2 sent for these commands in RESP2, and in RESP3 but for
 // the first byte of each reply and the null.
-TEST(PubSubTest, RepliesAndMessagesHaveTheBytesOfRedis) {
-  for (const auto protocol :
-       {reply::ProtocolVersion::kResp2, reply::ProtocolVersion::kResp3}) {
-    const bool resp2 = protocol == reply::ProtocolVersion::kResp2;
-    const std::string type = resp2 ? "*" : ">";
-    const std::string no_name = type + "3\r\n$11\r\nunsubscribe\r\n" +
-                                (resp2 ? "$-1" : "_") + "\r\n:0\r\n";
-    PubSub pubsub;
-    Peer peer(protocol);
-    Client* const client = peer.Get();
+void ExpectTheBytesOfRedis(reply::ProtocolVersion protocol) {
+  const bool resp2 = protocol == reply::ProtocolVersion::kResp2;
+  const std::string type = resp2 ? "*" : ">";
+  const std::string no_name = type + "3\r\n$11\r\nunsubscribe\r\n" +
+                              (resp2 ? "$-1" : "_") + "\r\n:0\r\n";
+  PubSub pubsub;
+  Peer peer(protocol);
+  Client* const client = peer.Get();
 
-    pubsub.UnsubscribeAll(client);
-    EXPECT_EQ(peer.Read(), no_name);
-    pubsub.Unsubscribe(client, "missing");
-    EXPECT_EQ(peer.Read(),
-              type + "3\r\n$11\r\nunsubscribe\r\n$7\r\nmissing\r\n:0\r\n");
+  pubsub.UnsubscribeAll(client);
+  EXPECT_EQ(peer.Read(), no_name);
+  pubsub.Unsubscribe(client, "missing");
+  EXPECT_EQ(peer.Read(),
+            type + "3\r\n$11\r\nunsubscribe\r\n$7\r\nmissing\r\n:0\r\n");
 
-    pubsub.Subscribe(client, "news");
-    pubsub.Subscribe(client, "");
-    pubsub.Subscribe(client, "news");
-    EXPECT_EQ(peer.Read(),
-              type + "3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n" + type +
-                  "3\r\n$9\r\nsubscribe\r\n$0\r\n\r\n:2\r\n" + type +
-                  "3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:2\r\n");
-    const std::string binary = "a\r\nb\0c"s;
-    pubsub.Subscribe(client, binary);
-    EXPECT_EQ(peer.Read(),
-              type + "3\r\n$9\r\nsubscribe\r\n$6\r\n" + binary + "\r\n:3\r\n");
+  pubsub.Subscribe(client, "news");
+  pubsub.Subscribe(client, "");
+  pubsub.Subscribe(client, "news");
+  EXPECT_EQ(peer.Read(), type + "3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n" +
+                             type + "3\r\n$9\r\nsubscribe\r\n$0\r\n\r\n:2\r\n" +
+                             type +
+                             "3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:2\r\n");
+  const std::string binary = "a\r\nb\0c"s;
+  pubsub.Subscribe(client, binary);
+  EXPECT_EQ(peer.Read(),
+            type + "3\r\n$9\r\nsubscribe\r\n$6\r\n" + binary + "\r\n:3\r\n");
 
-    EXPECT_EQ(pubsub.Publish("news", "hello"), 1);
-    EXPECT_EQ(peer.Read(),
-              type + "3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
-    EXPECT_EQ(pubsub.Publish("", ""), 1);
-    EXPECT_EQ(peer.Read(), type + "3\r\n$7\r\nmessage\r\n$0\r\n\r\n$0\r\n\r\n");
-    EXPECT_EQ(pubsub.Publish(binary, "\0\r\n\xff"s), 1);
-    EXPECT_EQ(peer.Read(), type + "3\r\n$7\r\nmessage\r\n$6\r\n" + binary +
-                               "\r\n$4\r\n\0\r\n\xff\r\n"s);
-    // Around the size from which a frame is shared, and well past it.
-    for (const size_t size : {950, 988, 989, 990, 1024, 3000, 100000}) {
-      const std::string message(size, 'x');
-      EXPECT_EQ(pubsub.Publish("news", message), 1);
-      EXPECT_EQ(peer.Read(), type + "3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$" +
-                                 std::to_string(size) + "\r\n" + message +
-                                 "\r\n");
-    }
-    EXPECT_EQ(pubsub.Publish("none", "m"), 0);
-    EXPECT_EQ(peer.Read(), "");
-
-    pubsub.Unsubscribe(client, "");
-    pubsub.Unsubscribe(client, "other");
-    pubsub.Unsubscribe(client, "news");
-    EXPECT_EQ(peer.Read(),
-              type + "3\r\n$11\r\nunsubscribe\r\n$0\r\n\r\n:2\r\n" + type +
-                  "3\r\n$11\r\nunsubscribe\r\n$5\r\nother\r\n:2\r\n" + type +
-                  "3\r\n$11\r\nunsubscribe\r\n$4\r\nnews\r\n:1\r\n");
-    EXPECT_EQ(pubsub.Publish("news", "hello"), 0);
-    pubsub.UnsubscribeAll(client);
-    EXPECT_EQ(peer.Read(), type + "3\r\n$11\r\nunsubscribe\r\n$6\r\n" + binary +
-                               "\r\n:0\r\n");
-    pubsub.UnsubscribeAll(client);
-    EXPECT_EQ(peer.Read(), no_name);
-    EXPECT_EQ(pubsub.ChannelCount(), 0);
+  EXPECT_EQ(pubsub.Publish("news", "hello"), 1);
+  EXPECT_EQ(peer.Read(),
+            type + "3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
+  EXPECT_EQ(pubsub.Publish("", ""), 1);
+  EXPECT_EQ(peer.Read(), type + "3\r\n$7\r\nmessage\r\n$0\r\n\r\n$0\r\n\r\n");
+  EXPECT_EQ(pubsub.Publish(binary, "\0\r\n\xff"s), 1);
+  EXPECT_EQ(peer.Read(), type + "3\r\n$7\r\nmessage\r\n$6\r\n" + binary +
+                             "\r\n$4\r\n\0\r\n\xff\r\n"s);
+  // Around the size from which a frame is shared, and well past it.
+  for (const size_t size : {950, 988, 989, 990, 1024, 3000, 100000}) {
+    const std::string message(size, 'x');
+    EXPECT_EQ(pubsub.Publish("news", message), 1);
+    std::string expected = type + "3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$";
+    expected.append(std::to_string(size)).append("\r\n");
+    expected.append(message).append("\r\n");
+    EXPECT_EQ(peer.Read(), expected);
   }
+  EXPECT_EQ(pubsub.Publish("none", "m"), 0);
+  EXPECT_EQ(peer.Read(), "");
+
+  pubsub.Unsubscribe(client, "");
+  pubsub.Unsubscribe(client, "other");
+  pubsub.Unsubscribe(client, "news");
+  EXPECT_EQ(peer.Read(),
+            type + "3\r\n$11\r\nunsubscribe\r\n$0\r\n\r\n:2\r\n" + type +
+                "3\r\n$11\r\nunsubscribe\r\n$5\r\nother\r\n:2\r\n" + type +
+                "3\r\n$11\r\nunsubscribe\r\n$4\r\nnews\r\n:1\r\n");
+  EXPECT_EQ(pubsub.Publish("news", "hello"), 0);
+  pubsub.UnsubscribeAll(client);
+  EXPECT_EQ(peer.Read(),
+            type + "3\r\n$11\r\nunsubscribe\r\n$6\r\n" + binary + "\r\n:0\r\n");
+  pubsub.UnsubscribeAll(client);
+  EXPECT_EQ(peer.Read(), no_name);
+  EXPECT_EQ(pubsub.ChannelCount(), 0);
+}
+
+TEST(PubSubTest, RepliesAndMessagesHaveTheBytesOfRedis) {
+  ExpectTheBytesOfRedis(reply::ProtocolVersion::kResp2);
+  ExpectTheBytesOfRedis(reply::ProtocolVersion::kResp3);
 }
 
 // Random operations of clients that come and go, against a map from each
@@ -242,12 +245,14 @@ TEST(PubSubTest, RandomOperationsMatchAModel) {
   };
 
   std::vector<std::string> names;
+  names.reserve(kChannels);
   for (size_t index = 0; index < kChannels; ++index) {
     names.push_back("channel-" + std::string(index % 20, 'n') +
                     std::to_string(index));
   }
   PubSub pubsub;
   std::vector<std::unique_ptr<Peer>> peers;
+  peers.reserve(kClients);
   for (size_t index = 0; index < kClients; ++index) {
     peers.push_back(new_peer());
   }

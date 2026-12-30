@@ -530,7 +530,7 @@ TEST(ReplyBufferTest, AlternatingSizesTakeLittleMoreThanTheirBytes) {
   EXPECT_EQ(buffer.ReplyCount(), 201);
   EXPECT_EQ(
       buffer.ReplyBytes(),
-      100 * (large->size() + ReplyBuffer::kChunkSizeAfterOwnedReply) + 4096);
+      (100 * (large->size() + ReplyBuffer::kChunkSizeAfterOwnedReply)) + 4096);
 }
 
 TEST(ReplyBufferTest, ReleaseBufferFreesTheSentChunks) {

@@ -116,11 +116,6 @@ void PubSubPublish(benchmark::State& state) {
     pubsub.RemoveClient(client.get());
   }
 }
-BENCHMARK(PubSubPublish)
-    ->ArgNames({"clients", "bytes"})
-    ->Args({1, 100})
-    ->Args({1000, 100})
-    ->Args({1000, 3000});
 
 // One client that subscribes to names of 16 bytes nobody has, and is then
 // closed.
@@ -149,11 +144,19 @@ void PubSubSubscribeAndDisconnect(benchmark::State& state) {
       static_cast<double>(resident_bytes) / static_cast<double>(names.size());
   state.SetItemsProcessed(state.iterations() * state.range(0));
 }
+}  // namespace
+
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
+BENCHMARK(PubSubPublish)
+    ->ArgNames({"clients", "bytes"})
+    ->Args({1, 100})
+    ->Args({1000, 100})
+    ->Args({1000, 3000});
 BENCHMARK(PubSubSubscribeAndDisconnect)
     ->ArgName("names")
     ->Arg(1000)
     ->Arg(100000)
     ->Arg(200000)
     ->Arg(1000000);
-}  // namespace
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
 }  // namespace erukv
