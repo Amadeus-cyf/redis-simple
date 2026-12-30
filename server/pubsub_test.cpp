@@ -355,8 +355,10 @@ TEST(PubSubTest, RandomOperationsMatchAModel) {
 }
 
 // Enough of both that the tables grow, and shrink again while clients leave.
+// A client takes two descriptors, and by default a process may open only 256
+// on macOS and 512 on OpenBSD.
 TEST(PubSubTest, ManyClientsAndChannelsLeaveNothingBehind) {
-  constexpr size_t kClients = 300;
+  constexpr size_t kClients = 100;
   constexpr size_t kChannels = 2000;
   PubSub pubsub;
   std::vector<std::unique_ptr<Peer>> peers;
