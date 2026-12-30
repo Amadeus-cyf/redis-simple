@@ -48,9 +48,21 @@ benchmark runs of an unchanged commit were unclear on such rows alone. A
 slowdown the CPU does not show, such as a stall, stays unclear when it moves
 the metric's rows together, or repeats in both of a row's measurements beyond
 that limit; a stall confined to one workload that stays within the limit in
-one of the two passes. A row with no tolerance (macOS p99 latency, whose
-shared runners' tails move too much to bound) is shown, and only a change
-that counts fails it (scripts/measure/README.md, "Tolerances").
+one of the two passes.
+
+Both measurements come from one runner, whose hiccup can decide them. So a
+throughput, latency or server CPU row that would still fail the verdict is
+measured on FRESH_MACHINES other runners (benchmark.yml's "Measure again"
+jobs, which --doubts names the workloads for), as the agents' evaluations run
+a task again that looks worse (improve_evals.AGAIN_ATTEMPTS). The row is a
+regression only when FRESH_NEEDED of those runners show the slowdown, each on
+its own rounds. Else it is cleared when the median round of them all is within
+its tolerance, and unclear when it is not (recheck). The first runner then
+no longer counts: it only raised the doubt.
+
+A row with no tolerance (macOS p99 latency, whose shared runners' tails move
+too much to bound) is shown, and only a change that counts fails it
+(scripts/measure/README.md, "Tolerances").
 
 Statuses, the first that applies:
   judge-changed  the pull request edits the measurement scripts or workflow,
@@ -61,10 +73,11 @@ Statuses, the first that applies:
                  0.25%): more instructions, CPU, latency or memory, or less
                  throughput; or an unclear row's two measurements together
                  show a change that counts, or a slowdown beyond its
-                 tolerance with 90% confidence
+                 tolerance with 90% confidence. For speed and latency, by
+                 two of three other machines
   unclear        a row is not shown within its tolerance, and no second
                  measurement, or for throughput and latency the workload's
-                 server CPU, settled it
+                 server CPU, or other machines settled it
   no-gain        a target named with --targets does not show its gain
   pass-partial   nothing else applies, but only Linux was measured
   pass           otherwise
@@ -151,6 +164,18 @@ FLOORS = {"instructions": INSTRUCTION_REGRESSION,
           "bytes-per-key": BYTES_PER_KEY_REGRESSION}
 # The file a measure job's second measurement writes, after its part's name.
 CONFIRM_SUFFIX = "--confirm"
+# And a fresh machine's, before its number.
+FRESH_SUFFIX = "--fresh-"
+# A speed or latency row that would fail the verdict is measured on so many
+# other machines, and so many of them have to show the slowdown. On 22 Linux
+# and 9 macOS runs without one, two of three machines showed it in at most
+# 1.4% of a metric's rows (one machine alone: 4.3%). With the head slowed by
+# twice the tolerance they show it in 96% to 100% (README.md, step 7).
+FRESH_MACHINES = 3
+FRESH_NEEDED = 2
+# More workloads than this on one platform are no hiccup of one machine: the
+# verdict stands without the other machines.
+FRESH_WORKLOADS = 6
 
 
 def percent(old, new):
@@ -459,6 +484,74 @@ def corroborate(rows, tolerances):
             row["corroborated"] = True
 
 
+def regressed(row):
+    """Whether the verdict counts the row as a regression: by the fresh
+    machines when they measured it."""
+    if "fresh" in row:
+        return row["fresh"]["slower"] >= FRESH_NEEDED
+    return is_regression(row) or bool(row.get("repeated"))
+
+
+def doubted(row):
+    """Whether a speed or latency row would fail the verdict on one
+    machine's word."""
+    return row["tool"] in LATENCY_TOOLS and (row["unclear"] or regressed(row))
+
+
+def shows_slowdown(row):
+    """Whether one machine's own rounds show the row slower: by a change
+    that counts, or by more than its tolerance."""
+    return is_regression(row) or (
+        row["tolerance"] is not None and
+        slowdown(row["tool"], row["change"]) > row["tolerance"])
+
+
+def fresh_rows(files, platform, part, row):
+    """The row as each fresh machine measured it. One that ran short of its
+    workload's rounds did not."""
+    found = []
+    for machine in range(1, FRESH_MACHINES + 1):
+        data = files.get((platform, f"{part}{FRESH_SUFFIX}{machine}")) or {}
+        if workload_of(row).removeprefix("=") in data.get("incomplete", ()):
+            continue
+        found += [one for one in data.get("rows", ())
+                  if (one["tool"], one["label"]) ==
+                  (row["tool"], row["label"])][:1]
+    return found
+
+
+def recheck(rows, sources, files, asked, bands, tolerances):
+    """Lets the fresh machines decide each row in doubt, and returns the
+    ones they were asked for (asked: --doubts' answer) and cannot decide."""
+    missing = []
+    for row, (part, _) in zip(rows, sources):
+        if not doubted(row):
+            continue
+        found = fresh_rows(files, row["platform"], part, row)
+        judged = [judge_row(bands, tolerances, row["platform"], one)
+                  for one in found]
+        slower = sum(map(shows_slowdown, judged))
+        if max(slower, len(judged) - slower) < FRESH_NEEDED:
+            if row["platform"] in asked:
+                missing.append(f"{row['platform']} / {part}, other machines: "
+                               f"{row['tool']}, {row['label']}")
+            continue
+        # The median of all their rounds, which no stalled round moves. A
+        # stall that the change causes is in most machines' percentiles.
+        values = [round_values(one) for one in found]
+        interval = None if None in values else median_interval(
+            [change for one in values for change in round_changes(one)])
+        bound = interval and slowdown_ends(row["tool"], interval)[1]
+        row["fresh"] = {
+            "changes": [one["change"] for one in judged], "slower": slower,
+            "worse_bound": None if bound is None else round(bound, 2),
+            "within": row["tolerance"] is None or (
+                bound is not None and bound <= row["tolerance"])}
+        row["unclear"] = (slower < FRESH_NEEDED and
+                          not row["fresh"]["within"])
+    return missing
+
+
 def parse_target(text):
     tool, _, label = text.strip().partition("/")
     if tool not in TARGETS or not label:
@@ -495,13 +588,9 @@ def judge_target(rows, target, expected):
             "platforms": platforms}
 
 
-def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
-          tolerances=None):
-    """files: {(platform, part): the JSON of benchmark_rounds.py --json},
-    and {(platform, part + CONFIRM_SUFFIX): ...} for a second measurement.
-    tolerances: tolerances.json's, by default."""
-    if tolerances is None:
-        tolerances = load_tolerances()
+def one_machine(files, bands, linux_only, tolerances):
+    """(rows, their (part, source), what is missing, what was expected): the
+    verdict's rows by each platform's own runner."""
     expected = {key: tools for key, tools in EXPECTED.items()
                 if not linux_only or key[0] in INSTRUCTION_PLATFORMS}
     confirms = {(platform, part.removesuffix(CONFIRM_SUFFIX)): data
@@ -525,9 +614,45 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
                 sources.append((part, row))
     settle(rows, sources, confirms, bands, tolerances)
     corroborate(rows, tolerances)
+    return rows, sources, missing, expected
+
+
+def doubts(files, bands, linux_only=False, tolerances=None):
+    """{platform: its workloads to measure on fresh machines, for
+    benchmark_rounds.py --workloads}. Nothing when they could not change the
+    verdict: something is missing, or a row fails that no machine's speed
+    moves; nor when a platform has too many (FRESH_WORKLOADS)."""
+    if tolerances is None:
+        tolerances = load_tolerances()
+    rows, _, missing, _ = one_machine(files, bands, linux_only, tolerances)
+    failing = [row for row in rows if row["unclear"] or regressed(row)]
+    if missing or not all(map(doubted, failing)):
+        return {}
+    found = {}
+    for row in failing:
+        workloads = found.setdefault(row["platform"], [])
+        if workload_of(row) not in workloads:
+            workloads.append(workload_of(row))
+    if any(len(workloads) > FRESH_WORKLOADS for workloads in found.values()):
+        return {}
+    return {platform: "; ".join(workloads)
+            for platform, workloads in found.items()}
+
+
+def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
+          tolerances=None, asked=()):
+    """files: {(platform, part): the JSON of benchmark_rounds.py --json},
+    {(platform, part + CONFIRM_SUFFIX): ...} for a second measurement, and
+    {(platform, part + FRESH_SUFFIX + number): ...} for a fresh machine's.
+    tolerances: tolerances.json's, by default. asked: the platforms that
+    --doubts named, whose fresh machines have to answer."""
+    if tolerances is None:
+        tolerances = load_tolerances()
+    rows, sources, missing, expected = one_machine(files, bands, linux_only,
+                                                   tolerances)
+    missing += recheck(rows, sources, files, asked, bands, tolerances)
     verdicts = [judge_target(rows, target, expected) for target in targets]
-    regressions = [row for row in rows
-                   if is_regression(row) or row.get("repeated")]
+    regressions = [row for row in rows if regressed(row)]
     unclear = [row for row in rows if row["unclear"]]
     if judge_changed:
         status = "judge-changed"
@@ -547,8 +672,9 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
              if row["band"] is not None and abs(row["aa"]) > row["band"]]
     return {"status": status, "rows": len(rows), "targets": verdicts,
             "regressions": regressions, "unclear": unclear,
-            "cleared": [row for row in rows if "both" in row and
-                        not row["repeated"] and not row["unclear"] and
+            "cleared": [row for row in rows if ("both" in row or
+                                                "fresh" in row) and
+                        not regressed(row) and not row["unclear"] and
                         not row.get("corroborated")],
             "corroborated": [row for row in rows
                              if row.get("corroborated")],
@@ -569,7 +695,9 @@ def guarantee(rows, tolerances):
                   row["tolerance"] is not None]
         unbounded = {row["tool"] for row in judged
                      if row.get("corroborated")}
-        if all(row["within"] or ("both" in row and row["both"]["within"])
+        if all(row["fresh"]["within"] and not regressed(row)
+               if "fresh" in row else
+               row["within"] or ("both" in row and row["both"]["within"])
                for row in judged if not row.get("corroborated")):
             found[platform] = {
                 tool: value for tool, value in
@@ -590,6 +718,9 @@ def describe(row):
     if row.get("tolerance") is not None:
         text += f", tolerance {row['tolerance']}%"
     text += ")"
+    if "fresh" in row:
+        text += ", on other machines " + ", ".join(
+            f"{change:+.2f}%" for change in row["fresh"]["changes"])
     if "both" in row:
         both = row["both"]
         text += f", both measurements {both['change']:+.2f}%"
@@ -656,7 +787,8 @@ def summary(verdict):
 
 def load_files(directory):
     """{(platform, part): data} from PLATFORM--PART.json files, a second
-    measurement's part ending in CONFIRM_SUFFIX."""
+    measurement's part ending in CONFIRM_SUFFIX, a fresh machine's in
+    FRESH_SUFFIX and its number."""
     files = {}
     for name in sorted(os.listdir(directory)):
         if name.endswith(".json") and "--" in name:
@@ -677,6 +809,13 @@ def main():
                              "for benchmark_rounds.py --workloads, and judge "
                              "nothing (needs --platform)")
     parser.add_argument("--platform", help="the platform FILE measured")
+    parser.add_argument("--doubts", action="store_true",
+                        help="print {platform: workloads} for the rows of "
+                             "the directory's files that fresh machines "
+                             "have to decide, and judge nothing")
+    parser.add_argument("--asked", metavar="JSON", default="{}",
+                        help="what --doubts printed: a row that its fresh "
+                             "machines did not decide is missing")
     parser.add_argument("--targets", default="",
                         help="what the change claims to improve, separated "
                              "by semicolons, such as "
@@ -700,6 +839,10 @@ def main():
         return 0
     if not options.directory:
         parser.error("give the directory of the jobs' JSON files")
+    if options.doubts:
+        print(json.dumps(doubts(load_files(options.directory), bands,
+                                options.platforms == "linux", tolerances)))
+        return 0
     try:
         targets = [parse_target(item) for item in options.targets.split(";")
                    if item.strip()]
@@ -707,7 +850,7 @@ def main():
         parser.error(str(error))
     verdict = judge(load_files(options.directory), bands, targets,
                     options.judge_changed, options.platforms == "linux",
-                    tolerances)
+                    tolerances, json.loads(options.asked or "{}"))
     with open(options.output, "w") as file:
         json.dump(verdict, file, indent=1)
     print(summary(verdict))

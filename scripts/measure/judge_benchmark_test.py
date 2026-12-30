@@ -8,6 +8,7 @@ import json
 import math
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -510,6 +511,199 @@ class JudgeTest(unittest.TestCase):
                 self.assertEqual(verdict["status"], "pass")
                 [found] = verdict["corroborated"]
                 self.assertEqual(found["label"], "pipeline 16 / SET")
+
+    P99 = ("Linux x86_64", "latency-p99", "pipeline 16 / SET")
+
+    def slow_p99(self, times=3.0, jitter=1.0):
+        """Linux x86_64's p99 of "pipeline 16 / SET" slower by `times` its
+        tolerance on the platform's own runner. Returns the tolerance."""
+        platform, tool, label = self.P99
+        tolerance = self.tolerance(platform, tool, label)
+        self.set_row(platform, "cpu",
+                     row(tool, label, times * tolerance, jitter=jitter))
+        return tolerance
+
+    def fresh(self, *changes, key=P99, jitter=1.0, incomplete=()):
+        """Adds one other machine for each change: its measurement of the
+        row (None: the machine gave none)."""
+        platform, tool, label = key
+        for machine, change in enumerate(changes, 1):
+            if change is not None:
+                part = f"cpu{judge_benchmark.FRESH_SUFFIX}{machine}"
+                self.files[(platform, part)] = {
+                    "rounds": 5, "incomplete": list(incomplete),
+                    "rows": [row("cpu", "pipeline 16", -9.0),
+                             row(tool, "pipeline 16 / GET", 9.0),
+                             row(tool, label, change, jitter=jitter)]}
+
+    def asked(self):
+        return judge_benchmark.doubts(self.files, self.bands)
+
+    def judged_again(self):
+        return judge_benchmark.judge(self.files, self.bands,
+                                     asked=self.asked())
+
+    def test_a_slowdown_two_other_machines_show_is_a_regression(self):
+        tolerance = self.slow_p99()
+        self.assertEqual(self.asked(), {"Linux x86_64": "=pipeline 16"})
+        for other in (0.0, None, 3 * tolerance):
+            with self.subTest(other=other):
+                self.setUp()
+                self.slow_p99()
+                self.fresh(3 * tolerance, other, 1.2 * tolerance)
+                verdict = self.judged_again()
+                self.assertEqual(verdict["status"], "regression")
+                [found] = verdict["regressions"]
+                self.assertEqual(found["label"], self.P99[2])
+                self.assertEqual(verdict["cleared"], [])
+                self.assertNotIn("Linux x86_64", verdict["guarantee"])
+        self.assertIn("on other machines +75.00%, +75.00%, +30.00%",
+                      judge_benchmark.summary(verdict))
+
+    def stall_machine_1(self):
+        """Makes machine 1's p99 slow by a stall in one of its rounds."""
+        calm = [[[1.0, 980], [3.0, 1000]]] * 5
+        stalled = latency_row("latency-p99", calm,
+                              calm[:4] + [[[1.0, 900], [90.0, 1000]]], calm)
+        part = f"cpu{judge_benchmark.FRESH_SUFFIX}1"
+        self.files[(self.P99[0], part)]["rows"] = [stalled]
+
+    def test_a_slowdown_that_one_other_machine_shows_is_cleared(self):
+        for others, stalled in (((0.0, 0.0, 0.0), 0), ((0.0, None, 0.0), 0),
+                                ((0.0, 0.0, 0.0), 1)):
+            for jitter in (1.0, 75.0):      # a regression, and unclear
+                with self.subTest(others=others, stalled=stalled,
+                                  jitter=jitter):
+                    self.setUp()
+                    self.slow_p99(jitter=jitter)
+                    self.assertIn(self.status(), ("regression", "unclear"))
+                    self.fresh(*others)
+                    if stalled:
+                        self.stall_machine_1()
+                    verdict = self.judged_again()
+                    self.assertEqual(verdict["status"], "pass")
+                    [cleared] = verdict["cleared"]
+                    self.assertEqual(cleared["label"], self.P99[2])
+                    self.assertEqual(cleared["fresh"]["slower"], stalled)
+                    self.assertIn("Linux x86_64", verdict["guarantee"])
+
+    def test_a_machine_slow_in_every_round_leaves_it_unclear(self):
+        # Neither a regression nor a hiccup, which stalls some rounds.
+        self.slow_p99()
+        self.fresh(75.0, 0.0, 0.0)
+        verdict = self.judged_again()
+        self.assertEqual(verdict["status"], "unclear")
+        self.assertEqual(verdict["unclear"][0]["fresh"]["slower"], 1)
+
+    def test_other_machines_that_bound_nothing_leave_it_unclear(self):
+        # Each machine is within the tolerance by its median alone.
+        tolerance = self.slow_p99()
+        self.fresh(*[0.9 * tolerance] * 3, jitter=60.0)
+        verdict = self.judged_again()
+        self.assertEqual(verdict["status"], "unclear")
+        self.assertEqual(verdict["regressions"], [])
+        self.assertNotIn("Linux x86_64", verdict["guarantee"])
+
+    def test_other_machines_without_a_result_say_nothing(self):
+        for others in ((), (75.0, None, None), (75.0, 0.0, None)):
+            with self.subTest(others=others):
+                self.setUp()
+                self.slow_p99()
+                self.fresh(*others)
+                verdict = self.judged_again()
+                self.assertEqual(verdict["status"], "incomplete")
+                self.assertEqual(verdict["missing"], [
+                    "Linux x86_64 / cpu, other machines: latency-p99, "
+                    "pipeline 16 / SET"])
+                # Not asked for, the first machine's word stands.
+                self.assertEqual(self.status(), "regression")
+
+    def test_a_machine_that_ran_short_of_rounds_has_no_result(self):
+        self.slow_p99()
+        self.fresh(0.0, 0.0, 0.0, incomplete=["pipeline 16"])
+        self.assertEqual(self.judged_again()["status"], "incomplete")
+        self.fresh(0.0, 0.0, 0.0, incomplete=["no pipeline"])
+        self.assertEqual(self.judged_again()["status"], "pass")
+
+    def test_a_row_without_a_tolerance_needs_a_change_that_counts(self):
+        key = ("macOS arm64", "latency-p99", "pipeline 16 / SET")
+        self.assertIsNone(self.tolerance(*key))
+        slow = self.band(*key) * 1.5
+        self.set_row(key[0], "cpu", row(*key[1:], slow))
+        self.assertEqual(self.status(), "regression")
+        for others, status in (((0.0, slow, 0.0), "pass"),
+                               ((slow, slow, 0.0), "regression")):
+            with self.subTest(others=others):
+                self.fresh(*others, key=key)
+                self.assertEqual(self.judged_again()["status"], status)
+
+    def test_other_machines_are_not_asked_in_vain(self):
+        # What no machine's speed moves fails the verdict by itself.
+        self.assertEqual(self.asked(), {})
+        self.slow_p99()
+        self.set_instructions("list-edits", 3.0)
+        self.assertEqual(self.asked(), {})
+        self.fresh(0.0, 0.0, 0.0)
+        self.assertEqual(self.judged_again()["status"], "regression")
+        # Nor before every job has a result.
+        self.setUp()
+        self.slow_p99()
+        del self.files[("macOS arm64", "memory")]
+        self.assertEqual(self.asked(), {})
+        self.assertEqual(self.status(), "incomplete")
+
+    def test_a_slowdown_of_many_workloads_is_no_machines_hiccup(self):
+        slow = 1.5 * self.band("Linux arm64", "cpu", "a workload")
+        for count, asked in ((judge_benchmark.FRESH_WORKLOADS, True),
+                             (judge_benchmark.FRESH_WORKLOADS + 1, False)):
+            with self.subTest(count=count):
+                self.setUp()
+                for number in range(count):
+                    self.add_cpu_row("Linux arm64",
+                                     row("cpu", f"workload {number}", slow))
+                self.assertEqual(self.status(), "regression")
+                self.assertEqual(self.asked(), {"Linux arm64": "; ".join(
+                    f"=workload {number}" for number in range(count))}
+                    if asked else {})
+
+    def test_the_workflow_asks_and_answers_with_the_same_numbers(self):
+        workflow = os.path.join(DIRECTORY, "..", "..", ".github",
+                                "workflows", "benchmark.yml")
+        with open(workflow, encoding="utf-8") as file:
+            text = file.read()
+        machines = list(range(1, judge_benchmark.FRESH_MACHINES + 1))
+        self.assertIn(f"machine: {machines}\n", text)
+        self.assertIn("--cpu" + judge_benchmark.FRESH_SUFFIX +
+                      "${MACHINE}.json", text)
+
+    def run_judge(self, directory, *arguments):
+        done = subprocess.run(
+            [sys.executable, os.path.join(DIRECTORY, "judge_benchmark.py"),
+             directory, "--output", os.path.join(directory, "verdict"),
+             *arguments], capture_output=True, text=True, check=True)
+        return done.stdout
+
+    def test_the_answer_of_doubts_is_what_asked_takes(self):
+        self.slow_p99()
+        with tempfile.TemporaryDirectory() as directory:
+            def save():
+                for (platform, part), data in self.files.items():
+                    with open(os.path.join(directory,
+                                           f"{platform}--{part}.json"),
+                              "w") as file:
+                        json.dump(data, file)
+            save()
+            asked = self.run_judge(directory, "--doubts").strip()
+            self.assertEqual(json.loads(asked),
+                             {"Linux x86_64": "=pipeline 16"})
+            self.assertIn("Verdict: regression",
+                          self.run_judge(directory))
+            self.assertIn("Verdict: incomplete",
+                          self.run_judge(directory, "--asked", asked))
+            self.fresh(0.0, 0.0, 0.0)
+            save()
+            self.assertIn("Verdict: pass",
+                          self.run_judge(directory, "--asked", asked))
 
     def test_second_measurement_of_another_platform_does_not_count(self):
         label, _ = self.unclear_macos_drop()
