@@ -227,8 +227,9 @@ review too ([eval_compare.py](engine/eval_compare.py)).
 
 Each has an evaluation of its own, on cases whose answer is known. Both
 call [verdict-eval.yml](../.github/workflows/verdict-eval.yml), which runs
-the agent in the sandbox and posts the result
-([eval_verdicts.py](engine/eval_verdicts.py)):
+the agent in the sandbox and posts the result. The scripts are
+[eval_design_review.py](engine/eval_design_review.py) and
+[eval_case_check.py](engine/eval_case_check.py):
 
 | Evaluation | Agent | Cases | Who judges |
 | --- | --- | --- | --- |
@@ -253,7 +254,7 @@ the agent in the sandbox and posts the result
   $20. The first command is free:
 
 ```sh
-python3 autoloop/engine/eval_verdicts.py check
+python3 autoloop/engine/eval_case_check.py check
 gh workflow run case-check-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true
 ```
 

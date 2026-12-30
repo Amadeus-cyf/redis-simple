@@ -4,7 +4,7 @@ It tries to prove wrong each case that another agent wrote for an
 evaluation, before the case counts. These are its rules:
 `eval_hidden_write.py doubt` gives it the brief below with the section of
 the agent that the cases are for. No case of its own evaluation
-(`eval_verdicts.py`) goes through it.
+(`eval_case_check.py`) goes through it.
 
 ## brief
 

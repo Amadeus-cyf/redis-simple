@@ -222,7 +222,7 @@ jobs:
           { python3 autoloop/engine/review-fix/eval_review.py bases &&
             python3 autoloop/engine/auto-research/eval_implement.py bases &&
             python3 autoloop/engine/eval_edits.py bases &&
-            python3 autoloop/engine/eval_verdicts.py bases &&
+            python3 autoloop/engine/eval_design_review.py bases &&
             python3 autoloop/engine/eval_change.py bases; } |
             sort -u | xargs -r -n1 git fetch --quiet --depth=1 origin
       - name: Test the benchmark judge

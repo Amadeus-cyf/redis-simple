@@ -7,7 +7,7 @@ run-name: >-
 # reason. Scripts alone judge it. It runs only for a change to its rules:
 # started by hand, or by the review loop with `pr` and `key`, once for each
 # version of a pull request's change (rule_evals.py). verdict-eval.yml does
-# the work.
+# the work, with eval_case_check.py.
 
 on:
   workflow_dispatch:

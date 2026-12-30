@@ -8,7 +8,8 @@ run-name: >-
 # only for a change to its rules: started by hand, or by the review loop with
 # `pr` and `key`, once for each version of a pull request's change
 # (rule_evals.py). One design read by one version of the rules costs about
-# $13 to $20, so mind `attempts`. verdict-eval.yml does the work.
+# $13 to $20, so mind `attempts`. verdict-eval.yml does the work, with
+# eval_design_review.py.
 
 on:
   workflow_dispatch:

@@ -3,6 +3,7 @@ that changes an agent's rules."""
 
 import datetime
 import os
+import pathlib
 import re
 import sys
 import unittest
@@ -11,18 +12,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.IMPROVE)
+import eval_case_check  # noqa: E402
 import eval_change  # noqa: E402
-import eval_verdicts  # noqa: E402
+import eval_design_review  # noqa: E402
 import improve_evals  # noqa: E402
 import rule_evals  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 NOW = datetime.datetime(2026, 12, 28, 6, tzinfo=datetime.timezone.utc)
 REVIEW, FIX = (f".claude/agents/auto-{name}.md" for name in ("review", "fix"))
 RESEARCH = ".claude/agents/auto-research.md"
 RUBRIC = "autoloop/redis/eval/change-rubric.md"
-DESIGN, CHECKER = (eval_verdicts.RULES[agent] for agent in (
-    "design-review", "case-check"))
+JUDGED = {eval_design_review.RULES: eval_design_review,
+          eval_case_check.RULES: eval_case_check}
+DESIGN, CHECKER = JUDGED
 
 
 def file(name, sha="1", status="modified"):
@@ -223,8 +227,7 @@ class SetsTest(unittest.TestCase):
     def test_each_names_what_there_is(self):
         """The rules are of an agent or a judge, the inputs of its workflow,
         and the tasks are main's."""
-        flows = eval_verdicts.ROOT / ".github/workflows"
-        judged = {path: agent for agent, path in eval_verdicts.RULES.items()}
+        flows = ROOT / ".github/workflows"
         for path, inputs in rule_evals.SETS.items():
             inputs = dict(inputs)
             workflow = inputs.pop("workflow")
@@ -235,9 +238,8 @@ class SetsTest(unittest.TestCase):
                          "pr", "key"):
                 self.assertRegex(flow, rf"\n      {name}:\n", workflow)
             tasks = set(inputs["tasks"].split())
-            if path in judged:
-                self.assertEqual(workflow, f"{judged[path]}-eval.yml")
-                known = eval_verdicts.tasks_of(judged[path])
+            if path in JUDGED:
+                known = JUDGED[path].tasks()
             elif path == RUBRIC:
                 known = {task["name"]: task
                          for task in eval_change.load_tasks()}
@@ -260,7 +262,7 @@ class SetsTest(unittest.TestCase):
         for path, one in rule_evals.SETS.items():
             if path == RUBRIC:      # eval_change_test.py compares its name
                 continue
-            flow = (eval_verdicts.ROOT / ".github/workflows" /
+            flow = (ROOT / ".github/workflows" /
                     one["workflow"]).read_text()
             self.assertRegex(flow, re.escape(
                 "${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}"
