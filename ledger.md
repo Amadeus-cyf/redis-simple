@@ -900,3 +900,6 @@
 - 2026-12-31 · #308 · the Claude GitHub App's push of automation.yml was refused (no `workflows` permission), the rest was pushed without it · 1 push refused, 1 accepted, patch in issuecomment-8229600543 applies on 60e8cc6
 - 2026-12-31 · #308 · a run lost before it saved anything has to count in `stops`, or it either ends the turn whose work it had or keeps that turn without end · third stop in a row ends the turn
 - 2026-12-31 · #308 · a checkpoint's record hides credentials, but its bundle keeps files as they are, so a token that an agent writes into a file in its checkout would be public · known limit, not fixed
+- 2026-12-31 · #304 · LGTM on 9007c70 after round 1's fixes · 8 of 8 points verified, 11 of 11 seeded mistakes caught, 2 nits left
+- 2026-12-31 · #304 · CLAUDE.md:1063 still says a rewrite keeps up to five tasks for each agent, but it is two for the design review agent · nit
+- 2026-12-31 · #304 · eval_cases.py:589 is over the 79-character width after --real was added · nit, 81 characters
