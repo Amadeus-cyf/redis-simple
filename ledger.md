@@ -951,3 +951,6 @@
 - 2026-12-31 · #314 · with SECOND_REVIEW on by default the /code-review comparison stops at 17 of 20 pull requests, which the README does not say · nit
 - 2026-12-31 · #314 · the docstring's job name and eval_sandbox.sh's workflow list do not match the new job · nit
 - 2026-12-31 · #314 · the Agent job's Claude App token can list its own run's jobs and download artifacts, checked in run 52834249207 · evidence
+- 2026-12-31 · #314 · review round 1 answered: the review agent's wait for /code-review could outlast its 50 minutes for posting · limit 60 to 35 minutes; 6 of 6 points right; 49 test files pass
+- 2026-12-31 · #314 · GitHub refused a push that changes .github/workflows/automation.yml (the Claude app has no `workflows` permission), so that line went to the owner as a patch, as on #296 and #308 · 1 line
+- 2026-12-31 · #314 · planting mistakes in Python files in place gave false test results: an edit of the same size within the same second leaves a stale .pyc that is still used. Plant them in separate copies with PYTHONDONTWRITEBYTECODE=1 and an unchanged control · 2 false failures, then 22 of 22 caught
