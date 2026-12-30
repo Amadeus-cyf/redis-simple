@@ -827,3 +827,7 @@
 - 2026-12-30 · #301 · scripts/measure/README.md step 2 does not say that the verdict shows the median round's better end for a regression · nit
 - 2026-12-30 · #302 · LGTM in round 2 of 7: round 1's 2 should-fix and 5 nits settled (6 verified, 1 accepted) · 16 of 16 seeded mistakes caught, 1,306 tests in 44 files pass
 - 2026-12-30 · #302 · running each *_test.py as a script skips the ones without unittest.main(), with exit 0; use unittest discover, as CI does · 5 of 44 files, 83 tests missed
+- 2026-12-30 · #303 · No test holds change-eval.yml or rubric-eval.yml in coordinator.PROTECTED once the action moved to change-judge.yml (removing either passes all 28 engine test modules; on main, removing change-eval.yml failed one) · should-fix
+- 2026-12-30 · #303 · CLAUDE.md names neither rubric-eval.yml nor change-judge.yml and describes the judge and publish jobs as change-eval.yml's · should-fix
+- 2026-12-30 · #303 · autoloop/README.md has two bullets beginning "The third" for the same command · nit
+- 2026-12-30 · #303 · No test notices when rubric-eval.yml ignores definition_ref or drops main's label (2 planted mistakes pass all 28 modules; same gap on main) · nit
