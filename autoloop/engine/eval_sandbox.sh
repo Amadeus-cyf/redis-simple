@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Puts an evaluation's agent that has a shell in a sandbox that reaches
-# Claude's API and nothing else, on a Linux runner with sudo. These are the
-# agents of
+# Puts an agent that has a shell in a sandbox that reaches Claude's API and
+# nothing else, on a Linux runner with sudo. These are the evaluations'
+# agents, and one of the live loop's, of
 #   implementation-eval.yml  what it is scored on is public: the plants and
 #                            the scorer are on GitHub
 #   review-compare.yml       so is the review it is compared with
@@ -10,6 +10,9 @@
 #   real-cases.yml           what people wrote on GitHub, which it reads,
 #                            could ask it to send something out
 #   verdict-eval.yml         its cases and their answers are public
+#   automation.yml           /code-review (second-review) reads and runs a
+#                            pull request's commit, which could send
+#                            something out
 #
 # A brief that forbids the network, or a scorer that leaves out a run whose
 # transcript names it, stops no one. So Claude Code itself runs in

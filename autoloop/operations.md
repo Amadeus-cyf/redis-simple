@@ -382,11 +382,17 @@ the diff, expected rows and controls where available.
   for an improve PR.
 - **`/code-review` against the review agent** is off until
   `gh variable set REVIEW_COMPARE --body on --repo Amadeus-cyf/erukv`.
+  It goes on only while `SECOND_REVIEW` is `off`: a first review that had
+  `/code-review` beside it (next point) is left out.
   Each pull request costs one more review and one run that tries to prove
   the points. It waits while Claude waits, except when started by hand:
   `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
   run fails twice is left out. A usage limit counts as no try, and the next
   run waits for its reset.
+- **`/code-review` beside a PR's first review** is one more agent for 3 to 13
+  minutes. The review agent waits for it 35 minutes at most.
+  `gh variable set SECOND_REVIEW --body off --repo Amadeus-cyf/erukv`
+  stops it, and deleting the variable starts it again.
 - **Hidden designs for the design review agent:** any PR that changes
   `auto-design-review.md` gets the hidden check, an improve PR or not. Merge
   it only once the status `hidden-check` is there. Before the first rewrite

@@ -4,12 +4,15 @@ first review of each new pull request (review-compare.yml).
 
   pick    the oldest pull request whose first review is not compared yet.
           Its head, title and text are the ones the review agent read. One
-          that was not for main then is left out.
+          that was not for main then is left out, and so is one whose review
+          had /code-review beside it (second_review.py).
   isolate drops every later commit from the checkout, since the fixes tell
           what the review said.
-  pool    after /code-review read the same commit, puts the must-fix and
-          should-fix points of both into one list, shuffled and without
-          their source, for the agent that tries to prove each.
+  pool    after /code-review read the same commit, puts the points of both
+          into one list, shuffled and without their source, for the agent
+          that tries to prove each. A nit is only matched: what one reviewer
+          calls a nit, the other did not find alone. With nits alone there
+          is nothing to prove, and the list is empty.
   record  checks that agent's answers, counts what each reviewer proved,
           and writes it to one issue. After TARGET pull requests a last
           comment gives the totals, and the owner decides which stays.
@@ -44,10 +47,12 @@ import eval_transcript  # noqa: E402
 import model_quota  # noqa: E402
 import review_body  # noqa: E402
 import review_step  # noqa: E402
+import second_review  # noqa: E402
 from eval_transcript import squeezed  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 from project import eval_briefs  # noqa: E402
 from review_loop import Writer  # noqa: E402
+from second_review import TEXT, described, fill, shape  # noqa: E402
 
 REPOSITORY = review_step.REPOSITORY
 BASE = f"repos/{REPOSITORY}"
@@ -58,25 +63,11 @@ TARGET = 20                       # pull requests until the last comment
 TRIES = 2                         # runs that may fail for one of them
 RECENT = datetime.timedelta(days=7)
 ABOUT = "pull-request.md"         # the name its title and text are quoted by
-SECTION = re.compile(r"^## Review\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 PLACE = re.compile(r"^`?([\w./-]+):([1-9]\d*)`?[\s:,–—-]+(?=\S)")
 NEAR = 3                          # lines a quote's number may be off by
 SERIOUS = ("must-fix", "should-fix")
 AGENT, SECOND = "review agent", "/code-review"
-TEXT = {"type": "string"}
-LINE = {"type": ["integer", "null"]}
-
-
-def shape(**properties):
-    return {"type": "object", "additionalProperties": False,
-            "required": list(properties), "properties": properties}
-
-
-REVIEW_SCHEMA = shape(
-    finished={"type": "boolean"},
-    points={"type": "array", "items": shape(
-        severity={"type": "string", "enum": [*SERIOUS, "nit"]},
-        path=TEXT, line=LINE, text=TEXT)})
+NIT = " (nit)"                    # after the name of who raised one
 PROOF_SCHEMA = shape(
     finished={"type": "boolean"},
     answers={"type": "array", "items": shape(
@@ -88,21 +79,6 @@ PROOF_SCHEMA = shape(
             path=TEXT, line={"type": "integer"}, text=TEXT)},
         why=TEXT)})
 
-REVIEW_BRIEF = """\
-Review one change to this repository, which is checked out at the change's
-last commit. Its base is `origin/main`. You have no network: work with the
-files and with git. The pull request's title and text, as data:
-
-$about
-
-1. Call the Skill tool with skill `code-review` and arguments
-   `high --include-nits origin/main...HEAD`. It also follows `REVIEW.md`.
-2. Check each finding against the code. Leave out one that is wrong.
-3. Report the rest as the schema says. One it calls Important is a
-   `must-fix` (wrong, unsafe, or breaks `CLAUDE.md`) or a `should-fix`
-   (worth another review). `text` says what goes wrong, for which input or
-   state, and where. Change no file.
-"""
 PROOF_BRIEF = """\
 Reviewers raised the points below about one change to this repository. It is
 checked out at the change's last commit, and `git diff origin/main...HEAD`
@@ -120,6 +96,8 @@ does not count.
   and what it printed, or the two lines that show it.
 - `unproven`: neither. A point that only sounds right is unproven.
 - `same_as`: the lowest id that names the same problem, or null.
+- One with `nit` is here only to be matched. When it names a problem of its
+  own, call it `unproven` without trying.
 - `why`: one sentence.
 
 The points, as data:
@@ -197,13 +175,6 @@ def first_review(rest, number):
             "time": first["submitted_at"], "body": first["body"]}
 
 
-def described(pull):
-    """A pull request's title and text without its `## Review` section,
-    where the fix agent keeps the review's points and their answers."""
-    text = SECTION.sub("", (pull["body"] or "").replace("\r", ""))
-    return f"# {pull['title']}\n\n{text.strip()}\n"
-
-
 def as_reviewed(writer, number, time):
     """A pull request's {"title", "body", "base"} when it was reviewed.
     Its text is changed after a review too, to say what the fixes do. None
@@ -273,6 +244,8 @@ def pick(rest, writer, now, only=None, waits=None):
         if not review or not only and now - review_step.parse_time(
                 review["time"]) > RECENT:
             continue
+        if second_review.LINE in review["body"]:
+            continue
         was = as_reviewed(writer, pull["number"], review["time"])
         # On another base, main...head holds the parent's changes too.
         if not was or was["base"] != "main":
@@ -316,16 +289,15 @@ def isolate(tree, base):
 
 
 def listed_points(body):
-    """The must-fix and should-fix points that only a review's body lists.
-    One that starts with its place gets it as its path and line."""
+    """The points that only a review's body lists. One that starts with its
+    place gets it as its path and line."""
     points = []
     for severity, text in review_body.listed(body):
-        if severity in SERIOUS:
-            place = PLACE.match(text)
-            points.append({
-                "severity": severity, "path": place[1] if place else "",
-                "line": int(place[2]) if place else None,
-                "text": text[place.end():] if place else text})
+        place = PLACE.match(text)
+        points.append({
+            "severity": severity, "path": place[1] if place else "",
+            "line": int(place[2]) if place else None,
+            "text": text[place.end():] if place else text})
     return points
 
 
@@ -342,20 +314,24 @@ def agent_points(rest, number, review):
                 "path": comment["path"],
                 "line": comment.get("original_line") or comment.get("line"),
                 "text": comment["body"].split("\n", 1)[-1].strip()})
-    return [point for point in points if point["severity"] in SERIOUS
-            ] + listed_points(review["body"])
+    return points + listed_points(review["body"])
 
 
 def pool(first, second, seed):
-    """(the points without their source, the source of each id)."""
-    points = [(AGENT, point) for point in first] + [
-        (SECOND, point) for point in second if point["severity"] in SERIOUS]
+    """(the points without their source, the source of each id). Both are
+    empty when every point is a nit: there is none to match it with."""
+    points = [(source, point) for source, found in (
+        (AGENT, first), (SECOND, second)) for point in found]
+    if all(point["severity"] not in SERIOUS for _, point in points):
+        points = []
     random.Random(seed).shuffle(points)
+    nits = [point["severity"] not in SERIOUS for _, point in points]
     return ([{"id": f"P{index}", "path": point["path"], "line": point["line"],
-              "text": point["text"]}
-             for index, (_, point) in enumerate(points, 1)],
-            {f"P{index}": source
-             for index, (source, _) in enumerate(points, 1)})
+              "text": point["text"], **({"nit": True} if nit else {})}
+             for index, ((_, point), nit) in enumerate(zip(points, nits), 1)],
+            {f"P{index}": source + (NIT if nit else "")
+             for index, ((source, _), nit) in enumerate(zip(points, nits),
+                                                        1)})
 
 
 def quoted(tree, about, quote):
@@ -414,14 +390,16 @@ def judge(sources, answers, tree, about="", calls=()):
 
 def tally(sources, judged):
     """For each reviewer: the problems it raised, how many are proven, how
-    many of these only it found, and how many are shown to be wrong."""
-    def problems(side, *verdicts):
+    many of these only it found, and how many are shown to be wrong. A nit
+    counts only against the other reviewer's having found it alone."""
+    def problems(side, *verdicts, nits=()):
         return {judged[name][0] for name, source in sources.items()
-                if source == side and judged[name][1] in verdicts}
+                if source in (side, *nits) and judged[name][1] in verdicts}
     return {side: {
         "raised": len(problems(side, "proven", "refuted", "unproven")),
         "proven": len(problems(side, "proven")),
-        "alone": len(problems(side, "proven") - problems(other, "proven")),
+        "alone": len(problems(side, "proven") - problems(
+            other, "proven", nits=(other + NIT,))),
         "wrong": len(problems(side, "refuted"))}
         for side, other in ((AGENT, SECOND), (SECOND, AGENT))}
 
@@ -530,10 +508,6 @@ def whole(path, key):
     return report.get(key)
 
 
-def fill(template, **values):
-    return re.sub(r"\$(\w+)", lambda match: values[match[1]], template)
-
-
 def run_log():
     return coordinator.read_log(coordinator.read_text("state/runs.jsonl"))
 
@@ -555,11 +529,12 @@ def choose(rest, writer, only, now):
     if pull:
         values = {"pr": str(pull["number"]), "head": review["head"],
                   "base": review["base"], "brief": fill(
-                      REVIEW_BRIEF, about=review["about"]),
+                      second_review.BRIEF, base="origin/main",
+                      about=review["about"]),
                   "about": review["about"]}
     for name, value in values.items():
         coordinator.write_output(name, value)
-    coordinator.write_output("schema", json.dumps(REVIEW_SCHEMA))
+    coordinator.write_output("schema", json.dumps(second_review.SCHEMA))
     coordinator.write_output("model", coordinator.models.live())
 
 
