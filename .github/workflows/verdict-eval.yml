@@ -1,59 +1,46 @@
-name: critic-eval
-run-name: >-
-  critic-eval${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}
-  ${{ inputs.agent }}
+name: verdict-eval
 
-# Scores the design review agent (auto-design-review.md) or the agent that
-# checks new evaluation tasks (case-check.md) on cases whose answer is known
-# (autoloop/engine/eval_critics.py, which says who judges what). It runs only
-# for a change to their rules: started by hand, or by the review loop with
-# `pr` and `key`, once for each version of a pull request's change
-# (rule_evals.py). One design read by one version of the rules costs about
-# $13 to $20, so mind `attempts`.
+# What case-check-eval.yml and design-review-eval.yml share: each scores one
+# agent that gives a verdict on others' work, on its own cases, whose answer
+# is known. Each has its script, autoloop/engine/eval_case_check.py and
+# eval_design_review.py, which says who judges, and both use
+# eval_verdicts.py. Only a design review needs `exam`, `ask` and `judge`.
 #
 # Main gives the cases, the scripts and the judge. A branch gives only the
 # text of its rules. The agents have a shell, so each runs in
 # eval_sandbox.sh, in a checkout of one commit that holds no answer.
 
 on:
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
     inputs:
       agent:
-        description: 'Whose rules to score'
-        type: choice
-        options: [design-review, case-check]
+        description: 'Whose rules to score: design-review or case-check'
         required: true
+        type: string
       definition_ref:
-        description: 'The branch or commit with the rules'
-        required: false
-        default: main
+        required: true
+        type: string
       baseline:
-        description: "Also score main's rules, to compare"
+        required: true
         type: boolean
-        default: false
       attempts:
-        description: 'Runs of each case, 1 to 3'
-        required: false
-        default: '1'
+        required: true
+        type: string
       tasks:
-        description: 'Only these designs, or the batches of these agents, separated by spaces (default: all)'
-        required: false
-        default: ''
+        required: true
+        type: string
       pr:
-        description: 'Post the scorecard on this pull request'
-        required: false
-        default: ''
+        required: true
+        type: string
       key:
-        description: "With pr: the version that the review loop asked for (empty for the owner's runs)"
-        required: false
-        default: ''
+        required: true
+        type: string
 
 permissions:
   contents: read
-
-concurrency:
-  group: critic-eval
-  cancel-in-progress: false
 
 jobs:
   plan:
@@ -84,16 +71,17 @@ jobs:
             echo "::error::definition_ref must be a branch or a commit, and attempts 1 to 3"
             exit 1
           fi
-          python3 autoloop/engine/eval_critics.py check
+          script="autoloop/engine/eval_${AGENT//-/_}.py"
+          python3 "${script}" check
           git fetch --quiet --no-tags origin "${REF}"
           candidate="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
           python3 autoloop/engine/models.py --candidate "" >> "$GITHUB_OUTPUT"
-          arguments=(--agent "${AGENT}" --candidate "${candidate}" --attempts "${ATTEMPTS}")
+          arguments=(--candidate "${candidate}" --attempts "${ATTEMPTS}")
           [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
           # Word splitting is wanted: the names hold no spaces.
           # shellcheck disable=SC2206
           [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-          python3 autoloop/engine/eval_critics.py plan "${arguments[@]}" --into inputs
+          python3 "${script}" plan "${arguments[@]}" --into inputs
           echo "The rules of \`${AGENT}\` at ${candidate} (candidate). Main: ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -167,7 +155,7 @@ jobs:
         shell: bash
         run: |
           printf '%s' "${ANSWERS}" > answers.json
-          python3 autoloop/engine/eval_critics.py exam --asked exam/asked.json \
+          python3 autoloop/engine/eval_design_review.py exam --asked exam/asked.json \
             --answers answers.json | tee -a "$GITHUB_STEP_SUMMARY"
 
   run:
@@ -229,8 +217,8 @@ jobs:
           LABEL: ${{ matrix.label }}
           BUILT: ${{ runner.temp }}/redis
         run: |
-          python3 "${RUNNER_TEMP}/evaluator/autoloop/engine/eval_critics.py" prepare \
-            --agent "${AGENT}" --task "${TASK}" --inputs "${RUNNER_TEMP}/inputs" \
+          python3 "${RUNNER_TEMP}/evaluator/autoloop/engine/eval_${AGENT//-/_}.py" prepare \
+            --task "${TASK}" --inputs "${RUNNER_TEMP}/inputs" \
             --definition "${RUNNER_TEMP}/inputs/rules/${LABEL}.md" --into .
           rm -rf "${RUNNER_TEMP}/evaluator" "${RUNNER_TEMP}/inputs"
       - name: Run the agent
@@ -298,7 +286,7 @@ jobs:
           merge-multiple: true
           path: runs
       - id: ask
-        run: python3 autoloop/engine/eval_critics.py ask --runs runs --into asked
+        run: python3 autoloop/engine/eval_design_review.py ask --runs runs --into asked
       - uses: actions/upload-artifact@v7
         with:
           name: asked
@@ -386,10 +374,10 @@ jobs:
           AGENT: ${{ inputs.agent }}
         run: |
           mkdir -p runs
-          arguments=(--agent "${AGENT}" --runs runs)
+          arguments=(--runs runs)
           [[ ! -f judged/asked/asked.json ]] || arguments+=(--asked judged/asked/asked.json)
           [[ ! -f judged/answers/answers.json ]] || arguments+=(--answers judged/answers/answers.json)
-          python3 autoloop/engine/eval_critics.py score "${arguments[@]}" |
+          python3 "autoloop/engine/eval_${AGENT//-/_}.py" score "${arguments[@]}" |
             tee scorecard.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -424,10 +412,10 @@ jobs:
             echo "::error::pr must be a pull request number"
             exit 1
           fi
-          marker="<!-- critic-eval ${AGENT} -->"
+          marker="<!-- verdict-eval ${AGENT} -->"
           {
             echo "${marker}"
-            echo "**critic-eval** ran the rules of \`${AGENT}\` at \`${REF}\` on cases whose answer is known, with main's scorer."
+            echo "**${AGENT}-eval** ran the agent's rules at \`${REF}\` on cases whose answer is known, with main's scorer."
             echo
             head -c 60000 scorecard.md
             echo

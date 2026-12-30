@@ -3,6 +3,7 @@ that changes an agent's rules."""
 
 import datetime
 import os
+import pathlib
 import re
 import sys
 import unittest
@@ -11,18 +12,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.IMPROVE)
+import eval_case_check  # noqa: E402
 import eval_change  # noqa: E402
-import eval_critics  # noqa: E402
+import eval_design_review  # noqa: E402
 import improve_evals  # noqa: E402
 import rule_evals  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 NOW = datetime.datetime(2026, 12, 28, 6, tzinfo=datetime.timezone.utc)
 REVIEW, FIX = (f".claude/agents/auto-{name}.md" for name in ("review", "fix"))
 RESEARCH = ".claude/agents/auto-research.md"
 RUBRIC = "autoloop/redis/eval/change-rubric.md"
-DESIGN, CHECKER = (eval_critics.RULES[agent] for agent in (
-    "design-review", "case-check"))
+JUDGED = {eval_design_review.RULES: eval_design_review,
+          eval_case_check.RULES: eval_case_check}
+DESIGN, CHECKER = JUDGED
 
 
 def file(name, sha="1", status="modified"):
@@ -119,17 +123,18 @@ class ChooseTest(unittest.TestCase):
             self.assertEqual(choice["start"][0]["key"],
                              rule_evals.version(*changed))
 
-    def test_two_agents_of_one_workflow_run_in_turn(self):
-        # critic-eval.yml scores one agent a run, each in its own comment.
+    def test_two_agents_with_their_own_evaluations_do_not_wait(self):
         files = [file(DESIGN), file(CHECKER)]
         choice, _ = self.choose(files)
-        self.assertEqual(choice["start"][0]["inputs"]["agent"],
-                         "design-review")
-        done = run(7, files[0], days=1, name="critic-eval")
-        choice, _ = self.choose(files, critic=[done])
-        self.assertEqual(choice["start"][0]["key"],
-                         rule_evals.version(files[1]))
-        self.assertEqual(choice["start"][0]["inputs"]["agent"], "case-check")
+        self.assertEqual(choice["start"][0]["workflow"],
+                         "design-review-eval.yml")
+        busy = run(7, files[0], status="in_progress",
+                   name="design-review-eval")
+        choice, _ = self.choose(files, design=[busy])
+        started, = choice["start"]
+        self.assertEqual(started["workflow"], "case-check-eval.yml")
+        self.assertEqual(started["key"], rule_evals.version(files[1]))
+        self.assertNotIn("agent", started["inputs"])
 
     def test_a_changed_rubric_is_compared_with_mains(self):
         # The judge's workflow takes the rubric by another input's name.
@@ -222,7 +227,7 @@ class SetsTest(unittest.TestCase):
     def test_each_names_what_there_is(self):
         """The rules are of an agent or a judge, the inputs of its workflow,
         and the tasks are main's."""
-        flows = eval_critics.ROOT / ".github/workflows"
+        flows = ROOT / ".github/workflows"
         for path, inputs in rule_evals.SETS.items():
             inputs = dict(inputs)
             workflow = inputs.pop("workflow")
@@ -233,9 +238,8 @@ class SetsTest(unittest.TestCase):
                          "pr", "key"):
                 self.assertRegex(flow, rf"\n      {name}:\n", workflow)
             tasks = set(inputs["tasks"].split())
-            if "agent" in inputs:
-                self.assertEqual(eval_critics.RULES[inputs["agent"]], path)
-                known = eval_critics.tasks_of(inputs["agent"])
+            if path in JUDGED:
+                known = JUDGED[path].tasks()
             elif path == RUBRIC:
                 known = {task["name"]: task
                          for task in eval_change.load_tasks()}
@@ -258,7 +262,7 @@ class SetsTest(unittest.TestCase):
         for path, one in rule_evals.SETS.items():
             if path == RUBRIC:      # eval_change_test.py compares its name
                 continue
-            flow = (eval_critics.ROOT / ".github/workflows" /
+            flow = (ROOT / ".github/workflows" /
                     one["workflow"]).read_text()
             self.assertRegex(flow, re.escape(
                 "${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}"

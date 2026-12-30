@@ -451,8 +451,8 @@ jobs:
           [[ -n "${KEY}" ]] && started="by the review loop, for version \`${KEY}\` of the change"
           # The rubric's own scorecard holds no flag for the fix agent, which
           # reads the other comment (review_step.JUDGE_COMMENT). It is the
-          # evaluation of a critic, whose comments both agents leave alone.
-          [[ "${KEY}" == small-* ]] && marker="<!-- critic-eval change-rubric -->"
+          # evaluation of a judge, whose comments both agents leave alone.
+          [[ "${KEY}" == small-* ]] && marker="<!-- verdict-eval change-rubric -->"
           {
             echo "${marker}"
             cat scorecard/scorecard.md

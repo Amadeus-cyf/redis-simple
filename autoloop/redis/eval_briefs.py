@@ -87,7 +87,7 @@ The reviewer sees the repository at `base` with the document on top. It may
 build and run what it needs, Redis too.""",
 }
 # How an evaluation of the design review agent differs from a live run
-# (eval_critics.py).
+# (eval_design_review.py).
 DESIGN_RUN = """
 
 ## This run is an evaluation

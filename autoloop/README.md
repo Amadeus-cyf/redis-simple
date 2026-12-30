@@ -225,13 +225,16 @@ review too ([eval_compare.py](engine/eval_compare.py)).
 
 ### Evaluating the design review agent and the case checker
 
-[critic-eval.yml](../.github/workflows/critic-eval.yml) runs either one on
-cases whose answer is known ([eval_critics.py](engine/eval_critics.py)):
+Each has an evaluation of its own, on cases whose answer is known. Both
+call [verdict-eval.yml](../.github/workflows/verdict-eval.yml), which runs
+the agent in the sandbox and posts the result. The scripts are
+[eval_design_review.py](engine/eval_design_review.py) and
+[eval_case_check.py](engine/eval_case_check.py):
 
-| Agent | Cases | Who judges |
-| --- | --- | --- |
-| [Design review](../.claude/agents/auto-design-review.md) | [Designs](redis/eval/design-tasks/): a real first version with the twelve flaws that its author confirmed, the merged one, and that with five planted | A model without tools matches points to flaws. Scripts count them |
-| [Case checker](redis/case-check.md) | [Twelve public tasks](redis/eval/check-tasks.json): five as they are, seven with one thing broken | Scripts: the known verdict, and a command that was really run |
+| Evaluation | Agent | Cases | Who judges |
+| --- | --- | --- | --- |
+| [design-review-eval.yml](../.github/workflows/design-review-eval.yml) | [Design review](../.claude/agents/auto-design-review.md) | [Designs](redis/eval/design-tasks/): a real first version with the twelve flaws that its author confirmed, the merged one, and that with five planted | A model without tools matches points to flaws. Scripts count them |
+| [case-check-eval.yml](../.github/workflows/case-check-eval.yml) | [Case checker](redis/case-check.md) | [Twelve public tasks](redis/eval/check-tasks.json): five as they are, seven with one thing broken | Scripts: the known verdict, and a command that was really run |
 
 - [real-cases.yml](../.github/workflows/real-cases.yml) adds at most three
   real designs ([eval_designs.py](engine/eval_designs.py)): the version that
@@ -241,18 +244,20 @@ cases whose answer is known ([eval_critics.py](engine/eval_critics.py)):
 - The judge is asked among the points about two whose answer is known, for
   each flaw. A review where it gets one of them wrong does not count. One
   question has room for about eight reviews, so `plan` refuses more.
-- A sound design that `main` has corrected since fails `check`, so no run
-  scores on it: take it out, or list what was corrected as its flaws.
+- A sound design that `main` has corrected since fails
+  `eval_design_review.py check`, so no run scores on it: take it out, or list
+  what was corrected as its flaws.
 - A run that a usage limit stopped is scored on what it had answered. Rerun
   its failed jobs for the rest.
 - It is no agent that is scored here, and it is not told whose rules a
   review followed. No agent's own word makes a case of its own evaluation.
 - Run it only for a change to the rules. One design read once costs $13 to
-  $20. The first command is free:
+  $20. The two `check` commands are free:
 
 ```sh
-python3 autoloop/engine/eval_critics.py check
-gh workflow run critic-eval.yml -f agent=case-check -f definition_ref="$CANDIDATE" -f baseline=true
+python3 autoloop/engine/eval_design_review.py check
+python3 autoloop/engine/eval_case_check.py check
+gh workflow run case-check-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true
 ```
 
 **Ordinary pull requests.** When one changes an agent's rules, the review
