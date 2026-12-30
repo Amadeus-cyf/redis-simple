@@ -874,17 +874,19 @@ def summary(verdict):
                  "not met" if missed(target) else "not decided")
         lines.append(f"- Target {target['target']} "
                      f"(needs {target['needed']:+.0f}%): {state}: {changes}")
-    for title, key, limit in (("Regression", "regressions", 6),
-                              ("Not shown within its tolerance", "unclear",
-                               6),
-                              ("Gain", "gains", 6),
-                              ("Within its tolerance when measured again",
-                               "cleared", 4),
-                              ("Not shown within its tolerance, but its "
-                               "workload's server CPU is", "corroborated",
-                               4),
-                              ("Widen the band", "noisy", 2)):
-        found = verdict.get(key, [])
+    # Of the cleared rows, macOS p99 has no tolerance to be within.
+    cleared = {bounded: [row for row in verdict["cleared"]
+                         if (row["tolerance"] is not None) == bounded]
+               for bounded in (True, False)}
+    for title, found, limit in (
+            ("Regression", verdict["regressions"], 6),
+            ("Not shown within its tolerance", verdict["unclear"], 6),
+            ("Gain", verdict["gains"], 6),
+            ("Within its tolerance when measured again", cleared[True], 4),
+            ("Not shown by the other machines", cleared[False], 4),
+            ("Not shown within its tolerance, but its workload's server CPU "
+             "is", verdict["corroborated"], 4),
+            ("Widen the band", verdict["noisy"], 2)):
         for row in sorted(found, key=magnitude)[:limit]:
             lines.append(f"- {title}: {describe(row)}")
         if len(found) > limit:
@@ -937,7 +939,7 @@ def main():
                              "decide, and judge nothing")
     parser.add_argument("--asked", metavar="JSON", default="{}",
                         help="what --doubts printed: a row that its fresh "
-                             "machines did not decide is missing")
+                             "machines did not decide is undecided")
     parser.add_argument("--targets", default="",
                         help="what the change claims to improve, separated "
                              "by semicolons, such as "

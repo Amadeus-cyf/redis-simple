@@ -674,6 +674,19 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "no-gain")
         self.assertEqual(len(verdict["undecided"]), 1)
 
+    def test_a_cleared_row_without_a_tolerance_is_not_said_to_be_within(self):
+        key = ("macOS arm64", "latency-p99", "pipeline 16 / SET")
+        self.assertIsNone(self.tolerance(*key))
+        self.set_row(key[0], "cpu", row(*key[1:], 300.0))
+        self.fresh(0.0, 300.0, 0.0, key=key)
+        verdict = self.judged_again()
+        self.assertEqual(verdict["status"], "pass")
+        self.assertEqual(len(verdict["cleared"]), 1)
+        text = judge_benchmark.summary(verdict)
+        self.assertIn("- Not shown by the other machines: macOS arm64, "
+                      "latency-p99, pipeline 16 / SET: +300.00%", text)
+        self.assertNotIn("Within its tolerance", text)
+
     def test_a_machine_far_better_than_the_base_shows_no_slowdown(self):
         tolerance = self.slow_p99()
         self.fresh(*[-2 * tolerance] * 3)

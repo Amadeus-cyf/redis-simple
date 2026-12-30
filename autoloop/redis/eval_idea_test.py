@@ -292,9 +292,15 @@ class ForecastTest(unittest.TestCase):
             {"target": self.TARGET, "platforms": {
                 "Linux x86_64": {"change": -4.0, "met": True},
                 "Linux arm64": {"change": None, "met": False}}},
-            {"target": "cpu/collections", "platforms": {}}]}
+            {"target": "cpu/collections", "platforms": {}},
+            {"target": "throughput/pipeline 16 / SET", "platforms": {
+                "Linux x86_64": {"change": 9.0, "met": True},
+                "Linux arm64": {"change": 90.0, "met": False,
+                                "undecided": True}}}]}
         self.assertEqual(agent_evidence.measured_targets(state),
-                         {self.TARGET: {"Linux x86_64": -4.0}})
+                         {self.TARGET: {"Linux x86_64": -4.0},
+                          "throughput/pipeline 16 / SET": {
+                              "Linux x86_64": 9.0}})
         self.assertEqual(agent_evidence.measured_targets({}), {})
 
     def test_each_forecast_beside_its_measurement(self):

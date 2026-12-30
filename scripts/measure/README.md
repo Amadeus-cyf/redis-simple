@@ -392,7 +392,8 @@ How a row shows it:
      counts, or one beyond the row's tolerance.
    - **Two of three show it:** a `regression`.
    - **Otherwise** the median round of all the machines decides: within its
-     tolerance, the row is cleared; if not, it is `unclear`.
+     tolerance, the row is cleared; if not, it is `unclear`. macOS p99 has no
+     tolerance, so there the row is cleared.
    - The first machine no longer counts. It only raised the doubt.
    - A machine without a result, or short of rounds, says nothing. Without
      two that agree the row is undecided, and the verdict `incomplete` unless
