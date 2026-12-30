@@ -1096,11 +1096,15 @@ class ModelTest(unittest.TestCase):
                                name)) as file:
             return file.read()
 
-    def users(self):
-        """Every workflow that runs the action."""
+    def using(self, *used):
+        """Every workflow that uses one of these actions or workflows."""
         return {name for name in os.listdir(os.path.join(
             coordinator.ROOT, ".github", "workflows"))
-                if "uses: anthropics/claude-code-action@" in self.read(name)}
+                if any(f"uses: {one}" in self.read(name) for one in used)}
+
+    def users(self):
+        """Every workflow that runs the action."""
+        return self.using("anthropics/claude-code-action@")
 
     def test_every_job_runs_the_model_of_one_file(self):
         # models.json alone names it, so that a branch can change it and
@@ -1108,7 +1112,7 @@ class ModelTest(unittest.TestCase):
         pick = ("${{ matrix.label == 'candidate' && "
                 "needs.plan.outputs.model || needs.plan.outputs.live }}")
         jobs = (("automation.yml", "${{ needs.decide.outputs.model }}", 2),
-                ("change-eval.yml", "${{ needs.plan.outputs.model }}", 2),
+                ("change-judge.yml", "${{ inputs.model }}", 2),
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
                 ("implementation-eval.yml", pick, 1),
                 ("review-compare.yml", "${{ needs.pick.outputs.model }}", 2),
@@ -1129,8 +1133,11 @@ class ModelTest(unittest.TestCase):
                 self.assertIn(EvalPublishTest.run_name(name[:-4]), text, name)
         self.assertIn("model: ${{ steps.plan.outputs.model }}",
                       self.read("automation.yml"))
-        self.assertIn("model: ${{ steps.plan.outputs.live }}",
-                      self.read("change-eval.yml"))
+        for name in ("change-eval.yml", "rubric-eval.yml"):
+            self.assertIn("model: ${{ steps.plan.outputs.live }}",
+                          self.read(name))
+            self.assertIn("model: ${{ needs.plan.outputs.model }}",
+                          self.read(name))
 
     def test_they_run_it_on_one_build_of_the_action(self):
         # A model proven on another Claude Code than the agents' is not.
@@ -1140,8 +1147,14 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(len(set.union(*pins.values())), 1, pins)
 
     def test_only_the_owner_changes_a_workflow_that_runs_it(self):
+        # One that calls it counts too: it plans the runs and hands on the
+        # model's token.
+        users = self.users()
+        callers = self.using(*(f"./.github/workflows/{name}"
+                               for name in users))
+        self.assertLessEqual({"change-eval.yml", "rubric-eval.yml"}, callers)
         self.assertEqual({f".github/workflows/{name}" for name in
-                          self.users()} - set(coordinator.PROTECTED), set())
+                          users | callers} - set(coordinator.PROTECTED), set())
 
     def test_the_commit_credit_names_it(self):
         name = coordinator.models.title(coordinator.models.live())
@@ -1218,7 +1231,7 @@ class JudgeJobTest(unittest.TestCase):
     def test_the_workflows_the_loop_starts_let_it(self):
         # The action refuses a run a bot started, and a dispatch with a
         # job's token is github-actions'.
-        for name in ("change-eval", "verdict-eval",
+        for name in ("change-judge", "verdict-eval",
                      *improve_evals.EVALUATIONS):
             with open(os.path.join(
                     coordinator.ROOT, ".github", "workflows",

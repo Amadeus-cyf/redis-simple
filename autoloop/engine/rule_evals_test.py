@@ -137,19 +137,18 @@ class ChooseTest(unittest.TestCase):
         self.assertNotIn("agent", started["inputs"])
 
     def test_a_changed_rubric_is_compared_with_mains(self):
-        # The judge's workflow takes the rubric by another input's name.
         choice, _ = self.choose([file(RUBRIC), file(REVIEW)], review=[
             run(7, file(REVIEW))])
         started, = choice["start"]
         self.assertEqual(started, {
-            "workflow": "change-eval.yml",
+            "workflow": "rubric-eval.yml",
             "key": rule_evals.version(file(RUBRIC)), "inputs": {
-                "rubric_ref": f"{7:040d}", "baseline": "true",
+                "definition_ref": f"{7:040d}", "baseline": "true",
                 "attempts": "1", "tasks": rule_evals.SETS[RUBRIC]["tasks"]}})
-        done = {"display_title": f"change-eval #7 {started['key']}",
+        done = {"display_title": f"rubric-eval #7 {started['key']}",
                 "event": "workflow_dispatch", "head_branch": "main",
                 "status": "completed", "created_at": "2026-12-28T01:00:00Z"}
-        self.assertIsNone(self.choose([file(RUBRIC)], change=[done])[0])
+        self.assertIsNone(self.choose([file(RUBRIC)], rubric=[done])[0])
 
     def test_a_run_by_hand_is_none_of_the_loops(self):
         rules = file(REVIEW)
@@ -190,7 +189,7 @@ class PendingTest(unittest.TestCase):
     def test_a_rubric_run_a_limit_stopped_starts_again_after_the_reset(self):
         # It has no failed job to run again, and posted nothing.
         rules, reset = file(RUBRIC), int(NOW.timestamp())
-        name = f"change-eval #7 {rule_evals.version(rules)}"
+        name = f"rubric-eval #7 {rule_evals.version(rules)}"
         mine = dict(run(7, rules), id=5, updated_at="2026-12-28T05:00:00Z",
                     display_title=name)
 
@@ -206,8 +205,8 @@ class PendingTest(unittest.TestCase):
                     return {"artifacts": [
                         {"name": name} for name in self.artifacts]}
                 return {"workflow_runs": [mine, dict(mine, id=6, **{
-                    "display_title": "change-eval #7 0123456789ab"})]
-                        if "/change-eval.yml/" in path else []}
+                    "display_title": "rubric-eval #7 0123456789ab"})]
+                        if "/rubric-eval.yml/" in path else []}
 
         for artifacts, starts in (
                 (["scorecard"], False),
@@ -231,10 +230,9 @@ class SetsTest(unittest.TestCase):
         for path, inputs in rule_evals.SETS.items():
             inputs = dict(inputs)
             workflow = inputs.pop("workflow")
-            ref = inputs.pop("ref", "definition_ref")
             self.assertTrue((flows.parents[1] / path).is_file(), path)
             flow = (flows / workflow).read_text()
-            for name in (*inputs, ref, "baseline", "attempts",
+            for name in (*inputs, "definition_ref", "baseline", "attempts",
                          "pr", "key"):
                 self.assertRegex(flow, rf"\n      {name}:\n", workflow)
             tasks = set(inputs["tasks"].split())
@@ -260,8 +258,6 @@ class SetsTest(unittest.TestCase):
 
     def test_the_runs_are_known_by_their_names(self):
         for path, one in rule_evals.SETS.items():
-            if path == RUBRIC:      # eval_change_test.py compares its name
-                continue
             flow = (ROOT / ".github/workflows" /
                     one["workflow"]).read_text()
             self.assertRegex(flow, re.escape(

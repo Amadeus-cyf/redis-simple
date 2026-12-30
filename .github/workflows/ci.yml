@@ -181,7 +181,7 @@ jobs:
           # reads them.
           if git cat-file -e FETCH_HEAD:.github/workflows/change-eval.yml 2>/dev/null; then
             if ! git diff --quiet FETCH_HEAD HEAD -- autoloop/redis/eval/change-rubric.md; then
-              command="gh workflow run change-eval.yml -f rubric_ref=${HEAD_SHA} -f baseline=true"
+              command="gh workflow run rubric-eval.yml -f definition_ref=${HEAD_SHA} -f baseline=true"
               echo "::notice title=The change rubric changed::Score it before merging: ${command}"
               echo "This pull request changes the change rubric. Score it before merging: \`${command}\`" >> "$GITHUB_STEP_SUMMARY"
             fi
@@ -214,7 +214,7 @@ jobs:
             echo "::notice title=The research agent replaces the implementation agent::main's implementation-eval.yml cannot read it. Right after merging, score it (as main) against the old definition (as candidate): ${command}"
             echo "This pull request replaces the implementation agent with the research agent, which main's \`implementation-eval.yml\` cannot read. Right after merging, score it: \`${command}\` runs the new definition as \`main\` and the old one as \`candidate\`." >> "$GITHUB_STEP_SUMMARY"
           fi
-      # eval_review_test.py, eval_implement_test.py, and eval_change_test.py
+      # eval_review_test.py, eval_implement_test.py, and eval_rubric_test.py
       # apply each task's change or plants to its base commit, and fail in
       # CI when a base is missing.
       - name: Fetch the evaluation tasks' base commits
@@ -223,7 +223,7 @@ jobs:
             python3 autoloop/engine/auto-research/eval_implement.py bases &&
             python3 autoloop/engine/eval_edits.py bases &&
             python3 autoloop/engine/eval_design_review.py bases &&
-            python3 autoloop/engine/eval_change.py bases; } |
+            python3 autoloop/engine/eval_rubric.py bases; } |
             sort -u | xargs -r -n1 git fetch --quiet --depth=1 origin
       - name: Test the benchmark judge
         run: python3 -m unittest discover -s scripts/measure -p '*_test.py'

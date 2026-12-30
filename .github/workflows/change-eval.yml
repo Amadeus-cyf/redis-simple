@@ -1,80 +1,46 @@
 name: change-eval
 
-# A model grades a change to the agents against a rubric
-# (autoloop/redis/eval/change-rubric.md, eval_change.py), two ways:
-#
-#   pr          main's rubric grades that pull request's change, `attempts`
-#               times. The scorecard shows how many runs flagged each
-#               dimension, and why. A flag is a pointer, never a
-#               verdict: the fix agent checks it (review_step.open_flags).
-#   rubric_ref  scores the rubric at that ref on the changes whose answer
-#               is known (autoloop/redis/eval/change-tasks/), and with
-#               `baseline` main's too, before a change to it merges.
+# A model grades a pull request's change to the agents against main's rubric
+# (autoloop/redis/eval/change-rubric.md, eval_change.py), `attempts` times.
+# The scorecard shows how many runs flagged each dimension, and why. A flag
+# is a pointer, never a verdict: the fix agent checks it
+# (review_step.open_flags). rubric-eval.yml evaluates the rubric itself, and
+# change-judge.yml does the grading for both.
 #
 # Every run spends model usage (Opus at xhigh). The owner starts it, and
 # the review loop does for a pull request it drives, once for each version
 # of its change (change_judge.py, within daily caps): that run names the
-# version (`key`), and grades it only while the pull request still has
-# it. When the pull request changes the rubric, the loop also starts the
-# second way on some of the known changes (rule_evals.py): `key` then
-# begins with `small-`, and `pr` only says where the scorecard goes. On a
-# pull request, a job that runs no repository code and holds no model token
-# posts the scorecard, one comment for each way, edited in place.
-#
-# The job that holds the model's token only reads, and only its checkout:
-# --tools leaves the model Read, Grep, and Glob, --restricted confines
-# them to the working directory and ignores the settings files there, and
-# --permission-mode dontAsk denies what no rule allows (the action's
-# default, auto mode, could approve other calls). No rule is given: one
-# that allowed Read would allow it for every path on the runner. The
-# checkout is the repository before the change, so what the model reads
-# there (CLAUDE.md, the agents' definitions) is never the change's own.
-# The change is there only as files to read, without an answer, and the
-# GitHub token can only read. A pull request supplies the text that is
-# graded and nothing else: the rubric that grades it, the tasks, and the
-# scorer come from the commit of main that started the run, in every job.
+# version (`key`), and grades it only while the pull request still has it.
+# A job that runs no repository code and holds no model token posts the
+# scorecard as one comment, edited in place.
 
 on:
   workflow_dispatch:
     inputs:
       pr:
-        description: 'Grade this pull request (empty: score the rubric on the known changes)'
-        required: false
-        default: ''
-      rubric_ref:
-        description: 'Without pr: the branch or commit whose rubric to score'
-        required: false
-        default: main
-      baseline:
-        description: "Without pr: also score main's rubric, to compare"
-        type: boolean
-        default: false
+        description: 'Grade this pull request'
+        required: true
       attempts:
-        description: 'Runs per change, 1 to 5 (a judgment varies from run to run)'
+        description: 'Runs, 1 to 5 (a judgment varies from run to run)'
         required: false
         default: '1'
-      tasks:
-        description: 'Without pr: only these changes, separated by spaces (default: all)'
-        required: false
-        default: ''
       key:
-        description: "With pr: the version of its change the review loop asked for, or small-… to score rubric_ref and post it there (empty for the owner's runs)"
+        description: "The version of its change that the review loop asked for (empty for the owner's runs)"
         required: false
         default: ''
 
 # The review loop counts its gradings by this name (change_judge.TITLE).
 # A block: in a plain value, YAML ends the value at " #".
 run-name: >-
-  ${{ inputs.pr != '' && inputs.key != '' &&
+  ${{ inputs.key != '' &&
   format('change-eval #{0} {1}', inputs.pr, inputs.key) ||
-  inputs.pr != '' && format('change-eval #{0}', inputs.pr) ||
-  format('change-eval rubric {0}', inputs.rubric_ref) }}
+  format('change-eval #{0}', inputs.pr) }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: change-eval-${{ !startsWith(inputs.key, 'small-') && inputs.pr || 'rubric' }}
+  group: change-eval-${{ inputs.pr }}
   cancel-in-progress: false
 
 jobs:
@@ -88,86 +54,50 @@ jobs:
     outputs:
       grade: ${{ steps.plan.outputs.grade }}
       matrix: ${{ steps.plan.outputs.matrix }}
-      labels: ${{ steps.plan.outputs.labels }}
-      attempts: ${{ steps.plan.outputs.attempts }}
-      subject: ${{ steps.plan.outputs.subject }}
       model: ${{ steps.plan.outputs.live }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Plan the runs and take the change or the rubrics
+      - name: Plan the runs and take the change
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
-          REF: ${{ inputs.rubric_ref }}
-          BASELINE: ${{ inputs.baseline }}
           ATTEMPTS: ${{ inputs.attempts }}
-          TASKS: ${{ inputs.tasks }}
           KEY: ${{ inputs.key }}
         run: |
           if [[ ! "${ATTEMPTS}" =~ ^[1-5]$ ]]; then
             echo "::error::attempts must be 1 to 5"
             exit 1
           fi
-          echo "attempts=${ATTEMPTS}" >> "$GITHUB_OUTPUT"
-          python3 autoloop/engine/models.py >> "$GITHUB_OUTPUT"
-          rubric=autoloop/redis/eval/change-rubric.md
-          mkdir -p inputs/rubrics inputs/subject
-          cp "${rubric}" inputs/rubrics/main.md
-          if [[ -n "${PR}" && ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
+          if [[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::pr must be a pull request number"
             exit 1
           fi
-          if [[ -n "${PR}" && ! "${KEY}" =~ ^small-[0-9a-f]{12}$ ]]; then
-            # The review loop asked for one version of the change: a push
-            # since then makes another, which its next run asks for.
-            if [[ -n "${KEY}" ]]; then
-              if [[ ! "${KEY}" =~ ^[0-9a-f]{12}$ ]]; then
-                echo "::error::key must be change_judge.py's twelve hex digits"
-                exit 1
-              fi
-              current="$(python3 autoloop/engine/change_judge.py key --pr "${PR}")"
-              if [[ "${current}" != "${KEY}" ]]; then
-                echo "grade=false" >> "$GITHUB_OUTPUT"
-                echo "#${PR}'s change is no longer version ${KEY} (now ${current:-none}): nothing graded; the review loop asks for the new one." >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
-            fi
-            # The pull request's title, body, and diff, as data. main's
-            # rubric grades it, whatever the pull request does to the rubric.
-            matrix="$(python3 autoloop/engine/eval_change.py subject \
-              --pr "${PR}" --into inputs/subject --attempts "${ATTEMPTS}")"
-            echo "labels=main" >> "$GITHUB_OUTPUT"
-            echo "subject=pr-${PR}" >> "$GITHUB_OUTPUT"
-            echo "Grading #${PR} with main's rubric (${GITHUB_SHA})." >> "$GITHUB_STEP_SUMMARY"
-          else
-            if [[ ! "${REF}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
-              echo "::error::rubric_ref must be a branch name or a commit id"
+          python3 autoloop/engine/models.py >> "$GITHUB_OUTPUT"
+          mkdir -p inputs/rubrics inputs/subject
+          cp autoloop/redis/eval/change-rubric.md inputs/rubrics/main.md
+          # The review loop asked for one version of the change: a push
+          # since then makes another, which its next run asks for.
+          if [[ -n "${KEY}" ]]; then
+            if [[ ! "${KEY}" =~ ^[0-9a-f]{12}$ ]]; then
+              echo "::error::key must be change_judge.py's twelve hex digits"
               exit 1
             fi
-            git fetch --quiet origin "${REF}"
-            candidate="$(git rev-parse FETCH_HEAD)"
-            git show "${candidate}:${rubric}" > inputs/rubrics/candidate.md
-            printf 'candidate %s\nmain %s\n' "${candidate}" "${GITHUB_SHA}" > inputs/commits.txt
-            arguments=(--attempts "${ATTEMPTS}")
-            [[ "${BASELINE}" == true ]] && arguments+=(--baseline)
-            # Word splitting is wanted: task names hold no spaces.
-            # shellcheck disable=SC2086
-            [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
-            matrix="$(python3 autoloop/engine/eval_change.py matrix "${arguments[@]}")"
-            if [[ "${BASELINE}" == true ]]; then
-              echo "labels=candidate main" >> "$GITHUB_OUTPUT"
-            else
-              echo "labels=candidate" >> "$GITHUB_OUTPUT"
+            current="$(python3 autoloop/engine/change_judge.py key --pr "${PR}")"
+            if [[ "${current}" != "${KEY}" ]]; then
+              echo "grade=false" >> "$GITHUB_OUTPUT"
+              echo "#${PR}'s change is no longer version ${KEY} (now ${current:-none}): nothing graded; the review loop asks for the new one." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             fi
-            {
-              echo "Scoring the change rubric at \`${REF}\` (candidate, ${candidate})."
-              echo "Main's rubric, tasks, and scorer: ${GITHUB_SHA}."
-            } >> "$GITHUB_STEP_SUMMARY"
           fi
+          # The pull request's title, body, and diff, as data. main's
+          # rubric grades it, whatever the pull request does to the rubric.
+          matrix="$(python3 autoloop/engine/eval_change.py subject \
+            --pr "${PR}" --into inputs/subject --attempts "${ATTEMPTS}")"
+          echo "Grading #${PR} with main's rubric (${GITHUB_SHA})." >> "$GITHUB_STEP_SUMMARY"
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           echo "grade=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
@@ -177,295 +107,20 @@ jobs:
           path: inputs/
           retention-days: 30
 
-  judge:
-    name: Grade ${{ matrix.task }} (${{ matrix.label }} ${{ matrix.attempt }})
+  grade:
     needs: plan
     if: needs.plan.outputs.grade == 'true'
-    environment:
-      name: agents
-      deployment: false
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      # The commit the change starts from, alone: no later commit, and no
-      # file of the change, is in the working tree.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.base }}
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          path: evaluator
-          sparse-checkout: autoloop
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: inputs
-          path: ${{ runner.temp }}/inputs
-      - name: Write the change and the brief
-        id: brief
-        env:
-          TASK: ${{ matrix.task }}
-          LABEL: ${{ matrix.label }}
-        run: |
-          arguments=()
-          if [[ -d "${RUNNER_TEMP}/inputs/subject/${TASK}" ]]; then
-            arguments+=(--folder "${RUNNER_TEMP}/inputs/subject")
-          fi
-          python3 evaluator/autoloop/engine/eval_change.py prepare \
-            --task "${TASK}" --rubric "${RUNNER_TEMP}/inputs/rubrics/${LABEL}.md" \
-            --into . --brief "${RUNNER_TEMP}/brief.md" "${arguments[@]}"
-          python3 evaluator/autoloop/engine/coordinator.py output --name text --file "${RUNNER_TEMP}/brief.md"
-          echo "schema=$(python3 evaluator/autoloop/engine/eval_change.py schema)" >> "$GITHUB_OUTPUT"
-          # The tasks' answers leave the disk before the model starts; the
-          # change it grades is in .change/, read-only.
-          cp evaluator/autoloop/engine/model_quota.py "${RUNNER_TEMP}/"
-          rm -rf evaluator
-      # A run that ends without its structured answer fails this step: it
-      # is graded once more, a read-only run being cheap, and the job fails
-      # only when that one also gives none. Against the subscription's usage
-      # limit, which the action reports the same way ("did not return
-      # structured_output"), a second try does not help: the run then ends
-      # without a failure and without a scorecard, and says when the limit
-      # resets (the artifact `usage-limit-…`). The review loop grades its
-      # version again after that (change_judge.limited); a run the owner
-      # started, the owner starts again.
-      - name: Grade the change
-        id: claude
-        continue-on-error: true
-        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # A read-only token, so the action needs no GitHub App token.
-          github_token: ${{ github.token }}
-          # The review loop's judge job starts this workflow as
-          # github-actions, and the action refuses a bot it is not told of.
-          allowed_bots: github-actions
-          prompt: ${{ steps.brief.outputs.text }}
-          claude_args: |
-            --model ${{ needs.plan.outputs.model }}
-            --effort xhigh
-            --max-turns 150
-            --tools "Read,Grep,Glob"
-            --permission-mode dontAsk
-            --restricted
-            --strict-mcp-config
-            --json-schema '${{ steps.brief.outputs.schema }}'
-      - name: Tell a usage limit from a failure
-        id: usage
-        env:
-          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
-        run: python3 -I "${RUNNER_TEMP}/model_quota.py" >> "$GITHUB_OUTPUT"
-      # No always(): continue-on-error keeps the job passing after a failed
-      # first run, so this step runs then. It must not run after a cancel,
-      # the job's timeout, or a failed setup step, which may have left the
-      # tasks' answers on disk. Its `with:` is the first run's
-      # (eval_change_test.py compares them): change both together.
-      - name: Grade again, since the first gave no answer
-        id: again
-        if: steps.claude.outputs.structured_output == '' && steps.usage.outputs.limit != 'true'
-        continue-on-error: true
-        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014  # v1.0.298+main (Claude Code 2.1.356)
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ github.token }}
-          allowed_bots: github-actions
-          prompt: ${{ steps.brief.outputs.text }}
-          claude_args: |
-            --model ${{ needs.plan.outputs.model }}
-            --effort xhigh
-            --max-turns 150
-            --tools "Read,Grep,Glob"
-            --permission-mode dontAsk
-            --restricted
-            --strict-mcp-config
-            --json-schema '${{ steps.brief.outputs.schema }}'
-      - name: Tell a usage limit from a failure again
-        id: usage_again
-        if: steps.again.outcome == 'failure'
-        env:
-          TRANSCRIPT: ${{ steps.again.outputs.execution_file }}
-        run: python3 -I "${RUNNER_TEMP}/model_quota.py" >> "$GITHUB_OUTPUT"
-      - name: Keep the answer
-        if: always()
-        env:
-          ANSWER: ${{ steps.claude.outputs.structured_output || steps.again.outputs.structured_output }}
-          FILE: ${{ matrix.label }}--${{ matrix.task }}--${{ matrix.attempt }}.json
-        run: |
-          mkdir -p answers
-          printf '%s' "${ANSWER}" > "answers/${FILE}"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: answer-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}
-          path: answers/
-          retention-days: 90
-      - uses: actions/upload-artifact@v7
-        if: always() && steps.claude.outputs.execution_file != ''
-        with:
-          name: transcript-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}
-          path: ${{ steps.claude.outputs.execution_file }}
-          retention-days: 90
-      - uses: actions/upload-artifact@v7
-        if: always() && steps.again.outputs.execution_file != ''
-        with:
-          name: transcript-${{ matrix.label }}-${{ matrix.task }}-${{ matrix.attempt }}-again
-          path: ${{ steps.again.outputs.execution_file }}
-          retention-days: 90
-      - name: Say when the usage limit resets
-        id: limit
-        if: steps.usage.outputs.limit == 'true' || steps.usage_again.outputs.limit == 'true'
-        env:
-          RESET: ${{ steps.usage.outputs.reset || steps.usage_again.outputs.reset }}
-        run: |
-          echo "${RESET}" > usage-limit.txt
-          echo "reset=${RESET}" >> "$GITHUB_OUTPUT"
-          echo "::notice title=Usage limit::Claude's quota is used up, so this run gave no answer."
-      # Each job its own: two that upload one name at once can fail.
-      - uses: actions/upload-artifact@v7
-        if: steps.limit.outputs.reset != ''
-        with:
-          name: usage-limit-${{ steps.limit.outputs.reset }}-${{ strategy.job-index }}
-          path: usage-limit.txt
-          overwrite: true
-          retention-days: 90
-      - name: Fail without an answer, unless a usage limit was the reason
-        if: >-
-          steps.claude.outputs.structured_output == '' &&
-          steps.again.outputs.structured_output == '' &&
-          steps.limit.outputs.reset == ''
-        run: |
-          echo "::error::The model gave no answer in two runs"
-          exit 1
-
-  score:
-    needs: [plan, judge]
-    if: always() && needs.plan.result == 'success' && needs.plan.outputs.grade == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    outputs:
-      limited: ${{ steps.limited.outputs.limited }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: answer-*
-          path: answers
-          merge-multiple: true
-      - uses: actions/download-artifact@v8
-        with:
-          name: inputs
-          path: ${{ runner.temp }}/inputs
-      # For what the runs used: one folder per transcript, or the file itself
-      # in `path` when the run has only one. eval_change.model_use reads both.
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: transcript-*
-          path: ${{ runner.temp }}/transcripts
-      - name: See whether a usage limit cost an answer
-        id: limited
-        run: |
-          mkdir -p "${RUNNER_TEMP}/transcripts"
-          while IFS= read -r -d '' file; do
-            if [[ "$(TRANSCRIPT="${file}" python3 -I autoloop/engine/model_quota.py)" == limit=true* ]]; then
-              echo "limited=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done < <(find "${RUNNER_TEMP}/transcripts" -name '*.json' -print0)
-      - name: Score the answers
-        # bash -eo pipefail, so a scorer that fails fails the step.
-        shell: bash
-        env:
-          LABELS: ${{ needs.plan.outputs.labels }}
-          ATTEMPTS: ${{ needs.plan.outputs.attempts }}
-          SUBJECT: ${{ needs.plan.outputs.subject }}
-          TASKS: ${{ inputs.tasks }}
-          LIMITED: ${{ steps.limited.outputs.limited }}
-        run: |
-          mkdir -p answers "${RUNNER_TEMP}/transcripts"
-          # Each label's rubric, as the plan wrote it: a word that a run's
-          # brief holds does not count as its explanation.
-          arguments=(--attempts "${ATTEMPTS}" --into scorecard
-            --rubrics "${RUNNER_TEMP}/inputs/rubrics"
-            --transcripts "${RUNNER_TEMP}/transcripts")
-          if [[ -n "${SUBJECT}" ]]; then
-            arguments+=(--folder "${RUNNER_TEMP}/inputs/subject")
-          elif [[ -n "${TASKS}" ]]; then
-            # Word splitting is wanted: task names hold no spaces.
-            # shellcheck disable=SC2086
-            arguments+=(--tasks ${TASKS})
-          fi
-          # shellcheck disable=SC2086
-          python3 autoloop/engine/eval_change.py score --answers answers \
-            --labels ${LABELS} "${arguments[@]}" | tee -a "$GITHUB_STEP_SUMMARY" ||
-            [[ "${LIMITED}" == true ]]
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: scorecard
-          path: scorecard/
-          if-no-files-found: ignore
-          retention-days: 90
-
-  # A pull request's scorecard, for the fix agent: one comment, edited in
-  # place on every grading. This job checks out nothing and runs only gh,
-  # with the scorecard the score job wrote; it holds no model token. The
-  # comment is github-actions', which no planner counts as a review, a
-  # fix, or the owner's (review_step.poster), and which starts no run.
-  publish:
-    name: Post the scorecard
-    needs: [plan, score]
-    if: >-
-      always() && inputs.pr != '' && needs.plan.outputs.grade == 'true' &&
-      (needs.score.outputs.limited != 'true' || inputs.key == '') &&
-      (needs.score.result == 'success' || needs.score.result == 'failure')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: scorecard
-          path: scorecard
-      - name: Post or edit the comment
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ inputs.pr }}
-          KEY: ${{ inputs.key }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          marker="<!-- change-eval -->"
-          started="by the owner"
-          [[ -n "${KEY}" ]] && started="by the review loop, for version \`${KEY}\` of the change"
-          # The rubric's own scorecard holds no flag for the fix agent, which
-          # reads the other comment (review_step.JUDGE_COMMENT). It is the
-          # evaluation of a judge, whose comments both agents leave alone.
-          [[ "${KEY}" == small-* ]] && marker="<!-- verdict-eval change-rubric -->"
-          {
-            echo "${marker}"
-            cat scorecard/scorecard.md
-            echo
-            echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}), started ${started}, $(date -u '+%Y-%m-%d %H:%M UTC'). Edited in place on every grading.</sub>"
-          } > comment.md
-          id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and
-              (.body | startswith(\"${marker}\"))) | .id" | head -n 1)"
-          if [[ -n "${id}" ]]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" \
-              -F body=@comment.md --jq .html_url
-          else
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
-              -F body=@comment.md --jq .html_url
-          fi
+    uses: ./.github/workflows/change-judge.yml
+    # The agents environment's, which only jobs that name it get.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    with:
+      matrix: ${{ needs.plan.outputs.matrix }}
+      attempts: ${{ inputs.attempts }}
+      model: ${{ needs.plan.outputs.model }}
+      subject: pr-${{ inputs.pr }}
+      pr: ${{ inputs.pr }}
+      key: ${{ inputs.key }}

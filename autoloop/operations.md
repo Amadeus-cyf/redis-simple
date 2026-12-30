@@ -282,10 +282,10 @@ the diff, expected rows and controls where available.
   so a failing verdict stays on the throwaway branch.
 - **Changes to the agents:** [change-eval.yml](../.github/workflows/change-eval.yml)
   grades one against the [change rubric](redis/eval/change-rubric.md), by
-  pull request number. Score a changed rubric on the
-  [known changes](redis/eval/change-tasks/) with `rubric_ref` and `baseline`
-  before merging it: the loop starts that on eight of them itself. A run
-  that ends without an answer fails its job,
+  pull request number. [rubric-eval.yml](../.github/workflows/rubric-eval.yml)
+  scores a changed rubric on the [known changes](redis/eval/change-tasks/),
+  with `baseline` beside main's, before it merges: the loop starts that on
+  eight of them itself. A run that ends without an answer fails its job,
   unless a usage limit was the reason: start it again after the reset.
 - **The loop's model judge:** a live review run on main starts
   `change-eval.yml` for one changed pull request ([change_judge.py](engine/change_judge.py)):

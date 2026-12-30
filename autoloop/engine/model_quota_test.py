@@ -24,13 +24,13 @@ class QuotaTest(unittest.TestCase):
 
     def test_the_script_runs_without_the_modules_beside_it(self):
         """automation.yml pipes the file into `python3 -I -` after an agent,
-        and change-eval.yml runs it with `python3 -I`. Neither finds another
+        and change-judge.yml runs it with `python3 -I`. Neither finds another
         module of this folder."""
         script = Path(model_quota.__file__).resolve()
         for name, call in (
                 ("automation.yml", 'model_quota.py" | python3 -I - '),
-                ("change-eval.yml", "python3 -I autoloop/engine/"
-                                    "model_quota.py)")):
+                ("change-judge.yml", "python3 -I autoloop/engine/"
+                                     "model_quota.py)")):
             self.assertIn(call, (script.parents[2] / ".github/workflows" / name
                                  ).read_text(encoding="utf-8"))
         event = {"type": "rate_limit_event",
