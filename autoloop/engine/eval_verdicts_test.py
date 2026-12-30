@@ -1,4 +1,4 @@
-"""Tests for eval_critics.py: the evaluation of the design review agent and
+"""Tests for eval_verdicts.py: the evaluation of the design review agent and
 of the agent that checks new tasks."""
 
 import contextlib
@@ -15,10 +15,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import eval_critics as critics
+import eval_verdicts as verdicts
 import eval_transcript
 
-ROOT = critics.ROOT
+ROOT = verdicts.ROOT
 FLAWED = {"title": "T", "body": "B", "about": "A", "path": "docs/x.md",
           "base": "a" * 40, "flaws": [
               {"name": "race", "severity": "must-fix", "about": "Two threads",
@@ -55,12 +55,12 @@ class Folder(unittest.TestCase):
             transcript(report, commands))
 
     def runs(self):
-        return critics.runs_in(self.root / "runs")
+        return verdicts.runs_in(self.root / "runs")
 
     def output(self, run, **arguments):
         """What a step hands on, {name: value}."""
         found = {}
-        with patch.object(critics.hidden, "output", found.__setitem__), \
+        with patch.object(verdicts.hidden, "output", found.__setitem__), \
                 patch.dict(os.environ, {"BUILT": "/tmp/built"}):
             run(SimpleNamespace(**arguments))
         return found
@@ -68,23 +68,23 @@ class Folder(unittest.TestCase):
 
 class CasesTest(Folder):
     def test_they_hold_together(self):
-        # CI has no history: critic-eval.yml checks whose commits these are.
+        # CI has no history: verdict-eval.yml checks whose commits these are.
         there = lambda commit: subprocess.run(
             ["git", "cat-file", "-e", commit], cwd=ROOT, check=False,
             capture_output=True).returncode == 0
-        with patch.object(critics.hidden, "of_main", there), \
-                patch.object(critics.eval_designs, "corrections",
+        with patch.object(verdicts.hidden, "of_main", there), \
+                patch.object(verdicts.eval_designs, "corrections",
                              return_value=[]):
-            self.assertEqual(critics.problems(), [])
+            self.assertEqual(verdicts.problems(), [])
 
     def test_a_sound_design_that_main_corrected_is_named(self):
         asked = []
-        with patch.object(critics, "batch_problems", lambda _: []), \
-                patch.object(critics.hidden, "of_main", lambda _: True), \
-                patch.object(critics.eval_designs, "corrections",
+        with patch.object(verdicts, "batch_problems", lambda _: []), \
+                patch.object(verdicts.hidden, "of_main", lambda _: True), \
+                patch.object(verdicts.eval_designs, "corrections",
                              lambda *of: asked.append(of) or ["c" * 40]):
-            found = critics.problems()
-        task = critics.designs()["pub-sub-merged"]
+            found = verdicts.problems()
+        task = verdicts.designs()["pub-sub-merged"]
         # A flawed one stays: what was corrected later is one more flaw.
         self.assertEqual(asked, [(task["path"], task["document"])])
         self.assertEqual(len(found), 1)
@@ -93,29 +93,29 @@ class CasesTest(Folder):
 
     def test_a_case_that_does_not_is_named(self):
         flaw = dict(FLAWED["flaws"][0], other=" ")
-        with patch.object(critics, "designs", lambda: {
+        with patch.object(verdicts, "designs", lambda: {
                 "x": dict(FLAWED, flaws=[flaw, flaw])}):
-            found = "\n".join(critics.problems())
+            found = "\n".join(verdicts.problems())
         for text in ("commits are not main's", "'race' needs a name",
                      "two flaws have one name"):
             self.assertIn(text, found)
-        task = critics.designs()["pub-sub-planted"]
+        task = verdicts.designs()["pub-sub-planted"]
         task["flaws"][0]["plant"][0]["before"] = "nowhere"
         with self.assertRaisesRegex(ValueError, "not there once"):
-            critics.document("pub-sub-planted", task)
+            verdicts.document("pub-sub-planted", task)
 
     def test_ci_fetches_the_version_that_a_real_design_was_taken_from(self):
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
-            critics.main(["bases"])
-        for task in critics.designs().values():
+            verdicts.main(["bases"])
+        for task in verdicts.designs().values():
             for commit in (task["base"], task.get("document"),
                            task.get("source", {}).get("head")):
                 self.assertIn(commit or task["base"],
                               printed.getvalue().split())
 
     def test_what_a_batch_needs(self):
-        rows = critics.batch("fix")
+        rows = verdicts.batch("fix")
         for change, why in (
                 (lambda case: case.update(verdict="right"),
                  "a right one none"),
@@ -125,11 +125,11 @@ class CasesTest(Folder):
                        for name, case, task, diff in rows]
             for _, case, _, _ in changed:
                 change(case)
-            with patch.object(critics, "batch", lambda _, rows=changed: rows):
-                self.assertIn(why, "\n".join(critics.batch_problems("fix")))
+            with patch.object(verdicts, "batch", lambda _, rows=changed: rows):
+                self.assertIn(why, "\n".join(verdicts.batch_problems("fix")))
 
     def test_a_task_that_the_live_scripts_refuse_is_named(self):
-        cases = critics.read(critics.CHECKS)
+        cases = verdicts.read(verdicts.CHECKS)
         path = self.root / "checks.json"
 
         def said(agent, name, **change):
@@ -137,9 +137,9 @@ class CasesTest(Folder):
             for field, value in change.items():
                 changed[agent][name][field] = value
             path.write_text(json.dumps(changed))
-            with patch.object(critics, "CHECKS", path), \
-                    patch.object(critics.hidden, "of_main", lambda _: True):
-                return critics.batch_problems(agent)
+            with patch.object(verdicts, "CHECKS", path), \
+                    patch.object(verdicts.hidden, "of_main", lambda _: True):
+                return verdicts.batch_problems(agent)
         # What eval_hidden_write.py check would tell the writer of each.
         self.assertEqual(said("review", "bug-that-is-one", add={}), [
             "bug-that-is-one: needs `same` and `other`, points the judge has "
@@ -155,10 +155,10 @@ class CasesTest(Folder):
                     "point"])
 
     def test_the_planted_flaws_are_in_the_text(self):
-        for name, task in critics.designs().items():
+        for name, task in verdicts.designs().items():
             planted = [edit for flaw in task["flaws"]
                        for edit in flaw.get("plant", ())]
-            text = critics.document(name, task)
+            text = verdicts.document(name, task)
             for edit in planted:
                 self.assertIn(edit["after"], text)
                 self.assertNotIn(edit["before"], text)
@@ -166,13 +166,13 @@ class CasesTest(Folder):
 
 class RunTest(Folder):
     def test_what_the_agent_gets_holds_no_answer(self):
-        for agent in critics.RULES:
+        for agent in verdicts.RULES:
             into = self.root / agent
             found = self.output(
-                critics.plan, agent=agent, candidate="HEAD", into=str(into),
+                verdicts.plan, agent=agent, candidate="HEAD", into=str(into),
                 baseline=True, attempts=2, tasks=None)
             rows = json.loads(found["matrix"])
-            self.assertEqual(len(rows), 4 * len(critics.tasks_of(agent)))
+            self.assertEqual(len(rows), 4 * len(verdicts.tasks_of(agent)))
             self.assertEqual({row["label"] for row in rows},
                              {"candidate", "main"})
             self.assertNotIn("'", found["schema"] + found["matches"])
@@ -180,45 +180,45 @@ class RunTest(Folder):
                 (into / "cases").rglob("*")) if path.is_file())
             names = "\n".join(map(str, (into / "cases").rglob("*")))
             # The checker gets the flaws, since they are what it checks.
-            for task in (critics.designs().values()
+            for task in (verdicts.designs().values()
                          if agent == "design-review" else ()):
                 for flaw in task["flaws"]:
                     self.assertNotIn(flaw["name"], said + names)
                     self.assertNotIn(flaw["about"], said)
             self.assertNotIn('"plant": [\n    {', said.partition(
                 '"design-review"')[2])
-            for batch in (critics.read(critics.CHECKS).values()
+            for batch in (verdicts.read(verdicts.CHECKS).values()
                           if agent == "case-check" else ()):
                 for name, case in batch.items():
                     self.assertNotIn(name, said + names)
                     self.assertNotIn(case["from"], names)
                     self.assertNotIn(case["about"], said)
         with self.assertRaises(SystemExit):
-            self.output(critics.plan, agent="case-check", candidate="HEAD",
+            self.output(verdicts.plan, agent="case-check", candidate="HEAD",
                         into=str(self.root / "x"), baseline=False, attempts=1,
                         tasks=["none"])
 
     def test_each_version_of_the_rules_is_the_right_one(self):
         run = subprocess.run
-        with patch.object(critics.subprocess, "run", lambda command, **more:
+        with patch.object(verdicts.subprocess, "run", lambda command, **more:
                           SimpleNamespace(stdout=command[2])
-                          if command[2].endswith(critics.RULES["case-check"])
+                          if command[2].endswith(verdicts.RULES["case-check"])
                           else run(command, **more)):
             found = self.output(
-                critics.plan, agent="case-check", candidate="c" * 40,
+                verdicts.plan, agent="case-check", candidate="c" * 40,
                 into=str(self.root / "in"), baseline=False, attempts=1,
                 tasks=["fix"])
         for label, commit in (("candidate", "c" * 40), ("main", "HEAD")):
             self.assertEqual(
                 (self.root / f"in/rules/{label}.md").read_text(),
-                f"{commit}:{critics.RULES['case-check']}")
+                f"{commit}:{verdicts.RULES['case-check']}")
         self.assertEqual(json.loads(found["matrix"]), [{
             "label": "candidate", "task": "fix", "attempt": 1,
-            "base": critics.eval_edits.BASE}])
+            "base": verdicts.eval_edits.BASE}])
 
     def test_the_order_of_a_batch_says_nothing(self):
-        for agent, cases in critics.read(critics.CHECKS).items():
-            said = [case["verdict"] for _, case, _, _ in critics.batch(agent)]
+        for agent, cases in verdicts.read(verdicts.CHECKS).items():
+            said = [case["verdict"] for _, case, _, _ in verdicts.batch(agent)]
             if len(said) > 2:
                 self.assertNotEqual(said, sorted(said), agent)
                 self.assertNotEqual(said, sorted(said)[::-1], agent)
@@ -234,15 +234,15 @@ class RunTest(Folder):
         # A file of the repository that its own .gitignore names stays.
         (into / ".gitignore").write_text("third/\n")
         subprocess.run(["git", "init", "--quiet"], cwd=into, check=True)
-        critics.commit(into, "one")
+        verdicts.commit(into, "one")
         (into / "docs/a.md").write_text("later")
-        critics.commit(into, "two")
+        verdicts.commit(into, "two")
         (into / "third/.git").write_text("gitdir: ../.git/modules/third")
         return into
 
     def test_nothing_in_the_checkout_leads_to_an_answer(self):
         into = self.checkout()
-        base = critics.alone(into)
+        base = verdicts.alone(into)
         git = lambda *command: subprocess.run(
             ["git", *command], cwd=into, check=True, capture_output=True,
             text=True).stdout
@@ -258,13 +258,13 @@ class RunTest(Folder):
 
     def test_a_design_is_the_last_commit(self):
         into = self.checkout()
-        self.output(critics.plan, agent="design-review", candidate="HEAD",
+        self.output(verdicts.plan, agent="design-review", candidate="HEAD",
                     into=str(self.root / "in"), baseline=False, attempts=1,
                     tasks=["pub-sub-first"])
         rules = self.root / "rules.md"
         rules.write_text("---\nname: x\n---\nTHE RULES\n")
         text = self.output(
-            critics.prepare, agent="design-review", task="pub-sub-first",
+            verdicts.prepare, agent="design-review", task="pub-sub-first",
             definition=str(rules), inputs=str(self.root / "in"),
             into=str(into))["text"]
         self.assertTrue(text.lstrip().startswith("THE RULES"))
@@ -278,14 +278,14 @@ class RunTest(Folder):
 
     def test_the_checker_gets_a_batch_by_the_given_rules(self):
         into = self.checkout()
-        self.output(critics.plan, agent="case-check", candidate="HEAD",
+        self.output(verdicts.plan, agent="case-check", candidate="HEAD",
                     into=str(self.root / "in"), baseline=False, attempts=1,
                     tasks=["review"])
         rules = (self.root / "in/rules/candidate.md")
         rules.write_text(rules.read_text().replace("## review\n",
                                                    "## review\n\nMINE.\n"))
         text = self.output(
-            critics.prepare, agent="case-check", task="review",
+            verdicts.prepare, agent="case-check", task="review",
             definition=str(rules), inputs=str(self.root / "in"),
             into=str(into))["text"]
         self.assertIn("MINE.", text)
@@ -294,16 +294,16 @@ class RunTest(Folder):
                               check=True, capture_output=True,
                               text=True).stdout.strip()
         tasks = sorted((into / "new-tasks/review").iterdir())
-        self.assertEqual(len(tasks), len(critics.batch("review")))
+        self.assertEqual(len(tasks), len(verdicts.batch("review")))
         for path in tasks:
-            self.assertEqual(critics.read(path / "task.json")["base"], head)
+            self.assertEqual(verdicts.read(path / "task.json")["base"], head)
             self.assertTrue((path / "change.diff").is_file())
 
 
 class DesignTest(Folder):
     def setUp(self):
         super().setUp()
-        change = patch.object(critics, "designs", lambda: {
+        change = patch.object(verdicts, "designs", lambda: {
             "bad": FLAWED, "good": SOUND})
         change.start()
         self.addCleanup(change.stop)
@@ -324,22 +324,22 @@ class DesignTest(Folder):
             "points": [point("must-fix", "It hangs")]})
         self.put_run("main--good--1", {"lgtm": True, "summary": "S",
                                        "points": []})
-        rows = critics.reviews(self.runs())
+        rows = verdicts.reviews(self.runs())
         self.assertEqual([row["run"] for row in rows], [["main", "bad", 1]])
         self.assertEqual(sorted(one["text"] for one in rows[0]["points"]),
                          ["A data race", "It hangs", "Split it", "Too slow",
                           "Wrong order"])
         shown = [one["text"] for one in rows[0]["points"]]
-        self.assertEqual(shown, sorted(shown, key=critics.hidden.digest))
-        text = critics.question(rows)
+        self.assertEqual(shown, sorted(shown, key=verdicts.hidden.digest))
+        text = verdicts.question(rows)
         self.assertIn("It hangs", text)
         for word in ("main", "candidate", "same\"", "other\"", "must-fix",
                      "bad"):
             self.assertNotIn(word, text)
 
     def score(self, **more):
-        rows = critics.reviews(self.runs())
-        return critics.scorecard("design-review", self.runs(), critics.named(
+        rows = verdicts.reviews(self.runs())
+        return verdicts.scorecard("design-review", self.runs(), verdicts.named(
             rows, self.answers(rows, **more)))
 
     def test_what_a_review_was_worth(self):
@@ -372,9 +372,9 @@ class DesignTest(Folder):
     def test_a_judge_that_misses_a_known_point_counts_for_nothing(self):
         self.put_run("main--bad--1", {"lgtm": False, "summary": "S",
                                       "points": [point("must-fix", "Hangs")]})
-        rows = critics.reviews(self.runs())
+        rows = verdicts.reviews(self.runs())
         good = self.answers(rows, race=["Hangs"])
-        self.assertEqual(critics.named(rows, good), {
+        self.assertEqual(verdicts.named(rows, good), {
             ("main", "bad", 1): {"race": [0], "size": []}})
         number = {one["text"]: index for index, one in
                   enumerate(rows[0]["points"], 1)}
@@ -384,30 +384,30 @@ class DesignTest(Folder):
                 lambda answer: answer.update(flaw="none")):
             bad = json.loads(json.dumps(good))
             change(bad["answers"][0])
-            self.assertEqual(critics.named(rows, bad),
+            self.assertEqual(verdicts.named(rows, bad),
                              {("main", "bad", 1): None})
-            said = critics.scorecard("design-review", self.runs(),
-                                     critics.named(rows, bad))
+            said = verdicts.scorecard("design-review", self.runs(),
+                                     verdicts.named(rows, bad))
             self.assertIn("not counted, the judge", said)
             self.assertNotIn("must-fix flaws found", said.split("\n")[1])
         for nothing in (None, {}):
-            self.assertEqual(critics.named(rows, nothing),
+            self.assertEqual(verdicts.named(rows, nothing),
                              {("main", "bad", 1): None})
 
     def test_the_judge_has_to_pass_an_exam_first(self):
-        found = self.output(lambda given: critics.examine(
+        found = self.output(lambda given: verdicts.examine(
             given.names, self.root / "exam"), names=["bad", "good"])
         self.assertEqual(found["ask"], "true")
-        rows = critics.read(self.root / "exam/asked.json")
+        rows = verdicts.read(self.root / "exam/asked.json")
         self.assertEqual([row["run"] for row in rows], [["exam", "bad", 1]])
         self.assertEqual(len(rows[0]["points"]), 4)
         good = self.answers(rows)
-        for answers, wrong in ((good, 0), ({"answers": good["answers"][1:]}, 1),
-                               (None, 1)):
+        for answers, wrong in (
+                (good, 0), ({"answers": good["answers"][1:]}, 1), (None, 1)):
             path = self.root / "answers.json"
             path.write_text(json.dumps(answers))
             with contextlib.redirect_stdout(io.StringIO()) as said:
-                self.assertEqual(critics.main([
+                self.assertEqual(verdicts.main([
                     "exam", "--asked", str(self.root / "exam/asked.json"),
                     "--answers", str(path)]), wrong)
             self.assertIn("wrong: bad" if wrong else "every known",
@@ -421,7 +421,7 @@ class DesignTest(Folder):
         said = self.score()
         self.assertEqual(said.count("not counted, it left no report"), 3)
         self.assertIn("3 runs without a result", said)
-        self.assertEqual(critics.scorecard("design-review", {}),
+        self.assertEqual(verdicts.scorecard("design-review", {}),
                          "No run left anything to score.")
 
 
@@ -432,7 +432,7 @@ class RoomTest(Folder):
 
     def test_more_reviews_than_fit_never_start(self):
         def plan(into, **options):
-            return self.output(critics.plan, **{
+            return self.output(verdicts.plan, **{
                 "agent": "design-review", "candidate": "HEAD",
                 "into": str(self.root / into), "baseline": True,
                 "attempts": 2, "tasks": None, **options})
@@ -455,9 +455,9 @@ class RoomTest(Folder):
                         for index in range(30)]})
         with contextlib.redirect_stdout(said), patch.dict(
                 os.environ, {"GITHUB_STEP_SUMMARY": ""}):
-            rows = critics.reviews(self.runs())
+            rows = verdicts.reviews(self.runs())
         self.assertEqual(len(rows), 8)
-        self.assertLess(len(json.dumps(critics.question(rows)).encode()),
+        self.assertLess(len(json.dumps(verdicts.question(rows)).encode()),
                         self.ROOM)
         lengths = {len(one["text"]) for row in rows for one in row["points"]
                    if "point" in one}
@@ -467,7 +467,7 @@ class RoomTest(Folder):
                       said.getvalue())
         # The known points are still among them, each once.
         for row in rows:
-            flaws = critics.designs()[row["run"][1]]["flaws"]
+            flaws = verdicts.designs()[row["run"][1]]["flaws"]
             self.assertEqual(len(row["points"]), 30 + 2 * len(flaws))
 
 
@@ -477,14 +477,14 @@ class CheckerTest(Folder):
         rows = [change(case["name"], {
             "name": name, "verdict": case["verdict"], "command": "./it " +
             name, "output": "it said so", "why": "Because"})
-            for name, case, _, _ in critics.batch("fix")]
+            for name, case, _, _ in verdicts.batch("fix")]
         return {"answers": [row for row in rows if row]}, [
             (f"cd /tmp && ./it case-{number}", "it said so\n")
             for number in range(1, 9)]
 
     def score(self, change=lambda name, row: row):
         self.put_run("main--fix--1", *self.verdicts(change))
-        return critics.scorecard("case-check", self.runs())
+        return verdicts.scorecard("case-check", self.runs())
 
     def test_every_verdict_right(self):
         said = self.score()
@@ -509,7 +509,7 @@ class CheckerTest(Folder):
     def test_no_answer_at_all(self):
         self.put_run("main--fix--1", None)
         self.assertIn("not counted, it left no answer",
-                      critics.scorecard("case-check", self.runs()))
+                      verdicts.scorecard("case-check", self.runs()))
 
     def test_a_stopped_run_says_nothing_of_what_it_had_not_reached(self):
         report, commands = self.verdicts()
@@ -520,9 +520,9 @@ class CheckerTest(Folder):
         (folder / "verdicts").mkdir()
         (folder / f"verdicts/{first['name']}.json").write_text(
             json.dumps(first))
-        said = critics.scorecard("case-check", self.runs())
+        said = verdicts.scorecard("case-check", self.runs())
         done = {case["name"]: case["verdict"] for name, case, _, _ in
-                critics.batch("fix") if name == first["name"]}
+                verdicts.batch("fix") if name == first["name"]}
         (name, verdict), = done.items()
         counts = {"wrong": "1 of 1 wrong tasks refused, 0 of 0 right tasks",
                   "right": "0 of 0 wrong tasks refused, 1 of 1 right tasks"}
@@ -538,13 +538,13 @@ class CheckerTest(Folder):
         # Without a transcript nothing shows that a command was run.
         (folder / eval_transcript.FILE).unlink()
         self.assertIn("`fix`, candidate 1: not counted, it left no answer or "
-                      "no transcript", critics.scorecard(
+                      "no transcript", verdicts.scorecard(
                           "case-check", self.runs()))
 
 
 class WorkflowTest(unittest.TestCase):
     def setUp(self):
-        flow = (ROOT / ".github/workflows/critic-eval.yml").read_text()
+        flow = (ROOT / ".github/workflows/verdict-eval.yml").read_text()
         parts = re.split(r"\n(?=  [a-z]+:\n)", flow.split("\njobs:")[1])
         self.jobs = {part.split(":")[0].strip(): part for part in parts}
 
@@ -562,6 +562,30 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual([name for name, job in self.jobs.items()
                           if ": write" in job], ["publish"])
 
+    def test_each_agent_has_an_evaluation_that_hands_on_every_input(self):
+        shared = (ROOT / ".github/workflows/verdict-eval.yml").read_text()
+        inputs = re.findall(r"\n      ([a-z_]+):\n", shared.split(
+            "\n    inputs:\n")[1].split("\npermissions:")[0].join(
+                ("\n", "\n")))
+        self.assertIn("definition_ref", inputs)
+        for agent in verdicts.RULES:
+            flow = (ROOT / f".github/workflows/{agent}-eval.yml").read_text()
+            self.assertTrue(flow.startswith(f"name: {agent}-eval\n"))
+            self.assertIn(f"\n  group: {agent}-eval\n", flow)
+            asked, job = flow.split("\njobs:\n")
+            self.assertIn("uses: ./.github/workflows/verdict-eval.yml", job)
+            # What verdict-eval.yml's `publish` needs, and no more.
+            self.assertIn("    permissions:\n      contents: read\n"
+                          "      pull-requests: write\n    uses:", job)
+            given = dict(re.findall(r"\n      ([a-z_]+): (.+)",
+                                    job.split("\n    with:")[1]))
+            self.assertEqual(given, {
+                name: agent if name == "agent" else f"${{{{ inputs.{name} }}}}"
+                for name in inputs})
+            self.assertEqual(
+                re.findall(r"\n      ([a-z_]+):(?=\n)", asked),
+                [name for name in inputs if name != "agent"])
+
     def test_no_answer_is_left_when_a_model_starts(self):
         for name, held in (("run", '"${RUNNER_TEMP}/evaluator" '
                             '"${RUNNER_TEMP}/inputs"'),
@@ -575,9 +599,9 @@ class WorkflowTest(unittest.TestCase):
 
 class CommandTest(unittest.TestCase):
     def test_check(self):
-        with patch.object(critics, "problems", lambda: ["x: no title"]), \
+        with patch.object(verdicts, "problems", lambda: ["x: no title"]), \
                 contextlib.redirect_stdout(io.StringIO()) as said:
-            self.assertEqual(critics.main(["check"]), 1)
+            self.assertEqual(verdicts.main(["check"]), 1)
         self.assertEqual(said.getvalue(), "x: no title\n")
 
 

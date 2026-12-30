@@ -1428,7 +1428,7 @@ class WorkflowTest(unittest.TestCase):
         marker = re.search(r'\[\[ "\$\{KEY\}" == small-\* \]\] && '
                            r'marker="(.+)"\n', publish)[1]
         self.assertFalse(marker.startswith(review_step.JUDGE_COMMENT))
-        self.assertTrue(marker.startswith("<!-- critic-eval "))
+        self.assertTrue(marker.startswith("<!-- verdict-eval "))
         self.assertLess(publish.index(marker),
                         publish.index('echo "${marker}"'))
 

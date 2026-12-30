@@ -34,19 +34,20 @@ The judge is no agent that is scored here. It does not learn which rules a
 review followed. The checker's own cases never go through the checker, and no
 word of the design review agent alone makes a flaw.
 
-critic-eval.yml runs it: by hand, or once for each version of a pull
-request's change to these rules (rule_evals.py). It decides nothing.
+design-review-eval.yml and case-check-eval.yml run it, one agent each: by
+hand, or once for each version of a pull request's change to its rules
+(rule_evals.py). It decides nothing.
 
 Usage:
-  eval_critics.py check
-  eval_critics.py bases
-  eval_critics.py plan --agent A --candidate COMMIT --into DIR
+  eval_verdicts.py check
+  eval_verdicts.py bases
+  eval_verdicts.py plan --agent A --candidate COMMIT --into DIR
                        [--baseline] [--attempts N] [--tasks NAME ...]
-  eval_critics.py prepare --agent A --task NAME --definition FILE
+  eval_verdicts.py prepare --agent A --task NAME --definition FILE
                           --inputs DIR --into DIR
-  eval_critics.py exam --asked FILE --answers FILE
-  eval_critics.py ask --runs DIR --into DIR
-  eval_critics.py score --agent A --runs DIR [--asked FILE --answers FILE]
+  eval_verdicts.py exam --asked FILE --answers FILE
+  eval_verdicts.py ask --runs DIR --into DIR
+  eval_verdicts.py score --agent A --runs DIR [--asked FILE --answers FILE]
 """
 
 import argparse

@@ -152,7 +152,7 @@ POSTED_ON = 15        # driven pull requests whose posts are read
 ALLOWED = re.compile(r"(?:\.claude/(?:agents|skills)|autoloop)/.+|.+\.md")
 # What it may not change. A path that ends in "/" covers its folder.
 FORBIDDEN = (".github/", "scripts/measure/", "REVIEW.md", OWN,
-             # No evaluation proves a change to these yet: critic-eval.yml
+             # No evaluation proves a change to these yet: verdict-eval.yml
              # shows a rule that breaks the second or the third.
              ".claude/agents/auto-design.md",
              ".claude/agents/auto-design-review.md",

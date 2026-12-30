@@ -124,7 +124,7 @@ class ForbiddenTest(unittest.TestCase):
             "autoloop/engine/rule_evals.py",
             "autoloop/redis/case-check.md",
             "autoloop/engine/eval_change.py",
-            "autoloop/engine/eval_critics.py",
+            "autoloop/engine/eval_verdicts.py",
             "autoloop/engine/review-fix/eval_review.py",
             "autoloop/engine/auto-research/eval_implement.py"), [
             ".claude/agents/auto-design-review.md",
@@ -133,7 +133,7 @@ class ForbiddenTest(unittest.TestCase):
             ".github/", "autoloop/engine/auto-research/eval_implement.py",
             "autoloop/engine/change_judge.py",
             "autoloop/engine/eval_change.py",
-            "autoloop/engine/eval_critics.py",
+            "autoloop/engine/eval_verdicts.py",
             "autoloop/engine/review-fix/eval_review.py",
             "autoloop/engine/rule_evals.py",
             "autoloop/engine/self-improve/improve_evals.py",

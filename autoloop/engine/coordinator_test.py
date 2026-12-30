@@ -1115,7 +1115,7 @@ class ModelTest(unittest.TestCase):
                 ("hidden-check.yml", "${{ needs.plan.outputs.model }}", 3),
                 ("hidden-write.yml", "${{ steps.brief.outputs.model }}", 2),
                 ("real-cases.yml", "${{ steps.brief.outputs.model }}", 2),
-                ("critic-eval.yml", "${{ needs.plan.outputs.model }}", 3))
+                ("verdict-eval.yml", "${{ needs.plan.outputs.model }}", 3))
         self.assertEqual({name for name, *_ in jobs}, self.users())
         for name, source, count in jobs:
             text = self.read(name)
@@ -1218,7 +1218,7 @@ class JudgeJobTest(unittest.TestCase):
     def test_the_workflows_the_loop_starts_let_it(self):
         # The action refuses a run a bot started, and a dispatch with a
         # job's token is github-actions'.
-        for name in ("change-eval", "critic-eval",
+        for name in ("change-eval", "verdict-eval",
                      *improve_evals.EVALUATIONS):
             with open(os.path.join(
                     coordinator.ROOT, ".github", "workflows",
@@ -1242,8 +1242,8 @@ class JudgeJobTest(unittest.TestCase):
                 _, _, job = file.read().partition("\n  publish:\n")
             markers.update(re.findall(r'marker="(<!-- [a-z-]+)', job))
         self.assertGreaterEqual(markers, {
-            "<!-- change-eval", "<!-- critic-eval", "<!-- edit-eval",
-            "<!-- implementation-eval", "<!-- review-eval"})
+            "<!-- change-eval", "<!-- edit-eval", "<!-- implementation-eval",
+            "<!-- review-eval", "<!-- verdict-eval"})
         for name in ("auto-fix", "auto-review"):
             with open(os.path.join(coordinator.ROOT, ".claude", "agents",
                                    f"{name}.md"), encoding="utf-8") as file:
@@ -3077,7 +3077,7 @@ class CommandsTest(unittest.TestCase):
 
     def test_a_live_review_run_starts_a_small_set(self):
         choice = {"pr": 7, "head": "e" * 40, "comments": [], "start": [
-            {"workflow": "critic-eval.yml", "inputs": {"agent": "case-check"},
+            {"workflow": "case-check-eval.yml", "inputs": {},
              "key": "small-0123456789ab"}]}
         self.rules.return_value = choice, "a small set for #7"
         with unittest.mock.patch.dict(os.environ,
@@ -3086,7 +3086,7 @@ class CommandsTest(unittest.TestCase):
             self.assertEqual(plan_["evals"], [choice])
             self.assertIn("evals=true\n", self.outputs())
             with open(self.summary, encoding="utf-8") as file:
-                self.assertIn("a small set for #7; starts critic-eval",
+                self.assertIn("a small set for #7; starts case-check-eval",
                               file.read())
             # An improve pull request's own are the self-improve loop's.
             self.evals.return_value = (self.improvement(), "#240: running")

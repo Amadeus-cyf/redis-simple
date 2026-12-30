@@ -12,13 +12,11 @@
   "tasks": "strlen"
  },
  ".claude/agents/auto-design-review.md": {
-  "workflow": "critic-eval.yml",
-  "agent": "design-review",
+  "workflow": "design-review-eval.yml",
   "tasks": "pub-sub-planted"
  },
  "autoloop/redis/case-check.md": {
-  "workflow": "critic-eval.yml",
-  "agent": "case-check",
+  "workflow": "case-check-eval.yml",
   "tasks": "review fix"
  },
  "autoloop/redis/eval/change-rubric.md": {

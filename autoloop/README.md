@@ -225,13 +225,15 @@ review too ([eval_compare.py](engine/eval_compare.py)).
 
 ### Evaluating the design review agent and the case checker
 
-[critic-eval.yml](../.github/workflows/critic-eval.yml) runs either one on
-cases whose answer is known ([eval_critics.py](engine/eval_critics.py)):
+Each has an evaluation of its own, on cases whose answer is known. Both
+call [verdict-eval.yml](../.github/workflows/verdict-eval.yml), which runs
+the agent in the sandbox and posts the result
+([eval_verdicts.py](engine/eval_verdicts.py)):
 
-| Agent | Cases | Who judges |
-| --- | --- | --- |
-| [Design review](../.claude/agents/auto-design-review.md) | [Designs](redis/eval/design-tasks/): a real first version with the twelve flaws that its author confirmed, the merged one, and that with five planted | A model without tools matches points to flaws. Scripts count them |
-| [Case checker](redis/case-check.md) | [Twelve public tasks](redis/eval/check-tasks.json): five as they are, seven with one thing broken | Scripts: the known verdict, and a command that was really run |
+| Evaluation | Agent | Cases | Who judges |
+| --- | --- | --- | --- |
+| [design-review-eval.yml](../.github/workflows/design-review-eval.yml) | [Design review](../.claude/agents/auto-design-review.md) | [Designs](redis/eval/design-tasks/): a real first version with the twelve flaws that its author confirmed, the merged one, and that with five planted | A model without tools matches points to flaws. Scripts count them |
+| [case-check-eval.yml](../.github/workflows/case-check-eval.yml) | [Case checker](redis/case-check.md) | [Twelve public tasks](redis/eval/check-tasks.json): five as they are, seven with one thing broken | Scripts: the known verdict, and a command that was really run |
 
 - [real-cases.yml](../.github/workflows/real-cases.yml) adds at most three
   real designs ([eval_designs.py](engine/eval_designs.py)): the version that
@@ -251,8 +253,8 @@ cases whose answer is known ([eval_critics.py](engine/eval_critics.py)):
   $20. The first command is free:
 
 ```sh
-python3 autoloop/engine/eval_critics.py check
-gh workflow run critic-eval.yml -f agent=case-check -f definition_ref="$CANDIDATE" -f baseline=true
+python3 autoloop/engine/eval_verdicts.py check
+gh workflow run case-check-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true
 ```
 
 **Ordinary pull requests.** When one changes an agent's rules, the review

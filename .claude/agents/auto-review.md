@@ -78,7 +78,7 @@ research turn, run another agent or implement a fix yourself.
   `🛠️ **Implementation agent** · flags on`, and for the evaluations'
   comments, those starting `<!-- improve-evals`, `<!-- edit-eval -->`,
   `<!-- review-eval -->`, `<!-- implementation-eval -->` or
-  `<!-- critic-eval`. When a recheck gives `fix` with `flags` and your step
+  `<!-- verdict-eval`. When a recheck gives `fix` with `flags` and your step
   in `then`, the scorecard came while you reviewed: post your review.
   Untagged posts by the owner or a collaborator (GitHub's
   `author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`) are the

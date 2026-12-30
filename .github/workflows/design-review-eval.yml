@@ -1,0 +1,63 @@
+name: design-review-eval
+run-name: >-
+  design-review-eval${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}
+
+# What is wrong with a design? Scores the design review agent
+# (auto-design-review.md) on designs whose flaws are known, and on a sound
+# one. A model matches its points to the flaws, and scripts count. It runs
+# only for a change to its rules: started by hand, or by the review loop with
+# `pr` and `key`, once for each version of a pull request's change
+# (rule_evals.py). One design read by one version of the rules costs about
+# $13 to $20, so mind `attempts`. verdict-eval.yml does the work.
+
+on:
+  workflow_dispatch:
+    inputs:
+      definition_ref:
+        description: 'The branch or commit with the rules'
+        required: false
+        default: main
+      baseline:
+        description: "Also score main's rules, to compare"
+        type: boolean
+        default: false
+      attempts:
+        description: 'Runs of each design, 1 to 3'
+        required: false
+        default: '1'
+      tasks:
+        description: 'Only these designs, separated by spaces (default: all)'
+        required: false
+        default: ''
+      pr:
+        description: 'Post the scorecard on this pull request'
+        required: false
+        default: ''
+      key:
+        description: "With pr: the version that the review loop asked for (empty for the owner's runs)"
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: design-review-eval
+  cancel-in-progress: false
+
+jobs:
+  design-review:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/verdict-eval.yml
+    # The agents environment's, which only jobs that name it get.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    with:
+      agent: design-review
+      definition_ref: ${{ inputs.definition_ref }}
+      baseline: ${{ inputs.baseline }}
+      attempts: ${{ inputs.attempts }}
+      tasks: ${{ inputs.tasks }}
+      pr: ${{ inputs.pr }}
+      key: ${{ inputs.key }}

@@ -1119,20 +1119,22 @@ Before committing, run the relevant build and tests.
   and the review agent checks the pull request by its rules for cases. Only
   the owner merges it. No automatic merge may take a `cases/` branch or the
   label `self-improve: cases`.
-- `critic-eval.yml` scores the design review agent and the agent that tries
-  to prove new tasks wrong (`case-check.md`) on known cases
-  (`eval_critics.py`), only when their rules change: one design read once
-  costs $13 to $20. Scripts judge the second. For the first, a model
-  without tools only says which point names which flaw. It is asked two
-  known ones for each flaw first, and a review where it gets one wrong does
-  not count.
+- `design-review-eval.yml` scores the design review agent, and
+  `case-check-eval.yml` the agent that tries to prove new tasks wrong
+  (`case-check.md`), on known cases and only when their rules change: one
+  design read once costs $13 to $20. They are two evaluations because they
+  measure two things. Both call `verdict-eval.yml` (`eval_verdicts.py`), so
+  change what they share there. Scripts judge the second. For the first, a
+  model without tools only says which point names which flaw. It is asked
+  two known ones for each flaw first, and a review where it gets one wrong
+  does not count.
   - No agent grades its own work. A flaw is one that the design's author
     confirmed and corrected, or one that was planted, never the design
     review agent's word alone. A design is sound once the owner merged it.
     The checker's cases never go through the checker.
   - Every public task that a wrong case is made from stays right, and each
     case passes the scripts that a new task passes, or it would never reach
-    the checker (`eval_critics.py check`). What the format asks for and the
+    the checker (`eval_verdicts.py check`). What the format asks for and the
     public task lacks goes in the case's `add`.
   - `check` also fails on a design that is called sound once `main` has
     corrected it.
