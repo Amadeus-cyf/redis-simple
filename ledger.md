@@ -791,3 +791,7 @@
 - 2026-12-30 · #296 · LGTM at 3c0fc1b after round 1's points were fixed · 2 of 7 rounds, 0 new points
 - 2026-12-30 · #296 · deleting a path's tests also removed the only tests of two rules that stay (out_of_rounds, by_review_agent's login); both have tests now · should-fix, verified: 68 of 68 mutants the deleted tests caught are still caught
 - 2026-12-30 · #296 · real-cases.yml still names the removed review publisher; agents cannot push workflow files, so the patch waits for the owner · nit, left for the owner
+- 2026-12-30 · #291 · round 2 of 7, LGTM at c1cad3d: all 7 points of round 1 verified, nothing new · 0 must-fix, 0 should-fix, 0 nits
+- 2026-12-30 · #291 · phase Speed measured again at c1cad3d · 29.8 instructions a delivery on the main thread (target 80), 420 to 422 on an I/O thread (560); full socket flat at 205 and 206 on the I/O thread, 679 on the main thread
+- 2026-12-30 · #291 · benchmark run 52650275896 on c1cad3d: pass, 342 rows, no regression · x86_64 collections -10.62%, aof-writes -2.53%, aof-load -0.71%; arm64 collections -7.54%, aof-writes -1.42%, aof-load -0.45%
+- 2026-12-30 · #291 · IoThreadOutputFullSocket's I/O column is only reliable on an idle machine · 625 against 206 instructions a message with four valgrinds at once and 3 rounds; one at a time, 9 rounds take 16 s
