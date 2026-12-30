@@ -814,3 +814,11 @@
 - 2026-12-30 · #298 · a channel's HandleSet does not shrink during a fork: 10.5 µs a ForEach against 11 ns after 9,998 of 10,000 clients leave, until the next one leaves · nit
 - 2026-12-30 · #298 · no test for the shrink in Dict::DeleteEntry or for Subscribers::Remove going back from a set to one client · nit
 - 2026-12-30 · #298 · phase 2 Speed measured again · 260 instructions a delivery (380), 976 a new name (1,350), 133 a drop (215)
+- 2026-12-30 · #302 · No test checks that the callers of verdict-eval.yml pass the model's token: with the secrets block removed, set to inherit, or undeclared, all 36 test files in autoloop/engine pass · should-fix
+- 2026-12-30 · #302 · CLAUDE.md and autoloop/README.md point to eval_case_check.py check for corrected sound designs, which only eval_design_review.py check finds (exit 0 against exit 1) · should-fix
+- 2026-12-30 · #302 · No test holds case-check-eval.yml and design-review-eval.yml to coordinator.PROTECTED: the existing test sees only workflows that run the action themselves · nit
+- 2026-12-30 · #298 · review round 1 answered in 133b210 and fffc8dd, marked ready · delivery 260 instructions (target 380), new name 964 to 1,005 (1,350), drop 132 (215), 82.0 to 97.1 bytes a name (110)
+- 2026-12-30 · #298 · a HandleSet that shrinks under kAvoid at 1/32 full, as Dict does, does not help a channel whose clients leave during a fork: the rebuild moves 16 slots a call and stops halfway · 10,000 clients down to 2: 12.9 µs a walk with it, 10.2 µs without; Subscribers::Compact in Publish: 23.7, 4.1, 1.4, then 0.2 µs a message with 100 left
+- 2026-12-30 · #298 · bytes_per_name varies only on a busy machine, by up to 1.5 MiB at any count; mi_collect does not remove it, smaps_rollup agrees with statm, cause not found · idle: 97.0 at 100,000 names in 30 of 30 runs; beside builds: 9 of 30 over 110, at most 112.8
+- 2026-12-30 · #298 · MIMALLOC_ALLOW_THP=0 gives the same bytes_per_name as a prctl(PR_SET_THP_DISABLE) wrapper · 97.0, 97.1, 96.3 and 82.0 bytes with both
+- 2026-12-30 · #298 · the string-key test of Dict::DeleteEntry misses some counts taken off the wrong table, as its hash seed varies; integer keys deleted in rehash order catch them every time · string test 30/40 and 0/40 for two variants, integer test 40/40 for all four
