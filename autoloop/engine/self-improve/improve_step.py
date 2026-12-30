@@ -184,8 +184,8 @@ GUARDED = "autoloop/engine/coordinator.py"
 # request and brief for the improve agent, compared by every statement
 # that defines or binds them (bindings()).
 GUARDS = ("PROTECTED", "HARD_RULES", "DAILY_AGENT_CAP", "DAILY_FAILURE_CAP",
-          "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "MAX_AUTO",
-          "ALERT_STREAK", "keeps_turn", "capped", "tried_today",
+          "STEP_ATTEMPTS", "STOPS", "DISPATCH_LIMIT", "AGAIN_LIMIT",
+          "MAX_AUTO", "ALERT_STREAK", "keeps_turn", "capped", "tried_today",
           "ahead_of_pace", "paced", "protected_paths", "pull_facts",
           "improve_brief", "TRACK_BRIEFS", "proposals", "nits_brief")
 

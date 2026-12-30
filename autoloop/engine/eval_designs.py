@@ -30,7 +30,7 @@ import subprocess
 from pathlib import Path
 
 import designs as design_files
-import eval_hidden as hidden
+import eval_common as common
 import loop_paths
 
 loop_paths.include(loop_paths.REVIEW)
@@ -99,7 +99,7 @@ def misshapen(task):
 def faults(name, task, folder=TASKS):
     """What is wrong with a case, as text."""
     found = misshapen(task)
-    if "base" not in task or not all(map(hidden.of_main, commits(task))):
+    if "base" not in task or not all(map(common.of_main, commits(task))):
         found.append("its commits are not main's")
     if not found:
         try:
@@ -234,8 +234,8 @@ def real(name, task, folder=TASKS):
 def restored(path, candidate):
     """Puts back what was not the writer's in one case. Returns why it cannot
     count, or ""."""
-    known = hidden.read(candidate / "candidate.json")
-    task = hidden.read(path / "task.json")
+    known = common.read(candidate / "candidate.json")
+    task = common.read(path / "task.json")
     if not known or not isinstance(task, dict):
         return "not a candidate, or no task"
     flaws = task.get("flaws")

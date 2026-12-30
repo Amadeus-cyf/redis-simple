@@ -103,6 +103,8 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   stays on, and a held PR held, when the PR needs a merge while main's CI
   fix is due, which comes first, and when a push to main leaves the step
   to the run it dispatches.
+- On a PR held because its benchmark was no better after one more run (the fix
+  agent had found no slowdown in the change), the label starts another run.
 - The label also stays on after a refused push. The next run with it goes on
   with the same release, so a second refusal counts as a failed attempt.
 - Three consecutive failures or stalls can raise an `auto-research-alert`
@@ -123,14 +125,24 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 - The outcome `refused` means that GitHub no longer took an agent's token
   (it expires after an hour) or its push. The work is in the run's
   `unfinished` artifact, and the next run starts at once. After a second
-  refusal in a row on the same commit, look at the run's transcript: a new
-  token did not help.
+  refusal in a row (on the same commit, for a PR), look at the run's
+  transcript: a new token did not help.
 - The outcome `unfinished` means that the agent ended with `done: false`,
   mostly because its time for pushing was over. Its work is in the same
   artifact, its turn is not over, and the next run starts at once. `stops`
   in the log line counts such runs in a row on the same work. The third is
   `no-progress`: the work may be too large for one step. The label
   `auto-research-retry` starts the count again.
+- **An agent that was cut off** (its time limit, a cancel, a lost runner) has
+  the outcome `failure` or `cancelled`, and the loop starts again by itself
+  after 10 minutes, then after an hour. With `saved` in its log line, the next
+  run goes on from its work: `true` is the artifact, `checkpoint` the copy that
+  a hook pushed every 5 minutes to `refs/checkpoints/<run>/`
+  ([unfinished.py](engine/unfinished.py)). The step "Keep the work that is not
+  pushed" prints how each of those went. Without `saved`, the next run gets
+  the work that the lost one had gone on from (`unfinished`), if any. To stop
+  a loop for good, set `AUTO_RESEARCH_MODE`, since a cancelled run starts
+  again.
 - The week's quota is paced ([model_quota.py](engine/model_quota.py), `pace`):
   20% as the week's window opens, rising evenly to all of it at the
   reset. While the last reading runs ahead of that, every agent waits,
@@ -175,6 +187,7 @@ cover every caller and the agent assignments.
 | --- | --- |
 | [Independent review](https://claude.com/resources/articles/introducing-claude-ship) | The reviewer gets the PR and gate evidence. Research notes stay with the research agent. A separate fixer answers findings. |
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
+| [Checkpoints, and going on from them](https://openai.com/index/the-next-evolution-of-the-agents-sdk/) ([Anthropic's](https://www.anthropic.com/research/multi-agent-research-system)) | A fix, design or research agent's work is copied off the runner every 5 minutes, and the next run goes on from it. A review starts over, and so does the improve agent. |
 | [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The coordinator, which decides, records and tells the owner, runs in jobs of its own without the model. The agents' jobs hold the Claude GitHub App's token, with write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
 | [Model grading beside code grading](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | A model flags a [change to the agents](README.md#evaluating-a-change-to-the-agents) against a rubric. It only reads, a flag needs a quote from the change, and no gate reads the flags. |
@@ -316,8 +329,10 @@ the diff, expected rows and controls where available.
 - **The small set of any other PR** that changes an agent's rules, or the
   model judge's rubric ([rule_evals.py](engine/rule_evals.py)): at most two
   runs of one evaluation for a PR, and three in a day. It waits as above, and
-  the same variable stops it. Rerun the failed jobs of one that a usage limit
-  stopped. The rubric's has none, and the loop starts it again itself.
+  the same variable stops it. One that ended with failed jobs, as after a usage
+  limit, goes on by itself, three tries in all: after five hours at the
+  earliest, and once no run of that evaluation is queued or running. One that
+  you cancelled does not.
 - **The hidden check's tasks** are in a private repository of the owner,
   which holds no code: it calls
   [hidden-check.yml](../.github/workflows/hidden-check.yml) every six
@@ -338,11 +353,11 @@ the diff, expected rows and controls where available.
 - **What undoes that pin:** `@main` in place of a commit, or a `ref` passed in
   the calls. `ref` is only for a trial: it goes before the named commit, and
   with `ref: main` the summary has nothing to list. Pass none otherwise.
-- **A rewrite of those tasks** keeps up to five for each agent: the ones on
-  which a definition that failed the check was wrong at least half more
-  often than main's. The writer makes that many fewer, so a check costs the
-  same. A task that has become like a public one goes all the same. After a
-  leak, start it with `fresh`: then none stays.
+- **A rewrite of those tasks** keeps up to five for each agent, and two for
+  the design review agent: the ones on which a definition that failed the
+  check was wrong at least half more often than main's. The writer makes that
+  many fewer, so a check costs the same. A task that has become like a public
+  one goes all the same. After a leak, start it with `fresh`: then none stays.
 - **Who can read those tasks:** the owner's machine blocks Claude sessions
   from the repository, so only the owner reads its results, in a browser. Do
   not paste them into a session. Leave the repository out of every GitHub
@@ -372,6 +387,22 @@ the diff, expected rows and controls where available.
   `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
   run fails twice is left out. A usage limit counts as no try, and the next
   run waits for its reset.
+- **Hidden designs for the design review agent:** any PR that changes
+  `auto-design-review.md` gets the hidden check, an improve PR or not. Merge
+  it only once the status `hidden-check` is there. Before the first rewrite
+  there are no hidden designs, and none comes.
+- **What those cost:** main's rules read each design twice as soon as such a
+  PR is open and no draft, and the PR's own read it once at its LGTM. The
+  first check after a rewrite costs about $120 to $180, most of it for main's
+  readings, and a later one $40 to $120.
+- **`no result` in that status** (state `error`): the rounds, six for designs
+  and ten for the other agents, are used up. No more are paid for until the
+  rules, the model or the tasks change, or you delete that agent's file with
+  so many `rounds` on the private repository's branch `results`.
+- **A rewrite of the designs** writes up to five, and fewer when some stay. At
+  most two flawed ones and a sound one are kept. When too few hold, the
+  earlier ones stay, a warning says so, and the other agents still get their
+  new tasks.
 - **The hidden check of an improve PR** is off until
   `gh variable set HIDDEN_CHECK --body on --repo Amadeus-cyf/erukv`.
   A private repository of the owner looks every six hours for the comment

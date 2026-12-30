@@ -946,6 +946,13 @@ class MainMovedTest(CiCase):
                 self.assertEqual(self.decide()["do"], do)
             state.assert_called_once_with(mock.ANY, REPOSITORY, 139,
                                           review_step.ROOT, self.sleep)
+        # A stranger's copy of that line leaves nothing to the owner, and
+        # the whole state is not read for it.
+        self.responses[f"{BASE}/issues/139/comments"][0].update(
+            user={"login": "somebody"}, author_association="NONE")
+        with mock.patch.object(review_step, "pr_state") as state:
+            self.assertEqual(self.decide()["do"], "fire")
+        state.assert_not_called()
 
     def test_pull_requests_it_does_not_drive(self):
         self.conflict(141)
@@ -1156,6 +1163,35 @@ class MainTest(ScanCase):
         self.main("decide", str(MAIN_RUN), DRY_RUN="1")
         self.assertEqual((self.output.read(), self.calls), ("", []))
 
+    def test_the_loops_own_runs_are_repeated(self):
+        found = [(298, 5, "why"), (300, 6, "why")]
+        again = [((["gh", "api", "-X", "POST", f"{BASE}/actions/runs/{run}/"
+                    "rerun-failed-jobs", "--silent"],), {"check": True})
+                 for run in (5, 6)]
+        with mock.patch.object(routine_fire, "unrepeated",
+                               return_value=found):
+            status, printed = self.main("repeat", DRY_RUN="1")
+            self.assertEqual((status, self.calls), (0, []))
+            self.assertIn("#298: benchmark run 5: why", printed)
+            self.assertEqual(self.main("repeat")[0], 0)
+            self.assertEqual(self.calls, again)
+            # One that GitHub refuses is told, and holds up no other.
+            refused = subprocess.CalledProcessError(1, "gh")
+            with mock.patch.object(routine_fire, "rerun",
+                                   side_effect=[refused, None]) as rerun:
+                status, printed = self.main("repeat")
+        self.assertEqual(status, 1)
+        self.assertEqual([call.args[1] for call in rerun.call_args_list],
+                         [5, 6])
+        self.assertIn("::error::#298: could not repeat benchmark run 5",
+                      printed)
+        # GitHub's failure is told, and ends no run of the loop.
+        with mock.patch.object(routine_fire, "unrepeated",
+                               side_effect=routine_fire.RestError("502")):
+            status, printed = self.main("repeat")
+        self.assertEqual(status, 1)
+        self.assertIn("::error::Could not decide for the loop's own", printed)
+
     def test_no_wait_without_the_secrets(self):
         pull = self.pull(141, "feature")
         run = self.run_on(pull, self.jobs(OPENBSD_RUN), attempt=2,
@@ -1275,6 +1311,25 @@ class PostFilterTest(unittest.TestCase):
             self.assertRegex(name, review_step.REVIEWER_TAG)
             self.assertIn("!startsWith(github.event.review.body, "
                           f"'{name} · LGTM') &&", text)
+
+
+class RecordTest(unittest.TestCase):
+    def test_record_repeats_its_own_runs_jobs(self):
+        path = os.path.join(os.path.dirname(WORKFLOW), "automation.yml")
+        with open(path) as file:
+            record = file.read().split("\n  record:\n")[1]
+        step = record.split("- name: Repeat the jobs that the loop's own "
+                            "benchmark runs lack\n")[1].split(
+                                "\n      - ")[0]
+        for part in ("inputs.loop == 'review'", "inputs.mode == 'live'",
+                     "github.ref == 'refs/heads/main'",
+                     "continue-on-error: true",
+                     "GH_TOKEN: ${{ github.token }}",
+                     "review-fix/routine_fire.py repeat"):
+            self.assertIn(part, step)
+        # A new run that this step's run starts is known by then.
+        self.assertLess(record.index("- name: Start the benchmark run"),
+                        record.index(step))
 
 
 class WorkflowTest(unittest.TestCase):

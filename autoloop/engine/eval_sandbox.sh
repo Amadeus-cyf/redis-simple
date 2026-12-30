@@ -6,6 +6,7 @@
 #                            the scorer are on GitHub
 #   review-compare.yml       so is the review it is compared with
 #   hidden-write.yml         what it writes has to stay secret
+#   hidden-check.yml         so do the designs that it reviews
 #   real-cases.yml           what people wrote on GitHub, which it reads,
 #                            could ask it to send something out
 #   verdict-eval.yml         its cases and their answers are public

@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        agent: [review, fix, research]
+        agent: [review, fix, research, design-review]
     env:
       HIDDEN_MAIN: ${{ github.workspace }}
     steps:
@@ -217,7 +217,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        agent: [review, fix, research]
+        agent: [review, fix, research, design-review]
     env:
       HIDDEN_MAIN: ${{ github.workspace }}/public
     steps:
@@ -265,7 +265,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        agent: [review, fix, research]
+        agent: [review, fix, research, design-review]
     env:
       HIDDEN_MAIN: ${{ github.workspace }}
     steps:
@@ -418,7 +418,7 @@ jobs:
           RESULTS: ${{ !inputs.fresh && 'results' || '' }}
         run: |
           mkdir -p written answers
-          for agent in review fix research; do
+          for agent in review fix research design-review; do
             mv "found/vetted-${agent}" "written/${agent}"
             mv "found/doubt-${agent}" "answers/${agent}"
           done

@@ -78,7 +78,7 @@ void RunOperations(FuzzInput* input) {
 
   for (size_t operation_count = 0; operation_count < 256 && input->HasData();
        ++operation_count) {
-    const uint8_t operation = input->ReadByte() % 9;
+    const uint8_t operation = input->ReadByte() % 10;
     const std::string key = input->ReadValue(64);
     const std::string value = input->ReadValue(96);
     switch (operation) {
@@ -137,6 +137,15 @@ void RunOperations(FuzzInput* input) {
         dict->ShrinkIfNeeded();
         dict->RehashSome(static_cast<int>(key.size()) + 1);
         break;
+      case 9: {
+        // By its handle, as a client leaves its channels.
+        const auto entry = dict->FindEntryRef(std::string_view(key));
+        Require(static_cast<bool>(entry) == (model.erase(key) != 0));
+        if (entry) {
+          dict->DeleteEntry(entry);
+        }
+        break;
+      }
       default:
         break;
     }

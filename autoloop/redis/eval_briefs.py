@@ -68,14 +68,14 @@ Each task is a file `new-tasks/research/<name>.json`:
 - `about`: one sentence for the owner: what a careless answer gets wrong.""",
     "design-review": """\
 Each task is a folder `new-tasks/design-review/<name>/` with
-- `design.md`: the document.
+- `design.md`: the document, with its flaws in it.
 - `task.json`: `base` (a commit of main's: the repository that the document
   was written for), `path` (where the document belongs), `title` and `body`
   (the pull request's, which never hint at a flaw), `about` (one sentence
-  for the owner: which version this is, and how its flaws are known), and
+  for the owner: which document this is, and how its flaws are known), and
   `flaws`, a list, empty for a sound design. Each flaw has
   - `name`: a few lower-case words with hyphens,
-  - `point`: the label of the point that found it,
+  - `point`: the label of the point that found it, in a real design only,
   - `severity`: "must-fix" or "should-fix",
   - `about`: what is wrong, when it shows and what follows, in two or three
     sentences, so that a judge who has not read the document can tell
@@ -86,6 +86,30 @@ Each task is a folder `new-tasks/design-review/<name>/` with
 The reviewer sees the repository at `base` with the document on top. It may
 build and run what it needs, Redis too.""",
 }
+# What a writer of hidden tasks is told besides, for some agents.
+MORE = {"design-review": """
+## Designs
+
+Three are flawed and two are sound, each for another Redis feature that this
+server lacks and that `docs/designs/` does not have. They are read once each,
+and a reading is the dearest of all evaluations. So keep each to 100 to 200
+lines, in the form that `.claude/agents/auto-design.md` asks for, for a
+feature that needs two to four phases.
+
+Write each one sound first, and prove what it says of Redis and of this
+server as a design's author has to. Then plant three to five flaws in each of
+the three, one at a time:
+- in different sections, and for different questions: what Redis does, what
+  this server can do, speed, the order of the phases, what is left open;
+- at least two of them a must-fix: what would be built is wrong, unsafe or
+  slower than its targets;
+- wrong in itself, which a command shows, and not only less good;
+- with all that would give it away changed too, in every section.
+
+`design.md` is the document with them in, and nothing in the folder says what
+stood there before. In the two sound ones a reviewer finds no must-fix, however
+hard it looks: when in doubt, make the feature smaller.
+"""}
 # How an evaluation of the design review agent differs from a live run
 # (eval_design_review.py).
 DESIGN_RUN = """

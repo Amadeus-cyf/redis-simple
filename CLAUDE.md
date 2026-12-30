@@ -271,6 +271,12 @@ Guidance for AI coding agents working in this repository.
   The I/O thread writes to clients through its `OutputList`, at most 128 or
   4 MiB an iteration, and never tries a socket that has a write callback:
   the last write filled it.
+- `PubSub` (`server/pubsub.h`) alone adds to and removes from a channel's
+  `Subscribers` and a client's `PushState::channels`, which mirror each other.
+  A client leaves through `PubSub::RemoveClient` before it is freed. Publishing
+  never removes a client: one over its limit, or about to close, is marked and
+  still counted, as in Redis. Encode a message once for each protocol version
+  (`MessageFrames`), not for each client.
 - Commands reach server-wide state (the database, the AOF, the password, the
   I/O threads) through `Client::Server()`, the `ServerContext` the server
   owns. Add server-wide state there, not to `Client`.
@@ -820,7 +826,9 @@ Before committing, run the relevant build and tests.
   the loop again. It never calls Claude. No run passes work on in a message,
   which red CI or a replaced run would lose: research and self-improve find
   what they owe on every wake (`owed.py`). A usage limit leaves the agent's
-  job green; any other failure must still fail it.
+  job green; any other failure must still fail it. After such a failure the
+  same wait starts the loop again, 10 minutes later and then an hour
+  (`coordinator.RETRY_AFTER`), within the limits on tries.
 - A fix, design or research agent (`unfinished.AGENTS`) that stops before
   it is done loses no work. The job keeps what it had not pushed, committed
   or not, and a record of what it ran, as the artifact `unfinished`. The
@@ -828,6 +836,18 @@ Before committing, run the relevant build and tests.
   (`coordinator.unfinished`), unless a review ran since or its pull request
   is open. When that fails, it starts over. The review agents always start
   over: a review judges the change as it is now. So does the improve agent.
+- An agent that is cut off loses at most the minutes since its last
+  checkpoint. Its step has a shorter time limit than its job, so that the
+  job still keeps the work, with Claude Code's own log as the record. On a
+  lost runner nothing runs afterwards, so a hook pushes the same work every
+  5 minutes while the agent goes on, to `refs/checkpoints/<run>/`, which is
+  no branch and starts no workflow. Record finds it there (`saved` is
+  `checkpoint` in the log line) and deletes those that no run needs. The
+  hook needs the agent's token, so nothing is pushed after its hour. Anyone
+  can read a checkpoint, so its record hides credentials
+  (`unfinished.without_credentials`). A run that was lost before it saved
+  anything counts in `stops` too, and the next one gets the work that it
+  had gone on from.
 - Such a run keeps its turn: the next research turn has the same focus,
   phase or design. When the agent said so itself (`done: false`, outcome
   `unfinished`), the next run starts at once and the day's failures do not
@@ -839,10 +859,10 @@ Before committing, run the relevant build and tests.
   push and post within 50 minutes (`TOKEN_RULE`). When GitHub refuses the
   token or the push of an agent whose work is saved (outcome `refused`), the
   next run starts at once, ahead of the week's pace and of the steps that
-  wait for it, and it is no failed attempt. Every further one in a row on
-  the same commit is, also under the `auto-research-retry` label, which a
-  refusal leaves on (`since_retry`). The priority ends once another agent
-  has worked on the pull request.
+  wait for it, and it is no failed attempt. Every further one in a row is
+  (on the same commit, for a pull request), also under the
+  `auto-research-retry` label, which a refusal leaves on (`since_retry`).
+  The priority ends once another agent has worked on the pull request.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
   limit, except on a pull request the owner released (`retry`), for a
@@ -876,11 +896,12 @@ Before committing, run the relevant build and tests.
   `auto-design-review.md` reviews it, and the owner sees it only once they
   agree. Its `Performance` section and each phase's `Speed` hold measured
   costs and targets against Redis. It gets three rounds at any length
-  (`designs.ROUNDS`), one more when the final check leaves only one or two
+  (`designs.ROUNDS`), one more when the final check leaves at most two
   must-fix points (`EXTRA_POINTS`), and is closed when they end without an
-  LGTM. Merging it approves all of its phases, and `auto-research.md` then
-  builds one a pull request (`designs.py`), without another request and
-  before the loop's own ideas. CI fails one that changes the approved list of
+  LGTM, unless the owner comments: each comment gives one more final check
+  (`review_step.owner_goes_on`). Merging it approves all of its phases, and
+  `auto-research.md` then builds one a pull request (`designs.py`), without
+  another request and before the loop's own ideas. CI fails one that changes the approved list of
   phases, `Needs`, `Speed` or `## Performance` (`designs.kept`).
   `merge_phase.py` merges one at its LGTM with every check passed, then
   starts `main`'s CI, and nothing else merges without the owner. It leaves to
@@ -1065,7 +1086,14 @@ Before committing, run the relevant build and tests.
     the commit status `hidden-check` by the owner's account, one verdict
     for each agent and no counts. "fail" counts as worse, and after 72
     hours without an answer a comment tells the owner. A pull request that
-    only switches the model has none. Raise `eval_hidden.GRADING` when an
+    only switches the model has none. The improve agent may not change the
+    design review agent's rules, so for that agent the check runs on every
+    pull request that does (`ANY_PULL`): once there are hidden designs, merge
+    none without its answer. One design read costs $13 to $20, so there are
+    at most three, read twice by main's rules, as soon as the pull request is
+    open and no draft, and once by the change's, at its LGTM. Each of their
+    flaws counts (`SIZES`). The status `error` with "no result" means that the
+    rounds are used up, not that they run. Raise `eval_hidden.GRADING` when an
     answer starts to be graded differently. The scripts that read those
     tasks come from the commit that the private repository names
     (`job.workflow_sha` in `hidden-check.yml` and `hidden-write.yml`), so a
@@ -1323,8 +1351,11 @@ Before committing, run the relevant build and tests.
   whole interval (never the widened one) beyond it, and otherwise, unless
   its workload's server CPU corroborates a throughput or latency row
   (`scripts/measure/README.md`, step 6), leaves the verdict `unclear`, which
-  fails, and `next_step.py` dispatches a full run. The verdict's "Guarantee"
-  lines state each platform's tolerances.
+  fails, and `next_step.py` dispatches a full run. After a `regression`, or
+  an `unclear` that this run gave too, in whose change the fix agent shows no
+  slowdown, it dispatches one more, and a verdict that is no better is then
+  the owner's. The verdict's "Guarantee" lines state each platform's
+  tolerances.
   `scripts/measure/judge_benchmark.py` applies those rules to every metric
   the workflow measures (instructions, server CPU, throughput, p50 and p99
   latency, bytes per key, and memory; throughput is better when it grows,

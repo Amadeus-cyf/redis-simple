@@ -1,7 +1,7 @@
 name: resume
 
-# Starts a loop again once Claude's quota is back (restart.py). The run of a
-# loop that a usage limit or the week's pace makes wait starts this one: the
+# Starts a loop again once Claude's quota is back, or a while after a failed
+# run (restart.py). The run of a loop that has to wait starts this one: the
 # loop's own schedule is hourly, but GitHub skips most of those hours. It
 # calls no model and holds no secret. It sleeps on the runner, so it lasts
 # at most six hours, as any job: when the quota is still away then, the
@@ -15,7 +15,7 @@ on:
         options: [review, research, self-improve]
         default: review
       until:
-        description: 'When the quota is back, in Unix seconds'
+        description: 'When to start it, in Unix seconds'
         required: true
         type: string
       at:
@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   wait:
-    name: Wait for the quota
+    name: Wait
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 350

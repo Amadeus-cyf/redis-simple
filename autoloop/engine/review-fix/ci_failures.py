@@ -86,6 +86,16 @@ OPT_IN_LABEL = "auto-loop"
 FIX_CI_PREFIX = "auto/fix-ci-"
 FIX_FLAKE_PREFIX = "auto/fix-flake-"
 CI_FIX_POST = "🛠️ **Implementation agent** · CI fix:"
+# The account the agents post from in GitHub Actions: claude-code-action
+# posts as the Claude GitHub App. Its tagged posts are the agents'; any other
+# bot's post, and an untagged one of its, is a bot's.
+AGENT_BOT = "claude[bot]"
+# Who may speak for the owner on this public repository: GitHub's
+# author_association of the post. Anyone else's post, tagged or not, is a
+# stranger's: neither the owner's nor an agent's, so it cannot start a
+# step, answer a review, or forge one. A post without the field (recorded
+# test data; GitHub's API always sends it) is read as before.
+TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # benchmark.yml's Report job ends with this step, which fails on a verdict
 # against the change. Runs from before 2026-12-04, and reruns of them, carry
 # its old name, which failed on incomplete too.
@@ -104,6 +114,7 @@ RERUN_GRACE_MINUTES = 20
 QUIET_MINUTES = 30
 MAX_ATTEMPTS = 4  # rerun_unacquired_jobs.sh reruns before this attempt
 MAX_CI_FIXES = 2
+JOB_TOKEN = "github-actions[bot]"  # who a job's own token acts as
 FLAKE_DAYS = 7
 FLAKE_CHECKS = 3  # flake candidates whose head commit's comments are read
 FAILED_RUN = {"failure", "timed_out", "startup_failure"}
@@ -286,10 +297,24 @@ def run_facts(run):
             "pending": run.get("status") != "completed"}
 
 
+def agents_post(comment, starts):
+    """Whether a comment starts so and comes from an agent (AGENT_BOT) or
+    the owner's side, whose sessions post as the agents do. Anyone can copy
+    an agent's first line, so a stranger's, or another bot's, says
+    nothing."""
+    if not (comment.get("body") or "").lstrip().startswith(starts):
+        return False
+    login = (comment.get("user") or {}).get("login") or ""
+    if login.endswith("[bot]"):
+        return login == AGENT_BOT
+    association = comment.get("author_association")
+    return association is None or association in TRUSTED
+
+
 def fix_posts(comments):
     """When the fix agent posted CI_FIX_POST."""
     return sorted(c["created_at"] for c in comments
-                  if (c.get("body") or "").lstrip().startswith(CI_FIX_POST))
+                  if agents_post(c, CI_FIX_POST))
 
 
 class Scan:
@@ -559,16 +584,33 @@ def rerun_coming(target, now):
     return None
 
 
+def started_by_the_loop(run):
+    """Whether the loop dispatched this run with its job's own token. GitHub
+    starts no workflow for what that token does, the end of such a run
+    included, so rerun.yml never hears of it. That holds for each attempt,
+    whoever starts it: a run keeps its actor."""
+    return (run.get("event") == "workflow_dispatch" and
+            (run.get("actor") or {}).get("login") == JOB_TOKEN)
+
+
 def repeat_coming(rest, repository, run, now=None):
     """Why a finished benchmark run whose verdict is incomplete is about to
     be run again, or None. A job that no runner took leaves the verdict
     incomplete. A whole new benchmark would then stop the repeat of that one
     job, since both are for one pull request and the newer run wins. Its
     answer has to be that of rerun_unacquired_jobs.sh and routine_fire.py,
-    which do the rerun, or the gate waits for a repeat that does not come."""
+    which do the rerun, or the gate waits for a repeat that does not come.
+
+    A run that the loop started is repeated by the loop's own next run
+    (routine_fire.py repeat), however late that comes. Main may have moved
+    on by then: the pull request is what was measured, and the caller looks
+    only at the run that the benchmark comment names for its head."""
     now = now or utc_now()
     base = f"repos/{repository}"
     target = run_facts(run)
+    ours = started_by_the_loop(run)
+    if ours:
+        now = parse_time(target["finished"])
     if minutes_since(target["finished"], now) >= RERUN_GRACE_MINUTES:
         return None
     jobs = rest.get_all(f"{base}/actions/runs/{run['id']}/"
@@ -579,6 +621,8 @@ def repeat_coming(rest, repository, run, now=None):
             failure["kind"] == "verdict" for failure in failed):
         return None
     coming = rerun_coming({**target, "failed": failed}, now)
+    if coming and ours:
+        return "the review loop repeats the failed jobs of the run it started"
     return coming if coming and head_is_current(rest, base, run) else None
 
 

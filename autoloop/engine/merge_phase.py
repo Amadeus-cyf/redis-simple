@@ -15,6 +15,9 @@ the head has passed. All else stays the owner's:
 - a phase with a point that the reviewer left for the owner, or with a post
   of the owner's that came after the LGTM or was answered only after it: an
   answer without a new review does not take the owner's word back;
+- a phase whose head keeps a failed check, also when a later benchmark run
+  gave it a `pass`: that run belongs to main's commit, so the first one's
+  failed Report job stays on the head;
 - a draft, and every phase while the variable AUTO_MERGE_PHASES is `off`.
 
 It runs in the Record job, which no agent's output reaches as code, with that
