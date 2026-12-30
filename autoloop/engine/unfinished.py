@@ -78,7 +78,10 @@ def git(folder, *arguments, index=None, given=None):
         env["GIT_INDEX_FILE"] = str(index)
     return subprocess.run(
         ["git", "-C", str(folder), "-c", "core.hooksPath=/dev/null",
-         "-c", "commit.gpgsign=false", *arguments], env=env, check=True,
+         "-c", "commit.gpgsign=false",
+         # The agent's action has git refuse a bare repository, as
+         # names_of() makes one, while the agent works.
+         "-c", "safe.bareRepository=all", *arguments], env=env, check=True,
         capture_output=True, text=True, input=given).stdout.strip("\n")
 
 
@@ -235,11 +238,40 @@ def cut(text, first, last=0):
             f"{text[-last:] if last else ''}")
 
 
+# What a credential looks like (GitHub's, Anthropic's, and the runner's own,
+# a JWT), and the variables that hold one. A short value is a setting.
+CREDENTIAL = (r"gh[oprsu]_[\w.-]{30,}|github_pat_\w{30,}|"
+              r"sk-ant-[\w-]{20,}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+")
+HOLDS_ONE = re.compile(r"TOKEN|SECRET|PASSWORD|KEY$")
+SETTING = 15                # characters
+
+
+def without_credentials(said):
+    """What an event holds, without the credentials in it: anyone can read
+    a checkpoint, and one that the agent printed may still work."""
+    held = sorted((value for name, value in os.environ.items()
+                   if HOLDS_ONE.search(name) and len(value) > SETTING),
+                  key=len, reverse=True)
+    pattern = re.compile("|".join([*map(re.escape, held), CREDENTIAL]))
+
+    def hide(part):
+        if isinstance(part, str):
+            return pattern.sub("[a credential]", part)
+        if isinstance(part, list):
+            return [hide(one) for one in part]
+        if isinstance(part, dict):
+            return {key: hide(value) for key, value in part.items()}
+        return part
+    return hide(said)
+
+
 def record(events):
     """A transcript as text: what the agent said, ran and saw. What it only
-    read is left out, since the next one can read it again."""
+    read is left out, since the next one can read it again, and so are
+    credentials, before a cut can leave half of one."""
     lines, asked = [], {}
-    for event in events if isinstance(events, list) else []:
+    for event in without_credentials(events) if isinstance(
+            events, list) else []:
         if (not isinstance(event, dict) or event.get("parent_tool_use_id") or
                 event.get("isSidechain")):
             continue            # a subagent's own: its answer comes below
@@ -417,6 +449,8 @@ def checkpoint(arguments):
         if not due:
             return                      # the agent has only begun
         try:
+            # A hook runs in the agent's folder, which may be a submodule's.
+            os.chdir(os.environ.get("GITHUB_WORKSPACE") or ".")
             with tempfile.TemporaryDirectory() as folder:
                 into = Path(folder) / "unfinished"
                 if Path(arguments.source).is_dir():

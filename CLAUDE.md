@@ -837,7 +837,11 @@ Before committing, run the relevant build and tests.
   5 minutes while the agent goes on, to `refs/checkpoints/<run>/`, which is
   no branch and starts no workflow. Record finds it there (`saved` is
   `checkpoint` in the log line) and deletes those that no run needs. The
-  hook needs the agent's token, so nothing is pushed after its hour.
+  hook needs the agent's token, so nothing is pushed after its hour. Anyone
+  can read a checkpoint, so its record hides credentials
+  (`unfinished.without_credentials`). A run that was lost before it saved
+  anything counts in `stops` too, and the next one gets the work that it
+  had gone on from.
 - Such a run keeps its turn: the next research turn has the same focus,
   phase or design. When the agent said so itself (`done: false`, outcome
   `unfinished`), the next run starts at once and the day's failures do not

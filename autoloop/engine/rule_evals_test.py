@@ -40,12 +40,16 @@ def pull(number, branch="feature", draft=False):
             "labels": [{"name": "auto-loop"}]}
 
 
+def at(**ago):
+    return (NOW - datetime.timedelta(**ago)).isoformat().replace(
+        "+00:00", "Z")
+
+
 def run(number, *of, status="completed", days=0, name="review-eval"):
     return {"display_title": f"{name} #{number} {rule_evals.version(*of)} on "
             "the live model", "event": "workflow_dispatch",
             "head_branch": "main", "status": status, "created_at":
-            (NOW - datetime.timedelta(days=days)).isoformat().replace(
-                "+00:00", "Z")}
+            at(days=days), "updated_at": at(days=days, hours=5)}
 
 
 class ChooseTest(unittest.TestCase):
@@ -89,6 +93,38 @@ class ChooseTest(unittest.TestCase):
             if again:
                 self.assertEqual((choice["pr"], choice["start"]), (7, []))
                 self.assertIn("run 5 for #7 run again", why)
+
+    def test_a_failed_run_waits_for_its_turn(self):
+        rules = file(REVIEW)
+        mine = dict(run(7, rules), id=5, conclusion="failure")
+        for found, said in (
+                # A newer run would cancel the one that waits.
+                ([mine, run(8, rules, status="queued")],
+                 "review-eval.yml is busy"),
+                ([run(9, rules, status="in_progress", days=1), mine],
+                 "review-eval.yml is busy"),
+                # The limit that stopped it may last that long.
+                ([dict(mine, updated_at=at(hours=4, minutes=59))],
+                 "review-eval.yml's run 5 for #7 failed less than 5 hours "
+                 "ago"),
+                # GitHub refuses it from then on.
+                ([dict(mine, created_at=at(days=30))],
+                 "no rules that no small set has run on")):
+            self.assertEqual(self.choose([rules], review=found), (None, said))
+        self.assertEqual(self.choose([rules], review=[dict(
+            mine, created_at=at(days=29))])[0]["again"], 5)
+        # Another evaluation's run does not hold it, and it holds none.
+        files = [file(FIX), rules]
+        busy = [run(8, file(FIX), status="queued", name="edit-eval")]
+        self.assertEqual(self.choose(files, edit=busy, review=[mine])[0][
+            "again"], 5)
+        choice, _ = self.choose(files, review=[dict(
+            mine, updated_at=at(hours=1))])
+        self.assertEqual(choice["start"][0]["workflow"], "edit-eval.yml")
+        choice, _ = self.choose([rules, file(DESIGN)], review=[dict(
+            mine, updated_at=at(hours=1))])
+        self.assertEqual(choice["start"][0]["workflow"],
+                         "design-review-eval.yml")
 
     def test_what_starts_nothing(self):
         rules = file(REVIEW)

@@ -54,7 +54,8 @@ DENIED = {"type": "system", "subtype": "permission_denied",
 
 
 class SavedTest(unittest.TestCase):
-    """Each run has a clone of its own, as each runner has."""
+    """Each run has a clone of its own, as each runner has, and git the
+    setting that the agent's action gives it while the agent works."""
     REF = "refs/checkpoints/77/unfinished"
 
     def setUp(self):
@@ -63,6 +64,12 @@ class SavedTest(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         self.root = Path(folder.name).resolve()
         self.origin = self.root / "origin"
+        config = self.root / "gitconfig"
+        config.write_text("[safe]\n\tbareRepository = explicit\n")
+        action = unittest.mock.patch.dict(os.environ,
+                                          GIT_CONFIG_GLOBAL=str(config))
+        action.start()
+        self.addCleanup(action.stop)
         git(self.root, "init", "--quiet", str(self.origin))
         commit(self.origin, "Main", a="1\n", b="1\n", **{".gitignore":
                                                          "build/\n"})
@@ -79,6 +86,7 @@ class SavedTest(unittest.TestCase):
         clone = self.root / f"clone-{self.runs}"
         git(self.root, "clone", "--quiet", str(self.origin), str(clone))
         os.chdir(clone)
+        os.environ["GITHUB_WORKSPACE"] = str(clone)     # setUp puts it back
         return clone
 
     def plan(self, **more):
@@ -398,6 +406,31 @@ class SavedTest(unittest.TestCase):
             self.assertEqual(git(clone, "log", "-1", "--format=%s",
                                  f"unfinished/{number}"), subject)
 
+    def test_a_checkpoint_is_of_the_checkout_wherever_the_agent_is(self):
+        clone = self.runner()
+        self.session({})
+        self.checkpoint()
+        commit(clone, "One", a="2\n")
+        other = self.root / "third_party"
+        git(self.root, "init", "--quiet", str(other))
+        os.chdir(other)
+        self.assertEqual(self.checkpoint(), "checkpoint: kept\n")
+        clone = self.runner()
+        self.restore("from the ref")
+        self.assertEqual(git(clone, "log", "-1", "--format=%s",
+                             "unfinished/1"), "One")
+
+    def test_a_checkpoint_shows_no_credential(self):
+        token = "ghs_" + "a1B2" * 9
+        self.runner()
+        self.session(*call("1", "Bash", {"command": "env"},
+                           f"GH_TOKEN={token}"))
+        self.checkpoint()
+        self.checkpoint()
+        text = git(self.origin, "show", f"{self.REF}:1.md")
+        self.assertIn("> GH_TOKEN=[a credential]", text)
+        self.assertNotIn(token, text)
+
     def test_a_checkpoint_that_fails_only_says_so(self):
         clone = self.runner()
         self.session({})
@@ -493,6 +526,42 @@ class SavedTest(unittest.TestCase):
             self.assertNotIn(part, text)
         self.assertLess(len(text), 5000)
         self.assertEqual(unfinished.record(None), "")
+
+
+    def test_the_record_has_no_credential(self):
+        classic, app, pat, claude, runners, plain = (
+            "ghp_" + "a1B2" * 9, "ghs_12_eyJh.eyJi-" + "x_Y-" * 9,
+            "github_pat_" + "a1_B" * 20, "sk-ant-oat01-" + "a_B-" * 9,
+            "eyJhbGci.eyJzdWIi.c2ln-_x", "correct horse battery")
+        held = {"GH_TOKEN": classic, "ACTIONS_RUNTIME_TOKEN": runners,
+                "MY_PASSWORD": plain, "MY_TOKENS": "32000",
+                "MY_FOLDER": "/a/long/enough/folder"}
+        shown = " | ".join((classic, app, pat, claude, runners))
+        with unittest.mock.patch.dict(os.environ, held):
+            text = unfinished.record([
+                {"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": f"It is {plain}."}]}},
+                *call("1", "Bash", {"command": f"use {classic}"},
+                      [{"type": "text", "text": shown}]),
+                *call("2", "Write", {"file_path": "/x", "content": claude},
+                      ""),
+                *call("3", "Edit", {"new_string": f"\n{app}"}, ""),
+                # Half of one that a cut leaves could still be completed.
+                *call("4", "Bash", {"command": "cat"}, "-" * 1480 +
+                      classic + "-" * 1600),
+                *call("5", "Bash", {"command": "ls"},
+                      "/a/long/enough/folder 32000 ghs_short sk-ant-x")])
+        for secret in (classic, app, pat, claude, runners, plain):
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret[:20], text)
+        self.assertIn("It is [a credential].", text)
+        self.assertIn("$ use [a credential]", text)
+        self.assertIn("> " + " | ".join(["[a credential]"] * 5), text)
+        self.assertIn("/a/long/enough/folder 32000 ghs_short sk-ant-x", text)
+        # What it looks like is enough, as in the job's own `save`.
+        self.assertEqual(unfinished.without_credentials([
+            {"a": shown, "b": 1, "c": None}]), [{
+                "a": " | ".join(["[a credential]"] * 5), "b": 1, "c": None}])
 
 
 class RefusedTest(unittest.TestCase):

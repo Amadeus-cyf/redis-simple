@@ -137,8 +137,10 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   run goes on from its work: `true` is the artifact, `checkpoint` the copy that
   a hook pushed every 5 minutes to `refs/checkpoints/<run>/`
   ([unfinished.py](engine/unfinished.py)). The step "Keep the work that is not
-  pushed" prints how each of those went. To stop a loop for good, set
-  `AUTO_RESEARCH_MODE`, since a cancelled run starts again.
+  pushed" prints how each of those went. Without `saved`, the next run gets
+  the work that the lost one had gone on from (`unfinished`), if any. To stop
+  a loop for good, set `AUTO_RESEARCH_MODE`, since a cancelled run starts
+  again.
 - The week's quota is paced ([model_quota.py](engine/model_quota.py), `pace`):
   20% as the week's window opens, rising evenly to all of it at the
   reset. While the last reading runs ahead of that, every agent waits,
@@ -326,7 +328,9 @@ the diff, expected rows and controls where available.
   model judge's rubric ([rule_evals.py](engine/rule_evals.py)): at most two
   runs of one evaluation for a PR, and three in a day. It waits as above, and
   the same variable stops it. One that ended with failed jobs, as after a usage
-  limit, goes on by itself, three tries in all. One that you cancelled does not.
+  limit, goes on by itself, three tries in all: after five hours at the
+  earliest, and once no run of that evaluation is queued or running. One that
+  you cancelled does not.
 - **The hidden check's tasks** are in a private repository of the owner,
   which holds no code: it calls
   [hidden-check.yml](../.github/workflows/hidden-check.yml) every six
