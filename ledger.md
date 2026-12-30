@@ -786,3 +786,5 @@
 - 2026-12-30 · #295 · nits.py's POINTER can drop a nit that has no thread when an inline nit is open, for example a text with "(inline requests)" or a 1.3: label for a nit only a body listed · nit, 0 cases in 214 merged pull requests
 - 2026-12-30 · #296 · deleting review_publish_test.py removes the only test that "not ready: the owner decides" is not out of rounds (review_step.py:367); seeded mistake caught on main, not on the head · should-fix
 - 2026-12-30 · #296 · three leftover mentions of the removed review publisher (CLAUDE.md:774, review-fix/README.md:13, real-cases.yml:379) · nit
+- 2026-12-30 · #296 · review round 1 answered: the deleted read-only review tests were the only cover for two review_step.py rules that stay (out_of_rounds, and claude[bot]'s reviews counted by login); both have tests now · 102 conditions broken, deleted tests caught 38, kept tests missed 2 before and 0 after
+- 2026-12-30 · #296 · nit in real-cases.yml left to the owner as a patch, since the Claude app has no workflows permission · 2 lines
