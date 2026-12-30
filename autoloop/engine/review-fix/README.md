@@ -10,7 +10,7 @@ research. Only the owner merges, except for
 
 | Agent | Steps | Responsibilities |
 | --- | --- | --- |
-| [auto-review](../../../.claude/agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and return findings to the publisher. Leave code changes to the fixer. |
+| [auto-review](../../../.claude/agents/auto-review.md) | `review`, `final-check` | Inspect the change independently and post the findings. Leave code changes to the fixer. |
 | [auto-fix](../../../.claude/agents/auto-fix.md) | `fix`, `ready`, `close`, `fix-ci`, `fix-flake`, `fix-nits` | Answer findings, repair CI, resolve conflicts, handle benchmark results and update PR state. |
 | [auto-design-review](../../../.claude/agents/auto-design-review.md) | `review`, `final-check` on a [design](../auto-research/README.md#large-features) | Check the design with independent reviewers, for speed too, look for a clearly better way, and name what is unclear or not settled. |
 | [auto-design](../../../.claude/agents/auto-design.md) | `fix`, `ready`, `close` on a design | Answer its reviews, or close it without agreement. |

@@ -771,7 +771,7 @@ Before committing, run the relevant build and tests.
   it. `auto-review-fix.yml` handles reviews, repairs and retries. Its
   `AUTO_REVIEW_MODE` defaults to `AUTO_RESEARCH_MODE`, which the other two
   follow. All three call `automation.yml` and share one quota and writer.
-  Restrict the planners and the publisher to the caller's loop. The end of
+  Restrict the planners to the caller's loop. The end of
   a run that a workflow's own token started wakes no workflow, so its last
   job, `wake`, starts the loops (`ci.yml` and the evaluations;
   `restart.py`). Test the rules in code,
