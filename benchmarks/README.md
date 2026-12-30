@@ -1,8 +1,7 @@
 # Benchmarks
 
 Benchmarks use Google Benchmark and build into one `erukv_benchmarks`
-executable. A program of its own
-[compares pub/sub with Redis](#pubsub-against-redis). Build it with the release preset, since debug timings are not
+executable. Build it with the release preset, since debug timings are not
 representative:
 
 ```sh
@@ -10,6 +9,8 @@ cmake --preset release
 cmake --build --preset release --target erukv_benchmarks
 ./build/release/erukv_benchmarks
 ```
+
+A program of its own [compares pub/sub with Redis](#pubsub-against-redis).
 
 Run one group with `--benchmark_filter`, for example
 `--benchmark_filter=ListIndex`. The groups cover:

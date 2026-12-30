@@ -1352,8 +1352,9 @@ Before committing, run the relevant build and tests.
 - Compare pub/sub with Redis through `benchmarks/compare_pubsub.py`, which
   runs `erukv_pubsub_load` against both servers and judges the rows by the
   targets of `docs/designs/pub-sub.md`. The load program numbers its messages
-  and fails when a subscriber misses one: keep that check in every case added
-  to it, with a scenario in `integration/pubsub_load_test.cpp`.
+  and fails when a subscriber misses one, or when a `PUBLISH` counts the wrong
+  number of clients: keep both checks in every case added to it that
+  publishes, each with a scenario in `integration/pubsub_load_test.cpp`.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

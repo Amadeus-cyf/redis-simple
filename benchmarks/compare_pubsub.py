@@ -6,7 +6,7 @@ each case, first Redis and then erukv, and repeats the whole list for a few
 rounds. Prints the medians and ranges as a Markdown table, and whether each
 row meets the design's target: the median is at least as good as Redis', or
 the ranges overlap. The paths that the design accepts below Redis have a
-limit of their own.
+limit of their own, and 50 subscribers' own requests must be as fast.
 
 Exits with 1 when a row misses its target, when a client is closed where
 Redis closes none, and at once when a message is missing. Run it with nothing
@@ -40,7 +40,8 @@ class Metric:
     name: str
     unit: str
     more_is_better: bool = False
-    # The worst ratio to Redis that the design accepts, by I/O threads.
+    # The worst ratio to Redis that the design accepts, by I/O threads. Where
+    # there is one, ranges that overlap are not enough.
     accepted: dict = dataclasses.field(default_factory=dict)
     # Shown, but without a target.
     judged: bool = True
@@ -115,7 +116,8 @@ ROWS = [
         "resubscribe", OWN),
     Row("GET of a RESP3 subscriber, one at a time", "get", OWN),
     Row("SUBSCRIBE or UNSUBSCRIBE of 50 subscribers at once",
-        "resubscribe clients=50 count=40000", (rate("requests_per_second"),)),
+        "resubscribe clients=50 count=40000",
+        (rate("requests_per_second", {4: 1.0}),)),
     Row("Past 1,000 patterns with another start", "patterns kind=0",
         (MAIN_CPU,), (1,)),
     Row("Past 1,000 patterns with the same start", "patterns kind=1",

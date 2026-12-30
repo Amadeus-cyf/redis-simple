@@ -47,7 +47,8 @@ enum class Fault : uint8_t {
   kDamages,
   // Ends it with other bytes than a line end.
   kUnterminated,
-  // Sends it, but leaves the client out of the reply to its PUBLISH.
+  // Sends it, but leaves the client out of the reply to its PUBLISH. Without
+  // a client, the reply counts one.
   kMiscounts,
   // Closes the client instead.
   kCloses,
@@ -237,14 +238,18 @@ class FakeServer {
       }
     }
     const std::string message = Message(channel, body);
+    const Fault fault =
+        messages_ == faulty_.index ? faulty_.fault : Fault::kNone;
     size_t counted = receivers.size();
+    if (fault == Fault::kMiscounts) {
+      counted = receivers.empty() ? 1 : receivers.size() - 1;
+    }
     if (!receivers.empty()) {
       Client* const last = receivers.back();
       receivers.pop_back();
-      const Fault fault =
-          messages_ == faulty_.index ? faulty_.fault : Fault::kNone;
       switch (fault) {
         case Fault::kNone:
+        case Fault::kMiscounts:
           last->output += message + std::exchange(delayed_, "");
           break;
         case Fault::kLoses:
@@ -260,10 +265,6 @@ class FakeServer {
           break;
         case Fault::kUnterminated:
           last->output += message.substr(0, message.size() - 2) + "??";
-          break;
-        case Fault::kMiscounts:
-          last->output += message;
-          --counted;
           break;
         case Fault::kCloses:
           last->closing = true;
@@ -361,6 +362,7 @@ Outcome RunProgram(std::vector<std::string> arguments) {
 struct Scenario {
   // The program's case and its options.
   std::vector<std::string> arguments;
+  int exit_code;
   // A part of what it must print: a measured name, or why it fails.
   std::string_view printed;
   FaultyMessage faulty;
@@ -379,72 +381,135 @@ std::vector<Scenario> Scenarios() {
   };
   return {
       // Every case, with nothing wrong.
-      {{"lone", "count=20", "gap=100"}, "p99_us", {}},
-      {fan, "closed 0", {}},
-      {with(fan, {"stalled=1"}), "closed 0", {}},
+      {{"lone", "count=20", "gap=100"}, EXIT_SUCCESS, "p99_us", {}},
+      {fan, EXIT_SUCCESS, "closed 0", {}},
+      {with(fan, {"stalled=1"}), EXIT_SUCCESS, "closed 0", {}},
       // Messages that come in pieces: split at every seventh byte, and larger
       // than a read.
-      {with(fan, {"read=7"}), "closed 0", {}},
-      {with(fan, {"size=300000"}), "closed 0", {}},
-      {with(fan, {"size=16"}), "closed 0", {}},
-      {{"steady", "clients=3", "milliseconds=200"}, "closed_slow 0", {}},
-      {{"arrive", "clients=5", "publishers=3", "milliseconds=200"},
+      {with(fan, {"read=7"}), EXIT_SUCCESS, "closed 0", {}},
+      {with(fan, {"size=300000"}), EXIT_SUCCESS, "closed 0", {}},
+      {with(fan, {"size=16"}), EXIT_SUCCESS, "closed 0", {}},
+      {{"steady", "clients=3", "milliseconds=200"},
+       EXIT_SUCCESS,
+       "closed_slow 0",
+       {}},
+      // Its readers learn only at the end how many messages are due. The
+      // short timeout shows that they do not take that wait for a loss.
+      {{"arrive", "clients=5", "publishers=3", "milliseconds=200", "timeout=1"},
+       EXIT_SUCCESS,
        "p99_ms",
        {}},
-      {pairs, "messages_per_second", {}},
-      {{"burst", "clients=20", "count=2"}, "longest_ping_ms", {}},
-      {{"stalled", "count=40"}, "", {}},
-      {{"resubscribe", "clients=3", "count=60"}, "requests_per_second", {}},
-      {{"get", "clients=3", "count=60"}, "requests_per_second", {}},
-      {{"patterns", "clients=20", "count=100"}, "messages_per_second", {}},
-      {{"subscribe", "count=250"}, "longest_ping_ms", {}},
+      {pairs, EXIT_SUCCESS, "messages_per_second", {}},
+      {{"burst", "clients=20", "count=2"}, EXIT_SUCCESS, "longest_ping_ms", {}},
+      {{"stalled", "count=40"}, EXIT_SUCCESS, "", {}},
+      {{"resubscribe", "clients=3", "count=60"},
+       EXIT_SUCCESS,
+       "requests_per_second",
+       {}},
+      {{"get", "clients=3", "count=60"},
+       EXIT_SUCCESS,
+       "requests_per_second",
+       {}},
+      {{"patterns", "clients=20", "count=100"},
+       EXIT_SUCCESS,
+       "messages_per_second",
+       {}},
+      {{"subscribe", "count=250"}, EXIT_SUCCESS, "longest_ping_ms", {}},
       // One message that goes wrong: in the middle, where the next one shows
       // it, or the last, where only waiting does.
-      {fan, "one is missing", {Fault::kLoses, 20}},
-      {fan, "1 of 3 subscribers miss messages", {Fault::kLoses, 39}},
-      {fan, "it is repeated or out of order", {Fault::kRepeats, 20}},
-      {fan, "one is missing", {Fault::kDelays, 20}},
-      {fan, "not a message of that channel", {Fault::kDamages, 20}},
-      {fan, "it is repeated or out of order", {Fault::kRepeats, 39}},
-      {fan, "longer than the size it names", {Fault::kUnterminated, 20}},
-      {with(fan, {"read=7"}),
+      {fan, EXIT_FAILURE, "one is missing", {Fault::kLoses, 20}},
+      {fan,
+       EXIT_FAILURE,
+       "1 of 3 subscribers miss messages",
+       {Fault::kLoses, 39}},
+      {fan,
+       EXIT_FAILURE,
+       "it is repeated or out of order",
+       {Fault::kRepeats, 20}},
+      {fan, EXIT_FAILURE, "one is missing", {Fault::kDelays, 20}},
+      {fan,
+       EXIT_FAILURE,
+       "not a message of that channel",
+       {Fault::kDamages, 20}},
+      {fan,
+       EXIT_FAILURE,
+       "it is repeated or out of order",
+       {Fault::kRepeats, 39}},
+      {fan,
+       EXIT_FAILURE,
        "longer than the size it names",
        {Fault::kUnterminated, 20}},
-      {fan, "a PUBLISH was counted for 2 to 3", {Fault::kMiscounts, 20}},
+      {with(fan, {"read=7"}),
+       EXIT_FAILURE,
+       "longer than the size it names",
+       {Fault::kUnterminated, 20}},
       // A server may close a client that falls behind, which is a result of
       // its own, but not one of a case whose clients never do.
-      {fan, "closed 1", {Fault::kCloses, 20}},
-      {pairs, "closed a subscriber", {Fault::kCloses, 20}},
-      {pairs, "one is missing", {Fault::kLoses, 2}},
+      {fan, EXIT_SUCCESS, "closed 1", {Fault::kCloses, 20}},
+      {pairs, EXIT_FAILURE, "closed a subscriber", {Fault::kCloses, 20}},
+      {pairs, EXIT_FAILURE, "one is missing", {Fault::kLoses, 2}},
       {{"lone", "count=20", "timeout=1"},
+       EXIT_FAILURE,
        "sent nothing for the whole timeout",
        {Fault::kLoses, 10}},
       {{"stalled", "count=40", "timeout=1"},
+       EXIT_FAILURE,
        "one is missing",
        {Fault::kLoses, 20}},
       {{"steady", "clients=3", "slow=0", "milliseconds=200", "timeout=1"},
+       EXIT_FAILURE,
        "one is missing",
        {Fault::kLoses, 20}},
       {{"arrive", "clients=5", "milliseconds=200", "timeout=1"},
+       EXIT_FAILURE,
        "one is missing",
        {Fault::kLoses, 20}},
       {{"burst", "clients=20", "count=3", "timeout=1"},
+       EXIT_FAILURE,
        "1 of 20 subscribers miss messages",
        {Fault::kLoses, 1}},
+      // A reply that counts the wrong number of clients, in every case that
+      // publishes.
+      {{"lone", "count=20"},
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 0 to 1 clients, not 1 to 1",
+       {Fault::kMiscounts, 10}},
+      {fan,
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 2 to 3 clients, not 3 to 3",
+       {Fault::kMiscounts, 20}},
+      {{"steady", "clients=3", "slow=0", "milliseconds=200"},
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 2 to 3 clients, not 3 to 3",
+       {Fault::kMiscounts, 20}},
+      {{"arrive", "clients=5", "milliseconds=200"},
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 4 to 5 clients, not 5 to 5",
+       {Fault::kMiscounts, 20}},
+      {pairs,
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 0 to 1 clients, not 1 to 1",
+       {Fault::kMiscounts, 2}},
+      {{"burst", "clients=20", "count=3"},
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 19 to 20 clients, not 20 to 20",
+       {Fault::kMiscounts, 1}},
+      {{"stalled", "count=40"},
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 0 to 1 clients, not 1 to 1",
+       {Fault::kMiscounts, 20}},
+      {{"patterns", "clients=20", "count=100"},
+       EXIT_FAILURE,
+       "a PUBLISH was counted for 0 to 1 clients, not 0 to 0",
+       {Fault::kMiscounts, 20}},
       // Options it does not know, so that a typing error measures nothing.
-      {{"fan", "client=3"}, "fan does not take client=3", {}},
-      {{"fun"}, "no such case: fun", {}},
-      {{"get", "clients=3", "count=10"}, "count must be a multiple", {}},
+      {{"fan", "client=3"}, EXIT_FAILURE, "fan does not take client=3", {}},
+      {{"fun"}, EXIT_FAILURE, "no such case: fun", {}},
+      {{"get", "clients=3", "count=10"},
+       EXIT_FAILURE,
+       "count must be a multiple",
+       {}},
   };
-}
-
-// Whether the program must pass: one closed client is a result for `fan`.
-bool MustPass(const Scenario& scenario) {
-  return !scenario.printed.contains(" does not take ") &&
-         !scenario.printed.starts_with("no such case") &&
-         !scenario.printed.starts_with("count must be") &&
-         (scenario.faulty.fault == Fault::kNone ||
-          scenario.printed == "closed 1");
 }
 
 bool RunScenario(const std::string& program, const Scenario& scenario) {
@@ -453,8 +518,7 @@ bool RunScenario(const std::string& program, const Scenario& scenario) {
   arguments.insert(arguments.end(), scenario.arguments.begin(),
                    scenario.arguments.end());
   const Outcome outcome = RunProgram(std::move(arguments));
-  const int expected = MustPass(scenario) ? EXIT_SUCCESS : EXIT_FAILURE;
-  if (outcome.exit_code == expected &&
+  if (outcome.exit_code == scenario.exit_code &&
       outcome.output.contains(scenario.printed)) {
     return true;
   }
@@ -464,9 +528,10 @@ bool RunScenario(const std::string& program, const Scenario& scenario) {
   }
   RS_LOG_WARN(
       "%swith fault %d: expected exit code %d and \"%.*s\", got %d and:\n%s\n",
-      command.c_str(), static_cast<int>(scenario.faulty.fault), expected,
-      static_cast<int>(scenario.printed.size()), scenario.printed.data(),
-      outcome.exit_code.value_or(-1), outcome.output.c_str());
+      command.c_str(), static_cast<int>(scenario.faulty.fault),
+      scenario.exit_code, static_cast<int>(scenario.printed.size()),
+      scenario.printed.data(), outcome.exit_code.value_or(-1),
+      outcome.output.c_str());
   return false;
 }
 }  // namespace

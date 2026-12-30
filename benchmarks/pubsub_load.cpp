@@ -277,8 +277,9 @@ void RunLoop(Loop* const loop, const Settings& settings, const IsDone& is_done,
              const Missing& missing) {
   uint64_t events = loop->FileEventsPolled();
   Clock::time_point last_event = Clock::now();
+  // Asks `is_done()` between a wait and the timeout: another thread may have
+  // said during the wait that nothing more is due.
   while (!is_done()) {
-    loop->ProcessEvents();
     if (loop->FileEventsPolled() != events) {
       events = loop->FileEventsPolled();
       last_event = Clock::now();
@@ -286,6 +287,7 @@ void RunLoop(Loop* const loop, const Settings& settings, const IsDone& is_done,
                static_cast<double>(settings.timeout)) {
       Fail("nothing came for the whole timeout, but " + missing());
     }
+    loop->ProcessEvents();
   }
 }
 
@@ -783,6 +785,15 @@ void RunLone(const Settings& settings) {
   Print("p99_us", Percentile(&took, 0.99));
 }
 
+// Fails unless every PUBLISH reached the `clients` of `reader`, and at most
+// `others` more. The server may close one that falls behind, and then no longer
+// counts it.
+void CheckCounts(const Publisher& publisher, const Reader& reader,
+                 int64_t clients, int64_t others) {
+  publisher.CheckReceivers(clients - static_cast<int64_t>(reader.Closed()),
+                           clients + others);
+}
+
 // `count` messages to `clients`, while `stalled` more read nothing. The
 // publisher waits for the replies to one batch before it sends the next.
 void RunFan(const Settings& settings) {
@@ -802,10 +813,7 @@ void RunFan(const Settings& settings) {
   const double published = SecondsSince(start);
   reader.Join();
   const double seconds = SecondsSince(start);
-  if (reader.Closed() == 0) {
-    publisher.CheckReceivers(settings.clients,
-                             settings.clients + settings.stalled);
-  }
+  CheckCounts(publisher, reader, settings.clients, settings.stalled);
   const auto deliveries = static_cast<double>(reader.Messages());
   Print("deliveries_per_second", deliveries / seconds);
   Print("messages_per_second", static_cast<double>(settings.count) / published);
@@ -866,6 +874,7 @@ void RunSteady(const Settings& settings) {
   reader.Join();
   stop = true;
   slow_reader.join();
+  CheckCounts(publisher, reader, settings.clients, settings.slow);
   Print("messages_per_second", static_cast<double>(publisher.Sent()) / seconds);
   Print("closed", static_cast<double>(reader.Closed()));
   Print("closed_slow",
@@ -911,8 +920,13 @@ void RunArrive(const Settings& settings) {
   const double seconds = SecondsSince(start);
   std::vector<double> delays;
   size_t closed = 0;
-  for (Reader* const reader : {&first, &middle, &last}) {
+  const std::array readers = {&first, &middle, &last};
+  // All before the first Join, which may take a second: one that learned it
+  // only then could have run into its timeout.
+  for (Reader* const reader : readers) {
     reader->SetDue(sent);
+  }
+  for (Reader* const reader : readers) {
     reader->Join();
     closed += reader->Closed();
     delays.insert(delays.end(), reader->DelaysInMicroseconds().begin(),
