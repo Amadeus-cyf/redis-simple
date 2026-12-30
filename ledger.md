@@ -935,3 +935,8 @@
 - 2026-12-31 · #313 · the integration test covers a wrong count only for `fan` · should-fix; still passes with the check removed from any of 5 other cases
 - 2026-12-31 · #313 · compare_pubsub.py's row with 50 subscribers is looser than the design's "faster with 50 clients" · should-fix; a median 10% below Redis' was judged as met
 - 2026-12-31 · #313 · parallel runs of the load program against one Redis disturb each other, as they share the channel `news` · method note; use one server per run
+- 2026-12-31 · #311 · LGTM on 06f090c in round 2 · 2 should-fix and 1 nit of round 1 verified, 1 nit left for the owner, 1 new nit
+- 2026-12-31 · #311 · main's #307 said the opposite of the branch, and the merge had no conflict · should-fix, verified in 2836d94
+- 2026-12-31 · #311 · a Measure job that no runner took held a phase after a later full pass · should-fix, verified in 06f090c, seen on the real run 51063080533
+- 2026-12-31 · #311 · replaced() also leaves out a job whose runner GitHub lost in the middle of a step, which its docstring and tests do not name · nit
+- 2026-12-31 · #311 · tests against planted mistakes in merge_phase.py · 18 of 19 caught, the last one changes no behavior
