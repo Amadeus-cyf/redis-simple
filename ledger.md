@@ -878,3 +878,7 @@
 - 2026-12-31 · #307 · review_loop.py reads the no-slowdown and cannot-merge comments as answers, next_step.py does not · nit
 - 2026-12-31 · #307 · CLAUDE.md's sentence on the extra benchmark run leaves out that a pass goes on · nit
 - 2026-12-31 · #307 · the changed line in routine_fire.py's merge_scan has no test · nit, 14 of 15 undone parts were caught
+- 2026-12-31 · #306 · LGTM at 49bcc1f in round 2 of 5: round 1's points closed, each code fix's test fails without it · 6 verified, 1 accepted, 2 new nits, 1,319 tests pass
+- 2026-12-31 · #306 · CLAUDE.md line of 102 characters after the edit, to wrap again at 80 · nit
+- 2026-12-31 · #306 · review_loop.py's docstring does not say that the owner's comment keeps an ended design open · nit
+- 2026-12-31 · #308 · agent runner has safe.bareRepository=explicit in ~/.gitconfig, so the temporary bare repository of save and checkpoint is refused; not posted on #308 · unfinished_test.py: 1 failure and 11 errors, 35 of 35 pass with the setting overridden
