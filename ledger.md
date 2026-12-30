@@ -959,3 +959,10 @@
 - 2026-12-31 · #314 · the fix agent cannot push workflow files, so `timeout-minutes: 60` to `35` in `automation.yml` is left for the owner with a patch · 1 line · nit
 - 2026-12-31 · #312 · round 1 was fixed by the owner's commit 108e605 but had no thread replies; each point checked at the head, answered in its thread, PR marked ready · 9 of 9 points fixed, 3 of 3 planted mistakes caught by one test each, eval_judge same as main on 13 of 13 runs
 - 2026-12-31 · #312 · the "Measure again" jobs work on macOS · 9 of 9 jobs succeeded in runs 52806135867, 52827151001 and 52827154126; rows slowed on the first machine only (AOF everysec, up to +785%) were cleared
+- 2026-12-31 · #312 · final check at 7f615c7: not ready, the owner judges a change to the benchmark judge · 9 of 9 round 1 points closed, 0 must-fix, 0 should-fix, 3 nits
+- 2026-12-31 · #312 · a proven regression is no longer hidden by another platform's missing results · 420 random drops on 7 saved Linux runs, 0 mismatches · should-fix, verified in 108e605
+- 2026-12-31 · #312 · a met gain's size is now the median of the three other machines · run 52812051459, x86_64 pipelined SET throughput: +64.93%, first machine +343.87% · should-fix, verified in 108e605
+- 2026-12-31 · #312 · measured_targets reads the first machine's number for a claim marked undecided · nit
+- 2026-12-31 · #312 · --asked help still says an undecided row is missing · nit
+- 2026-12-31 · #312 · cleared macOS p99 rows have no tolerance but are listed as within it · run 52806135867: +31%, -28%, +51% on the other machines · nit
+- 2026-12-31 · review_loop.py · the table leaves out points only a review's body lists when inline points have the same severity · #312 round 1: 6 of 9 points shown
