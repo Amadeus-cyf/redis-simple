@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "utils/posix.h"
+
 namespace erukv::containers {
 namespace {
 constexpr size_t kExpectedSentAfterConsume = 5000 - (4096 - 2047) - 2000;
@@ -223,6 +225,55 @@ TEST(ReplyBufferTest, HoldsLargeSharedReplyUntilItIsSent) {
   buffer.Consume(4);
   EXPECT_TRUE(buffer.Empty());
   EXPECT_EQ(buffer.ReplyBytes(), 0);
+}
+
+TEST(ReplyBufferTest, AppendSharedNeverCopies) {
+  ReplyBuffer buffer;
+  auto reply = std::make_shared<const std::string>("small");
+  buffer.Append("head", 4);
+  EXPECT_EQ(buffer.AppendShared(reply), 5);
+  buffer.Append("tail", 4);
+  EXPECT_EQ(reply.use_count(), 2);
+  EXPECT_EQ(buffer.PendingBytes(), 13);
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 3);
+  EXPECT_EQ(static_cast<const char*>(blocks[1].iov_base), reply->data());
+  buffer.Consume(9);
+  EXPECT_EQ(reply.use_count(), 1);
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 1);
+  EXPECT_EQ(BlockString(blocks[0]), "tail");
+}
+
+TEST(ReplyBufferTest, FillsNoMoreBlocksThanOneWriteTakes) {
+  ReplyBuffer buffer;
+  const size_t max_blocks = utils::MaxIovCount();
+  const size_t replies = max_blocks + 10;
+  buffer.Append("head", 4);
+  for (size_t i = 0; i < replies; ++i) {
+    buffer.AppendShared(
+        std::make_shared<const std::string>(std::to_string(i) + ","));
+  }
+  std::string expected = "head";
+  for (size_t i = 0; i < replies; ++i) {
+    expected += std::to_string(i) + ",";
+  }
+  std::string sent;
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  EXPECT_EQ(blocks.size(), max_blocks);
+  while (!buffer.Empty()) {
+    buffer.FillBlocks(&blocks);
+    ASSERT_FALSE(blocks.empty());
+    size_t bytes = 0;
+    for (const iovec& block : blocks) {
+      sent += BlockString(block);
+      bytes += block.iov_len;
+    }
+    buffer.Consume(bytes);
+  }
+  EXPECT_EQ(sent, expected);
 }
 
 TEST(ReplyBufferTest, CopiesSmallSharedReply) {

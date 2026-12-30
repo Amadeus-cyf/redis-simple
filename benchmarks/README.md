@@ -61,9 +61,28 @@ Run one group with `--benchmark_filter`, for example
 - `ClientReadLargeSet`: a client reading and running one `SET` of a 48 KiB,
   256 KiB, or 1 MiB value that reaches its socket 16 KiB at a time, with the
   value as the last argument and with an option after it.
+- `IoThreadOutput`: one message to 1,000 clients on three I/O threads, and
+  `IoThreadOutputFullSocket`: messages to a client that reads nothing. Count
+  their instructions, as below.
 - `AofLoad`: loading an AOF at startup. `AofLoadLargeCommand` loads one
   `RPUSH` of 1,000 to 1,000,000 values, which the loader reads in 1 to 214
   parts; `AofLoadSmallCommands` loads 100,000 short `SET` commands.
+
+The `IoThread*` benchmarks wait for other threads, so their times say little.
+Callgrind counts each thread's instructions, and two iteration counts tell
+the setup from the work. `setarch -R` keeps Google Benchmark from starting
+itself again without address randomization, where callgrind would not follow:
+
+```sh
+for n in 200 600; do
+  setarch -R valgrind --tool=callgrind --separate-threads=yes \
+    --callgrind-out-file="/tmp/io_thread.${n}" \
+    ./build/release/erukv_benchmarks --benchmark_min_time="${n}x" \
+    --benchmark_filter='^IoThreadOutput/bytes:100/'
+done
+```
+
+The main thread's cost is `Publish` in the first thread's file, inclusive.
 
 Benchmarks that take a 0 or 1 argument compare two ways of doing the same
 work in one run. They are not part of CTest or CI, because timings vary

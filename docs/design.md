@@ -103,7 +103,8 @@ largest request and reply. So that an idle connection does not keep them,
 an `IdleClientSweeper` visits every client once a second, a tenth of them
 per 100 ms tick, and a client that has read nothing since its previous
 visit and holds no unparsed input or unsent reply frees them
-(`Client::ReleaseIdleBuffers`); its next request allocates them again. This
+(`Client::ReleaseIdleBuffers`), with the string that redirected replies
+collect in; its next request allocates them again. This
 is the job of Redis' `clientsCronResizeQueryBuffer` and
 `clientsCronResizeOutputBuffer`. Without threaded I/O the server cron runs
 the sweeper. With it, each I/O thread runs its own, from a timer on its
@@ -262,6 +263,52 @@ again when the client comes back. It hands clients over only after the
 current loop iteration, since connection callbacks still use the connection
 after they return. Connections close on their I/O thread; the main thread only frees the
 `Client`.
+
+### Output for a client its I/O thread owns
+
+A message published by one client goes to others, which their I/O threads may
+be reading from or writing to. Redis moves a subscriber to the main thread for
+that. Here the subscriber stays, and its output reaches its thread through the
+queue that returns clients. No command uses this yet: it is the first phase of
+[pub/sub](designs/pub-sub.md).
+
+- **Redirected replies.** `Client::RedirectReplies`, called while the main
+  thread runs a client's commands, leaves the socket and the output buffer
+  with the I/O thread from then on, also while the main thread holds the
+  client. The client's own replies collect in its `PushState`, and
+  `RunParsedQueries` queues them when it has run the read's requests, so they
+  keep their order with the messages queued before and after.
+- **Entries.** `IoThread::QueueOutput` adds 16 bytes for each client to a
+  batch, which holds a `Frame`'s bytes once for all of them. `SendOutput`, or
+  the next `Return`, moves the batch into the thread's queue under one lock.
+  `Assign` does not: a client that connects must not send output that waits
+  for the AOF. A frame of 1 KiB or more is one string that every client's
+  output refers to. A value `GET` shares is moved, not copied, into the
+  output, so I/O threads still never add a reference to one.
+- **The list.** The thread appends each entry to its client's output and puts
+  the client on its `OutputList`, once. `BeforeSleep` writes to at most 128
+  clients, or 4 MiB, and then polls without waiting, so a message to thousands
+  does not hold up the thread's other clients. A client whose last write
+  filled its socket has a write callback and is not listed: another try would
+  only walk its backlog. For the same reason `ReplyBuffer::FillBlocks` stops at
+  the blocks one `writev` takes.
+- **What publishers will wait for.** The main thread counts the memory of what
+  it queued and the thread of what it tried to write, so neither writes the
+  other's count (`UntriedBytes`, `QueuedFrameBytes`). `LaggingClients` counts
+  those with over 4 MiB unsent. `WakeWhenTried` and `WakeWhenNoneLags` ask for
+  a wakeup. The main thread then looks at the counts once more before it
+  sleeps, since the thread may have passed the mark just before it was asked.
+- **The end.** `Client::EndRedirect` takes effect when the read's requests have
+  run. The client goes back after its last entry, and from then on is an
+  ordinary one. A subscriber whose connection fails leaves the list and the
+  counts at once, but is closed and handed over only when the thread holds it.
+  Entries may still name it then, so the main thread sends it around once more
+  with `QueueRelease`, and frees it when it comes back.
+- **Stopping.** `IoThread::Stop` lets the thread take its queue a last time and
+  write once to each client that came back or got output in it, also to one
+  whose last write filled its socket. Only a backlog that got nothing new is
+  left to its write callback. A batch that was not sent, as after a failed AOF
+  flush, never leaves.
 
 ## The append-only file
 

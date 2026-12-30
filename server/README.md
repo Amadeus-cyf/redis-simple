@@ -67,6 +67,9 @@ there. For its clients, an I/O thread:
 - **Handoffs:** a client belongs to one side at a time. Mutex-guarded queues
   with pipe wakeups carry a whole batch of clients under one lock, and skip
   the wakeup while the receiving thread is awake, as Redis 8 does.
+- **Messages to other clients:** the same queues can carry output for clients
+  whose socket stays with their I/O thread, for pub/sub, which no command
+  uses yet ([the design](../docs/designs/pub-sub.md)).
 - **Closing:** a connection is closed on its I/O thread and freed on the main
   thread.
 - **Stats:** `INFO stats` reports `io_threads_active`,

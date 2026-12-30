@@ -218,7 +218,7 @@ void Server::RunHandedOverClients(
   const bool wait_for_aof = RepliesWaitForAof();
   const size_t returning_before = returning_clients_.size();
   for (const IoThread::Handoff& handoff : *handoffs) {
-    if (handoff.closed) {
+    if (handoff.kind != IoThread::Handoff::Kind::kReady) {
       thread->ClientFreed();
       RemoveClient(handoff.client);
       continue;

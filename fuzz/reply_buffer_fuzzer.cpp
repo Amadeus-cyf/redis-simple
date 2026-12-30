@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -60,7 +61,7 @@ void RunOperations(FuzzInput* input) {
 
   for (size_t operation_count = 0; operation_count < 128 && input->HasData();
        ++operation_count) {
-    const uint8_t operation = input->ReadByte() % 5;
+    const uint8_t operation = input->ReadByte() % 6;
     std::string value = input->ReadValue(256);
     switch (operation) {
       case 0:
@@ -101,6 +102,15 @@ void RunOperations(FuzzInput* input) {
         }
         break;
       }
+      case 5:
+        // A frame many clients share, which is never copied.
+        if (!value.empty()) {
+          model.append(value);
+          const size_t value_size = value.size();
+          Require(buffer.AppendShared(std::make_shared<const std::string>(
+                      std::move(value))) == value_size);
+        }
+        break;
       default:
         break;
     }
