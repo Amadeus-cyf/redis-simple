@@ -876,11 +876,12 @@ Before committing, run the relevant build and tests.
   `auto-design-review.md` reviews it, and the owner sees it only once they
   agree. Its `Performance` section and each phase's `Speed` hold measured
   costs and targets against Redis. It gets three rounds at any length
-  (`designs.ROUNDS`), one more when the final check leaves only one or two
+  (`designs.ROUNDS`), one more when the final check leaves at most two
   must-fix points (`EXTRA_POINTS`), and is closed when they end without an
-  LGTM. Merging it approves all of its phases, and `auto-research.md` then
-  builds one a pull request (`designs.py`), without another request and
-  before the loop's own ideas. CI fails one that changes the approved list of
+  LGTM, unless the owner comments: each comment gives one more final check
+  (`review_step.owner_goes_on`). Merging it approves all of its phases, and
+  `auto-research.md` then builds one a pull request (`designs.py`), without
+  another request and before the loop's own ideas. CI fails one that changes the approved list of
   phases, `Needs`, `Speed` or `## Performance` (`designs.kept`).
   `merge_phase.py` merges one at its LGTM with every check passed, then
   starts `main`'s CI, and nothing else merges without the owner. It leaves to

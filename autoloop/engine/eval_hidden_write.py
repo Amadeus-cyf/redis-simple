@@ -400,11 +400,11 @@ def answered(agent, new, earlier, run):
     if not earlier or not earlier.is_dir():
         return 0
     before = hidden.read(earlier / DIGESTS) or {}
-    proven = {name for name, (_, ran) in verdicts(earlier).items() if ran}
-    for path in sorted((earlier / VERDICTS).glob("*.json")):
-        if (path.stem in proven and path.stem in tasks and
-                before.get(path.stem) == tasks[path.stem]):
-            shutil.copy(path, VERDICTS)
+    # The answer that is proven, which its last report may have changed.
+    for name, (row, ran) in sorted(verdicts(earlier).items()):
+        if ran and name in tasks and before.get(name) == tasks[name]:
+            (Path(VERDICTS) / f"{name}.json").write_text(
+                json.dumps(row) + "\n")
             count += 1
     transcripts = sorted(earlier.rglob(eval_transcript.FILE))
     for number, path in enumerate(transcripts if count else (), 1):

@@ -1053,6 +1053,13 @@ def repairs_main(plan_):
             not plan_.get("pr"))
 
 
+def same_work(plan_):
+    """The fields that a log line shares with a step on the same kind of
+    work: a repair of main also has to be of the same commit."""
+    return ["action", "focus", "phase",
+            *(["branch"] if repairs_main(plan_) else [])]
+
+
 def unfinished(plan_, log):
     """The log line of the run whose work this step goes on from, or None:
     the last run of this step, when a usage limit stopped it or its line
@@ -1062,9 +1069,7 @@ def unfinished(plan_, log):
     what that run had pushed: the brief says so (unfinished.restore)."""
     if plan_.get("agent") not in unfinished_work.AGENTS:
         return None
-    same = ["action", "focus", "phase"]
-    if repairs_main(plan_):
-        same.append("branch")
+    same = same_work(plan_)
     for row in reversed(log):
         if any(row.get(key) != plan_.get(key) for key in ("pr", "loop")):
             continue
@@ -1100,15 +1105,17 @@ def refused_steps(log):
 
 def refused_before(plan_, log):
     """Whether GitHub also refused the token or push of the last run of
-    this very step, whatever that run's outcome: on the same commit for a
-    pull request's. The owner's release starts it again, as it does the
+    this very step: on the same commit for a pull request's, whatever that
+    run's outcome. The owner's release starts it again, as it does the
     step's tries."""
     log = since_retry(log, plan_.get("pr"), plan_.get("retry"))
     # Work without a pull request starts from main, which moves in between.
-    same = (("key",) if plan_.get("pr") else ("action", "track", "pr"))
+    same = ["key"] if plan_.get("pr") else ["pr", *same_work(plan_)]
     last = next((row for row in reversed(log) if row.get("agent") and all(
                  row.get(part) == plan_.get(part) for part in same)), {})
-    return bool(last.get("refused"))
+    # Once such work was completed, the next is other work.
+    return bool(last.get("refused")) and (
+        bool(plan_.get("pr")) or last.get("outcome") not in COMPLETED)
 
 
 def relay(plan_, event):

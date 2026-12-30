@@ -200,6 +200,16 @@ def lacking(repo, commit, kept=()):
                     "--remotes", *kept))
 
 
+def holds(repo, branch, commit):
+    """Whether a branch has a commit. It has none that the clone lacks:
+    those that main lacks came with the branch."""
+    try:
+        git(repo, "merge-base", "--is-ancestor", commit, branch)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 def of_commit(commit):
     """What a branch holds that no worktree has open, as snapshot() says
     it."""
@@ -368,12 +378,13 @@ def restore(arguments):
         text = (f"- Branch `{one['name']}`, from run {one['run']}"
                 + (f", which had it as `{one['branch']}`" if one["branch"]
                    else "") + f". Its head was {one['head'][:12]}.")
-        # Of the run that made it: a later one may have been stopped too.
-        then = work["runs"][one["run"] - 1]["head"]
-        if then != plan.get("head"):
-            text += (f" The pull request's head was {(then or '')[:12]} then "
-                     f"and is {(plan.get('head') or '')[:12]} now: put this "
-                     "work on the new head.")
+        # Not by the run that made it: it may have gone on in the branch of
+        # a run before the head moved.
+        if plan.get("head") and not holds(Path.cwd(), one["name"],
+                                          plan["head"]):
+            text += (" It lacks the pull request's head, which is "
+                     f"{plan['head'][:12]} now: put this work on it, unless "
+                     "it drops a commit on purpose.")
         if one["uncommitted"]:
             text += (" The commit on top holds what was not committed: `git "
                      "reset HEAD^` in your worktree gives the files back "

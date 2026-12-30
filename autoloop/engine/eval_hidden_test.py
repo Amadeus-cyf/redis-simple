@@ -1028,6 +1028,16 @@ class WriteTest(Tasks):
                                  "--earlier", str(cut_off))
         self.assertNotIn("holds its answers", " ".join(text.split()))
         self.assertEqual(list((checkout / "verdicts").iterdir()), [])
+        # A report that corrects a file is what is kept: a rerun of a job
+        # that had got to its end.
+        reported, shown = self.root / "reported", dict(row, name="open-task")
+        shutil.copytree(earlier, reported)
+        ended(reported, "go", {"answers": [shown]})
+        checkout, _ = attempt("reported", "--run", str(self.root / "on"),
+                              "--earlier", str(reported))
+        shutil.copytree(checkout / "verdicts", self.root / "on/verdicts")
+        self.assertIn("open-task", write.believed(self.root / "on",
+                                                  ["one-task", "open-task"]))
         # One of its tasks was written again since.
         path = write.folder_of(new, "fix", "changed-task")
         path.write_text(json.dumps(dict(json.loads(path.read_text()),

@@ -81,8 +81,9 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
   review is a final check. At a cap, the owner takes over.
 - A design is closed instead when its rounds end without an LGTM. One that
   had an LGTM is the owner's, like any other PR.
-- When the owner comments on a design after its rounds ended, the design agent
-  answers and one more final check follows. Each such comment gives one.
+- When the owner comments on a design after its rounds ended, or while the
+  final check that ends them runs, the design agent answers and one more final
+  check follows. Each such comment gives one.
 - Merges, CI repairs, benchmark fixes, answers to owner comments and a
   final check limited to a merge resolution do not consume those rounds.
 - A review with actionable findings returns the PR to draft. The fixer

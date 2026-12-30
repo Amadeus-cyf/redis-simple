@@ -674,6 +674,28 @@ class NextStepTest(unittest.TestCase):
             self.pull()["draft"] = True
             self.assertEqual(step(), closes)
 
+    def test_the_owners_comment_while_the_final_check_ran_counts_too(self):
+        self.checked_design(3)
+        self.assertEqual(self.decide()["action"], "close")
+        self.comment("Please go on.", time="2026-12-02T13:50:00Z")
+        self.assertEqual(self.own_reason(self.decide()),
+                         "the owner commented after the last answer")
+        self.comment("📐 **Design agent** · fixed in 5505e7a",
+                     time="2026-12-02T16:30:00Z")
+        self.assertEqual(self.decide()["action"], "ready")
+        self.pull()["draft"] = False
+        self.assertEqual(self.decide()["action"], "final-check")
+        # It gives one check.
+        self.review(self.CHECK, time="2026-12-02T17:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
+
+    def test_an_answered_comment_of_the_owner_does_not_go_on(self):
+        self.checked_design(3)
+        self.comment("Please change it.", time="2026-12-02T10:00:00Z")
+        self.comment("📐 **Design agent** · fixed in 5505e7a",
+                     time="2026-12-02T11:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
+
     def test_a_must_fix_only_the_final_checks_body_lists_counts(self):
         for threads, listed, action, rounds in (
                 (0, 1, "fix", 4), (0, 2, "fix", 4), (0, 3, "close", 3),

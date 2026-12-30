@@ -1149,12 +1149,17 @@ def without_agreement(pr):
 
 def owner_goes_on(pr):
     """Whether the owner commented on a design after the final check that
-    ended its rounds: they want it to go on, so what they asked for gets a
-    final check of its own instead of closing it. That one ends it again."""
+    ended its rounds, or while it ran, so that nobody had answered when it
+    was posted: they want it to go on, so what they asked for gets a final
+    check of its own instead of closing it. That one ends it again."""
     events = pr["reviews"]
-    return (without_agreement(pr) and bool(events) and
-            events[-1]["kind"] == "final" and events[-1]["not_ready"] and
-            last_posts(pr).get("owner", "") > events[-1]["time"])
+    if not (without_agreement(pr) and events and
+            events[-1]["kind"] == "final" and events[-1]["not_ready"]):
+        return False
+    answered = max((when for when, who in pr["posts"]
+                    if who == "implementation" and
+                    when < events[-1]["time"]), default="")
+    return last_posts(pr).get("owner", "") > answered
 
 
 def grown_past(pr, max_rounds):
