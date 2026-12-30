@@ -872,3 +872,9 @@
 - 2026-12-31 · #313 · compare_pubsub.py, Redis 8.12.2 against the design's prototype (not this branch), 3 rounds, x86_64, 4 CPUs · 47 of 47 rows with a target met, 5 min 29 s; 100 bytes to 100 clients 5.37M or 8.50M deliveries/s (1 thread); own GET at 4 I/O threads 0.64 of Redis (accepted 0.55)
 - 2026-12-31 · #306 · review round 1 answered in 49bcc1f: a refusal without a PR matched unrelated work (action, track and pr are the same for every implement run), now matched by action, focus, phase and repair branch, and ended by a completed run · 7 of 7 points answered, 5 code fixes each with a test that fails without it
 - 2026-12-31 · #306 · a saved unfinished/ branch cannot be judged by the head its run was planned on, since a run may go on in an older branch; git merge-base --is-ancestor on the plan's head answers it, and a head the clone lacks is in no saved branch · 47 test modules pass
+- 2026-12-31 · #307 · the fix agent's no-slowdown rule holds instructions to the failed row's tolerance, not their own · should-fix, 25% to 45% against 1%
+- 2026-12-31 · #307 · a failed row on a platform the fix agent cannot measure still ends in no-progress runs that stop every agent for the day · should-fix, 3 runs in a replay
+- 2026-12-31 · #307 · merge_phase.py does not merge a phase whose second benchmark run passed, since the first run's failed Report check stays on the head · should-fix, 1 of 79 checks on #298
+- 2026-12-31 · #307 · review_loop.py reads the no-slowdown and cannot-merge comments as answers, next_step.py does not · nit
+- 2026-12-31 · #307 · CLAUDE.md's sentence on the extra benchmark run leaves out that a pass goes on · nit
+- 2026-12-31 · #307 · the changed line in routine_fire.py's merge_scan has no test · nit, 14 of 15 undone parts were caught
