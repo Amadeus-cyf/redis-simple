@@ -268,6 +268,12 @@ main's, in one run for all changed files that one evaluation scores
 nothing. The model judge's [rubric](#evaluating-a-change-to-the-agents) has a
 small set too. The design agent and the improve agent have no evaluation yet.
 
+**Hidden designs.** A pull request that changes the design review agent's rules
+also gets the [hidden check](operations.md#evaluating-the-automation) at its
+LGTM, since the sessions that write those rules also wrote the public flaws.
+At most two flawed designs and a sound one are read once by its rules and
+twice by main's. The answer is the status `hidden-check`.
+
 ### Evaluating edits
 
 [The edit workflow](../.github/workflows/edit-eval.yml) compares the

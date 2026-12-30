@@ -40,9 +40,10 @@ class Folder(unittest.TestCase):
         self.git("switch", "--quiet", "--create", "design")
         self.first = self.commit("Design", 50, **{PATH: "one\ntwo\n"})
         self.git("switch", "--quiet", "main")
-        for module in (designs, cases, hidden):
-            self.patch(module, "ROOT" if module is not hidden else "PUBLIC",
-                       self.repo)
+        for module, name in ((designs, "ROOT"), (cases, "ROOT"),
+                             (hidden, "PUBLIC"),
+                             (designs.common, "PUBLIC")):
+            self.patch(module, name, self.repo)
         fetch = designs.git
         self.patch(designs, "git", lambda *arguments: "" if arguments[0] ==
                    "fetch" else fetch(*arguments))

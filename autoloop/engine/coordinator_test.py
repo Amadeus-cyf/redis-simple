@@ -1116,7 +1116,7 @@ class ModelTest(unittest.TestCase):
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
                 ("implementation-eval.yml", pick, 1),
                 ("review-compare.yml", "${{ needs.pick.outputs.model }}", 2),
-                ("hidden-check.yml", "${{ needs.plan.outputs.model }}", 3),
+                ("hidden-check.yml", "${{ needs.plan.outputs.model }}", 6),
                 ("hidden-write.yml", "${{ steps.brief.outputs.model }}", 2),
                 ("real-cases.yml", "${{ steps.brief.outputs.model }}", 2),
                 ("verdict-eval.yml", "${{ needs.plan.outputs.model }}", 3))

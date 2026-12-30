@@ -35,6 +35,7 @@ from pathlib import Path
 
 import eval_designs
 import eval_edits
+import eval_common as common
 import eval_hidden as hidden
 import eval_hidden_write as write
 import eval_transcript
@@ -67,7 +68,7 @@ def batch(agent, folder=None):
     say nothing, and nor does their order."""
     cases = read(folder or CHECKS)[agent]
     found = []
-    for number, name in enumerate(sorted(cases, key=hidden.digest), 1):
+    for number, name in enumerate(sorted(cases, key=common.digest), 1):
         case = cases[name]
         path, files = HOMES[agent] / case["from"], {}
         task = given(agent, case["from"])
@@ -166,7 +167,7 @@ def prepare(arguments):
     for path in found.rglob("*.json"):
         path.write_text(json.dumps(read(path) | {"base": base}, indent=1,
                                    ensure_ascii=False) + "\n")
-    hidden.output("text", write.checking(arguments.task, rules) + CHECK_RUN)
+    common.output("text", write.checking(arguments.task, rules) + CHECK_RUN)
 
 
 def grade_batch(agent, folder):
@@ -175,7 +176,7 @@ def grade_batch(agent, folder):
     was stopped, by a usage limit or its time: the verdict of a case that it
     had not reached is None, and says nothing of its rules."""
     said = write.verdicts(folder)
-    events = hidden.read(folder / eval_transcript.FILE)
+    events = common.read(folder / eval_transcript.FILE)
     if not said or not events:          # the transcript shows what it ran
         return None
     stopped = not isinstance(eval_transcript.report(events), dict)

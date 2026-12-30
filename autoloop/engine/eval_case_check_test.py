@@ -22,7 +22,7 @@ class CasesTest(Folder):
         there = lambda commit: subprocess.run(
             ["git", "cat-file", "-e", commit], cwd=ROOT, check=False,
             capture_output=True).returncode == 0
-        with patch.object(checker.hidden, "of_main", there):
+        with patch.object(checker.common, "of_main", there):
             self.assertEqual(checker.problems(), [])
 
     def test_what_a_batch_needs(self):
@@ -49,7 +49,7 @@ class CasesTest(Folder):
                 changed[agent][name][field] = value
             path.write_text(json.dumps(changed))
             with patch.object(checker, "CHECKS", path), \
-                    patch.object(checker.hidden, "of_main", lambda _: True):
+                    patch.object(checker.common, "of_main", lambda _: True):
                 return checker.batch_problems(agent)
         # What eval_hidden_write.py check would tell the writer of each.
         self.assertEqual(said("review", "bug-that-is-one", add={}), [

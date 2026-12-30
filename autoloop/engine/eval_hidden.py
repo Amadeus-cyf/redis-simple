@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The hidden check of the weekly improvements.
+"""The hidden check of a change to the agents.
 
-The improve agent sees every public evaluation task, so a change can pass
-them by fitting them. A private repository holds tasks that it never sees:
-this script and hidden-check.yml run there, called by its own check.yml.
+Who changes an agent sees every public evaluation task, so a change can pass
+them by fitting them. A private repository holds tasks that neither the
+improve agent nor a session ever sees: this script and hidden-check.yml run
+there, called by its own check.yml.
 
   private  nobody but the owner can read the tasks, and they were written
            there by eval_hidden_write.py, so no session that writes the
@@ -11,16 +12,19 @@ this script and hidden-check.yml run there, called by its own check.yml.
            and nothing is posted. No task name and no count leaves that
            repository, only one commit status
   when     every 6 hours: an open improve/ pull request whose LGTM and
-           public evaluations stand on its head
+           public evaluations stand on its head, or any other whose LGTM does
+           and which changes an agent in ANY_PULL
   runs     one attempt of each task a round, ROUNDS of the changed
-           definition and BASE_ROUNDS of main's. Main's start as soon as
-           such a pull request is open, so they are ready in time. Results
-           are kept by the definition's content, the model and the tasks:
-           a merged change keeps its own
+           definition and BASE_ROUNDS of main's, or an agent's own numbers
+           (SIZES). Main's start as soon as such a pull request is open, so
+           they are ready in time. Results are kept by the definition's
+           content, the model and the tasks: a merged change keeps its own
   graded   by scripts: a planted bug's lines and words, a server's replies,
            a unit test. A model answers one thing only, whether a point the
            script cannot match names the planted bug, and first has to get
-           pairs right whose answer is known
+           pairs right whose answer is known. A design review's points are
+           matched as in eval_design_review.py, and its judge passes an exam
+           before a review starts
   verdict  a one-sided Fisher test at 5% for each count. Worse on one is
            "fail". Anything else is "no clear harm found", or "better"
   posted   on the head, by the token project.STATUS_TOKEN names, only when POST is on
@@ -35,20 +39,20 @@ of the commit that the owner looked at, or without HIDDEN_MAIN in that one):
   eval_hidden.py exposed
   eval_hidden.py plan --results DIR --into DIR [--agent A] [--only TASK ...]
   eval_hidden.py prepare --task NAME --definition FILE --into DIR --brief FILE
+  eval_hidden.py exam --asked FILE --answers FILE
   eval_hidden.py grade --plan FILE --runs DIR --source DIR --into DIR
   eval_hidden.py record --plan FILE --graded DIR --judged FILE --results DIR
+                        [--matched FILE]
   eval_hidden.py verdict --plan FILE --results DIR
 """
 
 import argparse
 import collections
 import datetime
-import hashlib
 import json
 import math
 import os
 import re
-import secrets
 import subprocess
 import sys
 import tempfile
@@ -56,24 +60,27 @@ from pathlib import Path
 
 AUTOMATION = Path(__file__).resolve().parent
 OWN = AUTOMATION.parents[1]
-# main has the definitions, the model and the public tasks of today, also
-# when these scripts are older.
-PUBLIC = Path(os.environ.get("HIDDEN_MAIN") or OWN).resolve()
 TASKS = Path(os.environ.get("HIDDEN_HOME") or ".").resolve() / "tasks"
 import loop_paths  # noqa: E402
 loop_paths.include(loop_paths.REVIEW, loop_paths.RESEARCH, loop_paths.IMPROVE,
                    loop_paths.PROJECT)
+import eval_design_review  # noqa: E402
+import eval_designs  # noqa: E402
 import eval_edits  # noqa: E402
 import eval_review  # noqa: E402
 import improve_step  # noqa: E402
 import models  # noqa: E402
 import project  # noqa: E402
 import review_step  # noqa: E402
+from eval_common import PUBLIC, digest, output, read, summary  # noqa: E402
 from gh_rest import Rest  # noqa: E402
 
 REPOSITORY = project.REPOSITORY
 AGENTS = {"review": "auto-review", "fix": "auto-fix",
-          "research": "auto-research"}
+          "research": "auto-research", "design-review": "auto-design-review"}
+# The improve agent may not change these, so every pull request that does is
+# checked. The other agents have small public sets for that (rule_evals.py).
+ANY_PULL = ("design-review",)
 LOOPS = {"fix": "review-fix", "research": "auto-research"}
 # Part of every key: raise it when an answer starts to be graded in another
 # way, here or in eval_edits.py, eval_commands.py or eval_review.py, or
@@ -81,6 +88,10 @@ LOOPS = {"fix": "review-fix", "research": "auto-research"}
 GRADING = 1
 ROUNDS, BASE_ROUNDS = 3, 6
 MOST_ROUNDS = 10      # of one definition: a dead token must not go on
+# An agent's own three numbers. One design read once costs $13 to $20, and it
+# answers for each of its flaws.
+SIZES = {"design-review": (1, 2, 6)}
+LEAST_FLAWS = 3       # of a flawed design, or a reading would say too little
 LEVEL = 0.05
 # A task caught a bad change when the changed definition got it wrong this
 # much more often than main's: fewer, in three attempts, is often luck.
@@ -91,12 +102,13 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){1,5}")
 DUE = re.compile(r"<!-- improve-evals (?:done|hidden) ([0-9a-f]{12})\b")
 # What counts for each agent, and whether more of it is worse.
 COUNTS = {"review": {"caught": False, "alarm": True, "stray": True},
-          "fix": {"passed": False}, "research": {"passed": False}}
+          "fix": {"passed": False}, "research": {"passed": False},
+          "design-review": {"found": False, "stray": True}}
 
 
-def digest(*values):
-    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()
-                          ).hexdigest()[:16]
+def sizes(agent):
+    """The rounds of a changed definition, those of main's, and the most."""
+    return SIZES.get(agent, (ROUNDS, BASE_ROUNDS, MOST_ROUNDS))
 
 
 # The tasks.
@@ -104,6 +116,8 @@ def digest(*values):
 def tasks_of(agent, root=None):
     """{name: task}, in order."""
     folder = (root or TASKS) / agent
+    if agent == "design-review":
+        return eval_designs.designs(folder)
     if agent == "review":
         return {task["name"]: task for task in
                 eval_review.load_tasks(str(folder))} if folder.is_dir() else {}
@@ -140,6 +154,13 @@ def problems(agent, root=None):
     """What is wrong with an agent's tasks, as text."""
     root = root or TASKS
     tasks, found = tasks_of(agent, root), []
+    if agent == "design-review":
+        return [f"{name}: {text}" for name, task in tasks.items()
+                for text in (*eval_designs.faults(name, task, root / agent), *(
+                    [f"a flawed design needs {LEAST_FLAWS} flaws or more"]
+                    # A real one (eval_cases.py) has those it had.
+                    if "source" not in task and
+                    0 < len(task["flaws"]) < LEAST_FLAWS else []))]
     if agent == "review":
         found = eval_review.check_tasks(list(tasks.values()),
                                         str(root / agent))
@@ -170,19 +191,14 @@ def applies(task, diff):
                 ["apply", "--cached", "--check", str(diff)]))
 
 
-def of_main(base):
-    """Whether a commit is one of main's, which is checked out."""
-    return subprocess.run(["git", "merge-base", "--is-ancestor", base,
-                           "HEAD"], cwd=PUBLIC, capture_output=True,
-                          check=False).returncode == 0
-
-
 # Who can read them.
 
 def written(home):
-    """What eval_hidden_write.py notes beside the tasks it wrote."""
+    """What eval_hidden_write.py notes beside the tasks it wrote. An agent
+    without a folder has none yet."""
     return {"repository": home,
-            "tasks": {agent: tasks_digest(agent) for agent in AGENTS}}
+            "tasks": {agent: tasks_digest(agent) for agent in AGENTS
+                      if (TASKS / agent).is_dir()}}
 
 
 def exposed(rest):
@@ -215,43 +231,46 @@ def load(results, key):
     return {"rounds": 0, "attempts": {}}
 
 
-def short(tasks, kept, wanted):
+def short(tasks, kept, wanted, most=MOST_ROUNDS):
     """The tasks with fewer than `wanted` results."""
-    if kept["rounds"] >= MOST_ROUNDS:
+    if kept["rounds"] >= most:
         return []
     return [name for name in tasks
             if len(kept["attempts"].get(name, ())) < wanted]
 
 
-def improvement(rest):
-    """The open improve pull request, its changed agents, and whether its
-    LGTM and public evaluations stand on its head, or None. Of the two that
-    can be open (improve_step.TRACKS), one that is due goes first."""
-    base = f"repos/{REPOSITORY}"
-    first = None
+def changes(rest):
+    """[{an open pull request that changes agents, those agents, and whether
+    it is due}], the due ones first. An improve pull request is once its LGTM
+    and its public evaluations stand on its head, and any other, which counts
+    for ANY_PULL alone, once its LGTM does."""
+    base, found = f"repos/{REPOSITORY}", []
     for pull in rest.get_all(f"{base}/pulls?state=open"):
-        if not improve_step.improves(pull, REPOSITORY):
-            continue
         number, head = pull["number"], pull["head"]["sha"]
+        improves = improve_step.improves(pull, REPOSITORY)
+        # Anyone may open one from a fork.
+        if not improves and (pull.get("draft") or (
+                pull["head"].get("repo") or {}).get(
+                    "full_name") != REPOSITORY):
+            continue
         changed = {entry["filename"] for entry in
                    rest.get_all(f"{base}/pulls/{number}/files")
                    if entry.get("status") != "removed"}
-        agents = [agent for agent, name in AGENTS.items()
-                  if f".claude/agents/{name}.md" in changed]
+        agents = [agent for agent in (AGENTS if improves else ANY_PULL)
+                  if f".claude/agents/{AGENTS[agent]}.md" in changed]
         if not agents:
             continue
         comments = rest.get_all(f"{base}/issues/{number}/comments")
-        due = any(match[1] == head[:12] for entry in comments
-                  if (entry.get("user") or {}).get("login") == BOT
-                  for match in DUE.finditer(entry.get("body") or ""))
+        due = not improves or any(
+            match[1] == head[:12] for entry in comments
+            if (entry.get("user") or {}).get("login") == BOT
+            for match in DUE.finditer(entry.get("body") or ""))
         due = due and review_step.lgtm(
             pull, rest.get_all(f"{base}/pulls/{number}/reviews"),
             rest.get_all(f"{base}/pulls/{number}/comments"), comments)
-        found = {"pr": number, "head": head, "agents": agents, "due": due}
-        if due:
-            return found
-        first = first or found
-    return first
+        found.append({"pr": number, "head": head, "agents": agents,
+                      "due": due})
+    return sorted(found, key=lambda one: not one["due"])
 
 
 def definition(ref, agent):
@@ -271,12 +290,13 @@ def decide(found, results, texts, model, digests, tasks, agents=None):
         keys[agent] = {label: key_of(agent, texts(label, agent), model,
                                      digests[agent])
                        for label in ("candidate", "main")}
-        wanted = [("main", BASE_ROUNDS)]
+        ours, mains, most = sizes(agent)
+        wanted = [("main", mains)]
         if found["due"]:
-            wanted.insert(0, ("candidate", ROUNDS))
+            wanted.insert(0, ("candidate", ours))
         for label, count in wanted:
             missing = short(tasks[agent], load(results, keys[agent][label]),
-                            count)
+                            count, most)
             if missing:
                 rounds.append({"agent": agent, "label": label,
                                "key": keys[agent][label], "tasks": missing})
@@ -347,6 +367,33 @@ def answered(asked, judged):
     return found
 
 
+def design_questions(tasks, reports):
+    """What the judge is asked about these reviews, {design: its report}."""
+    return eval_design_review.fitted([
+        (("", name, 1), tasks[name]["flaws"], report["points"])
+        for name, answer in reports.items() if tasks[name]["flaws"] and
+        (report := eval_design_review.whole(answer))])
+
+
+def judge_design(task, answer, names):
+    """What one design review got right, or None without a valid report or a
+    judge that knew the known points. `names` are its points that name each
+    flaw."""
+    report = eval_design_review.whole(answer)
+    if not report or (task["flaws"] and names is None):
+        return None
+    found = eval_design_review.grade_design(task, report, names or {})
+    said = {"stray": bool(found["other"])}
+    if task["flaws"]:
+        said["found"] = [state == "found"
+                         for state in found["flaws"].values()]
+    return said
+
+
+# A review that found nothing: what is asked about it are the known points.
+NOTHING_SAID = {"lgtm": True, "points": []}
+
+
 def grade_edit(case, answer, source):
     """Whether an answer is right. It raises when nothing could tell, since
     Docker or the machine failed."""
@@ -377,22 +424,30 @@ def compare(ours, theirs, more_is_worse):
             "better" if better <= LEVEL else "same")
 
 
+def said_of(rows, count):
+    """What some attempts say of one count, which an attempt may answer more
+    than once: a design has several flaws."""
+    return [value for row in rows if count in row for value in (
+        row[count] if isinstance(row[count], list) else [row[count]])]
+
+
 def values(kept, tasks, count, first):
     """What the first attempts of these tasks say of one count."""
-    return [row[count] for name in tasks
-            for row in kept["attempts"][name][:first] if count in row]
+    return [value for name in tasks
+            for value in said_of(kept["attempts"][name][:first], count)]
 
 
 def judge_counts(agent, tasks, ours, theirs):
     """{count: "worse", "better" or "same"}, or None while a result is
     missing."""
-    if (short(tasks, dict(ours, rounds=0), ROUNDS) or
-            short(tasks, dict(theirs, rounds=0), BASE_ROUNDS)):
+    first, mains_first, _ = sizes(agent)
+    if (short(tasks, dict(ours, rounds=0), first) or
+            short(tasks, dict(theirs, rounds=0), mains_first)):
         return None
     said = {}
     for count, more_is_worse in COUNTS[agent].items():
-        mine = values(ours, tasks, count, ROUNDS)
-        mains = values(theirs, tasks, count, BASE_ROUNDS)
+        mine = values(ours, tasks, count, first)
+        mains = values(theirs, tasks, count, mains_first)
         if mine and mains:
             said[count] = compare(mine, mains, more_is_worse)
     return said
@@ -413,6 +468,7 @@ def catches(results, agent, cases):
     tasks that show it (CLEAR), in a count that was worse. Only the tasks in
     `cases` (cases_of) as they are now: another one may have had the name."""
     found = collections.defaultdict(list)
+    first, mains_first, _ = sizes(agent)
     for path in sorted(Path(results).glob(f"{agent}-*.json")):
         ours = json.loads(path.read_text())
         if "against" not in ours:                   # main's own, or an old one
@@ -424,8 +480,8 @@ def catches(results, agent, cases):
                 continue
             gaps = [0]
             for count, answer in said.items():
-                mine = values(ours, [name], count, ROUNDS)
-                mains = values(theirs, [name], count, BASE_ROUNDS)
+                mine = values(ours, [name], count, first)
+                mains = values(theirs, [name], count, mains_first)
                 if answer == "worse" and mine and mains:
                     gap = sum(mine) / len(mine) - sum(mains) / len(mains)
                     gaps.append(gap if COUNTS[agent][count] else -gap)
@@ -494,21 +550,6 @@ def say_behind():
                 "commit in the two workflows that call this one.")
 
 
-def output(name, value):
-    if os.environ.get("GITHUB_OUTPUT"):
-        end = f"EOF_{secrets.token_hex(8)}"
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
-            file.write(f"{name}<<{end}\n{value}\n{end}\n")
-
-
-def summary(text):
-    print(text)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a",
-                  encoding="utf-8") as file:
-            file.write(text + "\n\n")
-
-
 def plan(arguments):
     into, model = Path(arguments.into), models.live(str(PUBLIC))
     say_behind()
@@ -520,59 +561,90 @@ def plan(arguments):
     tasks = {agent: tasks_of(agent) for agent in AGENTS}
     digests = {agent: tasks_digest(agent) for agent in AGENTS}
     if arguments.agent:                        # a trial, by hand
-        found = {"pr": None, "head": "HEAD", "agents": [arguments.agent],
-                 "due": False}
+        pulls = [{"pr": None, "head": "HEAD", "agents": [arguments.agent],
+                  "due": False}]
     else:
-        found = improvement(Rest())
-    rounds, keys = [], {}
-    if found:
-        refs = {"candidate": found["head"], "main": "HEAD"}
+        pulls = changes(Rest())
+    posts = os.environ.get("POST") == "on"
+    decision = {"found": None, "model": model, "rounds": [], "keys": {}}
+    for found in pulls:
         if found["head"] != "HEAD":
             subprocess.run(["git", "fetch", "--quiet", "--no-tags", "origin",
                             found["head"]], cwd=PUBLIC, check=True)
+        refs = {"candidate": found["head"], "main": "HEAD"}
         rounds, keys = decide(
             found, arguments.results,
-            lambda label, agent: definition(refs[label], agent), model,
-            digests, tasks)
+            lambda label, agent, refs=refs: definition(refs[label], agent),
+            model, digests, tasks)
         if arguments.only:
             rounds = [dict(row, tasks=[name for name in row["tasks"]
                                        if name in arguments.only])
                       for row in rounds]
             rounds = [row for row in rounds if row["tasks"]]
-    reviews, edits = [], []
-    for row in rounds:
-        text = definition(refs[row["label"]], row["agent"])
-        name = f"{row['agent']}-{row['label']}"
-        (into / f"{name}.md").write_text(text)
-        for task in row["tasks"]:
-            case = tasks[row["agent"]][task]
-            entry = {"task": task, "agent": row["agent"], "definition": name,
-                     "base": case["base"], "key": f"{row['agent']}--{task}"}
-            if row["agent"] == "review":
-                reviews.append(entry)
-            else:
-                edits.append(entry)
-                eval_edits.prepare(case, text, into / "inputs" / entry["key"])
-    decision = {"found": found, "model": model, "rounds": rounds,
-                "keys": keys}
+        one = {"found": found, "model": model, "rounds": rounds, "keys": keys}
+        decision = one if rounds or not decision["found"] else decision
+        if rounds:
+            break
+        # One that has all its results waits for nobody, and holds up no other.
+        if found["due"] and posts:
+            tell(one, arguments.results)
+    found = decision["found"]
+    put(decision, tasks, into)
     (into / "plan.json").write_text(json.dumps(decision, indent=1))
-    output("reviews", json.dumps(reviews))
-    output("edits", json.dumps(edits))
     output("model", model)
-    output("any", str(bool(rounds)).lower())
+    output("any", str(bool(decision["rounds"])).lower())
     if not found:
-        summary("No open improvement changes an agent.")
+        summary("No open pull request changes an agent.")
     else:
         summary(f"#{found['pr']}: " + (", ".join(
             f"{row['agent']} ({row['label']}, {len(row['tasks'])} tasks)"
-            for row in rounds) or "nothing to run") +
+            for row in decision["rounds"]) or "nothing to run") +
             ("" if found["due"] else "; its own checks are not done yet"))
-    if found and found["due"] and os.environ.get("POST") == "on":
+    if found and found["due"] and posts and decision["rounds"]:
         # Before a model runs: a token that cannot post ends the run here.
-        if rounds:
-            post(found["head"], "pending", "running")
-        else:
-            verdict(arguments)
+        post(found["head"], "pending", "running")
+
+
+def put(decision, tasks, into):
+    """Writes what a round's runs read, and hands on what each one runs."""
+    runs = {"reviews": [], "edits": [], "designs": []}
+    for row in decision["rounds"]:
+        agent, ref = row["agent"], (decision["found"]["head"] if
+                                    row["label"] == "candidate" else "HEAD")
+        text, name = definition(ref, agent), f"{agent}-{row['label']}"
+        (into / f"{name}.md").write_text(text)
+        for task in row["tasks"]:
+            case = tasks[agent][task]
+            entry = {"task": task, "agent": agent, "definition": name,
+                     "base": case["base"], "key": f"{agent}--{task}"}
+            if agent == "review":
+                runs["reviews"].append(entry)
+            elif agent == "design-review":
+                runs["designs"].append(entry)
+                folder = into / "cases" / task
+                folder.mkdir(parents=True)
+                eval_design_review.put(task, folder, TASKS / agent)
+            else:
+                runs["edits"].append(entry)
+                eval_edits.prepare(case, text, into / "inputs" / entry["key"])
+    for name, entries in runs.items():
+        output(name, json.dumps(entries))
+    # The judge of the designs first shows on their known points that it can.
+    eval_design_review.put_question(design_questions(
+        tasks["design-review"], {entry["task"]: NOTHING_SAID
+                                 for entry in runs["designs"]}),
+        into / "exam", "exam")
+
+
+def exam(arguments):
+    """Whether the judge of the designs got every known point right."""
+    found = eval_design_review.named(read(arguments.asked),
+                                     read(arguments.answers))
+    right = bool(found) and None not in found.values()
+    summary("The judge of the design reviews got every known point right."
+            if right else "The judge of the design reviews got a known point "
+            "wrong: no review starts in this round.")
+    return int(not right)
 
 
 def prepare(arguments):
@@ -593,14 +665,15 @@ def grade(arguments):
     """Everything a script can say of a round, and what the judge is asked."""
     into = Path(arguments.into)
     into.mkdir(parents=True, exist_ok=True)
-    graded, reviews, failed = {}, {}, 0
+    graded, reviews, designs, failed = {}, {}, {}, 0
     for row in read(arguments.plan)["rounds"]:
         tasks = tasks_of(row["agent"])
         for name in row["tasks"]:
             path = Path(arguments.runs) / f"{row['agent']}--{name}.json"
             answer = read(path)
-            if row["agent"] == "review":
-                reviews[name] = answer
+            if row["agent"] in ("review", "design-review"):
+                (reviews if row["agent"] == "review" else designs
+                 )[name] = answer
                 continue
             if not path.is_file() or not path.read_text().strip():
                 continue                       # no answer: no result
@@ -618,7 +691,10 @@ def grade(arguments):
         summary(f"{failed} answers have no grade: Docker or git failed.")
     asked = questions(tasks_of("review"), reviews)
     (into / "graded.json").write_text(json.dumps(
-        {"edits": graded, "reviews": reviews, "asked": asked}, indent=1))
+        {"edits": graded, "reviews": reviews, "asked": asked,
+         "designs": designs}, indent=1))
+    eval_design_review.put_question(design_questions(
+        tasks_of("design-review"), designs), into / "designs", "match")
     pairs = [{key: pair[key] for key in ("id", "bug", "said")}
              for pair in asked]
     (into / "question.md").write_text(QUESTION + json.dumps(
@@ -669,6 +745,9 @@ def record(arguments):
     judged = answered(graded["asked"], read(arguments.judged)
                       if arguments.judged else None)
     asked = {pair["task"] for pair in graded["asked"]}
+    matched = eval_design_review.named(
+        read(Path(arguments.graded) / "designs" / "asked.json"),
+        read(arguments.matched) if arguments.matched else None)
     now = datetime.datetime.now(datetime.timezone.utc)
     for row in decision["rounds"]:
         kept, tasks = load(arguments.results, row["key"]), tasks_of(
@@ -677,7 +756,10 @@ def record(arguments):
         kept["rounds"] += 1
         added = 0
         for name in row["tasks"]:
-            if row["agent"] != "review":
+            if row["agent"] == "design-review":
+                found = judge_design(tasks[name], graded["designs"][name],
+                                     matched.get(("", name, 1)))
+            elif row["agent"] != "review":
                 found = graded["edits"].get(row["agent"], {}).get(name)
             elif name in asked and name not in judged:
                 found = None                   # the judge failed its pairs
@@ -703,25 +785,26 @@ def scorecard(agent, tasks, kept):
     lines = ["| Task | " + " | ".join(COUNTS[agent]) + " |",
              "| --- |" + " --- |" * len(COUNTS[agent])]
     for name in tasks:
-        rows = kept["attempts"].get(name, [])
+        said = [said_of(kept["attempts"].get(name, []), count)
+                for count in COUNTS[agent]]
         lines.append(f"| {name} | " + " | ".join(
-            (f"{sum(row[count] for row in rows)} of {len(rows)}"
-             if rows and count in rows[0] else "—")
-            for count in COUNTS[agent]) + " |")
+            f"{sum(one)} of {len(one)}" if one else "—" for one in said) +
+            " |")
     return "\n".join(lines)
 
 
 def verdict(arguments):
+    tell(read(arguments.plan), arguments.results)
+
+
+def tell(decision, results):
     """What the kept results say of the pull request, and its status."""
-    source = (Path(arguments.into) / "plan.json" if arguments.command ==
-              "plan" else arguments.plan)
-    decision = read(source)
     found = decision["found"]
     if not found or not found["due"]:
         return
     verdicts = {agent: judge_agent(
-        agent, tasks_of(agent), load(arguments.results, keys["candidate"]),
-        load(arguments.results, keys["main"]))
+        agent, tasks_of(agent), load(results, keys["candidate"]),
+        load(results, keys["main"]))
         for agent, keys in decision["keys"].items()}
     if not verdicts:
         return
@@ -740,6 +823,7 @@ def main(argv=None):
     for name, wanted in (
             ("plan", ("results", "into")),
             ("prepare", ("task", "definition", "into", "brief")),
+            ("exam", ("asked", "answers")),
             ("grade", ("plan", "runs", "source", "into")),
             ("record", ("plan", "graded", "results")),
             ("verdict", ("plan", "results"))):
@@ -752,6 +836,7 @@ def main(argv=None):
             command.add_argument("--only", nargs="*")
         if name == "record":
             command.add_argument("--judged")
+            command.add_argument("--matched")
     arguments = parser.parse_args(argv)
     if arguments.command == "check":
         found = [text for agent in AGENTS for text in problems(agent)]
@@ -770,10 +855,13 @@ def main(argv=None):
                                       separators=(",", ":")))
         output("edits", json.dumps(eval_edits.SCHEMA, separators=(",", ":")))
         output("answers", json.dumps(ANSWERS, separators=(",", ":")))
+        for name, schema in (("points", eval_design_review.POINTS),
+                             ("matches", eval_design_review.MATCHES)):
+            output(name, json.dumps(schema, separators=(",", ":")))
         return 0
-    {"plan": plan, "prepare": prepare, "grade": grade, "record": record,
-     "verdict": verdict}[arguments.command](arguments)
-    return 0
+    return {"plan": plan, "prepare": prepare, "exam": exam, "grade": grade,
+            "record": record, "verdict": verdict}[arguments.command](
+                arguments) or 0
 
 
 if __name__ == "__main__":

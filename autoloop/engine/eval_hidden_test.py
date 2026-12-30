@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import coordinator
+import eval_common as common
 import eval_hidden as hidden
 import eval_hidden_write as write
 import eval_transcript
@@ -20,6 +21,9 @@ PROJECT = Path(hidden.loop_paths.PROJECT)
 FIX = "review-fix/eval/edit-tasks/expire-overflow.json"
 REVIEW = "review-fix/eval/review-tasks/append-empty"
 CLEAN_REVIEW = "review-fix/eval/review-tasks/clean-operand"
+SOURCES = {"review": REVIEW, "fix": FIX, "research": FIX,
+           "design-review": ""}
+BASE = json.loads((PROJECT / REVIEW / "task.json").read_text())["base"]
 # What makes a task from FIX no copy of it.
 OWN = {"plant": [], "files": ["CMakeLists.txt"],
        "brief": "The build should not name its C++ standard twice."}
@@ -29,6 +33,9 @@ BUG = {"truth": "bug", "about": "the loop ends one short",
        "signs": ["last item"], "same": "a.py: it skips the last one",
        "other": "a.py: the name is unclear"}
 CLEAN = {"truth": "clean", "about": "x", "locations": []}
+FLAWS = [{"name": f"flaw-{number}", "severity": "must-fix",
+          "about": f"about {number}", "same": f"same {number}",
+          "other": f"other {number}"} for number in range(3)]
 MODEL = "claude-opus-5-5"
 
 
@@ -265,67 +272,112 @@ class DecideTest(unittest.TestCase):
                 key, hidden.key_of("fix", "text", MODEL, "tasks"))
 
 
-class ImprovementTest(unittest.TestCase):
+class ChangesTest(unittest.TestCase):
+    """Which open pull requests change an agent, and which are due."""
     HEAD = "e" * 40
+    FIXES = ".claude/agents/auto-fix.md"
+    DESIGNS = ".claude/agents/auto-design-review.md"
 
-    def found(self, body="<!-- improve-evals done {} -->", login=hidden.BOT,
-              files=(".claude/agents/auto-fix.md",), lgtm=True,
-              branch="improve/2026-12-26-1"):
-        pull = {"number": 7, "head": {"ref": branch, "sha": self.HEAD,
-                                      "repo": {"full_name":
-                                               hidden.REPOSITORY}}}
+    def pull(self, number=7, branch="improve/2026-12-26-1", **more):
+        return {"number": number, "head": {
+            "ref": branch, "sha": self.HEAD,
+            "repo": {"full_name": hidden.REPOSITORY}}, **more}
+
+    def changes(self, *pulls, files=(FIXES,), lgtm=True, login=hidden.BOT,
+                body="<!-- improve-evals done {} -->", done=(7,)):
         base = f"repos/{hidden.REPOSITORY}"
-        answers = {
-            f"{base}/pulls?state=open": [pull],
-            f"{base}/pulls/7/files": [{"filename": name} for name in files],
-            f"{base}/issues/7/comments": [{
-                "user": {"login": login},
-                "body": body.format(self.HEAD[:12])}]}
+        comment = {"user": {"login": login}, "body": body.format(
+            self.HEAD[:12])}
+        answers = {f"{base}/pulls?state=open": list(pulls)}
+        for pull in pulls:
+            number = pull["number"]
+            answers[f"{base}/pulls/{number}/files"] = [
+                {"filename": name} for name in files]
+            answers[f"{base}/issues/{number}/comments"] = [
+                comment] if number in done else []
 
         class Rest:
             @staticmethod
             def get_all(path):
                 return answers.get(path, [])
         with patch.object(hidden.review_step, "lgtm", return_value=lgtm):
-            return hidden.improvement(Rest)
+            return hidden.changes(Rest)
 
     def test_it_waits_for_the_lgtm_and_the_public_evaluations(self):
-        self.assertEqual(self.found(), {
-            "pr": 7, "head": self.HEAD, "agents": ["fix"], "due": True})
-        self.assertTrue(self.found(
-            "<!-- improve-evals hidden {} -->")["due"])
+        self.assertEqual(self.changes(self.pull()), [{
+            "pr": 7, "head": self.HEAD, "agents": ["fix"], "due": True}])
+        self.assertTrue(self.changes(self.pull(), body=(
+            "<!-- improve-evals hidden {} -->"))[0]["due"])
         for change in ({"lgtm": False}, {"login": "someone"},
                        {"body": "<!-- improve-evals done abcdef012345 -->"}):
-            self.assertFalse(self.found(**change)["due"], change)
+            self.assertFalse(self.changes(self.pull(), **change)[0]["due"],
+                             change)
 
     def test_of_two_the_one_that_is_due_goes_first(self):
-        def two(*due):
-            pulls = [{"number": number, "head": {
-                "ref": f"improve/{track}-2026-12-26-1", "sha": self.HEAD,
-                "repo": {"full_name": hidden.REPOSITORY}}}
-                for number, track in ((7, "fixes"), (8, "ideas"))]
+        two = self.pull(7), self.pull(8, "improve/ideas-2026-12-26-1")
+        for due, order in (((), [7, 8]), ((7,), [7, 8]), ((8,), [8, 7]),
+                           ((7, 8), [7, 8])):
+            self.assertEqual([one["pr"] for one in self.changes(
+                *two, done=due)], order)
 
-            class Rest:
-                @staticmethod
-                def get_all(path):
-                    if path.endswith("state=open"):
-                        return pulls
-                    if path.endswith("/files"):
-                        return [{"filename": ".claude/agents/auto-fix.md"}]
-                    number = int(path.split("/")[-2])
-                    return [{"user": {"login": hidden.BOT}, "body":
-                             f"<!-- improve-evals done {self.HEAD[:12]} -->"
-                             }] if number in due else []
-            with patch.object(hidden.review_step, "lgtm", return_value=True):
-                return hidden.improvement(Rest)
-        for due, number in (((), 7), ((7,), 7), ((8,), 8), ((7, 8), 7)):
-            found = two(*due)
-            self.assertEqual((found["pr"], found["due"]),
-                             (number, bool(due)))
+    def test_another_pull_request_counts_for_the_design_review_alone(self):
+        # The improve agent may not change these rules, so its pull requests
+        # alone would never have them checked.
+        self.assertIn(self.DESIGNS, hidden.improve_step.FORBIDDEN)
+        other = self.pull(branch="docs")
+        both = {"files": (self.FIXES, self.DESIGNS), "done": ()}
+        self.assertEqual(self.changes(other, **both), [{
+            "pr": 7, "head": self.HEAD, "agents": ["design-review"],
+            "due": True}])
+        self.assertFalse(self.changes(other, lgtm=False, **both)[0]["due"])
+        self.assertEqual(self.changes(other), [])
+        self.assertEqual(self.changes(self.pull(), files=["CLAUDE.md"]), [])
+        # Not a draft's, and not a fork's.
+        fork = self.pull(branch="docs")
+        fork["head"]["repo"]["full_name"] = "someone/erukv"
+        gone = self.pull(branch="docs")
+        gone["head"]["repo"] = None
+        for one in (self.pull(branch="docs", draft=True), fork, gone):
+            self.assertEqual(self.changes(one, **both), [])
 
-    def test_another_pull_request_is_none_of_its(self):
-        self.assertIsNone(self.found(branch="auto/x"))
-        self.assertIsNone(self.found(files=["CLAUDE.md"]))
+    def plan(self, folder, *kept):
+        """Which pull request a round is for, and what was posted, when those
+        in `kept` have all their results."""
+        pulls = [{"pr": number, "head": "HEAD", "agents": ["fix"], "due": True}
+                 for number in (7, 8)]
+        posted = []
+        with patch.object(hidden, "changes", return_value=pulls), \
+                patch.object(hidden, "Rest"), \
+                patch.object(hidden, "exposed", return_value=None), \
+                patch.object(hidden, "tasks_of", side_effect=lambda agent:
+                             {"a": {"base": "x"}} if agent == "fix" else {}
+                             ), \
+                patch.object(hidden, "decide", side_effect=lambda found, *_:
+                             ([] if found["pr"] in kept else [
+                                 {"agent": "fix", "label": "main",
+                                  "key": "k", "tasks": ["a"]}], {})), \
+                patch.object(hidden, "tell", side_effect=lambda one, _:
+                             posted.append((one["found"]["pr"], "all in"))
+                             ), \
+                patch.object(hidden, "post", side_effect=lambda _, state, __:
+                             posted.append(state)), \
+                patch.object(hidden, "definition", return_value="rules"), \
+                patch.object(hidden.eval_edits, "prepare"), \
+                patch.object(hidden, "summary"), \
+                patch.dict(os.environ, POST="on", GITHUB_OUTPUT=""):
+            hidden.main(["plan", "--results", folder, "--into",
+                         f"{folder}/plan"])
+        plan = json.loads(Path(folder, "plan/plan.json").read_text())
+        return plan["found"]["pr"], bool(plan["rounds"]), posted
+
+    def test_one_that_has_its_results_does_not_hold_up_the_next(self):
+        # It stays open until the owner merges it.
+        for kept, wanted in (((), (7, True, ["pending"])),
+                             ((7,), (8, True, [(7, "all in"), "pending"])),
+                             ((7, 8), (7, False, [(7, "all in"),
+                                                  (8, "all in")]))):
+            with tempfile.TemporaryDirectory() as folder:
+                self.assertEqual(self.plan(folder, *kept), wanted)
 
 
 class RoundTest(unittest.TestCase):
@@ -572,11 +624,19 @@ class Tasks(unittest.TestCase):
         changed.start()
         self.addCleanup(changed.stop)
 
-    def take(self, root, agent, name, source, **fields):
+    def take(self, root, agent, name, source, /, **fields):
         """A public task under another name."""
         path = write.folder_of(root, agent, name)
         path.parent.mkdir(parents=True, exist_ok=True)
         source = PROJECT / source
+        if agent == "design-review":
+            path.mkdir()
+            (path / "design.md").write_text("# A design\n")
+            (path / "task.json").write_text(json.dumps({
+                "base": BASE, "title": "T", "body": "B", "about": "A",
+                "path": f"docs/designs/{name}.md", "flaws": FLAWS,
+                **fields}))
+            return
         if agent != "review":
             path.write_text(json.dumps(dict(
                 json.loads(source.read_text()), **fields)))
@@ -606,14 +666,14 @@ class ExposedTest(Tasks):
     def test_a_round_that_would_post_does_not_start(self):
         with patch.object(hidden, "exposed", return_value="x"), \
                 patch.object(hidden, "Rest"), \
-                patch.object(hidden, "improvement") as asked:
+                patch.object(hidden, "changes") as asked:
             arguments = ["plan", "--results", str(self.root), "--into",
                          str(self.root / "plan")]
             with patch.dict(os.environ, {"POST": "on"}), \
                     self.assertRaisesRegex(SystemExit, "POST is on, but x"):
                 hidden.main(arguments)
             asked.assert_not_called()
-            asked.return_value = None
+            asked.return_value = []
             with patch.dict(os.environ, {"POST": ""}):
                 self.assertEqual(hidden.main(arguments), 0)
 
@@ -636,10 +696,10 @@ class BaseTest(unittest.TestCase):
             git(folder, "checkout", "--quiet", "-b", "other", first)
             branch = commit("branch")
             git(folder, "checkout", "--quiet", "main")
-            with patch.object(hidden, "PUBLIC", Path(folder)):
+            with patch.object(common, "PUBLIC", Path(folder)):
                 for base, found in ((first, True), (second, True),
                                     (branch, False), ("f" * 40, False)):
-                    self.assertIs(hidden.of_main(base), found, base)
+                    self.assertIs(common.of_main(base), found, base)
 
 
 class WriteTest(Tasks):
@@ -649,7 +709,7 @@ class WriteTest(Tasks):
         # that makes them main's. BaseTest checks that part there too.
         if git(hidden.PUBLIC, "rev-parse",
                "--is-shallow-repository") != "false":
-            changed = patch.object(hidden, "of_main", self.is_a_commit)
+            changed = patch.object(common, "of_main", self.is_a_commit)
             changed.start()
             self.addCleanup(changed.stop)
 
@@ -662,8 +722,7 @@ class WriteTest(Tasks):
 
     def test_a_stopped_writer_goes_on_from_what_it_wrote(self):
         new = self.root / "new"
-        for agent, source in (("review", REVIEW), ("fix", FIX),
-                              ("research", FIX)):
+        for agent, source in SOURCES.items():
             self.assertEqual(write.begun(agent, new), "")
             for name in ("one-task", "two-tasks"):
                 self.take(new, agent, name, source)
@@ -709,7 +768,7 @@ class WriteTest(Tasks):
                          "the step needs jq and bash")
     def test_a_log_has_the_time_of_a_limit_and_nothing_else(self):
         scripts = self.notices()
-        self.assertEqual(len(scripts), 5)
+        self.assertEqual(len(scripts), 8)
         self.assertEqual(len(set(scripts)), 1)
         path = self.root / "transcript.json"
 
@@ -813,7 +872,7 @@ class WriteTest(Tasks):
 
     def test_a_copy_of_a_public_task_is_found_on_another_commit(self):
         for agent, folders in write.PUBLIC_TASKS.items():
-            if agent not in hidden.AGENTS:      # eval_designs_test.py
+            if agent == "design-review":        # DesignTest
                 continue
             new, copies = self.root / f"new-{agent}", {}
             for folder in folders:
@@ -935,8 +994,7 @@ class WriteTest(Tasks):
             "wrong-point-unit"])
 
     def keep(self, verdict="right", ran=True, least=1, results=""):
-        for agent, source in (("review", REVIEW), ("fix", FIX),
-                              ("research", FIX)):
+        for agent, source in SOURCES.items():
             root = self.root / "written" / agent
             for name in ("one-task", "other-task"):
                 if not write.folder_of(root, agent, name).exists():
@@ -1101,8 +1159,8 @@ class WriteTest(Tasks):
             with patch.object(hidden, "output") as output, patch.object(
                     hidden, "summary") as said:
                 write.main(["staying", "--results", results])
-                self.assertEqual(json.loads(output.call_args.args[1]), {
-                    "review": {}, "fix": {"task": 5}, "research": {}})
+                self.assertEqual(json.loads(output.call_args.args[1]), dict(
+                    dict.fromkeys(hidden.AGENTS, {}), fix={"task": 5}))
                 self.assertIn("5 fix", str(said.call_args_list))
                 self.assertNotIn("less", str(said.call_args_list))
                 write.main(["staying", "--results", ""])
@@ -1146,7 +1204,8 @@ class WriteTest(Tasks):
         with tempfile.TemporaryDirectory() as results:
             self.fixes("caught-a", "caught-b")
             self.caught(results, **{"caught-a": (3,), "caught-b": (3,)})
-            with patch.object(write, "faults", return_value={
+            with patch.object(write, "faults", side_effect=lambda agent, _:
+                              {} if agent != "fix" else {
                     "caught-a.json": ("it is like a public task", ""),
                     "caught-b.json": None}):
                 self.assertEqual(write.stays("fix", results), ["caught-b"])
@@ -1185,13 +1244,15 @@ class WriteTest(Tasks):
         self.take(written, "review", "new-task",
                   "review-fix/eval/review-tasks/list-range")
         both = {"bug-stays": [(1.0, "t")], "clean-stays": [(1.0, "t")]}
-        with patch.object(write, "faults", return_value={}), patch.object(
+        with patch.object(write, "faults", side_effect=lambda agent, _:
+                          dict.fromkeys(both if agent == "review" else ())
+                          ), patch.object(
                 hidden, "catches", side_effect=lambda results, agent, cases:
                 both if agent == "review" else {}), patch.object(
                     write, "believed", side_effect=lambda folder, names:
                     list(names)), patch.object(write, "LEAST", {
-                        "review": {"bug": 2, "clean": 1}, "fix": {"task": 1},
-                        "research": {"task": 1}}):
+                        **write.LEAST, "review": {"bug": 2, "clean": 1},
+                        "fix": {"task": 1}, "research": {"task": 1}}):
             with patch.object(hidden, "output") as output:
                 write.main(["staying", "--results", "some"])
             self.assertEqual(json.loads(output.call_args.args[1])["review"],
@@ -1224,15 +1285,15 @@ class WriteTest(Tasks):
         self.assertEqual({agent: set(least) for agent, least in
                           write.LEAST.items()}, {
             "review": {"bug", "clean"}, "fix": {"task"},
-            "research": {"task"}})
+            "research": {"task"}, "design-review": {"flawed"}})
         with patch.object(write, "LEAST", {
-                "review": {"bug": 1, "clean": 1}, "fix": {"task": 1},
-                "research": {"task": 1}}):
+                **write.LEAST, "review": {"bug": 1, "clean": 1},
+                "fix": {"task": 1}, "research": {"task": 1}}):
             with self.assertRaisesRegex(SystemExit, "Too few tasks for "
                                                     "review: "):
                 self.keep(least=0)
         with patch.object(write, "LEAST", {
-                "review": {"clean": 1}, "fix": {"task": 1},
+                **write.LEAST, "review": {"clean": 1}, "fix": {"task": 1},
                 "research": {"task": 1}}):
             root = self.root / "written/review"
             shutil.rmtree(root / "review/one-task")
@@ -1247,6 +1308,289 @@ class WriteTest(Tasks):
         self.assertIn("2 held, 1 of them new and proven, 0 earlier stay; "
                       "task: 1 in all, 1 needed", text)
         self.assertNotIn("one-task", text)
+
+
+class DesignTest(Tasks):
+    """The hidden designs of the design review agent."""
+
+    def setUp(self):
+        super().setUp()
+        for changed in (patch.object(common, "of_main", lambda _: True),
+                        patch.dict(os.environ, {"GITHUB_OUTPUT": "",
+                                                "GITHUB_STEP_SUMMARY": ""})):
+            changed.start()
+            self.addCleanup(changed.stop)
+
+    def design(self, name, root=None, **fields):
+        self.take(root or self.tasks, "design-review", name, "", **fields)
+
+    def test_a_flawed_one_has_flaws_enough_to_be_worth_a_reading(self):
+        self.design("flawed-one")
+        self.design("sound-one", flaws=[])
+        self.assertEqual(hidden.problems("design-review"), [])
+        self.design("two-flaws", flaws=FLAWS[:2])
+        # A real design has the flaws it had.
+        self.design("real-5-reviewed", flaws=FLAWS[:1], source={"pr": 5})
+        self.assertEqual(hidden.problems("design-review"), [
+            "two-flaws: a flawed design needs 3 flaws or more"])
+
+    def test_it_is_read_once_and_mains_rules_twice(self):
+        def rounds(due, **kept):
+            with tempfile.TemporaryDirectory() as folder:
+                found = {"agents": ["design-review"], "due": due}
+                ask = lambda: hidden.decide(
+                    found, folder, lambda label, _: label, MODEL,
+                    {"design-review": "x"}, {"design-review": {"a": 1}})
+                _, keys = ask()
+                for label, (count, results) in kept.items():
+                    Path(folder, keys["design-review"][label] + ".json"
+                         ).write_text(json.dumps({
+                             "rounds": count,
+                             "attempts": {"a": [{}] * results}}))
+                return [row["label"] for row in ask()[0]]
+        self.assertEqual(rounds(True), ["candidate"])
+        self.assertEqual(rounds(False), ["main"])
+        self.assertEqual(rounds(True, candidate=(1, 1)), ["main"])
+        self.assertEqual(rounds(True, candidate=(1, 1), main=(1, 1)),
+                         ["main"])
+        self.assertEqual(rounds(True, candidate=(1, 1), main=(2, 2)), [])
+        # A reading that never gives a result is not paid for forever.
+        self.assertEqual(rounds(True, candidate=(5, 0)), ["candidate"])
+        self.assertEqual(rounds(True, candidate=(6, 0)), ["main"])
+
+    def kept(self, found, stray, times):
+        """`times` readings of two designs with four flaws each, of which
+        `found` were found."""
+        return {"rounds": times, "attempts": {name: [{
+            "found": [index < found for index in range(4)],
+            "stray": stray}] * times for name in ("a", "b")}}
+
+    def test_each_flaw_counts(self):
+        judge = lambda ours, theirs: hidden.judge_agent(
+            "design-review", ("a", "b"), ours, theirs)
+        mains = self.kept(4, False, 2)
+        self.assertEqual(judge(self.kept(1, False, 1), mains), "fail")
+        self.assertEqual(judge(self.kept(3, False, 1), mains),
+                         "no clear harm found")
+        self.assertEqual(judge(self.kept(4, False, 1), self.kept(1, True, 2)),
+                         "better")
+        self.assertIsNone(judge(self.kept(4, False, 1),
+                                self.kept(4, False, 1)))
+        # A sound design says nothing of flaws.
+        sound = {"rounds": 1, "attempts": {"a": [{"stray": True}] * 2}}
+        self.assertEqual(hidden.values(sound, ["a"], "found", 2), [])
+        self.assertEqual(hidden.values(sound, ["a"], "stray", 2), [True] * 2)
+        self.assertIn("| a | 8 of 8 | 0 of 2 |", hidden.scorecard(
+            "design-review", ["a"], mains))
+        self.assertIn("| a | — | 2 of 2 |", hidden.scorecard(
+            "design-review", ["a"], sound))
+
+    def test_a_design_that_shows_a_bad_change_caught_it(self):
+        self.design("one-design")
+        self.design("two-design")
+        cases = hidden.cases_of("design-review")
+        rows = lambda *found: {
+            "one-design": [{"found": list(found) * 2, "stray": False,
+                            "time": "2026-12-01"}],
+            "two-design": [{"found": [False] * 6, "stray": False,
+                            "time": "2026-12-01"}]}
+        with tempfile.TemporaryDirectory() as results:
+            for name, one in (("bad", dict(
+                    against="design-review-main", cases=cases, rounds=1,
+                    attempts=rows(False, False, False))), ("main", dict(
+                        rounds=2, attempts={name: found * 2 for name, found in
+                                            rows(True, True, True).items()}))):
+                Path(results, f"design-review-{name}.json").write_text(
+                    json.dumps(one))
+            self.assertEqual(set(hidden.catches(
+                results, "design-review", cases)), {"one-design"})
+            # No other agent's results are these.
+            self.assertEqual(hidden.catches(results, "review", {}), {})
+
+    @staticmethod
+    def said(*points):
+        return {"lgtm": not points, "summary": "S", "points": [
+            {"severity": severity, "line": 1, "summary": text}
+            for severity, text in points]}
+
+    @staticmethod
+    def judge(rows, **names):
+        """The answers of a judge that knows the known points, and says of
+        each flaw in `names` which text names it."""
+        return {"answers": [
+            {"review": number, "flaw": flaw, "points": [
+                index for index, one in enumerate(row["points"], 1)
+                if one.get("same") == flaw or
+                one["text"] == names.get(flaw.replace("-", "_"))]}
+            for number, row in enumerate(rows, 1) for flaw in row["flaws"]]}
+
+    def test_a_round_from_the_plan_to_what_is_kept(self):
+        self.design("bad-design")
+        self.design("good-design", flaws=[])
+        plan, runs, graded = (self.root / name for name in
+                              ("plan", "runs", "graded"))
+        runs.mkdir()
+        with patch.object(hidden, "definition", return_value="THE RULES"), \
+                patch.object(hidden, "output") as output, \
+                patch.object(common, "output") as asked, \
+                patch.dict(os.environ, {"POST": ""}):
+            hidden.main(["plan", "--agent", "design-review", "--results",
+                         str(self.root / "results"), "--into", str(plan)])
+        found = {call.args[0]: call.args[1] for call in
+                 output.call_args_list + asked.call_args_list}
+        self.assertEqual(found["exam"], "true")
+        self.assertEqual((found["any"], found["reviews"], found["edits"]),
+                         ("true", "[]", "[]"))
+        self.assertEqual(json.loads(found["designs"]), [
+            {"task": name, "agent": "design-review", "base": BASE,
+             "definition": "design-review-main",
+             "key": f"design-review--{name}"}
+            for name in ("bad-design", "good-design")])
+        # What a reading takes from the plan tells of no flaw.
+        for name in ("bad-design", "good-design"):
+            files = sorted((plan / "cases" / name).iterdir())
+            self.assertEqual([file.name for file in files],
+                             ["design.json", "design.md"])
+            self.assertNotIn("flaw", "".join(
+                file.read_text() for file in files))
+        # The judge's exam: the known points, and no name of a design when it
+        # fails.
+        exam = json.loads((plan / "exam/asked.json").read_text())
+        self.assertEqual([len(row["points"]) for row in exam], [6])
+        answers = self.root / "answers.json"
+        for good, wrong in ((self.judge(exam), 0), ({"answers": []}, 1),
+                            (None, 1)):
+            answers.write_text(json.dumps(good))
+            with patch.object(hidden, "summary") as told:
+                self.assertEqual(hidden.main([
+                    "exam", "--asked", str(plan / "exam/asked.json"),
+                    "--answers", str(answers)]), wrong)
+            self.assertNotIn("bad-design", str(told.call_args_list))
+
+        reports = {"bad-design": self.said(
+            ("must-fix", "It hangs"), ("nit", "Too small"),
+            ("must-fix", "Another one")), "good-design": self.said()}
+        for name, report in reports.items():
+            (runs / f"design-review--{name}.json").write_text(
+                json.dumps(report))
+        with patch.object(common, "output") as asked:
+            hidden.main(["grade", "--plan", str(plan / "plan.json"), "--runs",
+                         str(runs), "--source", "x", "--into", str(graded)])
+        self.assertIn(("match", "true"), [call.args for call in
+                                          asked.call_args_list])
+        question = (graded / "designs/question.md").read_text()
+        for word in ("bad-design", "must-fix", "same\"", "other\""):
+            self.assertNotIn(word, question)
+        rows = json.loads((graded / "designs/asked.json").read_text())
+        key = json.loads((plan / "plan.json").read_text())["rounds"][0]["key"]
+        good = self.judge(rows, flaw_0="It hangs", flaw_1="Too small")
+        for judged, wanted in (
+                # Without a judge that knows the known points, no result.
+                ({"answers": good["answers"][1:]}, None),
+                (good, {"found": [True, False, False], "stray": True})):
+            answers.write_text(json.dumps(judged))
+            hidden.main(["record", "--plan", str(plan / "plan.json"),
+                         "--graded", str(graded), "--matched", str(answers),
+                         "--results", str(self.root / "results")])
+            attempts = hidden.load(self.root / "results", key)["attempts"]
+            said = attempts.get("bad-design", [None])[-1]
+            self.assertEqual(said and {name: said[name] for name in (
+                "found", "stray")}, wanted)
+        # It found nothing in the sound one, both times.
+        self.assertEqual([row["stray"] for row in attempts["good-design"]],
+                         [False, False])
+
+    def test_a_reading_without_a_report_is_no_result(self):
+        for answer in (None, {}, {"lgtm": True}, "x"):
+            self.assertIsNone(hidden.judge_design({"flaws": []}, answer,
+                                                  None))
+
+    def test_the_note_leaves_out_an_agent_without_tasks(self):
+        # The tasks written before the designs were stay secret.
+        self.take(self.tasks, "fix", "one-task", FIX)
+        note = hidden.written(HOME)
+        self.assertEqual(set(note["tasks"]), {"fix"})
+        self.design("one-design")
+        self.assertNotEqual(hidden.written(HOME), note)
+
+    def rewrite(self, results="", caught=(), **tasks):
+        """Runs `keep` with these proven designs, {name: its flaws}, and what
+        it printed."""
+        for agent in hidden.AGENTS:
+            root = self.root / "written" / agent
+            if agent != "design-review":
+                self.take(root, agent, "one-task", SOURCES[agent])
+        for name, flaws in tasks.items():
+            self.design(name.replace("_", "-"),
+                        self.root / "written/design-review", flaws=flaws)
+        least = dict.fromkeys(("review", "fix", "research"), {})
+        with patch.object(write, "believed", side_effect=lambda _, names:
+                          list(names)), \
+                patch.object(write, "LEAST", {**write.LEAST, **least}), \
+                patch.object(hidden, "catches", side_effect=lambda _, agent,
+                             __: {name: [(1.0, "t")] for name in caught}
+                             if agent == "design-review" else {}), \
+                patch("builtins.print") as printed:
+            write.main(["keep", "--written", str(self.root / "written"),
+                        "--answers", str(self.root / "answers"),
+                        "--results", results])
+        shutil.rmtree(self.root / "written")
+        self.assertIsNone(hidden.exposed(Github()))
+        self.assertEqual(list(hidden.tasks_of("fix")), ["one-task"])
+        return (sorted(hidden.tasks_of("design-review")),
+                "::warning::" in str(printed.call_args_list))
+
+    def test_spare_designs_do_not_cost_a_reading(self):
+        self.assertEqual(self.rewrite(
+            a_flawed=FLAWS, b_flawed=FLAWS, c_flawed=FLAWS, d_sound=[],
+            e_sound=[]), (["a-flawed", "b-flawed", "d-sound"], False))
+        # Two that caught something stay, and never more: one is always new.
+        self.assertEqual(self.rewrite(
+            "some", ("a-flawed", "b-flawed", "d-sound"), f_flawed=FLAWS,
+            g_sound=[]), (["b-flawed", "d-sound", "f-flawed"], False))
+
+    def test_too_few_designs_hold_up_no_other_agent(self):
+        # None yet, and none new that holds.
+        self.assertEqual(self.rewrite(a_flawed=FLAWS), ([], True))
+        self.rewrite(a_flawed=FLAWS, b_flawed=FLAWS)
+        self.assertEqual(self.rewrite("some", ("a-flawed",), c_sound=[]),
+                         (["a-flawed", "b-flawed"], True))
+        # After a leak they go, whatever comes next.
+        self.assertEqual(self.rewrite(c_flawed=FLAWS), ([], True))
+
+    def test_a_public_design_is_not_written_again(self):
+        public = write.public_tasks("design-review")
+        self.assertGreater(len(public), 0)
+        new = self.root / "new"
+        self.design("own-feature", new)
+        self.design("same-feature", new, path=next(iter(public.values()))[
+            "path"])
+        self.design("no-flaw-words", new, flaws=[dict(FLAWS[0], same="")])
+        found = write.faults("design-review", new)
+        self.assertIsNone(found["own-feature"])
+        self.assertEqual([found[name][0] for name in (
+            "same-feature", "no-flaw-words")], [
+                "it is like a public task", "it does not hold together"])
+
+    def test_the_writer_hears_how_many_of_each(self):
+        def text(*more):
+            with patch.object(hidden, "output") as output:
+                write.main(["brief", "--agent", "design-review", *more])
+            return " ".join(output.call_args_list[0].args[1].split())
+        words = {2: "two", 3: "three"}
+        counts = write.COUNTS["design-review"]
+        self.assertIn("Write 5 tasks", text())
+        self.assertIn(f"{words[counts['flawed']]} are flawed and "
+                      f"{words[counts['sound']]} are sound", text().lower())
+        self.assertIn("plant three to five flaws", text())
+        self.assertEqual(hidden.LEAST_FLAWS, 3)
+        self.assertIn("Of the 3, write 1 flawed and 2 sound.",
+                      text("--kept", '{"flawed": 2}'))
+        # No more are kept than are read, and one of them is new.
+        hold = write.HOLD["design-review"]
+        self.assertLess(write.STAY["design-review"], sum(hold.values()))
+        for kind, least in write.LEAST["design-review"].items():
+            self.assertLessEqual(least, hold[kind])
 
 
 class TranscriptTest(unittest.TestCase):
@@ -1304,12 +1648,13 @@ class PinnedTest(unittest.TestCase):
     ASK = """\
 import json, sys
 sys.path.insert(0, sys.argv[1])
+import eval_common as common
 import eval_hidden as hidden
 import eval_hidden_write as write
 print(json.dumps({
     "definition": hidden.definition("HEAD", "fix"),
     "model": hidden.models.live(str(hidden.PUBLIC)),
-    "head": write.head(), "of_main": hidden.of_main(write.head()),
+    "head": write.head(), "of_main": common.of_main(write.head()),
     "public": sorted(write.public_tasks("fix")),
     "script": write.script(), "behind": hidden.behind()}))
 """
@@ -1382,7 +1727,7 @@ print(json.dumps({
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(hidden, "say_behind") as said, \
                 patch.object(hidden, "TASKS", Path(folder)), \
-                patch.object(hidden, "improvement", return_value=None), \
+                patch.object(hidden, "changes", return_value=[]), \
                 patch.object(hidden, "summary"), \
                 patch.dict(os.environ, POST="", GITHUB_OUTPUT=""):
             hidden.main(["plan", "--results", folder, "--into", folder])
@@ -1409,7 +1754,7 @@ class WorkflowTest(unittest.TestCase):
         # A caller that names a commit gets that one's scripts, and no commit
         # at all ends the job in place of falling back on main.
         own = "${{ inputs.ref || job.workflow_sha || 'no commit' }}"
-        for text, count in ((self.check, 4), (self.write, 5)):
+        for text, count in ((self.check, 6), (self.write, 5)):
             self.assertRegex(text, r"\n      ref:\n        description: .+\n"
                                    r"        type: string\n"
                                    r"        default: ''\n")
@@ -1524,6 +1869,34 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("KEPT: ${{ toJSON(fromJSON(needs.stay.outputs.kept)"
                       "[matrix.agent]) }}", jobs["write"])
         self.assertIn('--kept "${KEPT}"', jobs["write"])
+
+    def test_a_design_is_read_in_the_sandbox_without_its_answers(self):
+        jobs = {job.split(":")[0]: job for job in re.split(
+            r"\n  (?=\w+:\n)", "\n" + self.check.split("\njobs:\n")[1])}
+        job = jobs["design"]
+        order = [job.index(part) for part in (
+            "eval_sandbox.sh", "eval_design_review.py\" prepare",
+            'rm -rf "${RUNNER_TEMP}/pinned" "${RUNNER_TEMP}/plan"',
+            "claude-code-action@")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("path_to_claude_code_executable", job)
+        self.assertNotIn("contents: write", job)
+        # The tasks' repository is not checked out there at all.
+        self.assertEqual(job.count("actions/checkout@"),
+                         job.count("repository: Amadeus-cyf/erukv\n"))
+        # The judges have no tool, and no review starts before the exam.
+        for name in ("exam", "match"):
+            self.assertIn('--tools ""', jobs[name])
+        self.assertIn("needs: [plan, exam]", job)
+        self.assertIn("needs.exam.result", job)
+        self.assertIn("needs: [plan, review, edit, design]", jobs["grade"])
+        self.assertIn("--matched matched.json", jobs["record"])
+
+    def test_every_agent_has_a_writer_and_a_doubter(self):
+        agents = ", ".join(hidden.AGENTS)
+        self.assertEqual(self.write.count(f"agent: [{agents}]\n"), 3)
+        self.assertIn(f"for agent in {agents.replace(',', '')}; do\n",
+                      self.write)
 
     def test_no_answer_goes_through_a_steps_environment(self):
         # GitHub prints `env:` in the log, which may name no task.

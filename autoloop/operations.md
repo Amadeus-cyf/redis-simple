@@ -372,6 +372,13 @@ the diff, expected rows and controls where available.
   `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
   run fails twice is left out. A usage limit counts as no try, and the next
   run waits for its reset.
+- **Hidden designs for the design review agent:** any PR that changes
+  `auto-design-review.md` gets the hidden check at its LGTM, an improve PR or
+  not. Merge it only once the status `hidden-check` is there. The first check
+  after a rewrite reads three designs three times, for about $120 to $180, and
+  a later one costs $40 to $120. A rewrite writes five and keeps at most two
+  flawed ones and a sound one. When too few hold, the earlier ones stay, a
+  warning says so, and the other agents still get their new tasks.
 - **The hidden check of an improve PR** is off until
   `gh variable set HIDDEN_CHECK --body on --repo Amadeus-cyf/erukv`.
   A private repository of the owner looks every six hours for the comment
