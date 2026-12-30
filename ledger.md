@@ -882,3 +882,6 @@
 - 2026-12-31 · #306 · CLAUDE.md line of 102 characters after the edit, to wrap again at 80 · nit
 - 2026-12-31 · #306 · review_loop.py's docstring does not say that the owner's comment keeps an ended design open · nit
 - 2026-12-31 · #308 · agent runner has safe.bareRepository=explicit in ~/.gitconfig, so the temporary bare repository of save and checkpoint is refused; not posted on #308 · unfinished_test.py: 1 failure and 11 errors, 35 of 35 pass with the setting overridden
+- 2026-12-31 · #307 · review round 1 answered in e11a4a1: 3 should-fix and 3 nits, all valid; the merge gate point was answered in the docs only · 1,249 + 81 + 83 tests pass, 6 of 6 undone changes caught
+- 2026-12-31 · #307 · cause: the "no slowdown" evidence held instructions to the failed row's tolerance; each metric now has its own · instructions 1% (key-expiry 2%) against 25% to 45% for the p99 rows
+- 2026-12-31 · #307 · cause: a full run dispatched from main leaves the first run's failed `Report` check on the PR's head, so merge_phase.py does not merge a phase that passes later; documented as the owner's merge · seen on #298 at fffc8dd
