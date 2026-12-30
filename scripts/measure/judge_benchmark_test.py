@@ -661,14 +661,16 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(found["both"]["interval"], [0.0, 195.0])
 
     def test_a_stalled_base_round_does_not_hide_a_regression(self):
-        # Every head round's p99 is twice the base's. One base round of the
-        # first measurement stalls, so its pooled p99 is above the head's:
-        # the interval holds that change, but most rounds are slower.
+        # Every head round's p99 is at least twice the base's. One base round
+        # of the first measurement stalls, so its pooled p99 is above the
+        # head's: the interval holds that change, but most rounds are slower.
+        # One head round is slower than the others, so that the two ends of
+        # the median round's interval differ.
         platform = "Linux x86_64"
         fast, slow = [[[1.0, 1000]]] * 5, [[[1.0, 1], [2.0, 1000]]] * 5
-        stall = [[1.0, 800], [3.0, 1000]]
+        stall, slower = [[1.0, 800], [5.0, 1000]], [[1.0, 1], [3.0, 1000]]
         self.set_row(platform, "cpu", latency_row(
-            "latency-p99", fast[:4] + [stall], slow, fast))
+            "latency-p99", fast[:4] + [stall], slow[:4] + [slower], fast))
         self.confirm(platform, "cpu",
                      latency_row("latency-p99", fast, slow, fast))
         self.add_cpu_row(platform, row("cpu", "pipeline 16"))
@@ -680,6 +682,7 @@ class JudgeTest(unittest.TestCase):
         both = found["both"]
         self.assertLess(both["interval"][0], 0)
         self.assertGreater(both["better_bound"], found["tolerance"])
+        self.assertGreater(both["worse_bound"], both["better_bound"])
         # The widened interval alone would not say why.
         why = f", the median round at least {both['better_bound']:.2f}% worse"
         self.assertIn(why, judge_benchmark.summary(verdict))
