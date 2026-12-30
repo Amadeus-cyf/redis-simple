@@ -825,3 +825,5 @@
 - 2026-12-30 · #302 · round 1 answered in f40e809: no test held the model's token, or the owner-only list, for workflows that only call verdict-eval.yml, because coordinator_test.py checks automation.yml's callers and workflows that run the action themselves · 6 inline points fixed, 1 nit about the description answered in a comment; 8 of 8 planted mistakes now fail a test
 - 2026-12-30 · #301 · judge_benchmark_test.py's stalled-base test has equal better and worse bounds, so it passes when describe prints worse_bound; one 3 ms slow round with a 5 ms stall separates them · nit, 101.01% both, 101.01% and 192.92% with the new data
 - 2026-12-30 · #301 · scripts/measure/README.md step 2 does not say that the verdict shows the median round's better end for a regression · nit
+- 2026-12-30 · #302 · LGTM in round 2 of 7: round 1's 2 should-fix and 5 nits settled (6 verified, 1 accepted) · 16 of 16 seeded mistakes caught, 1,306 tests in 44 files pass
+- 2026-12-30 · #302 · running each *_test.py as a script skips the ones without unittest.main(), with exit 0; use unittest discover, as CI does · 5 of 44 files, 83 tests missed
