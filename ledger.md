@@ -957,3 +957,5 @@
 - 2026-12-31 · #314 · LGTM at 6c5cf96 in round 2 of 5: `wait` for /code-review could outlast the review agent's 50 minutes to post, fixed with GIVE_UP at 35 minutes · 1 must-fix, 2 should-fix, 3 nits verified, 0 new · must-fix
 - 2026-12-31 · #314 · no test covered the sandbox of the new `second-review` job, now tested · 22 of 22 planted mistakes caught, 6 of 7 had survived round 1 · should-fix
 - 2026-12-31 · #314 · the fix agent cannot push workflow files, so `timeout-minutes: 60` to `35` in `automation.yml` is left for the owner with a patch · 1 line · nit
+- 2026-12-31 · #312 · round 1 was fixed by the owner's commit 108e605 but had no thread replies; each point checked at the head, answered in its thread, PR marked ready · 9 of 9 points fixed, 3 of 3 planted mistakes caught by one test each, eval_judge same as main on 13 of 13 runs
+- 2026-12-31 · #312 · the "Measure again" jobs work on macOS · 9 of 9 jobs succeeded in runs 52806135867, 52827151001 and 52827154126; rows slowed on the first machine only (AOF everysec, up to +785%) were cleared
