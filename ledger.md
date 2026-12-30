@@ -914,3 +914,5 @@
 - 2026-12-31 · #310 · benchmark.yml's concurrency group has no ref, so a repeat also cancels a run for the same PR dispatched from another branch, and a test expects that repeat · nit
 - 2026-12-31 · #310 · the README adds sentences to a table cell instead of a row and leaves out the 12-hour wait · nit
 - 2026-12-31 · #310 · whether rerun.yml hears of a run's end depends on the run's actor, not on who started the attempt · confirmed on runs 52742265596 (3 attempts, none heard) and 52725440747 (heard)
+- 2026-12-31 · #310 · review round 1 answered in ae5789f: the loop repeats the benchmark run that the comment names, not the newest dispatched one · 1 should-fix and 3 nits fixed, 7 of 7 deliberate mistakes caught, 1235 engine and 81 redis tests pass
+- 2026-12-31 · #310 · cause found: the test helper for `unrepeated` left ci_failures.utc_now at the real date, so a test for the `repeat` flag passed also when the flag was ignored · 1 surviving mistake before, 0 after
