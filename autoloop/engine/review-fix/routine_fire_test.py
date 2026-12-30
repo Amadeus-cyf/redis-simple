@@ -946,6 +946,13 @@ class MainMovedTest(CiCase):
                 self.assertEqual(self.decide()["do"], do)
             state.assert_called_once_with(mock.ANY, REPOSITORY, 139,
                                           review_step.ROOT, self.sleep)
+        # A stranger's copy of that line leaves nothing to the owner, and
+        # the whole state is not read for it.
+        self.responses[f"{BASE}/issues/139/comments"][0].update(
+            user={"login": "somebody"}, author_association="NONE")
+        with mock.patch.object(review_step, "pr_state") as state:
+            self.assertEqual(self.decide()["do"], "fire")
+        state.assert_not_called()
 
     def test_pull_requests_it_does_not_drive(self):
         self.conflict(141)

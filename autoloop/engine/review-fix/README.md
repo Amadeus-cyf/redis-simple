@@ -153,13 +153,16 @@ merged in the last two weeks.
 
 The [benchmark guide](../../../scripts/measure/README.md#the-verdict)
 defines verdicts and targets. Record can start a full run without an agent,
-up to twice for the same head. An unresolved dispatch goes to the owner.
+up to twice for the same head, and once more after the fix agent's comment
+`no slowdown in <head>`. An unresolved dispatch goes to the owner.
 
 | Evidence | Next step |
 | --- | --- |
 | Missing, narrowed (`none`), `incomplete`, `pass-partial` or mismatched targets | Dispatch a full run. One whose missing jobs [rerun.yml](../../../.github/workflows/rerun.yml) is about to repeat waits up to 20 minutes for that, unless the run's branch has moved on. |
 | `unclear` | Remeasure. If a dispatched run is still unclear, investigate the rows and tolerances. |
 | `regression` | Investigate and attempt a repair, at most twice. |
+| Either of these, and the fix agent showed that the change has no slowdown | Measure the head once more. If the verdict is no better, the PR goes to the owner and the other PRs go on. |
+| `pass` from a later run, on a phase of a design whose earlier run failed | The review goes on, but the owner merges the phase: the earlier run's failed `Report` check stays on its commit. |
 | Linux-only `no-gain` | Request a full run before acting. |
 | Full `no-gain` on the declared targets | Close with the numbers unless the earlier-head exception below applies. |
 

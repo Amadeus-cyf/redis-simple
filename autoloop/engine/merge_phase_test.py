@@ -157,6 +157,11 @@ class MergeTest(unittest.TestCase):
                 check("success"), check(conclusion, "Fuzz")]),
                 "not passed: Fuzz")
         self.assertEqual(self.why(checks=[]), "not passed: no check ran")
+        # The first benchmark run failed, and a later one gave the `pass`.
+        self.assertEqual(self.state["benchmark"]["status"], "pass")
+        self.assertEqual(self.why(checks=[
+            check("success"), check("failure", "Report"),
+            check("success", "Benchmark verdict")]), "not passed: Report")
         # Any other word of the review loop.
         self.state["ci"] = {"state": "pending", "started": at(5)}
         self.assertEqual(self.why(), "CI is pending on the head")

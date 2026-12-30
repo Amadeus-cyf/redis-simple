@@ -552,7 +552,8 @@ class Loop:
         return None
 
     def _posts(self, reviews):
-        """(time, who, kind, item) for every tagged or owner post."""
+        """(time, who, kind, item) for every tagged or owner post but those
+        that answer nothing, as next_step.py reads them."""
         found = []
         for review in reviews:
             who = poster(review.get("body"), review["user"]["login"],
@@ -562,6 +563,8 @@ class Loop:
         for kind, items in (("issue", self.issue_comments),
                             ("inline", self.review_comments)):
             for item in items:
+                if review_step.answers_nothing(item):
+                    continue
                 who = poster(item.get("body"), item["user"]["login"],
                              item.get("author_association"))
                 if who:

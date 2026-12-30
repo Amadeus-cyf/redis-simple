@@ -327,6 +327,22 @@ class SyntheticTest(unittest.TestCase):
         self.assertIn("\nCaps: 1 of 5 rounds used; 1 of 6 reviews, 1 of 5 "
                       "fixes\n", pull.render())
 
+    def test_the_agents_word_to_the_loop_answers_no_round(self):
+        # next_step.py still says that round 1 is not answered.
+        for start in (*review_step.MERGE_LEFT, review_step.NO_SLOWDOWN):
+            pull = Synthetic(A, draft=True)
+            point, = pull.review("🔍 **Review agent** · round 1 of 3 · head "
+                                 "aaaaaaa", ["must-fix"])
+            pull.comment(f"{start}aaaaaaa: why")
+            rows, now = pull.table()
+            self.assertEqual([row[0] for row in rows], ["1"], start)
+            self.assertEqual(now, "waiting for the fix agent to answer "
+                                  "round 1 (draft)")
+            # The answer itself still counts, beside that comment.
+            pull.reply(point, "🛠️ **Implementation agent** · declined: why")
+            self.assertEqual([row[0] for row in pull.table()[0]],
+                             ["1", "fix"], start)
+
     def test_caps_after_a_round_with_no_points(self):
         # As next_step.py counts them: a round that raised no points asks
         # for no fix, so a merge after it is not one. Its body's check by

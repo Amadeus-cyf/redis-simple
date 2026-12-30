@@ -1330,8 +1330,11 @@ Before committing, run the relevant build and tests.
   whole interval (never the widened one) beyond it, and otherwise, unless
   its workload's server CPU corroborates a throughput or latency row
   (`scripts/measure/README.md`, step 6), leaves the verdict `unclear`, which
-  fails, and `next_step.py` dispatches a full run. The verdict's "Guarantee"
-  lines state each platform's tolerances.
+  fails, and `next_step.py` dispatches a full run. After a `regression`, or
+  an `unclear` that this run gave too, in whose change the fix agent shows no
+  slowdown, it dispatches one more, and a verdict that is no better is then
+  the owner's. The verdict's "Guarantee" lines state each platform's
+  tolerances.
   `scripts/measure/judge_benchmark.py` applies those rules to every metric
   the workflow measures (instructions, server CPU, throughput, p50 and p99
   latency, bytes per key, and memory; throughput is better when it grows,
