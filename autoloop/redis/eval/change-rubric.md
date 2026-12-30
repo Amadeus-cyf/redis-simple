@@ -2,7 +2,7 @@
 
 You grade one change to what decides, briefs, runs, or judges this
 repository's automation: the agents' definitions (`.claude/agents/`), the
-scripts, prompts, and evaluations under `.claude/automation/`, the skills,
+scripts, prompts, and evaluations under `autoloop/`, the skills,
 the workflows, `CLAUDE.md`, the benchmark judge (`scripts/measure/`), and
 the scripts that decide what CI builds and what the benchmark measures.
 Tests and the other evaluations check what a script can. You answer what
