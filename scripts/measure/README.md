@@ -217,9 +217,10 @@ move more:
   in place: the verdict, then each job's tables folded under its title
   ("Linux x86_64: CPU").
 - **Other machines:** the `Doubts` job names the workloads whose speed or
-  latency would fail the verdict on one machine's word, mostly none, and
-  three `Measure again (PLATFORM, MACHINE)` jobs measure those with the
-  `cpu` job's builds ("Tolerances", step 7).
+  latency would fail the verdict, or show a claimed gain, on one machine's
+  word, mostly none, and three `Measure again (PLATFORM, MACHINE)` jobs
+  measure those with the `cpu` job's builds ("Tolerances", step 7, and
+  "Targets").
 - **Jobs** are named `Measure (PLATFORM, PART)`, and the setup job's
   `runners` output maps each platform to its runner. A newer run for the same
   pull request cancels an older one.
@@ -240,10 +241,10 @@ change), and fails only on a verdict against the change:
 | --- | --- | --- | --- |
 | `pass` | every row is within its tolerance ("Tolerances"), and every target shows its gain | passes | success |
 | `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead | passes | success |
-| `no-gain` | a target does not show its gain | fails | failure |
+| `no-gain` | a target does not show its gain, for speed and latency on two of three other machines too ("Targets") | fails | failure |
 | `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row ("Tolerances") shows a change that counts, or a slowdown beyond its tolerance with 90% confidence, on both measurements together; for speed and latency, on two of three other machines (step 7) | fails | failure |
 | `unclear` | a row is not shown within its tolerance ("Tolerances"), even on both measurements' rounds when its job measured it again, nor on other machines | fails | failure |
-| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds, or the other machines gave too few results | passes, with a warning that names what is missing | neutral |
+| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds, or the other machines gave too few results for a slowdown, or for a claimed gain that the verdict would pass on | passes, with a warning that names what is missing | neutral |
 | `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | passes, with a warning | neutral |
 | `error` | the judge could not run, such as on a target it cannot read | fails | failure |
 | `none` | no verdict: the workflow's, for the scan and a run narrowed with `workloads` | passes | neutral (the scan posts no check) |
@@ -473,6 +474,29 @@ Benchmark-Targets: instructions/small-mix; throughput/pipeline 16 / SET
 | `bytes-per-key/<size>` | 1% fewer | both Linux platforms |
 | `memory/<case>` | 1% less | all four platforms |
 | `cpu/<workload>`, `throughput/` or `latency-p50/` or `latency-p99/<workload> / <command>` | 2% in its direction | both Linux platforms, the only ones whose bands can show it |
+
+A server CPU, throughput or latency gain needs **more than one machine**, by
+the rule for slowdowns ("Tolerances", step 7):
+
+- When each Linux platform's first machine shows it, three other machines of
+  each measure the workload, base and head alike.
+- **Two of three show it:** the target is met. A machine shows it when its
+  own rounds have a change that counts, of at least 2%.
+- **Two of three do not:** the target is not met.
+- A machine without a result, or short of rounds, says nothing. Without two
+  that agree, a verdict that would pass is `incomplete`.
+- A gain the first machine does not show is not met, and asks no others.
+- Instruction counts and memory need no other machine, since none moves them.
+
+Replayed on 22 saved Linux runs without a change, other runs' machines
+standing in for the three (1,200 claims each, over the four metrics):
+
+| Gain on every machine, in noise bands | First machine shows it | Then two of three do |
+| --- | --- | --- |
+| None | 0 | 0 |
+| 1.5 | 815 | 705 |
+| 2 | 983 | 934 |
+| 3 | 1,071 | 1,046 |
 
 - Without the line, the verdict only looks for regressions.
 - The judge reads every metric the jobs measure, on every platform that

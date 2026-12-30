@@ -1343,7 +1343,8 @@ Before committing, run the relevant build and tests.
   not a measurement.
   A server CPU, throughput or latency row that would fail the verdict is
   measured on three other machines first, and fails it only when two of
-  them show the slowdown (`scripts/measure/README.md`, step 7).
+  them show the slowdown (`scripts/measure/README.md`, step 7). A gain
+  claimed in one counts only when two of them show it too ("Targets").
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

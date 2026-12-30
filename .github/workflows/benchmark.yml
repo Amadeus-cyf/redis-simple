@@ -24,8 +24,9 @@ run-name: >-
 # measurements' rounds together. A speed or latency row that would still
 # fail the verdict is measured on three other machines (the "Measure again"
 # jobs), and two of them have to show the slowdown, as the agents'
-# evaluations run a task again that looks worse. A run of one commit
-# against itself, a record for the judge's evaluation
+# evaluations run a task again that looks worse. So is one whose gain the
+# pull request claims, and two of them have to show the gain. A run of one
+# commit against itself, a record for the judge's evaluation
 # (autoloop/redis/eval/), tests the judge, not a change: its check is
 # neutral, and the job never fails.
 #
@@ -499,8 +500,9 @@ jobs:
           path: "*--*.json"
           if-no-files-found: ignore
 
-  # Names the workloads whose speed or latency would fail the verdict on one
-  # machine's word (judge_benchmark.py --doubts): mostly none.
+  # Names the workloads whose speed or latency would fail the verdict, or
+  # meet a target, on one machine's word (judge_benchmark.py --doubts):
+  # mostly none.
   doubts:
     name: Doubts
     needs: [setup, measure]
@@ -525,11 +527,13 @@ jobs:
         id: doubts
         env:
           PLATFORMS: ${{ inputs.platforms || 'all' }}
+          TARGETS: ${{ needs.setup.outputs.targets }}
         run: |
-          # The verdict stands on one machine when the judge cannot name
-          # them.
+          # When the judge cannot name them, a slowdown stands on one
+          # machine, and a claimed gain leaves the verdict incomplete.
           if ! asked="$(python3 tools/scripts/measure/judge_benchmark.py \
-            runs --doubts --platforms "${PLATFORMS}")"; then
+            runs --doubts --platforms "${PLATFORMS}" \
+            --targets "${TARGETS}")"; then
             echo "::warning::The judge named no workloads for other machines"
             asked='{}'
           fi

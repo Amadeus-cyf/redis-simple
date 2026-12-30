@@ -183,9 +183,9 @@ show it is within its platform's tolerance (`tolerances.json`), or its job
 measures it again, and it fails when both measurements together do not show
 it, unless its workload's server CPU corroborates a throughput or latency row
 (`scripts/measure/README.md`, step 6). A speed or latency row fails only when
-two of three other machines show the slowdown too (step 7).
-`judge_benchmark.py` applies those
-rules. The workflow's
+two of three other machines show the slowdown too (step 7), and a claimed
+gain in one counts only when two of them show it ("Targets").
+`judge_benchmark.py` applies those rules. The workflow's
 `report` job posts its verdict as a `Benchmark verdict` check on the head, and
 fails only on a verdict against the change (`no-gain`, `regression`,
 `unclear`, or `error`): an `incomplete` one, where a slow runner left rows

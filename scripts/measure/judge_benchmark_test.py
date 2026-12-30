@@ -523,9 +523,9 @@ class JudgeTest(unittest.TestCase):
                      row(tool, label, times * tolerance, jitter=jitter))
         return tolerance
 
-    def fresh(self, *changes, key=P99, jitter=1.0, incomplete=()):
+    def fresh(self, *changes, key=P99, jitter=1.0, incomplete=(), also=()):
         """Adds one other machine for each change: its measurement of the
-        row (None: the machine gave none)."""
+        row (None: the machine gave none), and the rows of `also`."""
         platform, tool, label = key
         for machine, change in enumerate(changes, 1):
             if change is not None:
@@ -534,14 +534,19 @@ class JudgeTest(unittest.TestCase):
                     "rounds": 5, "incomplete": list(incomplete),
                     "rows": [row("cpu", "pipeline 16", -9.0),
                              row(tool, "pipeline 16 / GET", 9.0),
-                             row(tool, label, change, jitter=jitter)]}
+                             row(tool, label, change, jitter=jitter),
+                             *also]}
 
-    def asked(self):
-        return judge_benchmark.doubts(self.files, self.bands)
+    def asked(self, *targets):
+        return judge_benchmark.doubts(
+            self.files, self.bands,
+            targets=[judge_benchmark.parse_target(text) for text in targets])
 
-    def judged_again(self):
-        return judge_benchmark.judge(self.files, self.bands,
-                                     asked=self.asked())
+    def judged_again(self, *targets):
+        return judge_benchmark.judge(
+            self.files, self.bands,
+            [judge_benchmark.parse_target(text) for text in targets],
+            asked=self.asked(*targets))
 
     def test_a_slowdown_two_other_machines_show_is_a_regression(self):
         tolerance = self.slow_p99()
@@ -666,6 +671,162 @@ class JudgeTest(unittest.TestCase):
                     f"=workload {number}" for number in range(count))}
                     if asked else {})
 
+    LINUX = judge_benchmark.INSTRUCTION_PLATFORMS
+    GAIN = "throughput/pipeline 16 / SET"
+
+    def claim(self, change=20.0, target=GAIN):
+        """The platforms' own runners show the target changed so."""
+        tool, label = judge_benchmark.parse_target(target)
+        for platform in self.LINUX:
+            self.set_row(platform, "cpu", row(tool, label, change))
+
+    def others(self, x86, arm, target=GAIN, **kwargs):
+        """The target's changes on the other machines of each platform."""
+        tool, label = judge_benchmark.parse_target(target)
+        for platform, changes in zip(self.LINUX, (x86, arm)):
+            self.fresh(*changes, key=(platform, tool, label), **kwargs)
+
+    def test_a_claimed_gain_two_other_machines_show_counts(self):
+        for target, gain, workload in (
+                (self.GAIN, 20.0, "=pipeline 16"),
+                ("latency-p50/pipeline 16 / SET", -20.0, "=pipeline 16"),
+                ("latency-p99/pipeline 16 / SET", -20.0, "=pipeline 16"),
+                ("cpu/no pipeline", -20.0, "=no pipeline")):
+            for other in (0.0, None, gain):
+                with self.subTest(target=target, other=other):
+                    self.setUp()
+                    self.claim(gain, target)
+                    self.assertEqual(self.asked(target), {
+                        platform: workload for platform in self.LINUX})
+                    self.others((gain, other, gain), (other, gain, gain),
+                                target)
+                    verdict = self.judged_again(target)
+                    self.assertEqual(verdict["status"], "pass")
+                    self.assertTrue(verdict["targets"][0]["met"])
+                    self.assertEqual(len(verdict["gains"]), 2)
+
+    def test_a_claimed_gain_one_other_machine_shows_does_not_count(self):
+        shown = (20.0, 20.0, 20.0)
+        for x86, arm in (((0.0, 0.0, 0.0), shown), (shown, (20.0, 0.0, 0.0)),
+                         ((0.0, None, 0.0), shown),
+                         # Less than the noise band, and the wrong way.
+                         ((5.0, 5.0, 20.0), shown),
+                         (shown, (-20.0, -20.0, 20.0)),
+                         # Known on one platform, whatever the other's give.
+                         ((0.0, 0.0, 0.0), (20.0, None, None))):
+            with self.subTest(x86=x86, arm=arm):
+                self.setUp()
+                self.claim()
+                self.others(x86, arm)
+                verdict = self.judged_again(self.GAIN)
+                self.assertEqual(verdict["status"], "no-gain")
+                self.assertFalse(verdict["targets"][0]["met"])
+                self.assertEqual(verdict["missing"], [])
+                self.assertIn(f"Target {self.GAIN} (needs +2%): not met",
+                              judge_benchmark.summary(verdict))
+                # Nor is it listed as a gain where they do not show it.
+                refuted = self.LINUX[0 if x86 != shown else 1]
+                self.assertNotIn(refuted, [found["platform"]
+                                           for found in verdict["gains"]])
+
+    def test_a_claimed_gain_too_few_machines_measured_is_incomplete(self):
+        shown = (20.0, 20.0, 20.0)
+        for arm in ((), (20.0, None, None), (20.0, 0.0, None)):
+            with self.subTest(arm=arm):
+                self.setUp()
+                self.claim()
+                self.others(shown, arm)
+                verdict = self.judged_again(self.GAIN)
+                self.assertEqual(verdict["status"], "incomplete")
+                self.assertFalse(verdict["targets"][0]["met"])
+                self.assertEqual(verdict["missing"], [
+                    "Linux arm64 / cpu, other machines: throughput, "
+                    "pipeline 16 / SET"])
+                self.assertIn("): not decided: Linux x86_64 +20.00% (other "
+                              "machines: +20.00%, +20.00%, +20.00%), "
+                              "Linux arm64 +20.00% (other machines: " +
+                              ("no result" if not arm else "+20.00%"),
+                              judge_benchmark.summary(verdict))
+                # Also when the machines were never asked, as when the
+                # Doubts job fails: one machine alone gives no pass.
+                self.assertEqual(self.status(self.GAIN), "incomplete")
+
+    def test_a_machine_short_of_rounds_shows_no_claimed_gain(self):
+        self.claim()
+        self.others((20.0,) * 3, (20.0,) * 3, incomplete=["pipeline 16"])
+        self.assertEqual(self.judged_again(self.GAIN)["status"],
+                         "incomplete")
+
+    def test_a_claimed_gain_the_first_machine_lacks_asks_no_others(self):
+        self.set_row("Linux x86_64", "cpu",
+                     row("throughput", "pipeline 16 / SET", 20.0))
+        self.assertEqual(self.asked(self.GAIN), {})
+        self.assertEqual(self.judged_again(self.GAIN)["status"], "no-gain")
+        self.assertEqual(self.asked("throughput/no such row"), {})
+        # Nor does one in what no machine's speed moves.
+        self.setUp()
+        self.set_instructions("list-edits", -3.0)
+        self.assertEqual(self.asked("instructions/list-edits"), {})
+        self.assertEqual(
+            self.judged_again("instructions/list-edits")["status"], "pass")
+
+    def test_a_target_missed_for_certain_is_not_incomplete(self):
+        self.claim()
+        targets = (self.GAIN, "instructions/list-edits")
+        self.assertEqual(self.asked(*targets), {
+            platform: "=pipeline 16" for platform in self.LINUX})
+        verdict = self.judged_again(*targets)
+        self.assertEqual(verdict["status"], "no-gain")
+        self.assertEqual(verdict["missing"], [])
+
+    def test_slowdowns_and_claimed_gains_share_the_other_machines(self):
+        slow = 1.5 * self.band("Linux arm64", "cpu", "a workload")
+        cap = judge_benchmark.FRESH_WORKLOADS
+        for count in (1, cap, cap + 1):
+            with self.subTest(count=count):
+                self.setUp()
+                self.claim()
+                rows = [row("cpu", f"workload {number}", slow)
+                        for number in range(count)]
+                for one in rows:
+                    self.add_cpu_row("Linux arm64", one)
+                slower = [f"=workload {number}" for number in range(count)]
+                # Only slowdowns count towards the most a platform measures.
+                self.assertEqual(self.asked(self.GAIN), {
+                    "Linux arm64": "; ".join([*slower, "=pipeline 16"]),
+                    "Linux x86_64": "=pipeline 16"} if count <= cap else {})
+                if count > cap:
+                    self.assertEqual(self.judged_again(self.GAIN)["status"],
+                                     "regression")
+                    continue
+                self.others((20.0,) * 3, (20.0,) * 3, also=rows)
+                self.assertEqual(self.judged_again(self.GAIN)["status"],
+                                 "regression")
+                self.others((20.0,) * 3, (20.0,) * 3, also=[
+                    row("cpu", one["label"]) for one in rows])
+                self.assertEqual(self.judged_again(self.GAIN)["status"],
+                                 "pass")
+
+    def test_one_workload_slower_and_claimed_is_measured_once(self):
+        self.claim()
+        self.slow_p99()
+        self.assertEqual(self.asked(self.GAIN), {
+            platform: "=pipeline 16" for platform in self.LINUX})
+
+    def test_a_proven_regression_outranks_an_undecided_gain(self):
+        self.claim()
+        self.set_instructions("collections", 3.0)
+        self.assertEqual(self.asked(self.GAIN), {})
+        verdict = self.judged_again(self.GAIN)
+        self.assertEqual(verdict["status"], "regression")
+        self.assertEqual(verdict["missing"], [])
+
+    def test_a_claimed_gain_on_linux_alone_is_a_partial_pass(self):
+        self.claim()
+        self.others((20.0,) * 3, (20.0,) * 3)
+        self.assertEqual(self.status(self.GAIN, linux_only=True),
+                         "pass-partial")
+
     def test_the_workflow_asks_and_answers_with_the_same_numbers(self):
         workflow = os.path.join(DIRECTORY, "..", "..", ".github",
                                 "workflows", "benchmark.yml")
@@ -675,6 +836,10 @@ class JudgeTest(unittest.TestCase):
         self.assertIn(f"machine: {machines}\n", text)
         self.assertIn("--cpu" + judge_benchmark.FRESH_SUFFIX +
                       "${MACHINE}.json", text)
+        # Both the job that asks and the one that judges get the claims.
+        self.assertEqual(text.count('--targets "${TARGETS}"'), 2)
+        self.assertEqual(
+            text.count("TARGETS: ${{ needs.setup.outputs.targets }}"), 2)
 
     def run_judge(self, directory, *arguments):
         done = subprocess.run(
@@ -704,6 +869,22 @@ class JudgeTest(unittest.TestCase):
             save()
             self.assertIn("Verdict: pass",
                           self.run_judge(directory, "--asked", asked))
+
+    def test_doubts_reads_the_claimed_gains(self):
+        self.claim()
+        with tempfile.TemporaryDirectory() as directory:
+            for (platform, part), data in self.files.items():
+                with open(os.path.join(directory, f"{platform}--{part}.json"),
+                          "w") as file:
+                    json.dump(data, file)
+            self.assertEqual(self.run_judge(directory, "--doubts").strip(),
+                             "{}")
+            self.assertEqual(
+                json.loads(self.run_judge(directory, "--doubts",
+                                          "--targets", self.GAIN)),
+                {platform: "=pipeline 16" for platform in self.LINUX})
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_judge(directory, "--doubts", "--targets", "speed/x")
 
     def test_second_measurement_of_another_platform_does_not_count(self):
         label, _ = self.unclear_macos_drop()
@@ -962,11 +1143,13 @@ class JudgeTest(unittest.TestCase):
         self.set_row("Linux x86_64", "cpu", row("throughput", label, 20.0))
         self.assertEqual(self.status(target), "no-gain")
         self.set_row("Linux arm64", "cpu", row("throughput", label, 20.0))
+        self.others((20.0, 20.0, 0.0), (20.0, 20.0, 0.0))
         self.assertEqual(self.status(target), "pass")
         verdict = judge_benchmark.judge(
             self.files, self.bands, [judge_benchmark.parse_target(target)])
         self.assertEqual(verdict["targets"][0]["needed"], 2.0)
-        self.assertIn(f"Target {target} (needs +2%): met",
+        self.assertIn(f"Target {target} (needs +2%): met: Linux x86_64 "
+                      "+20.00% (other machines: +20.00%, +20.00%, +0.00%)",
                       judge_benchmark.summary(verdict))
 
     def test_latency_target_needs_a_fall(self):
@@ -977,7 +1160,10 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(self.status(), "regression")
         for platform in judge_benchmark.INSTRUCTION_PLATFORMS:
             self.set_row(platform, "cpu", row("latency-p99", label, -20.0))
+        self.others((-20.0,) * 3, (-20.0,) * 3, target)
         self.assertEqual(self.status(target), "pass")
+        self.others((20.0,) * 3, (20.0,) * 3, target)
+        self.assertEqual(self.status(target), "no-gain")
 
     def test_missing_latency_rows(self):
         data = self.files[("macOS arm64", "cpu")]
