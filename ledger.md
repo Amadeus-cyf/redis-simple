@@ -784,3 +784,5 @@
 - 2026-12-30 · #295 · known cost left as is: a week in which no merged PR left a nit logs no turn, so idle runs read those PRs again · about 2 requests per PR (62 for 29 PRs in the review's trial)
 - 2026-12-30 · #295 · LGTM at e83d024 in round 2 of 7: all 12 points of round 1 verified, no new must-fix or should-fix · 1 nit, 48 test files and 1,403 tests pass, 20 of 20 broken rules caught
 - 2026-12-30 · #295 · nits.py's POINTER can drop a nit that has no thread when an inline nit is open, for example a text with "(inline requests)" or a 1.3: label for a nit only a body listed · nit, 0 cases in 214 merged pull requests
+- 2026-12-30 · #296 · deleting review_publish_test.py removes the only test that "not ready: the owner decides" is not out of rounds (review_step.py:367); seeded mistake caught on main, not on the head · should-fix
+- 2026-12-30 · #296 · three leftover mentions of the removed review publisher (CLAUDE.md:774, review-fix/README.md:13, real-cases.yml:379) · nit
