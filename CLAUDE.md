@@ -1308,12 +1308,13 @@ Before committing, run the relevant build and tests.
   Finding no regression is not enough: every row must show it is within
   its platform's tolerance (`scripts/measure/tolerances.json`), which the
   worse end of a 90% interval of its per-round changes (each round's head
-  against the base runs around it) must not pass. A row that does not is
+  against the base runs around it; for latency widened to hold the pooled
+  percentile's change) must not pass. A row that does not is
   unclear, and its measure job measures that workload again (the Confirm
   step); on both measurements' rounds together it is cleared within its
-  tolerance, a `regression` with a change that counts or its whole interval
-  beyond it, and otherwise, unless its workload's server CPU corroborates
-  a throughput or latency row (`scripts/measure/README.md`, step 6),
+  tolerance, a `regression` with a change that counts or the median round's
+  whole interval (never the widened one) beyond it, and otherwise, unless
+  its workload's server CPU corroborates a throughput or latency row (`scripts/measure/README.md`, step 6),
   leaves the verdict `unclear`, which fails, and `next_step.py` dispatches
   a full run. The verdict's "Guarantee" lines
   state each platform's tolerances.
