@@ -171,7 +171,7 @@ class TasksTest(unittest.TestCase):
     def test_every_evaluation_of_a_definition_but_the_model_judges(self):
         named = {name[:-4]: path for path, name, _ in eval_change.EVALUATIONS}
         self.assertEqual(set(named) - set(evals.EVALUATIONS),
-                         {"change-eval"})
+                         {"rubric-eval"})
 
     def test_a_definition_runs_its_own_tasks_and_the_new_ones(self):
         fix = evals.tasks_of("edit-eval", {evals.FIX}, ())

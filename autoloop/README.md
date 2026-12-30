@@ -389,13 +389,14 @@ then checks each flag, and fixes it or says there why it is wrong.
 | `generality` | handles one case by naming it |
 
 ```sh
-python3 autoloop/engine/eval_change.py check
+python3 autoloop/engine/eval_rubric.py check
 gh workflow run change-eval.yml -f pr=<number> -f attempts=3
-gh workflow run change-eval.yml -f rubric_ref="$CANDIDATE" -f baseline=true
+gh workflow run rubric-eval.yml -f definition_ref="$CANDIDATE" -f baseline=true
 ```
 
 - The first command checks the [changes with known answers](redis/eval/change-tasks/) offline.
 - The second grades a pull request with main's rubric, one model run per attempt.
+- The third evaluates a changed rubric on those known changes. Both call [change-judge.yml](../.github/workflows/change-judge.yml).
 - The review loop grades each new version of an open pull request's covered files itself, with two runs, at most two a day and three per pull request ([change_judge.py](engine/change_judge.py)).
 - Its scorecard goes in one comment on the pull request, with what the runs used and the evaluations that compare a changed definition with main's, which the owner starts.
 - For an improve pull request the self-improve loop starts those evaluations itself, and what they do not prove is dropped: [Proving an improvement](#proving-an-improvement).

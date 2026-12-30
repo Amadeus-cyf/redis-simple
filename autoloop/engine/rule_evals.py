@@ -9,7 +9,7 @@ evaluation's workflow and its inputs), run once by its rules and once by
 main's. The scorecard is a comment and decides nothing: a set this small
 shows a rule that breaks an agent, not one that is a little worse. The model
 judge's rubric has one too: changes with known answers, which it grades by
-both rubrics while scripts compare (eval_change.against).
+both rubrics while scripts compare (eval_rubric.against).
 
 Each version of a rules file gets one run, once the pull request is ready for
 review and while Claude does not wait: at most PER_PULL of one evaluation for
@@ -44,6 +44,7 @@ import review_step  # noqa: E402
 REPOSITORY = change_judge.REPOSITORY
 SETS = json.loads((Path(loop_paths.PROJECT) / "eval" / "small-sets.json"
                    ).read_text())
+RUBRIC = "rubric-eval.yml"
 TITLE = re.compile(r"[a-z-]+ #([1-9][0-9]*) (small-[0-9a-f]{12})(?: .+)?")
 DAILY = 3             # runs in a day (Asia/Tokyo)
 PER_PULL = 2
@@ -68,8 +69,7 @@ def together(files):
         shared.setdefault(tuple(sorted(inputs.items())), []).append(
             (file, tasks))
     for inputs, changed in shared.items():
-        inputs = dict({"ref": "definition_ref"}, **dict(inputs),
-                      tasks=" ".join(tasks for _, tasks in changed))
+        inputs = dict(inputs, tasks=" ".join(tasks for _, tasks in changed))
         yield [file for file, _ in changed], inputs.pop("workflow"), inputs
 
 
@@ -119,7 +119,7 @@ def choose(pulls, files_of, runs_of, now):
                 return {"pr": number, "head": pull["head"]["sha"],
                         "comments": [], "start": [{
                             "workflow": workflow, "key": version(*changed),
-                            "inputs": {inputs.pop("ref"): pull["head"]["sha"],
+                            "inputs": {"definition_ref": pull["head"]["sha"],
                                        "baseline": "true", "attempts": "1",
                                        **inputs}}]}, (
                     f"a small set for #{number}'s " + " and ".join(
@@ -150,7 +150,7 @@ def pending(rest, now, limit=None, pace=None, repository=REPOSITORY,
                 f"repos/{repository}/actions/workflows/{workflow}/runs"
                 "?event=workflow_dispatch&branch=main&per_page=100"
             )["workflow_runs"]
-            return runs if workflow != change_judge.WORKFLOW else [
+            return runs if workflow != RUBRIC else [
                 run for run in runs if not over(run)]
 
         choice, why = choose(

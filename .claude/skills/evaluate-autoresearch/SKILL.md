@@ -97,10 +97,10 @@ test additions and publication separately on real PRs.
 ## Grade a change to the agents
 
 Check [the known changes](../../../autoloop/README.md#evaluating-a-change-to-the-agents)
-with `python3 autoloop/engine/eval_change.py check`. Only start
-`change-eval.yml` when model usage is authorized. `-f pr=<number>` grades
-a pull request. `-f rubric_ref=<commit> -f baseline=true` scores a
-changed rubric beside main's.
+with `python3 autoloop/engine/eval_rubric.py check`. Only start
+these when model usage is authorized: `change-eval.yml -f pr=<number>` grades
+a pull request, and `rubric-eval.yml -f definition_ref=<commit> -f
+baseline=true` scores a changed rubric beside main's.
 
 The review loop already grades each new version of an open pull
 request's covered files. Read its comment (`<!-- change-eval -->`)

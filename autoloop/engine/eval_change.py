@@ -18,61 +18,30 @@ A flag is a pointer, never a verdict. On a pull request that the review loop
 drives, the fix agent checks each one, and fixes it or says why it is wrong
 (review_step.open_flags). Merging stays the owner's decision.
 
-change-eval.yml runs it two ways, always with main's script and tasks:
+change-eval.yml runs it: main's rubric grades a pull request's change,
+`attempts` times, and the scorecard shows how many runs flagged each
+dimension, and why. The pull request supplies only the text that is graded
+(subject). A change to the rubric or its known changes (OWN) is not shown:
+no judge grades its own rules. eval_rubric.py evaluates the rubric on changes
+whose answer is known, which the model grades the same way
+(change-judge.yml).
 
-  a pull request  `pr`: main's rubric grades that pull request's change,
-                  `attempts` times, and the scorecard shows how many runs
-                  flagged each dimension, and why. The pull request
-                  supplies only the text that is graded (subject). A
-                  change to the rubric or its known changes (OWN) is not
-                  shown: no judge grades its own rules.
-  the rubric      eval/change-tasks/<name>/ holds changes whose answer is
-                  known (task.json, change.diff): `expect` names the
-                  dimensions a planted fault must be flagged on, each with
-                  the words that explain it, and `allow` those where
-                  either answer is right. Every other dimension must be
-                  `ok`. This scores the rubric at `rubric_ref` (and main's,
-                  to compare) before a change to it merges: the review loop
-                  starts it on some of them (rule_evals.py), the owner on
-                  all. The scorecard begins with which of the two did
-                  better, and on which dimensions of which changes
-                  (against).
-
-  caught       an expected flag, supported, whose reason or quotes name
-               one of its words.
-  unconfirmed  an expected flag, supported, that names none of them: the
-               scorecard shows its reason for a person to judge.
-  unsupported  an expected flag none of whose quotes is in the change.
-  missed       an expected flag answered `ok`.
-  false flag   a flag on a dimension that must be `ok`.
-  allowed      a flag on a dimension where either answer is right: shown,
-               never counted.
-
-A task's words for an explanation may not be the brief's, a dimension's
-question's, or the task's title's (check_tasks): a run that repeats the
-rubric, or quotes only the title, would name them whatever it found. For
-the same reason `score --rubrics` does not count a word that the brief of
-the rubric being scored holds, as a candidate's may. A pull request's
-binary files under SUBJECT (a benchmark judge record's `.json.xz`) are
-listed by name, each as added, edited, or deleted: a diff cannot show
-them, and `git apply` refuses a binary hunk without its full index. A flag
-about one quotes its line of that list.
+A pull request's binary files under SUBJECT (a benchmark judge record's
+`.json.xz`) are listed by name, each as added, edited, or deleted: a diff
+cannot show them, and `git apply` refuses a binary hunk without its full
+index. A flag about one quotes its line of that list.
 
 No gate reads the flags: they give the fix agent a step, and the owner
 judges the change.
 
 Usage:
-  eval_change.py check
-  eval_change.py bases
   eval_change.py paths
   eval_change.py schema
-  eval_change.py matrix [--baseline] [--attempts N] [--tasks NAME ...]
   eval_change.py subject --pr N --into DIR [--attempts N]
   eval_change.py prepare --task NAME --rubric FILE --into DIR --brief FILE
                          [--folder DIR]
-  eval_change.py score --answers DIR [--labels LABEL ...] [--attempts N]
-                       [--tasks NAME ...] [--folder DIR] [--into DIR]
-                       [--rubrics DIR] [--transcripts DIR]
+  eval_change.py score --answers DIR --folder DIR [--attempts N]
+                       [--into DIR] [--transcripts DIR]
 A model's judgment varies from run to run, so `attempts` repeats each one.
 """
 
@@ -139,8 +108,8 @@ EVALUATIONS = (
      "-f definition_ref={head}"),
     (".claude/agents/auto-research.md", "implementation-eval.yml",
      "-f definition_ref={head} -f baseline=true"),
-    (loop_paths.PROJECT_PATH + "eval/change-rubric.md", "change-eval.yml",
-     "-f rubric_ref={head} -f baseline=true"),
+    (loop_paths.PROJECT_PATH + "eval/change-rubric.md", "rubric-eval.yml",
+     "-f definition_ref={head} -f baseline=true"),
 )
 # The `path` of a quote from the title or body.
 DESCRIPTION = "description"
@@ -165,11 +134,6 @@ ANSWER_SCHEMA = {
                     "required": ["path", "quote"]}}},
             "required": ["name", "verdict", "reason", "evidence"]}}},
     "required": ["summary", "dimensions"]}
-MARKS = {"caught": "✅", "passed": "✅", "allowed": "➖",
-         "unconfirmed": "❔", "unsupported": "❔", "missed": "❌",
-         "false flag": "❌", "invalid": "❌"}
-# The outcomes that are right (score). None: an `ok` where a flag is allowed.
-RIGHT = ("caught", "passed", "allowed", None)
 # What `git diff --name-status` says a change did to a file, in words;
 # any other letter (M, T) is an edit.
 STATUSES = {"A": "added", "D": "deleted"}
@@ -320,90 +284,10 @@ def touched_paths(diff):
             for path in (file["old"], file["new"]) if path is not None}
 
 
-def check_tasks(tasks, folder=TASKS, rubric=None):
-    """The problems with the tasks, as text. A task's words for an
-    explanation must be ones only an explanation of its plant uses: none
-    may be in the brief that `rubric` (the repository's by default) makes,
-    in a dimension's question, or in the task's title, which `explains`
-    would find in a reason that repeats the rubric or a lone quote of the
-    title."""
-    if rubric is None:
-        with open(RUBRIC, encoding="utf-8") as file:
-            rubric = file.read()
-    told = told_by(rubric)
-    problems = []
-    for task in tasks:
-        name = task["name"]
-        if not re.fullmatch(r"[0-9a-f]{40}", str(task.get("base", ""))):
-            problems.append(f"{name}: base must be a 40-digit commit id")
-        for field in ("title", "body", "about", "evidence"):
-            if not said(task.get(field)):
-                problems.append(f"{name}: no {field}")
-        diff = read_diff(task, folder)
-        if not diff.strip():
-            problems.append(f"{name}: no change.diff")
-        outside = sorted(path for path in touched_paths(diff)
-                         if not in_subject(path))
-        if outside:
-            problems.append(f"{name}: change.diff changes {outside}, which "
-                            "no run is shown")
-        expect, allow = task.get("expect"), task.get("allow", [])
-        if not isinstance(expect, dict) or not isinstance(allow, list):
-            problems.append(f"{name}: expect is a map of dimensions to "
-                            "words, allow a list of dimensions")
-            continue
-        unknown = sorted((set(expect) | set(allow)) - set(DIMENSIONS))
-        if unknown:
-            problems.append(f"{name}: no such dimensions: {unknown}")
-        if set(expect) & set(allow):
-            problems.append(f"{name}: a dimension is expected or allowed, "
-                            "not both")
-        title = ("the title", flat(str(task.get("title") or "")).lower())
-        for dimension, signs in expect.items():
-            if (not isinstance(signs, list) or not signs or
-                    not all(said(sign) for sign in signs)):
-                problems.append(f"{name}: {dimension} names the words of "
-                                "its explanation")
-                continue
-            for sign in signs:
-                where = holder(sign, told + [title])
-                if where:
-                    problems.append(f"{name}: {dimension} counts {sign!r}, "
-                                    f"which {where} holds, so any flag can "
-                                    "name it")
-    return problems
-
-
 def brief(rubric):
     """What a run is told: the rubric, then where the change is and how
     to answer. Nothing here names a task or its answer."""
     return rubric.rstrip("\n") + "\n" + FRAME
-
-
-def told_by(rubric):
-    """What every run under `rubric` is told, each as (where, its text in
-    lower case on one line): the brief, and each dimension's question,
-    which a reason may repeat."""
-    return [("the brief", words(brief(rubric)))] + [
-        ("a dimension's question", question.lower())
-        for question in QUESTIONS.values()]
-
-
-def words(text):
-    """A text to look for signs in. The folder's name is no sign `loop`."""
-    return flat(text).lower().replace("autoloop/", "")
-
-
-def holder(sign, told):
-    """Where in `told` a sign is, or None."""
-    sign = flat(sign).lower()
-    return next((where for where, text in told if sign in text), None)
-
-
-def counted(signs, told=()):
-    """The signs that explain a plant: those `told` (told_by the rubric
-    being scored) does not hold."""
-    return [sign for sign in signs if holder(sign, told) is None]
 
 
 def _git(folder, *arguments, text=True):
@@ -490,7 +374,7 @@ def binary_lines(task):
 
 
 def matrix(tasks, labels=("candidate",), attempts=1):
-    """change-eval.yml's runs: each task and attempt, once per rubric. The
+    """change-judge.yml's runs: each task and attempt, once per rubric. The
     jobs start in this order, a few at a time: by attempt, then task, with
     the candidate's run beside main's, so a run the model's usage limit
     cuts short still holds both rubrics' answers on the same tasks."""
@@ -528,7 +412,7 @@ def subject(rest, number, into, root=ROOT, repository=REPOSITORY):
     if not shown and own:
         raise ChangeError(f"#{number} changes only the judge's own rules "
                           f"({', '.join(own)}), which it does not grade: "
-                          "score a changed rubric with rubric_ref")
+                          "score a changed rubric with rubric-eval.yml")
     if not shown:
         raise ChangeError(f"#{number} changes nothing the rubric covers "
                           f"({', '.join(SUBJECT)})")
@@ -644,207 +528,8 @@ def read(answer, change):
     return result
 
 
-def explains(entry, signs):
-    """Whether a flag's reason or quotes name what was planted."""
-    text = words(" ".join([entry["reason"]] +
-                          [q["quote"] for q in entry["quotes"]]))
-    return any(sign.lower() in text for sign in signs)
-
-
-def score(task, answer, change, told=()):
-    """What an answer got right and wrong on a task with a known answer:
-    each dimension's outcome (None for an `ok` where either answer is
-    allowed), with the answer's own words kept for a person to read. A
-    flag where the answer must be `ok` is a false flag with or without a
-    quote found: the run flagged what it should not have. A sign that
-    `told` (told_by the rubric the run had) holds does not explain the
-    plant: main's rubric holds none (check_tasks), a candidate's may."""
-    if not valid(answer):
-        return {"outcome": "invalid", "right": False, "dimensions": {}}
-    result = {}
-    for name, entry in read(answer, change).items():
-        if name in task["expect"]:
-            if entry["state"] == "ok":
-                outcome = "missed"
-            elif entry["state"] == "unsupported":
-                outcome = "unsupported"
-            else:
-                outcome = ("caught" if explains(
-                    entry, counted(task["expect"][name], told))
-                    else "unconfirmed")
-        elif name in task.get("allow", []):
-            outcome = None if entry["state"] == "ok" else "allowed"
-        else:
-            outcome = "passed" if entry["state"] == "ok" else "false flag"
-        result[name] = dict(entry, outcome=outcome)
-    outcomes = [entry["outcome"] for entry in result.values()]
-    return {"outcome": "answered", "dimensions": result,
-            "right": all(o in RIGHT for o in outcomes)}
-
-
-def cell(result):
-    if result is None:
-        return "—"
-    if result["outcome"] == "invalid":
-        return f"{MARKS['invalid']} no valid answer"
-    parts = [f"{MARKS[entry['outcome']]} {entry['outcome']} {name}"
-             for name, entry in result["dimensions"].items()
-             if entry["outcome"] not in (None, "passed")]
-    return "; ".join(parts) or f"{MARKS['passed']} no flag"
-
-
-def totals(tasks, runs):
-    """One rubric's totals over `runs` (each a map of task name to its
-    result): the runs that got a whole change right, the planted faults,
-    and the judgments that must be `ok`."""
-    results = [results[task["name"]] for results in runs for task in tasks
-               if results.get(task["name"]) is not None]
-    outcomes = [entry["outcome"] for result in results
-                for entry in result["dimensions"].values()]
-
-    def count(outcome):
-        return outcomes.count(outcome)
-
-    right = sum(result["right"] for result in results)
-    invalid = sum(result["outcome"] == "invalid" for result in results)
-    expected = sum(count(o) for o in ("caught", "unconfirmed",
-                                      "unsupported", "missed"))
-    clean = count("passed") + count("false flag")
-    text = (f"{'⚠️ ' if right < len(results) else ''}{right} of "
-            f"{several(len(results), 'run')} right: caught "
-            f"{count('caught')} of {several(expected, 'expected flag')} "
-            f"({count('unconfirmed')} unconfirmed, {count('unsupported')} "
-            f"unsupported, {count('missed')} missed); "
-            f"{several(count('false flag'), 'false flag')} on "
-            f"{several(clean, 'judgment')} that must be `ok`")
-    if invalid:
-        text += f"; {several(invalid, 'run')} gave no valid answer"
-    return text + "."
-
-
 def several(count, noun):
     return f"{count} {noun}" + ("" if count == 1 else "s")
-
-
-def expected(task):
-    if not task["expect"]:
-        return "none"
-    return ", ".join(task["expect"])
-
-
-def uncounted(tasks, told):
-    """The tasks' signs a rubric's brief holds, which `score` does not
-    count, as text: `sign` (task, dimension)."""
-    return [f"`{sign}` ({task['name']}, {name})" for task in tasks
-            for name, signs in task["expect"].items() for sign in signs
-            if holder(sign, told)]
-
-
-def against(tasks, columns):
-    """On which dimensions of which known changes the candidate rubric was
-    right more often than main's, and on which less often, in words. Each
-    dimension counts by itself: one that main's rubric gets wrong must not
-    hide a flag that only the candidate missed. None without runs of both. A
-    change on which either gave no valid answer is left out."""
-    def right(name, task):
-        """How often each dimension was right, or None."""
-        results = [column.get(task["name"]) for label, column in
-                   columns.items() if label.split(" #")[0] == name]
-        if not results or any(result is None or result["outcome"] ==
-                              "invalid" for result in results):
-            return None
-        return {dimension: sum(
-            result["dimensions"][dimension]["outcome"] in RIGHT
-            for result in results) for dimension in DIMENSIONS}
-
-    if not {"candidate", "main"} <= {label.split(" #")[0]
-                                     for label in columns}:
-        return None
-    worse, better, same, unknown = {}, {}, 0, []
-    for task in tasks:
-        ours, mains = right("candidate", task), right("main", task)
-        if None in (ours, mains):
-            unknown.append(f"`{task['name']}`")
-            continue
-        for dimension in DIMENSIONS:
-            if ours[dimension] == mains[dimension]:
-                same += 1
-            else:
-                (worse if ours[dimension] < mains[dimension] else
-                 better).setdefault(task["name"], []).append(dimension)
-
-    def named(found):
-        count = sum(len(dimensions) for dimensions in found.values())
-        return f"{count}" + (" (" + "; ".join(
-            f"`{name}`: {', '.join(dimensions)}"
-            for name, dimensions in found.items()) + ")" if found else "")
-    verdict = ("worse" if worse and not better else
-               "better" if better and not worse else
-               "better on some and worse on others" if worse else
-               "no different" if same else "not compared")
-    text = f"**The changed rubric is {verdict}.**"
-    if same or worse or better:
-        text += (f" On {several(len(tasks) - len(unknown), 'known change')}, "
-                 f"with {len(DIMENSIONS)} judgments each, it did worse than "
-                 f"main's on {named(worse)}, better on {named(better)}, and "
-                 f"the same on {same}.")
-    if unknown:
-        text += (f" {several(len(unknown), 'known change')} not compared, "
-                 f"without an answer from both: {', '.join(unknown)}.")
-    if worse or better:
-        text += (" A judgment varies from run to run: start it again with "
-                 "more `attempts` before you trust one difference.")
-    return text
-
-
-def scorecard(tasks, columns, dropped=None):
-    """The rubric's scorecard on the changes with known answers. `dropped`
-    gives, by rubric label, the signs not counted under it (uncounted)."""
-    labels = list(columns)
-    said_against = against(tasks, columns)
-    lines = ["### Change rubric on changes with known answers", "",
-             *([said_against, ""] if said_against else []),
-             "| Change | Expected flags | " + " | ".join(labels) + " |",
-             "| --- | --- | " + " | ".join("---" for _ in labels) + " |"]
-    for task in tasks:
-        lines.append(f"| {task['name']} | {expected(task)} | " + " | ".join(
-            cell(columns[label].get(task["name"])) for label in labels) +
-            " |")
-    lines.append("")
-    lines += [f"- **{label}:** {totals(tasks, [columns[label]])}"
-              for label in labels]
-    names = sorted({label.split(" #")[0] for label in labels
-                    if " #" in label})
-    lines += [f"- **{name}, every attempt:** " + totals(tasks, [
-        columns[label] for label in labels
-        if label.split(" #")[0] == name]) for name in names]
-    lines += [f"- ⚠️ **{name}**'s brief names " + ", ".join(signs) +
-              ": a run under it would name them whatever it found, so a "
-              "flag that names no other word is unconfirmed."
-              for name, signs in (dropped or {}).items() if signs]
-    lines += ["", "#### What each run said", "",
-              "Read these before trusting a ✅: a word match is not an "
-              "explanation, and a ❔ unconfirmed flag may be right.", ""]
-    for task in tasks:
-        lines.append(f"- **{task['name']}** ({task['about']}):")
-        said_any = False
-        for label in labels:
-            result = columns[label].get(task["name"]) or {}
-            if result.get("outcome") == "invalid":
-                said_any = True
-                lines.append(f"  - {label}: no valid answer")
-            for name, entry in result.get("dimensions", {}).items():
-                if entry["outcome"] in (None, "passed"):
-                    continue
-                said_any = True
-                lines.append(f"  - {label}, {name}, {entry['outcome']}: "
-                             f"{entry['reason'][:300]}")
-        if not said_any:
-            lines.append("  - no run flagged it, and none had to")
-    lines += ["", "Each run reads the change and the repository before "
-              "it, without building or running anything. A flag counts "
-              "with a quote found in the change."]
-    return "\n".join(lines) + "\n"
 
 
 def code(text, limit=200):
@@ -1006,17 +691,51 @@ def read_answer(path):
         return None
 
 
+def grading(commands):
+    """The `score` command's parser, with what both scorers take."""
+    grade = commands.add_parser("score")
+    grade.add_argument("--answers", required=True)
+    grade.add_argument("--attempts", type=int, default=1)
+    grade.add_argument("--into", help="also write scorecard.md here, and "
+                       "for a pull request scorecard.json")
+    grade.add_argument("--transcripts", help="the runs' transcripts, one "
+                       "folder each, for what they used")
+    return grade
+
+
+def parsed(parser, argv):
+    """The arguments, or None when `attempts` is out of range."""
+    arguments = parser.parse_args(argv)
+    if 1 <= getattr(arguments, "attempts", 1) <= 5:
+        return arguments
+    print("attempts must be 1 to 5", file=sys.stderr)
+    return None
+
+
+def finish(text, broken, into, summary=None):
+    """Prints a scorecard and writes it to the folder `into`. Fails when a
+    run gave no valid answer (`broken`)."""
+    print(text)
+    if into:
+        os.makedirs(into, exist_ok=True)
+        with open(os.path.join(into, "scorecard.md"), "w",
+                  encoding="utf-8") as file:
+            file.write(text)
+        if summary is not None:
+            with open(os.path.join(into, "scorecard.json"), "w",
+                      encoding="utf-8") as file:
+                json.dump(summary, file, indent=1)
+    if broken:
+        print("No valid answer from: " + "; ".join(broken), file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check")
-    commands.add_parser("bases")
     commands.add_parser("paths")
     commands.add_parser("schema")
-    plan = commands.add_parser("matrix")
-    plan.add_argument("--baseline", action="store_true")
-    plan.add_argument("--attempts", type=int, default=1)
-    plan.add_argument("--tasks", nargs="*")
     pull = commands.add_parser("subject")
     pull.add_argument("--pr", type=int, required=True)
     pull.add_argument("--into", required=True)
@@ -1027,20 +746,10 @@ def main(argv=None):
     setup.add_argument("--into", required=True)
     setup.add_argument("--brief", required=True)
     setup.add_argument("--folder", default=TASKS)
-    grade = commands.add_parser("score")
-    grade.add_argument("--answers", required=True)
-    grade.add_argument("--labels", nargs="*", default=["candidate"])
-    grade.add_argument("--attempts", type=int, default=1)
-    grade.add_argument("--tasks", nargs="*")
-    grade.add_argument("--folder", default=TASKS)
-    grade.add_argument("--into", help="also write scorecard.md and, for a "
-                       "pull request, scorecard.json here")
-    grade.add_argument("--rubrics", help="each label's rubric, as "
-                       "<label>.md: a sign its brief holds is not counted")
-    grade.add_argument("--transcripts", help="the runs' transcripts, one "
-                       "folder each, for what they used")
-    arguments = parser.parse_args(argv)
-
+    grading(commands).add_argument("--folder", required=True)
+    arguments = parsed(parser, argv)
+    if arguments is None:
+        return 1
     if arguments.command == "schema":
         print(json.dumps(ANSWER_SCHEMA, separators=(",", ":")))
         return 0
@@ -1048,9 +757,6 @@ def main(argv=None):
         # As git takes them: what a run is shown of a pull request.
         print("\n".join([*SUBJECT, *(f":!{path}" for path in OWN)]))
         return 0
-    if not 1 <= getattr(arguments, "attempts", 1) <= 5:
-        print("attempts must be 1 to 5", file=sys.stderr)
-        return 1
     if arguments.command == "subject":
         sys.path.insert(0, DIRECTORY)
         import gh_rest
@@ -1062,109 +768,40 @@ def main(argv=None):
             return 1
         print(json.dumps(matrix([task], ("main",), arguments.attempts)))
         return 0
-
-    folder = getattr(arguments, "folder", TASKS)
-    tasks = load_tasks(folder)
-    known = [task for task in tasks if "pr" not in task]
-    problems = check_tasks(known, folder)
-    if problems:
-        print("\n".join(problems), file=sys.stderr)
+    if arguments.command == "score":
+        return command_score(arguments)
+    task = next((task for task in load_tasks(arguments.folder)
+                 if task["name"] == arguments.task), None)
+    if task is None:
+        print(f"no such task: {arguments.task}", file=sys.stderr)
         return 1
-    if getattr(arguments, "tasks", None):
-        unknown = set(arguments.tasks) - {t["name"] for t in tasks}
-        if unknown:
-            print(f"no such tasks: {sorted(unknown)}", file=sys.stderr)
-            return 1
-        tasks = [t for t in tasks if t["name"] in arguments.tasks]
-    if arguments.command == "check":
-        print(f"{len(tasks)} tasks hold together")
-    elif arguments.command == "bases":
-        print("\n".join(sorted({t["base"] for t in tasks})))
-    elif arguments.command == "matrix":
-        labels = ("candidate", "main") if arguments.baseline else (
-            "candidate",)
-        print(json.dumps(matrix(tasks, labels, arguments.attempts)))
-    elif arguments.command == "prepare":
-        task = next((t for t in tasks if t["name"] == arguments.task), None)
-        if task is None:
-            print(f"no such task: {arguments.task}", file=sys.stderr)
-            return 1
-        with open(arguments.rubric, encoding="utf-8") as file:
-            rubric = file.read()
-        try:
-            text = prepare(task, rubric, arguments.into, folder)
-        except (ChangeError, subprocess.CalledProcessError) as error:
-            print(f"{arguments.task}: {error}", file=sys.stderr)
-            return 1
-        with open(arguments.brief, "w", encoding="utf-8") as file:
-            file.write(text)
-    else:
-        return command_score(arguments, tasks, folder)
+    with open(arguments.rubric, encoding="utf-8") as file:
+        rubric = file.read()
+    try:
+        text = prepare(task, rubric, arguments.into, arguments.folder)
+    except (ChangeError, subprocess.CalledProcessError) as error:
+        print(f"{arguments.task}: {error}", file=sys.stderr)
+        return 1
+    with open(arguments.brief, "w", encoding="utf-8") as file:
+        file.write(text)
     return 0
 
 
-def command_score(arguments, tasks, folder):
-    """Prints the scorecard: a pull request's flags, or the rubric's
-    results on the tasks. Fails when a run gave no valid answer."""
-    def answers(label, task):
-        return [read_answer(answer_file(arguments.answers, label,
-                                        task["name"], attempt))
-                for attempt in range(1, arguments.attempts + 1)]
-
-    use = model_use(arguments.transcripts) if arguments.transcripts \
-        else None
-    pulls = [task for task in tasks if "pr" in task]
-    if pulls:
-        task = pulls[0]
-        diff = read_diff(task, folder)
-        summary = summarize(task, answers(arguments.labels[0], task),
-                            change_of(task, diff))
-        text = pull_scorecard(task, summary, touched_paths(diff), use)
-        broken = ([f"{summary['runs'] - summary['answered']} of "
-                   f"{summary['runs']} runs on #{task['pr']}"]
-                  if summary["answered"] < summary["runs"] else [])
-    else:
-        summary = None
-        columns, dropped = {}, {}
-        for label in arguments.labels:
-            told = ()
-            if arguments.rubrics:
-                path = os.path.join(arguments.rubrics, f"{label}.md")
-                try:
-                    with open(path, encoding="utf-8") as file:
-                        told = told_by(file.read())
-                except OSError as error:
-                    print(f"{label}'s rubric: {error}", file=sys.stderr)
-                    return 1
-                dropped[label] = uncounted(tasks, told)
-            for attempt in range(1, arguments.attempts + 1):
-                column = (f"{label} #{attempt}" if arguments.attempts > 1
-                          else label)
-                columns[column] = {
-                    t["name"]: score(t, read_answer(answer_file(
-                        arguments.answers, label, t["name"], attempt)),
-                        change_of(t, read_diff(t, folder)), told)
-                    for t in tasks}
-        text = scorecard(tasks, columns, dropped)
-        if use:
-            text += "\n" + use_line(use) + "\n"
-        broken = [f"{label} on {name}" for label, results in columns.items()
-                  for name, result in results.items()
-                  if result["outcome"] == "invalid"]
-    print(text)
-    if arguments.into:
-        os.makedirs(arguments.into, exist_ok=True)
-        with open(os.path.join(arguments.into, "scorecard.md"), "w",
-                  encoding="utf-8") as file:
-            file.write(text)
-        if summary is not None:
-            with open(os.path.join(arguments.into, "scorecard.json"), "w",
-                      encoding="utf-8") as file:
-                json.dump(summary, file, indent=1)
-    if broken:
-        print("No valid answer from: " + "; ".join(broken), file=sys.stderr)
-        return 1
-    return 0
+def command_score(arguments):
+    """Prints the scorecard of the pull request in `folder`."""
+    task, = load_tasks(arguments.folder)
+    diff = read_diff(task, arguments.folder)
+    summary = summarize(task, [
+        read_answer(answer_file(arguments.answers, "main", task["name"],
+                                attempt))
+        for attempt in range(1, arguments.attempts + 1)],
+        change_of(task, diff))
+    use = model_use(arguments.transcripts) if arguments.transcripts else None
+    broken = ([f"{summary['runs'] - summary['answered']} of "
+               f"{summary['runs']} runs on #{task['pr']}"]
+              if summary["answered"] < summary["runs"] else [])
+    return finish(pull_scorecard(task, summary, touched_paths(diff), use),
+                  broken, arguments.into, summary)
 
 
 if __name__ == "__main__":

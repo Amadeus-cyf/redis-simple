@@ -1,0 +1,130 @@
+name: rubric-eval
+run-name: >-
+  rubric-eval${{ inputs.pr != '' && format(' #{0}', inputs.pr) || '' }}${{ inputs.key != '' && format(' {0}', inputs.key) || '' }}
+
+# Does the model judge flag what is wrong with a change to the agents, and
+# nothing else? Scores the rubric at `definition_ref`
+# (autoloop/redis/eval/change-rubric.md) on changes whose answer is known
+# (autoloop/redis/eval/change-tasks/), and with `baseline` main's too, before
+# a change to it merges. Scripts judge it (eval_rubric.py). The owner starts
+# it, or the review loop with `pr` and `key`, on some of the known changes,
+# once for each version of a pull request's change to it (rule_evals.py).
+# change-judge.yml does the grading, as for a pull request (change-eval.yml).
+
+on:
+  workflow_dispatch:
+    inputs:
+      definition_ref:
+        description: 'The branch or commit with the rubric'
+        required: false
+        default: main
+      baseline:
+        description: "Also score main's rubric, to compare"
+        type: boolean
+        default: false
+      attempts:
+        description: 'Runs of each change, 1 to 5'
+        required: false
+        default: '1'
+      tasks:
+        description: 'Only these changes, separated by spaces (default: all)'
+        required: false
+        default: ''
+      pr:
+        description: 'Post the scorecard on this pull request'
+        required: false
+        default: ''
+      key:
+        description: "With pr: the version that the review loop asked for (empty for the owner's runs)"
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rubric-eval
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      labels: ${{ steps.plan.outputs.labels }}
+      model: ${{ steps.plan.outputs.live }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan the runs and take the rubrics
+        id: plan
+        env:
+          REF: ${{ inputs.definition_ref }}
+          BASELINE: ${{ inputs.baseline }}
+          ATTEMPTS: ${{ inputs.attempts }}
+          TASKS: ${{ inputs.tasks }}
+          PR: ${{ inputs.pr }}
+        run: |
+          if [[ ! "${ATTEMPTS}" =~ ^[1-5]$ ]]; then
+            echo "::error::attempts must be 1 to 5"
+            exit 1
+          fi
+          if [[ -n "${PR}" && ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::pr must be a pull request number"
+            exit 1
+          fi
+          if [[ ! "${REF}" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]]; then
+            echo "::error::definition_ref must be a branch name or a commit id"
+            exit 1
+          fi
+          python3 autoloop/engine/models.py >> "$GITHUB_OUTPUT"
+          rubric=autoloop/redis/eval/change-rubric.md
+          mkdir -p inputs/rubrics
+          cp "${rubric}" inputs/rubrics/main.md
+          git fetch --quiet origin "${REF}"
+          candidate="$(git rev-parse FETCH_HEAD)"
+          git show "${candidate}:${rubric}" > inputs/rubrics/candidate.md
+          printf 'candidate %s\nmain %s\n' "${candidate}" "${GITHUB_SHA}" > inputs/commits.txt
+          labels=candidate
+          arguments=(--attempts "${ATTEMPTS}")
+          if [[ "${BASELINE}" == true ]]; then
+            labels="candidate main"
+            arguments+=(--baseline)
+          fi
+          # Word splitting is wanted: task names hold no spaces.
+          # shellcheck disable=SC2206
+          [[ -n "${TASKS}" ]] && arguments+=(--tasks ${TASKS})
+          matrix="$(python3 autoloop/engine/eval_rubric.py matrix "${arguments[@]}")"
+          {
+            echo "Scoring the change rubric at \`${REF}\` (candidate, ${candidate})."
+            echo "Main's rubric, tasks, and scorer: ${GITHUB_SHA}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "labels=${labels}" >> "$GITHUB_OUTPUT"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: inputs
+          path: inputs/
+          retention-days: 30
+
+  grade:
+    needs: plan
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/change-judge.yml
+    # The agents environment's, which only jobs that name it get.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    with:
+      matrix: ${{ needs.plan.outputs.matrix }}
+      labels: ${{ needs.plan.outputs.labels }}
+      attempts: ${{ inputs.attempts }}
+      model: ${{ needs.plan.outputs.model }}
+      tasks: ${{ inputs.tasks }}
+      pr: ${{ inputs.pr }}
+      key: ${{ inputs.key }}

@@ -1108,7 +1108,7 @@ class ModelTest(unittest.TestCase):
         pick = ("${{ matrix.label == 'candidate' && "
                 "needs.plan.outputs.model || needs.plan.outputs.live }}")
         jobs = (("automation.yml", "${{ needs.decide.outputs.model }}", 2),
-                ("change-eval.yml", "${{ needs.plan.outputs.model }}", 2),
+                ("change-judge.yml", "${{ inputs.model }}", 2),
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
                 ("implementation-eval.yml", pick, 1),
                 ("review-compare.yml", "${{ needs.pick.outputs.model }}", 2),
@@ -1129,8 +1129,11 @@ class ModelTest(unittest.TestCase):
                 self.assertIn(EvalPublishTest.run_name(name[:-4]), text, name)
         self.assertIn("model: ${{ steps.plan.outputs.model }}",
                       self.read("automation.yml"))
-        self.assertIn("model: ${{ steps.plan.outputs.live }}",
-                      self.read("change-eval.yml"))
+        for name in ("change-eval.yml", "rubric-eval.yml"):
+            self.assertIn("model: ${{ steps.plan.outputs.live }}",
+                          self.read(name))
+            self.assertIn("model: ${{ needs.plan.outputs.model }}",
+                          self.read(name))
 
     def test_they_run_it_on_one_build_of_the_action(self):
         # A model proven on another Claude Code than the agents' is not.
@@ -1218,7 +1221,7 @@ class JudgeJobTest(unittest.TestCase):
     def test_the_workflows_the_loop_starts_let_it(self):
         # The action refuses a run a bot started, and a dispatch with a
         # job's token is github-actions'.
-        for name in ("change-eval", "verdict-eval",
+        for name in ("change-judge", "verdict-eval",
                      *improve_evals.EVALUATIONS):
             with open(os.path.join(
                     coordinator.ROOT, ".github", "workflows",
