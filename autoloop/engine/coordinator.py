@@ -1601,7 +1601,8 @@ def log_line(plan_, outcome, *, run, report, after):
 
 def should_chain(plan_, outcome, after_decision):
     """Whether to start the next run at once: the agent moved its step on,
-    and the step now due is one a run other than a scheduled one takes.
+    and the step now due, for its pull request or another one (waiting),
+    is one a run other than a scheduled one takes.
     That run plans again with every limit, so this only saves the wait for
     the next fire. A step relayed (relay) always starts one."""
     if outcome in GOES_ON:
@@ -1615,6 +1616,19 @@ def should_chain(plan_, outcome, after_decision):
     return (plan_["mode"] == "live" and plan_.get("agent") != "smoke" and
             outcome == "success" and after_decision is not None and
             after_decision.get("action") in EVENT_ACTIONS)
+
+
+def waiting(plan_, outcome, after_decision, path=None):
+    """The step to chain to: the pull request's own next one, or, when that
+    is no agent's, what the review loop owes another one. The run that was
+    to take that may be gone: GitHub keeps only the newest run in line, and
+    the agent's own comment starts one that does nothing."""
+    if (plan_.get("loop") != "review" or outcome != "success" or
+            plan_.get("agent") == "smoke" or
+            (after_decision or {}).get("action") in EVENT_ACTIONS):
+        return after_decision
+    decision, failed = next_decision(path=path, loop="review")
+    return after_decision if failed else decision
 
 
 def wake_at(plan_, outcome, reset=None):
@@ -2920,6 +2934,8 @@ def command_record(arguments):
                        report=report,
                        dispatched=os.environ.get("DISPATCHED"),
                        refused=refused, saved=saved)
+    after_decision = waiting(plan_, outcome, after_decision,
+                             arguments.decision)
     line = log_line(plan_, outcome, run=env["run"], report=report,
                     after=after_key)
     reset = None

@@ -96,7 +96,9 @@ Each definition in [.claude/agents](../.claude/agents/) is the full rule. In sho
   fixes and one for ideas, due from Sunday 01:00 Tokyo time. It wakes hourly
   at minute 22, and when an evaluation or the improvement's CI ends.
 - **Review and fix** checks hourly at minute 37, on CI or benchmark
-  completion, main pushes, relevant PR events and manual dispatch.
+  completion, main pushes, relevant PR events and manual dispatch. After
+  each step an agent completes, it goes on with the next one due, on that PR
+  or another.
 
 ### Runs GitHub starts
 
