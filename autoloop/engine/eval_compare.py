@@ -317,8 +317,7 @@ def isolate(tree, base):
 
 def listed_points(body):
     """The must-fix and should-fix points that only a review's body lists.
-    One that starts with its place, as a published read-only review's do,
-    gets it as its path and line."""
+    One that starts with its place gets it as its path and line."""
     points = []
     for severity, text in review_body.listed(body):
         if severity in SERIOUS:

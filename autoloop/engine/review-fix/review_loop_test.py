@@ -1247,26 +1247,23 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("unchanged", self.update())
         self.assertEqual(self.writer.calls, [])
 
-    def test_publisher_cannot_rewrite_another_authors_comment_or_quoted_table(self):
+    def test_a_strangers_quoted_table_is_no_table(self):
         table = review_loop.render(data_of(self.responses, 142), REPOSITORY, NOW)
         self.add(table, 1)
         self.add("I saw this marker " + review_loop.MARKER, 2)
-        self.comments[-1]["user"]["login"] = "publisher"
-        self.comments[-1]["author_association"] = "COLLABORATOR"
         self.add(table, 3)
         self.comments[-1]["user"]["login"] = "stranger"
         self.comments[-1]["author_association"] = "NONE"
         self.assertFalse(review_loop.stored_versions(self.comments[-2:]))
-        # The agents' table holds the history: a second one would go
-        # stale, so the publisher leaves it to the account that owns it.
+        # The agents' own table is kept as it is.
         result = review_loop.update(FakeRest(self.responses), self.writer, REPOSITORY,
-                                    142, NOW, publisher="publisher")
-        self.assertIn("left for it", result)
+                                    142, NOW)
+        self.assertIn("unchanged", result)
         self.assertEqual(self.writer.calls, [])
-        # Without it, a stranger's quoted table is no table: one is created.
+        # Without it, the stranger's is none: one is created.
         self.comments[:] = [c for c in self.comments if c["id"] != 1]
         result = review_loop.update(FakeRest(self.responses), self.writer, REPOSITORY,
-                                    142, NOW, publisher="publisher")
+                                    142, NOW)
         self.assertIn("created", result)
         self.assertEqual(self.writer.calls[0][0], "POST")
 

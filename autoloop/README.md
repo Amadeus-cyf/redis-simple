@@ -63,8 +63,7 @@ flowchart LR
 1. **Decide** reads GitHub and the run log. [The planner](engine/next_step.py)
    selects a step inside the caller's loop.
 2. **Act** loads one [agent definition](../.claude/agents/). Research takes one
-   slot. A [read-only reviewer](engine/review-fix/README.md#read-only-review)
-   can run beside a fixer on a different PR. A separate job posts findings.
+   slot. A reviewer can run beside a fixer on a different PR.
 3. **Record** checks the resulting GitHub state. A single writer appends
    the outcome to `runs.jsonl` on `auto-research-state`. Only research
    receives the ledger and rejected ideas, and the improve agent its own

@@ -38,9 +38,6 @@ CI_CASES = ("scripts/compare_with_redis.py",
 BUILT_CODE = re.compile(r"(\.(c|cc|cpp|h|hpp)$|(^|/)CMakeLists\.txt$"
                         r"|^CMakePresets\.json$|^cmake/|^third_party/)")
 
-# CI's job that runs compare_with_redis.py, compare_side_effects.py, and the
-# AOF and RDB interoperability checks against the latest Redis.
-COMPATIBILITY_CHECK = "Redis Compatibility / Ubuntu"
 # CI's steps whose outcome a rerun of the same commit does not change. A test
 # step is left out: a test can fail now and then. So is "Build Redis", which
 # downloads Redis.

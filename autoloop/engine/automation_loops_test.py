@@ -277,6 +277,34 @@ class Coordinator(unittest.TestCase):
                     self.assertEqual("ideas" in c.report_schema(plan)["properties"],
                                      step == "implement")
 
+    def test_the_worker_starts_each_agent_in_either_slot(self):
+        workflow = (Path(c.ROOT) / ".github/workflows/automation.yml"
+                    ).read_text()
+        jobs = workflow.split("\njobs:\n")[1]
+        for job, output, left_out in (
+                ("agent", "agent", set()),
+                # The second slot has no step that opens research's work.
+                ("agent_2", "agent_2", {"auto-research", "smoke"})):
+            condition = jobs.split(f"\n  {job}:\n")[1].split(
+                "\n    environment:\n")[0]
+            names, = re.findall(r"fromJSON\('(\[.*?\])'\), "
+                                r"needs\.decide\.outputs\." + output + r"\)",
+                                condition)
+            self.assertEqual(set(json.loads(names)),
+                             ({*c.AGENTS.values(), c.designs.REVIEWER,
+                               "smoke"} - left_out))
+        record = jobs.split("\n  record:\n")[1]
+        self.assertIn("needs: [decide, judge, evals, agent, agent_2]\n",
+                      record)
+        for job in ("agent", "agent_2"):
+            for name, value in (("AGENT_RESULT", "result"),
+                                ("USAGE_LIMIT", "outputs.usage_limit"),
+                                ("USAGE_RESET", "outputs.usage_reset"),
+                                ("AGENT_RAN", "outputs.ran"),
+                                ("REPORT", "outputs.report")):
+                self.assertIn(f"\n          {name}: ${{{{ needs.{job}."
+                              f"{value} }}}}\n", record)
+
     def test_brief_rejects_mismatched_roles_and_loops(self):
         plan = dict(runs.make_plan(runs.IMPLEMENT, kind="scheduled"), loop="research")
         for change in (dict(agent="auto-fix"), dict(agent="auto-review"),

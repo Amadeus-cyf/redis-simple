@@ -739,6 +739,23 @@ class NextStepTest(unittest.TestCase):
                     time="2026-12-01T16:00:00Z")
         self.assertEqual(self.decide()["reviews_used"], 4)
 
+    def test_what_the_owner_decides_stays_theirs_when_it_grows(self):
+        # The final check left a decision to the owner before the rounds ran
+        # out, so a larger N starts no other review.
+        self.tagged_rounds(3, 3)
+        self.review("🔍 **Review agent** · final check · head 5505e7a · not "
+                    "ready: the owner decides the limit",
+                    time="2026-12-01T15:00:00Z")
+        self.pull().update(additions=580, deletions=20)
+        for draft in (False, True):
+            with self.subTest(draft=draft):
+                self.pull()["draft"] = draft
+                decision = self.decide()
+                self.assertEqual((decision["action"], decision["max_rounds"],
+                                  decision["mark_ready"]), ("none", 5, False))
+                self.assertTrue(decision["reason"].startswith(
+                    "the final check left it to the owner"))
+
     def test_a_draft_is_never_reviewed(self):
         # The implementation agent opened it as a draft: once CI and the
         # benchmark pass, it marks it ready; the review agent waits.
@@ -2159,6 +2176,17 @@ class NextStepTest(unittest.TestCase):
         # The same comment from the owner's side needs an answer.
         comments[-1]["author_association"] = "OWNER"
         self.assertEqual(self.decide()["action"], "fix")
+
+    def test_the_review_agents_reviews_count_by_its_login(self):
+        # GitHub calls claude[bot] a contributor, and no other contributor's
+        # tagged review counts.
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        for login, action in (("claude[bot]", "fix"), ("stranger", "review")):
+            with self.subTest(login=login):
+                self.reviews()[0].update(user={"login": login},
+                                         author_association="CONTRIBUTOR")
+                self.assertEqual(self.decide()["action"], action)
 
     def test_owner_comment_needs_an_answer(self):
         self.comment("Please also cover FLUSHALL.")

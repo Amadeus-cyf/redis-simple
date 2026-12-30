@@ -26,7 +26,7 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 
 2. **The GitHub App.** Use the [Claude GitHub App][app] for agent pushes
    that should start CI. Check that it is installed for this repository.
-   Set up the [review publisher](#review-publisher) before live review.
+   Add the [token for the weekly cases](#token-for-the-weekly-cases) too.
    The Agent jobs' checkouts keep no token (`persist-credentials: false`):
    git would use the workflow's own first, and a push by
    `github-actions[bot]` leaves its runs `action_required`. After a change
@@ -144,29 +144,21 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   - the reviews and fixes of a phase's PR, and the repair of `main`'s CI,
     without which no phase starts.
 
-## Review publisher
+## Token for the weekly cases
 
-Set `REVIEW_PUBLISH_TOKEN` in the main-only `agents` environment.
-Use a dedicated collaborator token for this repository with read and write
-access to pull requests and issues, read-only contents and no workflow
-writes. Check the collaborator has write access to the repository.
-The preflight checks for configuration before starting a paid review. The
-weekly `real-cases.yml` opens its pull requests with it too, and checks for
-it before its first agent.
+The weekly `real-cases.yml` opens its pull requests with
+`REVIEW_PUBLISH_TOKEN`, and checks for it before its first agent. Set it in the
+main-only `agents` environment. Use a dedicated collaborator token for this
+repository with read and write access to pull requests and issues, read-only
+contents and no workflow writes.
 
 ```sh
 gh secret set REVIEW_PUBLISH_TOKEN --env agents --repo Amadeus-cyf/erukv
 ```
 
-A secret the worker reads is named in three files: `automation.yml`
-declares it, and `auto-research.yml` and `auto-review-fix.yml` pass it.
-One a caller leaves out reaches the worker empty, with no error.
-
-If a review stops, inspect Check review assignment, the transcript and
-Publish checked Claude review. A missing token prevents the model from
-starting. Check the recorded evidence before retrying an unresolved
-thread. Replan on changed context. Never grant a reviewer write
-access to bypass a blocked publication. The cloud routine is separate.
+A secret the worker reads is named in every file: `automation.yml` declares
+it, and the three loops' workflows pass it. One a caller leaves out reaches
+the worker empty, with no error.
 
 ## Safeguards
 
@@ -183,7 +175,7 @@ cover every caller and the agent assignments.
 | --- | --- |
 | [Independent review](https://claude.com/resources/articles/introducing-claude-ship) | The reviewer gets the PR and gate evidence. Research notes stay with the research agent. A separate fixer answers findings. |
 | [State outside the runner](https://www.anthropic.com/research/managed-agents) | GitHub holds PR state. Record writes the shared log. A replacement job plans again after interruption. |
-| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The Claude reviewer runs in a read-only GitHub job. A separate publisher revalidates the plan and PR context. Claude code jobs still have write access. |
+| [Separate trusted code from model execution](https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai) | The coordinator, which decides, records and tells the owner, runs in jobs of its own without the model. The agents' jobs hold the Claude GitHub App's token, with write access. |
 | [Regression testing](https://claude.com/resources/articles/dont-let-infrastructure-slow-down-your-agent-build) | CI exercises the fixtures. Manual comparisons cover reviews, optimizations and [edits](README.md#evaluating-edits) for fixes, Redis features and upgrades. |
 | [Model grading beside code grading](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | A model flags a [change to the agents](README.md#evaluating-a-change-to-the-agents) against a rubric. It only reads, a flag needs a quote from the change, and no gate reads the flags. |
 | [Approval bound to what was approved](https://developers.openai.com/api/docs/guides/agents/guardrails-approvals) | One merge approves a design with all its phases. CI fails a phase that changes the approved phases or targets, and the merge step checks that again with `main`'s code. It leaves a phase that changes CI's own checks or what agents load to the owner. A correction is a new decision. |
@@ -194,8 +186,8 @@ cover every caller and the agent assignments.
 [Protected paths](engine/coordinator.py) include agents, automation scripts,
 selected workflows and the benchmark judge. The coordinator applies
 this handoff to `auto/` PRs. The Claude action is pinned to a commit
-and uses auto mode for code work. Read-only review uses `dontAsk`. After an action update, smoke-test
-the tools before the next live turn.
+and uses auto mode. After an action update, smoke-test the tools before the
+next live turn.
 
 - **Self-improve:** an `improve/` PR may change only the automation
   and docs, and not the workflows, `scripts/measure/`, the step's own files,

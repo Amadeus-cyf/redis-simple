@@ -516,7 +516,7 @@ class WorkflowTest(unittest.TestCase):
                           "\n".join(self.jobs["decide"]))
 
     def test_only_a_usage_limit_leaves_a_failed_agents_job_green(self):
-        for job in ("agent", "agent_2", "reviewer"):
+        for job in ("agent", "agent_2"):
             steps = self.jobs[job]
             agent, = (step for step in steps if "        id: claude\n" in step)
             self.assertIn("\n        continue-on-error: true\n", agent)
@@ -529,8 +529,6 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(subprocess.run(
                     ["bash", "-c", script], env={"LIMIT": limit},
                     capture_output=True, check=False).returncode, code)
-        self.assertIn("needs.reviewer.outputs.usage_limit != 'true'",
-                      self.jobs["review_post"][0])
 
     def test_the_script_needs_no_module_of_the_repository(self):
         folder = Path(__file__).parent

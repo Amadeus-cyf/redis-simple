@@ -771,7 +771,7 @@ Before committing, run the relevant build and tests.
   it. `auto-review-fix.yml` handles reviews, repairs and retries. Its
   `AUTO_REVIEW_MODE` defaults to `AUTO_RESEARCH_MODE`, which the other two
   follow. All three call `automation.yml` and share one quota and writer.
-  Restrict the planners and the publisher to the caller's loop. The end of
+  Restrict the planners to the caller's loop. The end of
   a run that a workflow's own token started wakes no workflow, so its last
   job, `wake`, starts the loops (`ci.yml` and the evaluations;
   `restart.py`). Test the rules in code,
@@ -795,12 +795,6 @@ Before committing, run the relevant build and tests.
   `auto/` pull request never changes what decides, runs, or judges the
   automation (`coordinator.PROTECTED`): keep that list and the brief's hard
   rules in step with `routine-prompt.md` while both exist.
-- In Actions, the Claude reviewer in either slot gets read-only tools
-  and main's files plus a text diff. Only the separate publisher receives
-  `REVIEW_PUBLISH_TOKEN`. It validates the original plan and rechecks the
-  head, discussion and gates before posting a comment review. Keep
-  `review-fix/claude_review.py` and its publication checks in
-  `review-fix/review_publish.py` covered together. No reviewer runs PR code.
 - A rejected Claude quota pauses Claude until the reported reset
   (`autoloop/engine/model_quota.py`, 30 minutes if unknown). Keep
   benchmark dispatches available. A successful job needs evidence of
@@ -966,9 +960,8 @@ Before committing, run the relevant build and tests.
   it is wrong in a comment that names the graded head. No gate reads them.
   They give no step once the pull request had every review it gets, or on a
   draft that is not the fix agent's to mark ready. The review agent judges
-  without them: a read-only review's context leaves out the scorecard and
-  the fix agent's answer (`review_publish.trusted`), and `auto-review.md` says
-  not to act on either. A review that runs when they come is still posted
+  without them: `auto-review.md` says not to act on the scorecard or the
+  fix agent's answer. A review that runs when they come is still posted
   (`review_step.without_flags`).
   Both definitions say the same of the evaluations' comments: keep that
   line in both, with every comment marker a `publish` job writes.
