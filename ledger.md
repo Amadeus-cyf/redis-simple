@@ -916,3 +916,7 @@
 - 2026-12-31 · #310 · whether rerun.yml hears of a run's end depends on the run's actor, not on who started the attempt · confirmed on runs 52742265596 (3 attempts, none heard) and 52725440747 (heard)
 - 2026-12-31 · #310 · review round 1 answered in ae5789f: the loop repeats the benchmark run that the comment names, not the newest dispatched one · 1 should-fix and 3 nits fixed, 7 of 7 deliberate mistakes caught, 1235 engine and 81 redis tests pass
 - 2026-12-31 · #310 · cause found: the test helper for `unrepeated` left ci_failures.utc_now at the real date, so a test for the `repeat` flag passed also when the flag was ignored · 1 surviving mistake before, 0 after
+- 2026-12-31 · #311 · main's docstring and test from #307 say a red Report holds a phase, the opposite of this change; they merge without a conflict · should-fix
+- 2026-12-31 · #311 · a red Measure job of a replaced benchmark run still holds a phase's merge, and nobody is told · should-fix
+- 2026-12-31 · #311 · the merge notice says every check is on the commit, also when a red Report was left out · nit
+- 2026-12-31 · #311 · the body says #298 is still held, but the owner merged it by hand on 2026-12-30 at 15:15 UTC · nit
