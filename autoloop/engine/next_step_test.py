@@ -27,6 +27,7 @@ import ci_failures  # noqa: E402 (next_step finds its folder)
 import research_step  # noqa: E402
 import review_loop  # noqa: E402
 import review_step  # noqa: E402
+import routine_fire  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
 REPOSITORY = "Amadeus-cyf/erukv"
@@ -1149,6 +1150,97 @@ class NextStepTest(unittest.TestCase):
         for minutes in (2, 19):
             self.assert_full_run(self.decide_after(minutes, run,
                                                    self.UNTAKEN))
+
+    def loops_run(self, **changes):
+        """A dispatched run that the loop started itself, whose end no
+        workflow hears of, with main moved on since."""
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        run = {**self.dispatched_run(5),
+               "actor": {"login": "github-actions[bot]"}, **changes}
+        self.dispatched().insert(0, run)
+        self.branch_at("main", "b" * 40)
+        self.pull()["state"] = "open"
+        return run
+
+    def repeated(self, minutes):
+        """The runs that the loop repeats that long after they ended."""
+        now = review_step.parse_time("2026-12-01T22:00:00Z") + (
+            datetime.timedelta(minutes=minutes))
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = routine_fire.unrepeated(self.rest(), REPOSITORY, now)
+        return [(number, run) for number, run, _ in found]
+
+    def test_the_loop_repeats_the_untaken_jobs_of_its_own_run(self):
+        run = self.loops_run()
+        # Its next run may come an hour later, or after an agent of hours.
+        for minutes in (2, 70, 590):
+            for attempt in (1, 3):
+                self.assert_waits(
+                    self.decide_after(minutes, run, self.UNTAKEN,
+                                      attempt=attempt),
+                    "the review loop repeats the failed jobs")
+                self.assertEqual(self.repeated(minutes), [(123, 5)])
+        # 12 hours after it began a new run starts, and nothing stops that.
+        decision = self.decide_after(610, run, self.UNTAKEN)
+        self.assertEqual(decision["dispatch"], "benchmark")
+        self.assertEqual(self.repeated(610), [])
+
+    def test_the_loop_repeats_only_what_rerun_yml_would(self):
+        run = self.loops_run()
+        # Its attempts are used up, or every job ran and rows are missing.
+        for failed, attempt in (([self.UNTAKEN], 4), ([], 1)):
+            self.assert_full_run(self.decide_after(2, run, *failed,
+                                                   attempt=attempt))
+            self.assertEqual(self.repeated(2), [])
+        self.decide_after(2, run, self.UNTAKEN)
+        self.assertEqual(self.repeated(2), [(123, 5)])
+        # A verdict that says more, a closed pull request, a new head.
+        self.verdict["status"] = "regression"
+        self.assertEqual(self.repeated(2), [])
+        self.verdict["status"] = "incomplete"
+        self.pull()["state"] = "closed"
+        self.assertEqual(self.repeated(2), [])
+        self.pull()["state"] = "open"
+        self.assertEqual(self.repeated(2), [(123, 5)])
+        self.pull()["head"]["sha"] = "c" * 40
+        self.responses[f"{BASE}/actions/runs?head_sha={'c' * 40}"] = {
+            "workflow_runs": []}
+        self.assertEqual(self.repeated(2), [])
+
+    def test_a_newer_run_for_the_pull_request_is_not_stopped(self):
+        # Both are in one concurrency group, where the later start wins.
+        run = self.loops_run()
+        self.decide_after(2, run, self.UNTAKEN)
+        self.dispatched().insert(0, {**run, "id": 6, "status": "queued",
+                                     "conclusion": None})
+        self.assertEqual(self.repeated(2), [])
+        # Another pull request's, or one from another branch, is no such run.
+        for other in ({"display_title": "Benchmark pull request #124"},
+                      {"head_branch": "feature"}):
+            self.dispatched()[0] = {**run, "id": 6, "status": "queued",
+                                    "conclusion": None, **other}
+            self.assertEqual(self.repeated(2), [(123, 5)], other)
+        # Nor is an older one, which someone else had started (#298).
+        self.dispatched()[:2] = [run, {**run, "id": 4, "conclusion": "success",
+                                       "actor": {"login": "owner"}}]
+        self.assertEqual(self.repeated(2), [(123, 5)])
+
+    def test_a_run_that_someone_started_is_left_to_rerun_yml(self):
+        for actor in ({"login": "owner"}, None):
+            with self.subTest(actor):
+                run = self.loops_run(actor=actor)
+                self.assert_full_run(self.decide_after(2, run, self.UNTAKEN))
+                self.assertEqual(self.repeated(2), [])
+                self.branch_at("main", "a" * 40)
+                decision = self.decide_after(2, run, self.UNTAKEN)
+                self.assert_waits(decision, "rerun_unacquired_jobs.sh")
+                self.assertNotIn("repeat", decision["benchmark"])
+                self.assertEqual(self.repeated(2), [])
+                self.dispatched().pop(0)
+        # The loop repeats dispatched runs only, so no other waits for it.
+        run = {**self.own_run(), "actor": {"login": "github-actions[bot]"}}
+        self.assertFalse(ci_failures.started_by_the_loop(run))
 
     def test_a_benchmark_job_that_ran_out_of_time_is_repeated_once(self):
         self.build_code()
