@@ -347,6 +347,56 @@ TEST(ReplyBufferTest, ReleaseBufferFreesTheMainBufferUntilTheNextReply) {
   EXPECT_EQ(BlockString(blocks[0]) + BlockString(blocks[1]), reply);
 }
 
+TEST(ReplyBufferTest, ResizeAppliesAtOnceToAnEmptyBuffer) {
+  ReplyBuffer buffer(4096, 1024);
+  buffer.Resize(100, 50);
+  EXPECT_EQ(buffer.BufferCapacity(), 0);
+  const std::string reply(130, 'x');
+  buffer.Append(reply.data(), reply.size());
+  EXPECT_EQ(buffer.BufferSize(), 100);
+  EXPECT_EQ(buffer.ReplyCount(), 1);
+  EXPECT_EQ(buffer.ReplyBytes(), 50);
+  // The chunk has the new size, so it is kept once it is sent.
+  buffer.Consume(130);
+  EXPECT_EQ(buffer.BufferCapacity(), 150);
+  EXPECT_FALSE(buffer.ReleaseOutgrownBuffer());
+  EXPECT_EQ(buffer.BufferCapacity(), 150);
+}
+
+TEST(ReplyBufferTest, ResizeKeepsABufferWithUnsentBytesUntilItIsEmpty) {
+  ReplyBuffer buffer(4096, 1024);
+  // Two chunks are kept, and go with the resize.
+  const std::string batch(4096 + 2048, 'a');
+  for (size_t sent = 0; sent < batch.size(); sent += 1024) {
+    buffer.Append(batch.data() + sent, 1024);
+  }
+  buffer.Consume(batch.size());
+  ASSERT_EQ(buffer.BufferCapacity(), 4096 + 2048);
+  buffer.Append("first", 5);
+  buffer.Resize(100, 50);
+  EXPECT_EQ(buffer.BufferCapacity(), 4096);
+  EXPECT_FALSE(buffer.ReleaseOutgrownBuffer());
+
+  const std::string reply(4100, 'b');
+  buffer.Append(reply.data(), reply.size());
+  std::vector<iovec> blocks;
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 2);
+  EXPECT_EQ(BlockString(blocks[0]) + BlockString(blocks[1]), "first" + reply);
+
+  // The main buffer is sent and the list is not: the buffer can go.
+  buffer.Consume(4096);
+  EXPECT_TRUE(buffer.ReleaseOutgrownBuffer());
+  EXPECT_EQ(buffer.BufferCapacity(), 0);
+  buffer.FillBlocks(&blocks);
+  ASSERT_EQ(blocks.size(), 1);
+  EXPECT_EQ(BlockString(blocks[0]), std::string(9, 'b'));
+  buffer.Consume(9);
+  buffer.Append("next", 4);
+  EXPECT_EQ(buffer.BufferCapacity(), 100 + 50);
+  EXPECT_EQ(buffer.PendingBytes(), 4);
+}
+
 TEST(ReplyBufferTest, MovedReplyNeedsNoMainBufferAfterRelease) {
   ReplyBuffer buffer;
   buffer.ReleaseBuffer();
@@ -459,6 +509,28 @@ TEST(ReplyBufferTest, DoesNotKeepTheChunkAfterAMovedOrSharedReply) {
   ASSERT_EQ(buffer.ReplyCount(), 1);
   buffer.Consume(buffer.PendingBytes());
   EXPECT_EQ(buffer.BufferCapacity(), 4096 + 1024);
+}
+
+TEST(ReplyBufferTest, AlternatingSizesTakeLittleMoreThanTheirBytes) {
+  ReplyBuffer buffer(1024, 4096);
+  const auto large = std::make_shared<const std::string>(1100, 'l');
+  const std::string small(50, 's');
+  for (int count = 0; count < 100; ++count) {
+    buffer.AppendShared(large);
+    buffer.Append(small.data(), small.size());
+  }
+  EXPECT_EQ(buffer.PendingBytes(), 100 * (large->size() + small.size()));
+  EXPECT_EQ(buffer.ReplyBytes(),
+            100 * (large->size() + ReplyBuffer::kChunkSizeAfterOwnedReply));
+
+  // Copied replies that go on after it fill chunks of the usual size.
+  const std::string copied(1000, 'c');
+  buffer.Append(copied.data(), copied.size());
+  buffer.Append(copied.data(), copied.size());
+  EXPECT_EQ(buffer.ReplyCount(), 201);
+  EXPECT_EQ(
+      buffer.ReplyBytes(),
+      100 * (large->size() + ReplyBuffer::kChunkSizeAfterOwnedReply) + 4096);
 }
 
 TEST(ReplyBufferTest, ReleaseBufferFreesTheSentChunks) {

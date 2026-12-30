@@ -393,6 +393,41 @@ TEST(DictStringTest, Delete) {
   ASSERT_EQ(string_dict->Size(), 0);
 }
 
+TEST(DictStringTest, DeleteEntryFindsAHandlesEntryInEitherTable) {
+  constexpr int kKeys = 3000;
+  const auto dict = Dict<std::string, int>::Create();
+  using EntryRef = Dict<std::string, int>::EntryRef;
+  std::vector<EntryRef> entries;
+  int deleted = 0;
+  int deleted_while_rehashing = 0;
+  const auto delete_entry = [&](int index) {
+    const std::string key(entries[index].Key());
+    deleted_while_rehashing += dict->IsRehashing() ? 1 : 0;
+    dict->DeleteEntry(entries[index]);
+    ++deleted;
+    EXPECT_EQ(dict->FindValue(key), nullptr);
+    EXPECT_EQ(dict->Size(), entries.size() - deleted);
+  };
+  // Every third goes while the table grows, and the rest while it shrinks.
+  for (int index = 0; index < kKeys; ++index) {
+    const auto inserted =
+        dict->FindOrInsertEntry("key-" + std::to_string(index));
+    *inserted.value = index;
+    entries.push_back(inserted.entry);
+    if (index % 3 == 2) {
+      delete_entry(index / 3 * 3);
+    }
+  }
+  for (int index = 0; index < kKeys; ++index) {
+    if (index % 3 != 0) {
+      ASSERT_EQ(*dict->FindValue("key-" + std::to_string(index)), index);
+      delete_entry(index);
+    }
+  }
+  EXPECT_EQ(dict->Size(), 0);
+  EXPECT_GT(deleted_while_rehashing, 100);
+}
+
 TEST(DictStringTest, ExtractTransfersMoveOnlyValue) {
   auto dict = Dict<std::string, std::unique_ptr<int>>::Create();
   dict->Set(std::string("key"), std::make_unique<int>(42));

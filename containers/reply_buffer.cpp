@@ -26,6 +26,7 @@ ReplyBuffer::ReplyBuffer(size_t buffer_size, size_t chunk_size)
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
     : buffer_(new char[buffer_size]),
       buffer_capacity_(buffer_size),
+      next_capacity_(buffer_size),
       chunk_size_(std::max<size_t>(chunk_size, 1)) {}
 
 ReplyBuffer::~ReplyBuffer() {
@@ -81,6 +82,7 @@ size_t ReplyBuffer::AppendToBuffer(const char* s, size_t length) {
     return 0;
   }
   if (buffer_ == nullptr) {
+    buffer_capacity_ = next_capacity_;
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
     buffer_.reset(new char[buffer_capacity_]);
   }
@@ -109,7 +111,12 @@ void ReplyBuffer::AppendToList(const char* s, size_t length) {
 
 std::unique_ptr<ReplyChunk> ReplyBuffer::TakeChunk(size_t length) {
   if (spare_ == nullptr || length > chunk_size_) {
-    return ReplyChunk::CreateWritable(std::max(length, chunk_size_));
+    const bool follows_owned_reply =
+        reply_tail_ != nullptr && !reply_tail_->Writable();
+    return ReplyChunk::CreateWritable(
+        std::max(length, follows_owned_reply
+                             ? std::min(chunk_size_, kChunkSizeAfterOwnedReply)
+                             : chunk_size_));
   }
   std::unique_ptr<ReplyChunk> chunk = std::move(spare_);
   LinkInto(spare_, chunk->next);
@@ -181,6 +188,24 @@ void ReplyBuffer::ReleaseBuffer() {
   spare_.reset();
   spare_count_ = 0;
   spare_taken_ = false;
+}
+
+void ReplyBuffer::Resize(size_t buffer_size, size_t chunk_size) {
+  next_capacity_ = buffer_size;
+  chunk_size_ = std::max<size_t>(chunk_size, 1);
+  // Spare chunks have the old size. One in the list is freed once it is sent.
+  spare_.reset();
+  spare_count_ = 0;
+  spare_taken_ = false;
+  ReleaseOutgrownBuffer();
+}
+
+bool ReplyBuffer::ReleaseOutgrownBuffer() {
+  if (buffer_capacity_ == next_capacity_ || buffer_ == nullptr || size_ > 0) {
+    return false;
+  }
+  buffer_.reset();
+  return true;
 }
 
 bool ReplyBuffer::ReleaseUnusedSpares() {

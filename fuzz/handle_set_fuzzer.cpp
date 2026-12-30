@@ -33,6 +33,10 @@ void Verify(const ItemSet& set, const std::set<Item*>& model) {
     });
   }
   Require(visited == model);
+  visited.clear();
+  set.ForEach(
+      [&visited](ItemRef ref) { Require(visited.insert(ref.item).second); });
+  Require(visited == model);
 }
 
 void RunOperations(FuzzInput* input) {

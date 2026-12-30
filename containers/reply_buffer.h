@@ -31,6 +31,11 @@ class ReplyBuffer {
   // large GET's CRLF), and a client that reads one large value and goes
   // idle would hold 16 KiB more until the idle sweep.
   static constexpr size_t kMaxSpareChunks = 2;
+  // The size of a chunk that follows a moved or shared reply, unless its first
+  // bytes need more. It often holds little, such as a CRLF or one small message
+  // between two large ones: with full chunks, a client that got messages of
+  // 1,100 and 50 bytes in turn held 3.7 times the bytes it had to send.
+  static constexpr size_t kChunkSizeAfterOwnedReply = 256;
 
   ReplyBuffer() : ReplyBuffer(kDefaultBufferSize, kDefaultChunkSize) {}
   ReplyBuffer(size_t buffer_size, size_t chunk_size);
@@ -68,6 +73,14 @@ class ReplyBuffer {
   // Frees the main buffer and the spare chunks of a buffer that is Empty().
   // The next replies allocate them again.
   void ReleaseBuffer();
+  // Sets the sizes of the main buffer and chunks allocated from now on, and
+  // frees the spare chunks. The main buffer goes too if it holds no unsent
+  // bytes, and otherwise stays until ReleaseOutgrownBuffer finds none in it.
+  void Resize(size_t buffer_size, size_t chunk_size);
+  // Frees the main buffer if Resize asked for another size and it holds no
+  // unsent bytes, and returns whether it did. The idle sweep calls it on every
+  // visit, so that Append need not look at the size.
+  bool ReleaseOutgrownBuffer();
   // Frees the spare chunks unless one was taken for a reply since the
   // previous call, and returns whether it freed any. The idle sweep calls it
   // on every visit, busy client or not, so a client that stops overflowing
@@ -88,7 +101,9 @@ class ReplyBuffer {
 
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): contiguous byte buffer
   std::unique_ptr<char[]> buffer_;
+  // The size of `buffer_`, and of the next one.
   size_t buffer_capacity_;
+  size_t next_capacity_;
   size_t chunk_size_;
   size_t size_{};
   // Sent bytes of the main buffer, or of the list head once it is empty.

@@ -102,10 +102,32 @@ uint64_t Client::NextId() {
   return next_id.fetch_add(1, std::memory_order_relaxed);
 }
 
-void Client::RedirectReplies(IoThread* const thread) {
+PushState* Client::EnsurePush() {
   if (push_ == nullptr) {
     push_ = std::make_unique<PushState>(this);
   }
+  return push_.get();
+}
+
+void Client::StartPushes(const OutputBufferLimits& limits) {
+  EnsurePush()->other_limits = std::exchange(output_limits_, limits);
+  reply_buffer_.Resize(PushState::kBufferBytes, PushState::kChunkBytes);
+}
+
+void Client::EndPushes() {
+  output_limits_ = push_->other_limits;
+  reply_buffer_.Resize(containers::ReplyBuffer::kDefaultBufferSize,
+                       containers::ReplyBuffer::kDefaultChunkSize);
+}
+
+void Client::AddPush(const Frame& frame) {
+  if (!close_after_reply_ && !AppendOutput(frame.Bytes(), frame.Shared())) {
+    ExceedOutputLimit();
+  }
+}
+
+void Client::RedirectReplies(IoThread* const thread) {
+  EnsurePush();
   push_->io_thread = thread;
   push_->redirected = true;
   push_->redirect_ends = false;
@@ -172,10 +194,12 @@ bool Client::CanDivert(size_t size) {
   if (push_->overflowed) {
     return false;
   }
-  if (size > output_limits_.hard_bytes - push_->reply_bytes) {
-    RS_LOG_DEBUG("client output buffer limit exceeded\n");
+  // A SUBSCRIBE among the requests may have lowered the limit below what the
+  // ones before it replied.
+  if (push_->reply_bytes > output_limits_.hard_bytes ||
+      size > output_limits_.hard_bytes - push_->reply_bytes) {
     push_->overflowed = true;
-    close_after_reply_ = true;
+    ExceedOutputLimit();
     return false;
   }
   push_->reply_bytes += size;
@@ -225,6 +249,7 @@ bool Client::AppendOutput(std::string_view bytes,
   } else {
     reply_buffer_.Append(bytes.data(), bytes.size());
   }
+  pushed_since_sweep_ = true;
   return true;
 }
 
@@ -343,9 +368,19 @@ bool Client::CanQueueReply(size_t size) {
       pending <= output_limits_.hard_bytes - size) {
     return true;
   }
+  ExceedOutputLimit();
+  return false;
+}
+
+// An ordinary client closes once the replies already queued are sent. A
+// subscriber may read none of them, and closes without, as any client does in
+// Redis.
+[[gnu::cold, gnu::noinline]] void Client::ExceedOutputLimit() {
   RS_LOG_DEBUG("client output buffer limit exceeded\n");
   close_after_reply_ = true;
-  return false;
+  if (push_ != nullptr && push_->channels.Size() > 0) {
+    push_->overflowed = true;
+  }
 }
 
 ssize_t Client::ReadQuery() {
@@ -379,10 +414,15 @@ ssize_t Client::ReadQuery() {
 
 bool Client::ReleaseIdleBuffers() {
   // The reply chunks kept for reuse go back once a visit finds none of them
-  // used since the previous one, even from a client that keeps reading.
+  // used since the previous one, even from a client that keeps reading. So
+  // does a buffer from before the client's first or last subscription.
   const bool released_spares = reply_buffer_.ReleaseUnusedSpares();
+  const bool released =
+      reply_buffer_.ReleaseOutgrownBuffer() || released_spares;
+  // Messages use the reply buffer, but not what holds requests.
+  const bool pushed = std::exchange(pushed_since_sweep_, false);
   if (std::exchange(read_since_sweep_, false)) {
-    return released_spares;
+    return released;
   }
   const size_t capacity = BufferCapacity();
   // An empty query buffer holds no partial request, so nothing views it.
@@ -392,7 +432,7 @@ bool Client::ReleaseIdleBuffers() {
     ReleaseStorage(&parsed_args_);
     ReleaseStorage(&parsed_requests_);
   }
-  if (reply_buffer_.Empty()) {
+  if (reply_buffer_.Empty() && !pushed) {
     reply_buffer_.ReleaseBuffer();
     ReleaseStorage(&reply_blocks_);
   }
@@ -400,7 +440,7 @@ bool Client::ReleaseIdleBuffers() {
   if (push_ != nullptr && push_->replies.empty()) {
     ReleaseStorage(&push_->replies);
   }
-  return released_spares || BufferCapacity() != capacity;
+  return released || BufferCapacity() != capacity;
 }
 
 ssize_t Client::SendReply() {

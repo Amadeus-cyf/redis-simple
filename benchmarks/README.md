@@ -64,6 +64,9 @@ Run one group with `--benchmark_filter`, for example
 - `IoThreadOutput`: one message to 1,000 clients on three I/O threads, and
   `IoThreadOutputFullSocket`: messages to a client that reads nothing. Count
   their instructions, as below.
+- `PubSubPublish`: one message to the clients of a channel, and its way out to
+  `/dev/null`. `PubSubSubscribeAndDisconnect`: one client that subscribes to
+  names nobody has, and leaves. Count their instructions, as below.
 - `AofLoad`: loading an AOF at startup. `AofLoadLargeCommand` loads one
   `RPUSH` of 1,000 to 1,000,000 values, which the loader reads in 1 to 214
   parts; `AofLoadSmallCommands` loads 100,000 short `SET` commands.
@@ -83,6 +86,18 @@ done
 ```
 
 The main thread's cost is `Publish` in the first thread's file, inclusive.
+
+For the `PubSub*` benchmarks, build with mimalloc (see the end of this page),
+as most of a new name's cost is its allocation. `PublishAndSend`,
+`SubscribeToAll` and `Disconnect` are the inclusive costs, and
+`bytes_per_name` is what a name adds to resident memory:
+
+```sh
+setarch -R valgrind --tool=callgrind --callgrind-out-file=/tmp/pubsub \
+  ./build/benchmark-mimalloc/erukv_benchmarks --benchmark_min_time=1x \
+  --benchmark_filter='^PubSubSubscribeAndDisconnect/names:100000'
+callgrind_annotate --inclusive=yes /tmp/pubsub | grep PubSub
+```
 
 Benchmarks that take a 0 or 1 argument compare two ways of doing the same
 work in one run. They are not part of CTest or CI, because timings vary
