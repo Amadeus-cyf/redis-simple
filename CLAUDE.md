@@ -984,9 +984,11 @@ Before committing, run the relevant build and tests.
   The job that holds the model's token only reads, and only its
   checkout (`--restricted`, and no allow rule, which would cover every
   path on the runner). That checkout is the change's base, and the
-  rubric, tasks, and scorer are `main`'s. Score a change to the rubric
-  on the changes with known answers
-  (`autoloop/redis/eval/change-tasks/`) before merging it. Add one
+  rubric, tasks, and scorer are `main`'s. No judge grades its own rules:
+  a change to the rubric or its tasks (`eval_change.OWN`) is not shown to
+  it. Score a change to the rubric on the changes with known answers
+  (`autoloop/redis/eval/change-tasks/`) before merging it: the review loop
+  does on some of them (`rule_evals.py`), and scripts compare. Add one
   only through a pull request the owner merges, with the evidence for
   its answer, and never edit one, or its allowed flags, so that a run
   passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in

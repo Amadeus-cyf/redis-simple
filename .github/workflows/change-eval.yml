@@ -15,8 +15,11 @@ name: change-eval
 # the review loop does for a pull request it drives, once for each version
 # of its change (change_judge.py, within daily caps): that run names the
 # version (`key`), and grades it only while the pull request still has
-# it. On a pull request, a job that runs no repository code and holds no
-# model token posts the scorecard as one comment, edited in place.
+# it. When the pull request changes the rubric, the loop also starts the
+# second way on some of the known changes (rule_evals.py): `key` then
+# begins with `small-`, and `pr` only says where the scorecard goes. On a
+# pull request, a job that runs no repository code and holds no model token
+# posts the scorecard, one comment for each way, edited in place.
 #
 # The job that holds the model's token only reads, and only its checkout:
 # --tools leaves the model Read, Grep, and Glob, --restricted confines
@@ -55,7 +58,7 @@ on:
         required: false
         default: ''
       key:
-        description: "With pr: the version of its change the review loop asked for (empty for the owner's runs)"
+        description: "With pr: the version of its change the review loop asked for, or small-… to score rubric_ref and post it there (empty for the owner's runs)"
         required: false
         default: ''
 
@@ -71,7 +74,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: change-eval-${{ inputs.pr || 'rubric' }}
+  group: change-eval-${{ !startsWith(inputs.key, 'small-') && inputs.pr || 'rubric' }}
   cancel-in-progress: false
 
 jobs:
@@ -114,11 +117,11 @@ jobs:
           rubric=autoloop/redis/eval/change-rubric.md
           mkdir -p inputs/rubrics inputs/subject
           cp "${rubric}" inputs/rubrics/main.md
-          if [[ -n "${PR}" ]]; then
-            if [[ ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
-              echo "::error::pr must be a pull request number"
-              exit 1
-            fi
+          if [[ -n "${PR}" && ! "${PR}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::pr must be a pull request number"
+            exit 1
+          fi
+          if [[ -n "${PR}" && ! "${KEY}" =~ ^small-[0-9a-f]{12}$ ]]; then
             # The review loop asked for one version of the change: a push
             # since then makes another, which its next run asks for.
             if [[ -n "${KEY}" ]]; then
@@ -444,12 +447,16 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           marker="<!-- change-eval -->"
+          started="by the owner"
+          [[ -n "${KEY}" ]] && started="by the review loop, for version \`${KEY}\` of the change"
+          # The rubric's own scorecard holds no flag for the fix agent, which
+          # reads the other comment (review_step.JUDGE_COMMENT). It is the
+          # evaluation of a critic, whose comments both agents leave alone.
+          [[ "${KEY}" == small-* ]] && marker="<!-- critic-eval change-rubric -->"
           {
             echo "${marker}"
             cat scorecard/scorecard.md
             echo
-            started="by the owner"
-            [[ -n "${KEY}" ]] && started="by the review loop, for version \`${KEY}\` of the change"
             echo "<sub>From [run ${GITHUB_RUN_ID}](${RUN_URL}), started ${started}, $(date -u '+%Y-%m-%d %H:%M UTC'). Edited in place on every grading.</sub>"
           } > comment.md
           id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \

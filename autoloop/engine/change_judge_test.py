@@ -58,6 +58,10 @@ class KeyTest(unittest.TestCase):
         self.assertEqual(change_judge.key([SERVER, AGENT]), version)
         self.assertIsNone(change_judge.key([SERVER]))
         self.assertIsNone(change_judge.key([]))
+        # The judge's own rules, which it does not grade.
+        rubric = dict(AGENT, filename="autoloop/redis/eval/change-rubric.md")
+        self.assertIsNone(change_judge.key([rubric]))
+        self.assertEqual(change_judge.key([rubric, AGENT]), version)
 
     def test_new_contents_or_a_new_file_make_a_new_version(self):
         version = change_judge.key([AGENT])
@@ -72,6 +76,10 @@ class KeyTest(unittest.TestCase):
                  "previous_filename": ".claude/agents/auto-fix.md",
                  "sha": "1" * 40}
         self.assertIsNotNone(change_judge.key([moved]))
+        # But not the judge's own, which no grading shows wherever it goes.
+        self.assertIsNone(change_judge.key([dict(
+            moved, filename="notes/task.json", previous_filename=(
+                "autoloop/redis/eval/change-tasks/x/task.json"))]))
 
 
 class StartedTest(unittest.TestCase):

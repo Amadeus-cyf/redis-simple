@@ -82,7 +82,7 @@ jobs:
       contents: read
     steps:
       # Only the last job uses it, after both agents.
-      - name: Check the publisher is configured before spending model allowance
+      - name: Check the token is configured before spending model allowance
         env:
           CONFIGURED: ${{ secrets.REVIEW_PUBLISH_TOKEN != '' }}
         run: |
@@ -376,7 +376,7 @@ jobs:
           --written "${RUNNER_TEMP}/vetted" --answers "${RUNNER_TEMP}/doubt"
           --body "${RUNNER_TEMP}/body.md"
       # A pull request that this workflow's own token opened would start no
-      # CI, so the review publisher's opens it.
+      # CI, so the one in REVIEW_PUBLISH_TOKEN opens it.
       - name: Open it
         if: steps.keep.outputs.count != ''
         env:

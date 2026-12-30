@@ -284,7 +284,8 @@ the diff, expected rows and controls where available.
   grades one against the [change rubric](redis/eval/change-rubric.md), by
   pull request number. Score a changed rubric on the
   [known changes](redis/eval/change-tasks/) with `rubric_ref` and `baseline`
-  before merging it. A run that ends without an answer fails its job,
+  before merging it: the loop starts that on eight of them itself. A run
+  that ends without an answer fails its job,
   unless a usage limit was the reason: start it again after the reset.
 - **The loop's model judge:** a live review run on main starts
   `change-eval.yml` for one changed pull request ([change_judge.py](engine/change_judge.py)):
@@ -312,11 +313,11 @@ the diff, expected rows and controls where available.
   `gh variable set IMPROVE_EVALS --body off --repo Amadeus-cyf/erukv`
   stops them, and an improve draft then stays one; implementation-eval
   costs about an hour of Opus per run.
-- **The small set of any other PR** that changes an agent's rules
-  ([rule_evals.py](engine/rule_evals.py)): at most two runs of one evaluation
-  for a PR, and three in a day. It waits as above, and the same variable
-  stops it. The loop does not start one again that a usage limit stopped:
-  rerun its failed jobs.
+- **The small set of any other PR** that changes an agent's rules, or the
+  model judge's rubric ([rule_evals.py](engine/rule_evals.py)): at most two
+  runs of one evaluation for a PR, and three in a day. It waits as above, and
+  the same variable stops it. Rerun the failed jobs of one that a usage limit
+  stopped. The rubric's has none, and the loop starts it again itself.
 - **The hidden check's tasks** are in a private repository of the owner,
   which holds no code: it calls
   [hidden-check.yml](../.github/workflows/hidden-check.yml) every six

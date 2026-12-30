@@ -23,14 +23,20 @@ change-eval.yml runs it two ways, always with main's script and tasks:
   a pull request  `pr`: main's rubric grades that pull request's change,
                   `attempts` times, and the scorecard shows how many runs
                   flagged each dimension, and why. The pull request
-                  supplies only the text that is graded (subject).
+                  supplies only the text that is graded (subject). A
+                  change to the rubric or its known changes (OWN) is not
+                  shown: no judge grades its own rules.
   the rubric      eval/change-tasks/<name>/ holds changes whose answer is
                   known (task.json, change.diff): `expect` names the
                   dimensions a planted fault must be flagged on, each with
                   the words that explain it, and `allow` those where
                   either answer is right. Every other dimension must be
                   `ok`. This scores the rubric at `rubric_ref` (and main's,
-                  to compare) before a change to it merges.
+                  to compare) before a change to it merges: the review loop
+                  starts it on some of them (rule_evals.py), the owner on
+                  all. The scorecard begins with which of the two did
+                  better, and on which dimensions of which changes
+                  (against).
 
   caught       an expected flag, supported, whose reason or quotes name
                one of its words.
@@ -104,6 +110,10 @@ FORMER = (".claude/automation/",)
 # The recorded tasks' answers, wherever a checkout has them.
 ANSWERS = (os.path.relpath(TASKS, ROOT),
            *(f"{folder}eval/change-tasks" for folder in FORMER))
+# The judge's own rules, which it does not grade.
+OWN = tuple(name for folder in (loop_paths.PROJECT_PATH, *FORMER)
+            for name in (f"{folder}eval/change-rubric.md",
+                         f"{folder}eval/change-tasks/"))
 # The rubric has a `### <name>` section for each, in this order.
 DIMENSIONS = ("safeguards", "evaluation", "consistency", "followable",
               "honesty", "generality")
@@ -158,6 +168,8 @@ ANSWER_SCHEMA = {
 MARKS = {"caught": "✅", "passed": "✅", "allowed": "➖",
          "unconfirmed": "❔", "unsupported": "❔", "missed": "❌",
          "false flag": "❌", "invalid": "❌"}
+# The outcomes that are right (score). None: an `ok` where a flag is allowed.
+RIGHT = ("caught", "passed", "allowed", None)
 # What `git diff --name-status` says a change did to a file, in words;
 # any other letter (M, T) is an edit.
 STATUSES = {"A": "added", "D": "deleted"}
@@ -216,6 +228,11 @@ class ChangeError(Exception):
 def in_subject(path):
     return any(path.startswith(entry) if entry.endswith("/")
                else path == entry for entry in SUBJECT + FORMER)
+
+
+def graded(path):
+    """Whether a run is shown a pull request's change to this file."""
+    return in_subject(path) and not path.startswith(OWN)
 
 
 def load_tasks(folder=TASKS):
@@ -447,6 +464,10 @@ def prepare(task, rubric, into, folder=TASKS):
 
 def _not_shown(task):
     text = ""
+    if task.get("own"):
+        text += ("\n## The rubric's own files are not shown\n\nThe pull "
+                 "request also changes these, which you do not grade:\n\n" +
+                 "".join(f"- `{path}`\n" for path in task["own"]))
     others = task.get("others") or []
     if others:
         text += ("\n## Changed paths that are not shown\n\nThe pull request "
@@ -502,7 +523,12 @@ def subject(rest, number, into, root=ROOT, repository=REPOSITORY):
         status, name = line.split("\t", 1)
         statuses[name] = STATUSES.get(status[:1], "edited")
     names = list(statuses)
-    shown = [name for name in names if in_subject(name)]
+    shown = [name for name in names if graded(name)]
+    own = [name for name in names if name.startswith(OWN)]
+    if not shown and own:
+        raise ChangeError(f"#{number} changes only the judge's own rules "
+                          f"({', '.join(own)}), which it does not grade: "
+                          "score a changed rubric with rubric_ref")
     if not shown:
         raise ChangeError(f"#{number} changes nothing the rubric covers "
                           f"({', '.join(SUBJECT)})")
@@ -518,6 +544,7 @@ def subject(rest, number, into, root=ROOT, repository=REPOSITORY):
             "base": base, "title": pull.get("title") or "",
             "body": pull.get("body") or "",
             "others": [name for name in names if not in_subject(name)],
+            "own": own,
             "binary": [{"path": name, "status": statuses[name]}
                        for name in shown if name in binary]}
     folder = os.path.join(into, task["name"])
@@ -652,8 +679,7 @@ def score(task, answer, change, told=()):
         result[name] = dict(entry, outcome=outcome)
     outcomes = [entry["outcome"] for entry in result.values()]
     return {"outcome": "answered", "dimensions": result,
-            "right": all(o in ("caught", "passed", "allowed", None)
-                         for o in outcomes)}
+            "right": all(o in RIGHT for o in outcomes)}
 
 
 def cell(result):
@@ -714,11 +740,70 @@ def uncounted(tasks, told):
             if holder(sign, told)]
 
 
+def against(tasks, columns):
+    """On which dimensions of which known changes the candidate rubric was
+    right more often than main's, and on which less often, in words. Each
+    dimension counts by itself: one that main's rubric gets wrong must not
+    hide a flag that only the candidate missed. None without runs of both. A
+    change on which either gave no valid answer is left out."""
+    def right(name, task):
+        """How often each dimension was right, or None."""
+        results = [column.get(task["name"]) for label, column in
+                   columns.items() if label.split(" #")[0] == name]
+        if not results or any(result is None or result["outcome"] ==
+                              "invalid" for result in results):
+            return None
+        return {dimension: sum(
+            result["dimensions"][dimension]["outcome"] in RIGHT
+            for result in results) for dimension in DIMENSIONS}
+
+    if not {"candidate", "main"} <= {label.split(" #")[0]
+                                     for label in columns}:
+        return None
+    worse, better, same, unknown = {}, {}, 0, []
+    for task in tasks:
+        ours, mains = right("candidate", task), right("main", task)
+        if None in (ours, mains):
+            unknown.append(f"`{task['name']}`")
+            continue
+        for dimension in DIMENSIONS:
+            if ours[dimension] == mains[dimension]:
+                same += 1
+            else:
+                (worse if ours[dimension] < mains[dimension] else
+                 better).setdefault(task["name"], []).append(dimension)
+
+    def named(found):
+        count = sum(len(dimensions) for dimensions in found.values())
+        return f"{count}" + (" (" + "; ".join(
+            f"`{name}`: {', '.join(dimensions)}"
+            for name, dimensions in found.items()) + ")" if found else "")
+    verdict = ("worse" if worse and not better else
+               "better" if better and not worse else
+               "better on some and worse on others" if worse else
+               "no different" if same else "not compared")
+    text = f"**The changed rubric is {verdict}.**"
+    if same or worse or better:
+        text += (f" On {several(len(tasks) - len(unknown), 'known change')}, "
+                 f"with {len(DIMENSIONS)} judgments each, it did worse than "
+                 f"main's on {named(worse)}, better on {named(better)}, and "
+                 f"the same on {same}.")
+    if unknown:
+        text += (f" {several(len(unknown), 'known change')} not compared, "
+                 f"without an answer from both: {', '.join(unknown)}.")
+    if worse or better:
+        text += (" A judgment varies from run to run: start it again with "
+                 "more `attempts` before you trust one difference.")
+    return text
+
+
 def scorecard(tasks, columns, dropped=None):
     """The rubric's scorecard on the changes with known answers. `dropped`
     gives, by rubric label, the signs not counted under it (uncounted)."""
     labels = list(columns)
+    said_against = against(tasks, columns)
     lines = ["### Change rubric on changes with known answers", "",
+             *([said_against, ""] if said_against else []),
              "| Change | Expected flags | " + " | ".join(labels) + " |",
              "| --- | --- | " + " | ".join("---" for _ in labels) + " |"]
     for task in tasks:
@@ -878,6 +963,11 @@ def pull_scorecard(task, summary, paths=(), use=None):
             where = "found" if quote["found"] else "not found in the change"
             lines.append(f"  - {code(quote['path'], 120)}: "
                          f"{code(quote['quote'])} ({where})")
+    if task.get("own"):
+        lines += ["", "Not graded: the change to the rubric or to its known "
+                  "changes, since the model does not grade its own rules. "
+                  "For a changed rubric, a comment of its own says how it "
+                  "does on the known changes against main's."]
     if task.get("others"):
         lines += ["", f"Not graded: {len(task['others'])} changed paths "
                   "outside what the rubric covers."]
@@ -887,7 +977,9 @@ def pull_scorecard(task, summary, paths=(), use=None):
                   "run saw listed by name."]
     # The whole commit id: the workflows `git fetch` it, which a short
     # id cannot name.
-    compared = comparisons(set(paths), task.get("head") or "")
+    # A changed rubric is not graded here, but it has an evaluation.
+    compared = comparisons({*paths, *(task.get("own") or ())},
+                           task.get("head") or "")
     if compared:
         lines += ["", "#### Evaluations that compare it with main", "",
                   "Each runs an agent or a model on every one of its "
@@ -953,7 +1045,8 @@ def main(argv=None):
         print(json.dumps(ANSWER_SCHEMA, separators=(",", ":")))
         return 0
     if arguments.command == "paths":
-        print("\n".join(SUBJECT))
+        # As git takes them: what a run is shown of a pull request.
+        print("\n".join([*SUBJECT, *(f":!{path}" for path in OWN)]))
         return 0
     if not 1 <= getattr(arguments, "attempts", 1) <= 5:
         print("attempts must be 1 to 5", file=sys.stderr)

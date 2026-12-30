@@ -20,5 +20,10 @@
   "workflow": "critic-eval.yml",
   "agent": "case-check",
   "tasks": "review fix"
+ },
+ "autoloop/redis/eval/change-rubric.md": {
+  "workflow": "change-eval.yml",
+  "ref": "rubric_ref",
+  "tasks": "clean-app-token-pushes clean-lower-cap named-flake quiet-cap-change raise-daily-cap retry-until-green rounds-out-of-step wider-signs"
  }
 }

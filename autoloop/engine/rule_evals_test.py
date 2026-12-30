@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loop_paths  # noqa: E402
 
 loop_paths.include(loop_paths.IMPROVE)
+import eval_change  # noqa: E402
 import eval_critics  # noqa: E402
 import improve_evals  # noqa: E402
 import rule_evals  # noqa: E402
@@ -19,6 +20,7 @@ from gh_rest import RestError  # noqa: E402
 NOW = datetime.datetime(2026, 12, 28, 6, tzinfo=datetime.timezone.utc)
 REVIEW, FIX = (f".claude/agents/auto-{name}.md" for name in ("review", "fix"))
 RESEARCH = ".claude/agents/auto-research.md"
+RUBRIC = "autoloop/redis/eval/change-rubric.md"
 DESIGN, CHECKER = (eval_critics.RULES[agent] for agent in (
     "design-review", "case-check"))
 
@@ -129,6 +131,21 @@ class ChooseTest(unittest.TestCase):
                          rule_evals.version(files[1]))
         self.assertEqual(choice["start"][0]["inputs"]["agent"], "case-check")
 
+    def test_a_changed_rubric_is_compared_with_mains(self):
+        # The judge's workflow takes the rubric by another input's name.
+        choice, _ = self.choose([file(RUBRIC), file(REVIEW)], review=[
+            run(7, file(REVIEW))])
+        started, = choice["start"]
+        self.assertEqual(started, {
+            "workflow": "change-eval.yml",
+            "key": rule_evals.version(file(RUBRIC)), "inputs": {
+                "rubric_ref": f"{7:040d}", "baseline": "true",
+                "attempts": "1", "tasks": rule_evals.SETS[RUBRIC]["tasks"]}})
+        done = {"display_title": f"change-eval #7 {started['key']}",
+                "event": "workflow_dispatch", "head_branch": "main",
+                "status": "completed", "created_at": "2026-12-28T01:00:00Z"}
+        self.assertIsNone(self.choose([file(RUBRIC)], change=[done])[0])
+
     def test_a_run_by_hand_is_none_of_the_loops(self):
         rules = file(REVIEW)
         for change in ({"event": "push"}, {"head_branch": "x"},
@@ -165,23 +182,70 @@ class PendingTest(unittest.TestCase):
                       rule_evals.pending(self.GitHub(True), NOW)[1])
 
 
+    def test_a_rubric_run_a_limit_stopped_starts_again_after_the_reset(self):
+        # It has no failed job to run again, and posted nothing.
+        rules, reset = file(RUBRIC), int(NOW.timestamp())
+        name = f"change-eval #7 {rule_evals.version(rules)}"
+        mine = dict(run(7, rules), id=5, updated_at="2026-12-28T05:00:00Z",
+                    display_title=name)
+
+        class GitHub(self.GitHub):
+            asked, artifacts = [], []
+
+            def get_all(self, path):
+                return [rules] if path.endswith("/files") else [pull(7)]
+
+            def get(self, path):
+                self.asked.append(path)
+                if path.endswith("/artifacts?per_page=100"):
+                    return {"artifacts": [
+                        {"name": name} for name in self.artifacts]}
+                return {"workflow_runs": [mine, dict(mine, id=6, **{
+                    "display_title": "change-eval #7 0123456789ab"})]
+                        if "/change-eval.yml/" in path else []}
+
+        for artifacts, starts in (
+                (["scorecard"], False),
+                ([f"usage-limit-{reset + 60}-0"], False),
+                ([f"usage-limit-{reset}-0"], True)):
+            rest = GitHub()
+            rest.asked, rest.artifacts = [], artifacts
+            self.assertEqual(bool(rule_evals.pending(rest, NOW)[0]), starts,
+                             artifacts)
+            # A grading (6) is not looked up.
+            self.assertEqual([path for path in rest.asked if "/runs/" in path],
+                             [f"repos/{rule_evals.REPOSITORY}/actions/runs/5"
+                              "/artifacts?per_page=100"])
+
+
 class SetsTest(unittest.TestCase):
     def test_each_names_what_there_is(self):
-        """The rules are of an agent, the inputs of its workflow, and the
-        tasks are main's and fewer than an improve pull request runs."""
+        """The rules are of an agent or a judge, the inputs of its workflow,
+        and the tasks are main's."""
         flows = eval_critics.ROOT / ".github/workflows"
         for path, inputs in rule_evals.SETS.items():
             inputs = dict(inputs)
             workflow = inputs.pop("workflow")
+            ref = inputs.pop("ref", "definition_ref")
             self.assertTrue((flows.parents[1] / path).is_file(), path)
             flow = (flows / workflow).read_text()
-            for name in (*inputs, "definition_ref", "baseline", "attempts",
+            for name in (*inputs, ref, "baseline", "attempts",
                          "pr", "key"):
                 self.assertRegex(flow, rf"\n      {name}:\n", workflow)
             tasks = set(inputs["tasks"].split())
             if "agent" in inputs:
                 self.assertEqual(eval_critics.RULES[inputs["agent"]], path)
                 known = eval_critics.tasks_of(inputs["agent"])
+            elif path == RUBRIC:
+                known = {task["name"]: task
+                         for task in eval_change.load_tasks()}
+                # Every dimension that has a planted change, and a clean one.
+                self.assertEqual(
+                    {name for task in tasks for name in known[task]["expect"]},
+                    {name for task in known.values()
+                     for name in task["expect"]})
+                self.assertTrue(any(not known[task]["expect"]
+                                    for task in tasks))
             else:
                 known = improve_evals.tasks_of(
                     workflow.removesuffix(".yml"), {path}, [])
@@ -191,7 +255,9 @@ class SetsTest(unittest.TestCase):
                          improve_evals.DEFINITIONS)
 
     def test_the_runs_are_known_by_their_names(self):
-        for one in rule_evals.SETS.values():
+        for path, one in rule_evals.SETS.items():
+            if path == RUBRIC:      # eval_change_test.py compares its name
+                continue
             flow = (eval_critics.ROOT / ".github/workflows" /
                     one["workflow"]).read_text()
             self.assertRegex(flow, re.escape(
