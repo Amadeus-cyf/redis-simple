@@ -903,3 +903,5 @@
 - 2026-12-31 · #304 · LGTM on 9007c70 after round 1's fixes · 8 of 8 points verified, 11 of 11 seeded mistakes caught, 2 nits left
 - 2026-12-31 · #304 · CLAUDE.md:1063 still says a rewrite keeps up to five tasks for each agent, but it is two for the design review agent · nit
 - 2026-12-31 · #304 · eval_cases.py:589 is over the 79-character width after --real was added · nit, 81 characters
+- 2026-12-31 · #309 · LGTM in round 1: the change rubric names autoloop/ in place of .claude/automation/ · 0 must-fix, 0 should-fix, 0 nits
+- 2026-12-31 · #309 · rubric-eval.yml had not run when the LGTM was given; rule_evals.py names it as the next small set · 0 runs, 8 of 17 tasks due
