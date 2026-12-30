@@ -859,3 +859,10 @@
 - 2026-12-31 · #304 · hidden check says "running" for good once a design review's rounds are used up, and a failed exam uses one up · should-fix; 6 rounds, 0 results, status pending
 - 2026-12-31 · #304 · a rewrite where scripts drop every design leaves no vetted artifact, so `keep` never starts for the other agents · should-fix; `vet` run, artifact steps read from the workflow only
 - 2026-12-31 · #304 · the writer is asked for designs that `HOLD` always drops · should-fix; 2 flawed stay: 1 flawed asked for, 0 can be kept
+- 2026-12-31 · #306 · refused_before without a PR matches different work (next idea, another commit's CI repair), so a first refusal becomes no-progress · should-fix
+- 2026-12-31 · #306 · a branch that a second run built on unfinished/1 carries no note that the PR's head moved · should-fix
+- 2026-12-31 · #306 · an owner comment posted while a design's final check runs is answered, then the design is closed unread · should-fix
+- 2026-12-31 · #306 · eval_cases.caught drops later must-fix points that only a review's body lists (comment None) · should-fix
+- 2026-12-31 · #306 · the body does not say that the eval_hidden_write.py change waits for the private repository's pinned commit · should-fix
+- 2026-12-31 · #306 · CLAUDE.md:879 and next_step.py:131 still state the old extra-round and closing rules for designs · should-fix
+- 2026-12-31 · #306 · answered() copies the saved file although only the report's row was proven · nit
