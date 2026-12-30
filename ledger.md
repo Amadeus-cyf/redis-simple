@@ -928,3 +928,5 @@
 - 2026-12-31 · #310 · LGTM at ae5789f: the loop repeats the failed jobs of the benchmark run that the comment names · 4 of 4 round 1 points verified, 13 of 13 deliberate mistakes caught, 46 test files pass on a merge with main
 - 2026-12-31 · #310 · README row says a new full run starts 12 hours after the last attempt, but it starts at once after the fourth attempt · nit
 - 2026-12-31 · #310 · benchmark_state ignores a person's benchmark dispatched from another branch, so the loop's new full run can cancel it (on main too) · nit
+- 2026-12-31 · #311 · review round 1 answered: main merged, whose #307 said the opposite in four places without a conflict; jobs of a replaced benchmark run no longer hold a phase's merge, except one that failed at a step or ran out of time · 2 should-fix and 1 nit fixed, 1 nit (the description) left to the owner; 16 of 16 deliberate mistakes caught
+- 2026-12-31 · #311 · the "Benchmark verdict" check is listed among the jobs of whichever run's check suite it lands in, a later run's too, so a rule that leaves out an older run's jobs must not leave out that check · seen on #298: the later pass's check is listed in run 52695480781
