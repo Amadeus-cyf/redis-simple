@@ -154,7 +154,8 @@ up to twice for the same head. An unresolved dispatch goes to the owner.
 
 | Evidence | Next step |
 | --- | --- |
-| Missing, narrowed (`none`), `incomplete`, `pass-partial` or mismatched targets | Dispatch a full run. One whose missing jobs [rerun.yml](../../../.github/workflows/rerun.yml) is about to repeat waits up to 20 minutes for that, unless the run's branch has moved on. GitHub does not tell rerun.yml that a run the loop started has ended, so Record repeats that run's missing jobs, within the same four attempts. |
+| Missing, narrowed (`none`), `incomplete`, `pass-partial` or mismatched targets | Dispatch a full run. One whose missing jobs [rerun.yml](../../../.github/workflows/rerun.yml) is about to repeat waits up to 20 minutes for that, unless the run's branch has moved on. |
+| `incomplete`, from a run that the loop started, with a job that no runner took or that may be a flake | Record repeats the failed jobs in the loop's next run, by rerun.yml's rule: up to four attempts in all, a possible flake once. A new full run starts 12 hours after the last attempt began. |
 | `unclear` | Remeasure. If a dispatched run is still unclear, investigate the rows and tolerances. |
 | `regression` | Investigate and attempt a repair, at most twice. |
 | Linux-only `no-gain` | Request a full run before acting. |

@@ -1167,7 +1167,9 @@ class NextStepTest(unittest.TestCase):
         """The runs that the loop repeats that long after they ended."""
         now = review_step.parse_time("2026-12-01T22:00:00Z") + (
             datetime.timedelta(minutes=minutes))
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), (
+                unittest.mock.patch.object(ci_failures, "utc_now",
+                                           return_value=now)):
             found = routine_fire.unrepeated(self.rest(), REPOSITORY, now)
         return [(number, run) for number, run, _ in found]
 
@@ -1215,16 +1217,53 @@ class NextStepTest(unittest.TestCase):
         self.dispatched().insert(0, {**run, "id": 6, "status": "queued",
                                      "conclusion": None})
         self.assertEqual(self.repeated(2), [])
-        # Another pull request's, or one from another branch, is no such run.
-        for other in ({"display_title": "Benchmark pull request #124"},
-                      {"head_branch": "feature"}):
+        # Also one that a person dispatched from another branch.
+        for status in sorted(review_step.RUNNING):
+            self.dispatched()[0] = {**run, "id": 6, "status": status,
+                                    "conclusion": None,
+                                    "head_branch": "feature",
+                                    "actor": {"login": "owner"}}
+            self.assertEqual(self.repeated(2), [], status)
+        # Once that one has ended, or when it is another pull request's.
+        for other in ({"status": "completed", "conclusion": "success"},
+                      {"display_title": "Benchmark pull request #124"}):
             self.dispatched()[0] = {**run, "id": 6, "status": "queued",
-                                    "conclusion": None, **other}
+                                    "conclusion": None,
+                                    "head_branch": "feature", **other}
             self.assertEqual(self.repeated(2), [(123, 5)], other)
-        # Nor is an older one, which someone else had started (#298).
+        # An older one, which someone else had started, is over (#298).
         self.dispatched()[:2] = [run, {**run, "id": 4, "conclusion": "success",
                                        "actor": {"login": "owner"}}]
         self.assertEqual(self.repeated(2), [(123, 5)])
+
+    def test_the_repeated_run_is_the_one_that_the_comment_names(self):
+        # A later run was cancelled, or its setup failed, so its Report job
+        # was skipped, and the loop still waits for its own run's repeat.
+        run = self.loops_run()
+        self.dispatched().insert(0, {})
+        for conclusion in ("cancelled", "failure", "success"):
+            for login in ("owner", "github-actions[bot]"):
+                self.dispatched()[0] = {**run, "id": 6, "status": "completed",
+                                        "conclusion": conclusion,
+                                        "actor": {"login": login}}
+                for minutes in (2, 70, 590):
+                    with self.subTest((conclusion, login, minutes)):
+                        self.assert_waits(
+                            self.decide_after(minutes, run, self.UNTAKEN),
+                            "the review loop repeats the failed jobs")
+                        self.assertEqual(self.repeated(minutes), [(123, 5)])
+
+    def test_a_named_run_of_someone_else_is_not_repeated(self):
+        # An earlier run was the loop's, but the one that the comment names
+        # was not: rerun.yml repeats that one.
+        run = self.loops_run(actor={"login": "owner"})
+        self.dispatched().insert(1, {**run, "id": 4, "conclusion": "failure",
+                                     "actor": {"login": "github-actions[bot]"}
+                                     })
+        self.branch_at("main", "a" * 40)
+        self.assert_waits(self.decide_after(2, run, self.UNTAKEN),
+                          "rerun_unacquired_jobs.sh")
+        self.assertEqual(self.repeated(2), [])
 
     def test_a_run_that_someone_started_is_left_to_rerun_yml(self):
         for actor in ({"login": "owner"}, None):

@@ -580,7 +580,7 @@ def repeat_coming(rest, repository, run, now=None):
     A run that the loop started is repeated by the loop's own next run
     (routine_fire.py repeat), however late that comes. Main may have moved
     on by then: the pull request is what was measured, and the caller looks
-    only at the newest run for its head."""
+    only at the run that the benchmark comment names for its head."""
     now = now or utc_now()
     base = f"repos/{repository}"
     target = run_facts(run)

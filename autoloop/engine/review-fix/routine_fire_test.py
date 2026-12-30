@@ -1167,7 +1167,17 @@ class MainTest(ScanCase):
             self.assertEqual((status, self.calls), (0, []))
             self.assertIn("#298: benchmark run 5: why", printed)
             self.assertEqual(self.main("repeat")[0], 0)
-        self.assertEqual(self.calls, again)
+            self.assertEqual(self.calls, again)
+            # One that GitHub refuses is told, and holds up no other.
+            refused = subprocess.CalledProcessError(1, "gh")
+            with mock.patch.object(routine_fire, "rerun",
+                                   side_effect=[refused, None]) as rerun:
+                status, printed = self.main("repeat")
+        self.assertEqual(status, 1)
+        self.assertEqual([call.args[1] for call in rerun.call_args_list],
+                         [5, 6])
+        self.assertIn("::error::#298: could not repeat benchmark run 5",
+                      printed)
         # GitHub's failure is told, and ends no run of the loop.
         with mock.patch.object(routine_fire, "unrepeated",
                                side_effect=routine_fire.RestError("502")):

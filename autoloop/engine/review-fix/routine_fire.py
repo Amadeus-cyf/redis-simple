@@ -683,22 +683,29 @@ def rerun(repository, run_id, runner=subprocess.run):
 
 def unrepeated(rest, repository, now):
     """The benchmark runs whose failed jobs the loop has to repeat, as (pull
-    request, run id, why): the newest run dispatched for each open pull
-    request, when next_step.py waits for that repeat. After STALE_HOURS it
-    no longer does, and has a new run started."""
+    request, run id, why): each open pull request's run that next_step.py
+    waits for, the one its benchmark comment names, also when a later run
+    ended without a comment. After STALE_HOURS next_step.py no longer waits,
+    and has a new run started."""
     base = f"repos/{repository}"
     runs = rest.get(f"{base}/actions/workflows/benchmark.yml/runs"
                     "?event=workflow_dispatch&per_page=20")["workflow_runs"]
     title = re.compile(review_step.DISPATCH_TITLE.format(r"(\d{1,10})"))
-    newest = {}
+    failed, running = [], set()
     for run in runs:
         name = title.fullmatch(run.get("display_title") or "")
-        if name and review_step.dispatched_from_main_for(run, int(name[1])):
-            newest.setdefault(int(name[1]), run)
+        if not name:
+            continue
+        number = int(name[1])
+        if run["status"] in review_step.RUNNING:
+            # A dispatch from any branch is in the pull request's
+            # concurrency group, where a repeat would cancel it.
+            running.add(number)
+        elif run["conclusion"] != "success":
+            failed.append(number)
     found = []
-    for number, run in newest.items():
-        if (run["status"] != "completed" or run["conclusion"] == "success" or
-                not ci_failures.started_by_the_loop(run)):
+    for number in dict.fromkeys(failed):
+        if number in running:
             continue
         try:
             pull = rest.get(f"{base}/pulls/{number}")
@@ -818,12 +825,20 @@ def main(argv=None, environ=None, rest=None, runner=subprocess.run,
             "repeat": "the loop's own benchmark runs"}[argv[0]]
     try:
         if argv == ["repeat"]:
+            status = 0
             for number, run, why in unrepeated(rest or Rest(), repository,
                                                ci_failures.utc_now()):
                 print(f"#{number}: benchmark run {run}: {why}")
-                if not dry:
+                if dry:
+                    continue
+                try:
                     rerun(repository, run, runner)
-            return 0
+                except subprocess.CalledProcessError as error:
+                    # The other pull requests' runs do not wait for it.
+                    print(f"::error::#{number}: could not repeat benchmark "
+                          f"run {run}: {error}")
+                    status = 1
+            return status
         if argv == ["post"]:
             with open(environ.get("GITHUB_EVENT_PATH") or "") as file:
                 event = json.load(file)
