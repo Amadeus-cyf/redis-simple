@@ -596,6 +596,12 @@ def describe(row):
         if both.get("interval"):
             low, high = both["interval"]
             text += f" ({low:+.2f}% to {high:+.2f}%)"
+        # The interval above can be widened, and then does not show why the
+        # row is a regression (settle).
+        least = both.get("better_bound")
+        if row.get("repeated") and least is not None and (
+                least > row["tolerance"]):
+            text += f", the median round at least {least:.2f}% worse"
     return text
 
 

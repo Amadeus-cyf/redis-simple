@@ -303,7 +303,8 @@ How a row shows it:
    - Steps 3 and 5 read the widened interval's worse end, and the verdict shows
      both its ends. A regression (step 5) is read from the median round's
      interval alone: one stalled round of a base build would otherwise hide a
-     slowdown in every head round.
+     slowdown in every head round. The verdict then also shows that interval's
+     better end ("the median round at least … worse").
    - A latency row that lacks some rounds' distributions has no interval and
      stays unclear.
 3. The row is within its tolerance when the interval's worse end is: a
