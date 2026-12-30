@@ -966,3 +966,6 @@
 - 2026-12-31 · #312 · --asked help still says an undecided row is missing · nit
 - 2026-12-31 · #312 · cleared macOS p99 rows have no tolerance but are listed as within it · run 52806135867: +31%, -28%, +51% on the other machines · nit
 - 2026-12-31 · review_loop.py · the table leaves out points only a review's body lists when inline points have the same severity · #312 round 1: 6 of 9 points shown
+- 2026-12-31 · #315 · LGTM at 831750b in the first review: the second-review job's limit is 35 minutes, equal to GIVE_UP · 0 must-fix, 0 should-fix, 1 nit; 7 of 7 planted limits caught
+- 2026-12-31 · #315 · the test's comment says the job never outlives the agent's wait, but timeout-minutes counts from the job's start and GIVE_UP from its creation · nit
+- 2026-12-31 · #315 · first live second-review job worked beside the review agent · about 2 minutes, 1 point, the same as the review agent's
