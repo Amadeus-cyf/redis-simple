@@ -831,3 +831,5 @@
 - 2026-12-30 · #303 · CLAUDE.md names neither rubric-eval.yml nor change-judge.yml and describes the judge and publish jobs as change-eval.yml's · should-fix
 - 2026-12-30 · #303 · autoloop/README.md has two bullets beginning "The third" for the same command · nit
 - 2026-12-30 · #303 · No test notices when rubric-eval.yml ignores definition_ref or drops main's label (2 planted mistakes pass all 28 modules; same gap on main) · nit
+- 2026-12-30 · #303 · review round 1 answered in 445c2a4, tests and docs only · 2 should-fix and 2 nits fixed, 0 declined
+- 2026-12-30 · #303 · cause: moving the model's action into a called workflow took its callers out of the test for the owner's list, so that test now follows `uses: ./.github/workflows/` too · 16 of 16 planted mistakes caught
