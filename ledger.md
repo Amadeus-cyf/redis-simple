@@ -803,3 +803,5 @@
 - 2026-12-30 · #298 · pub/sub phase 2 of 9, the registry of channels (feature, no command uses it yet) · 260 instructions a delivery (target 380), 966 to 1,014 a new name (1,350), 132 a drop at a disconnect (215), 84 to 105 bytes a name (110); existing workloads -0.43% to +0.13%, key-expiry -1.25% (varies between runs); measured at df80fbe on x86_64
 - 2026-12-30 · #297 · LGTM in round 2: a changed rubric is compared with main's dimension by dimension, and all 6 points of round 1 are verified · 14 planted mistakes, 14 caught; 1,291 tests pass
 - 2026-12-30 · #297 · eval_change.against can call a changed rubric worse on identical answers when its text holds a known change's word · nit, reproduced on quiet-cap-change
+- 2026-12-30 · #299 · a benchmark-only run (outcome `dispatched`) still starts no next run, so another pull request's due step waits for an event or the hourly check; shown by running `record` on such a plan: no question asked, chain=false · nit
+- 2026-12-30 · #299 · the new function `waiting` in coordinator.py shares its name with a local list in `command_decide` that holds the pull requests at their day's cap · nit
