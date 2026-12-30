@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "connection/connection.h"
+#include "containers/dict.h"
 #include "containers/reply_buffer.h"
 #include "server/client.h"
 #include "server/db/db.h"
@@ -35,6 +37,20 @@ class ClientOutputPeer {
   static void FillBlocks(Client* const client,
                          std::vector<iovec>* const blocks) {
     client->reply_buffer_.FillBlocks(blocks);
+  }
+};
+
+class SubscribersPeer {
+ public:
+  // The slots of the set's tables, or 0 without a set.
+  static size_t Slots(const Subscribers& subscribers) {
+    size_t slots = 0;
+    if (subscribers.HoldsSet()) {
+      for (std::optional<size_t> cursor = 0; cursor.has_value(); ++slots) {
+        cursor = subscribers.Set()->Scan(*cursor, [](Client*) {});
+      }
+    }
+    return slots;
   }
 };
 
@@ -152,8 +168,11 @@ TEST(SubscribersTest, HoldsOneClientItselfAndMoreInASet) {
   EXPECT_EQ(clients, expected);
 
   subscribers.Remove(a.Get());
+  EXPECT_GT(SubscribersPeer::Slots(subscribers), 0);
   subscribers.Remove(c.Get());
   EXPECT_EQ(subscribers.Size(), 1);
+  // Without a set again.
+  EXPECT_EQ(SubscribersPeer::Slots(subscribers), 0);
   EXPECT_EQ(Clients(subscribers), std::vector<Client*>{b.Get()});
   subscribers.Remove(b.Get());
   EXPECT_TRUE(subscribers.Empty());
@@ -387,6 +406,51 @@ TEST(PubSubTest, ManyClientsAndChannelsLeaveNothingBehind) {
   pubsub.RemoveClient(many.Get());
 }
 
+// Else every message would walk the table that many more clients had.
+TEST(PubSubTest, PublishShrinksATableAForkedChildHeldBack) {
+  constexpr size_t kClients = 100;
+  PubSub pubsub;
+  std::vector<std::unique_ptr<Peer>> peers;
+  for (size_t index = 0; index < kClients; ++index) {
+    peers.push_back(std::make_unique<Peer>());
+    pubsub.Subscribe(peers.back()->Get(), "channel");
+    peers.back()->Read();
+  }
+  const auto slots = [&peers] {
+    size_t count = 0;
+    peers.front()->Get()->Push()->channels.ForEach(
+        [&count](ChannelDict::EntryRef channel) {
+          count = SubscribersPeer::Slots(channel.Value());
+        });
+    return count;
+  };
+  const size_t slots_of_all = slots();
+  EXPECT_GE(slots_of_all, kClients);
+
+  containers::SetDictResizePolicy(containers::DictResizePolicy::kAvoid);
+  while (peers.size() > 2) {
+    pubsub.RemoveClient(peers.back()->Get());
+    peers.pop_back();
+  }
+  EXPECT_EQ(pubsub.Publish("channel", "during"), 2);
+  EXPECT_EQ(slots(), slots_of_all);
+
+  // Once the child is gone. A table shrinks to a quarter at most at a time.
+  containers::SetDictResizePolicy(containers::DictResizePolicy::kEnabled);
+  EXPECT_EQ(pubsub.Publish("channel", "after"), 2);
+  EXPECT_EQ(slots(), slots_of_all / 4);
+  EXPECT_EQ(pubsub.Publish("channel", "last"), 2);
+  EXPECT_EQ(slots(), slots_of_all / 16);
+  std::string expected;
+  for (const std::string_view message : {"during", "after", "last"}) {
+    expected += Message(reply::ProtocolVersion::kResp2, "channel", message);
+  }
+  for (const auto& peer : peers) {
+    EXPECT_EQ(peer->Read(), expected);
+    pubsub.RemoveClient(peer->Get());
+  }
+}
+
 TEST(PubSubTest, HoldsALargeMessageOnceForAllSubscribers) {
   constexpr size_t kMessageBytes = size_t{1024} * 1024;
   PubSub pubsub;
@@ -511,15 +575,44 @@ TEST(PubSubTest, LimitsAndBufferSizesApplyWhileSubscribed) {
   peer.Read();
   pubsub.RemoveClient(client);
 
-  // An ordinary client again.
-  Peer other;
-  pubsub.Subscribe(other.Get(), "a");
-  other.Read();
-  EXPECT_EQ(other.Get()->BufferCapacity(), subscribed);
-  pubsub.Unsubscribe(other.Get(), "a");
-  EXPECT_EQ(other.Get()->BufferCapacity(), ordinary);
-  EXPECT_GT(other.Get()->AddReply(std::string(kLimit + 1, 'r')), 0);
-  EXPECT_TRUE(other.Get()->ShouldPauseReads());
-  EXPECT_FALSE(other.Get()->ShouldCloseAfterReply());
+  // An ordinary client again, whichever way it leaves both channels.
+  enum class Way : uint8_t { kOneByOne, kAll, kRemoved };
+  for (const Way way : {Way::kOneByOne, Way::kAll, Way::kRemoved}) {
+    SCOPED_TRACE(static_cast<int>(way));
+    Peer other;
+    pubsub.Subscribe(other.Get(), "a");
+    pubsub.Subscribe(other.Get(), "b");
+    other.Read();
+    EXPECT_EQ(other.Get()->BufferCapacity(), subscribed);
+    switch (way) {
+      case Way::kOneByOne:
+        pubsub.Unsubscribe(other.Get(), "a");
+        other.Read();
+        EXPECT_EQ(other.Get()->BufferCapacity(), subscribed);
+        pubsub.Unsubscribe(other.Get(), "b");
+        break;
+      case Way::kAll:
+        pubsub.UnsubscribeAll(other.Get());
+        break;
+      case Way::kRemoved:
+        pubsub.RemoveClient(other.Get());
+        break;
+    }
+    other.Read();
+    // The idle sweep frees the small buffer, if leaving did not, and the query
+    // buffer. The next reply gets a buffer of an ordinary client's size.
+    other.Get()->ReleaseIdleBuffers();
+    other.Get()->AddReply(reply::kOk);
+    EXPECT_EQ(other.Get()->BufferCapacity(),
+              containers::ReplyBuffer::kDefaultBufferSize);
+    other.Read();
+    EXPECT_GT(other.Get()->AddReply(std::string(kLimit + 1, 'r')), 0);
+    EXPECT_TRUE(other.Get()->ShouldPauseReads());
+    EXPECT_FALSE(other.Get()->ShouldCloseAfterReply());
+    // Over its own limit it closes, but still gets what was queued.
+    EXPECT_EQ(other.Get()->AddReply(std::string(kLimit, 'r')), 0);
+    EXPECT_TRUE(other.Get()->ShouldCloseAfterReply());
+    EXPECT_FALSE(other.Get()->Push()->overflowed);
+  }
 }
 }  // namespace erukv

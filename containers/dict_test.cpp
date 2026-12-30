@@ -589,6 +589,27 @@ TEST(DictIntTest, LookupsDuringIterationKeepEveryEntryVisitedOnce) {
   EXPECT_EQ(ScanPositions(dict.get()), 1024U);
 }
 
+TEST(DictIntTest, DeleteEntryShrinksTheTable) {
+  constexpr int kCount = 1024;
+  constexpr int kKept = 8;
+  auto dict = Dict<int, int>::Create(kCount);
+  std::vector<Dict<int, int>::EntryRef> entries;
+  for (int key = 0; key < kCount; ++key) {
+    const auto inserted = dict->FindOrInsertEntry(key);
+    *inserted.value = key;
+    entries.push_back(inserted.entry);
+  }
+  EXPECT_EQ(ScanPositions(dict.get()), kCount);
+  for (int key = kCount - 1; key >= kKept; --key) {
+    dict->DeleteEntry(entries[key]);
+  }
+  for (int round = 0; round < kCount / kKept; ++round) {
+    ExpectHolds(dict.get(), kKept);
+  }
+  EXPECT_FALSE(dict->IsRehashing());
+  EXPECT_LE(ScanPositions(dict.get()), 8 * kKept);
+}
+
 TEST(DictResizePolicyTest, AvoidGrowsOnlyAtFourEntriesPerBucket) {
   // While a forked child shares memory, as Redis' DICT_RESIZE_AVOID.
   const ScopedResizePolicy avoid(DictResizePolicy::kAvoid);

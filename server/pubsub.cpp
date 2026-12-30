@@ -104,6 +104,17 @@ void Subscribers::Remove(Client* const client) {
   }
 }
 
+void Subscribers::Compact() {
+  if (!HoldsSet()) {
+    return;
+  }
+  constexpr size_t kSlotsPerStep = 1024;
+  ClientSet* const set = Set();
+  set->ShrinkIfNeeded();
+  while (set->RebuildSome(kSlotsPerStep)) {
+  }
+}
+
 PubSub::PubSub(const OutputBufferLimits& limits) : limits_(limits) {}
 
 void PubSub::Subscribe(Client* const client, std::string_view channel) {
@@ -166,10 +177,12 @@ void PubSub::RemoveClient(Client* const client) {
 }
 
 size_t PubSub::Publish(std::string_view channel, std::string_view message) {
-  const Subscribers* const subscribers = channels_->FindValue(channel);
+  Subscribers* const subscribers = channels_->FindValue(channel);
   if (subscribers == nullptr) {
     return 0;
   }
+  // No more work than walking the larger table once, as every message would.
+  subscribers->Compact();
   MessageFrames frames(channel, message, &spare_texts_);
   subscribers->ForEach([&frames](Client* const client) {
     client->AddPush(frames.For(client->Protocol()));

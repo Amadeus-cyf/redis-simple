@@ -331,6 +331,8 @@ command uses it yet: it is the second phase of
   entries. The name is stored once. `Subscribers`, the value, is one word: the
   client itself while there is one, and from the second on a
   `HandleSet<Client*>`, from which one of thousands leaves without a search.
+  `Publish` walks that set's whole table, so it first finishes a rebuild and
+  starts a shrink that a forked child held back (`Subscribers::Compact`).
 - **Leaving.** A client that disconnects frees one entry for each channel only
   it had, found by its handle (`Dict::DeleteEntry`), so no name is hashed or
   compared. It must leave (`PubSub::RemoveClient`) before it is freed.

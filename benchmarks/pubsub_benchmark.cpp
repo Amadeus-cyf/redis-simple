@@ -156,6 +156,8 @@ BENCHMARK(PubSubSubscribeAndDisconnect)
     ->ArgName("names")
     ->Arg(1000)
     ->Arg(100000)
+    // Just after the client's set has grown, so with both of its tables.
+    ->Arg(196700)
     ->Arg(200000)
     ->Arg(1000000);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables,bugprone-throwing-static-initialization)
