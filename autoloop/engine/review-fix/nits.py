@@ -8,8 +8,9 @@ fixes them together, in one pull request on an auto/nits- branch
 (`fix-nits`). pending() lists them, the oldest merge first: those the LGTM's
 body lists, and the inline ones that nobody answered. The run log remembers
 which pull requests an agent has been through (`nits`), so no nit comes
-twice, fixed or not. Beyond MAX_NITS the rest is due as soon as that pull
-request is merged (`nits_left`), not a week later.
+twice, fixed or not. A pull request whose nits would bring the list past
+MAX_NITS waits, with all later ones, unless it is the first: they are due as
+soon as the turn's pull request is merged (`nits_left`), not a week later.
 
 Left out are the pull requests for nits themselves, or each would bring the
 next, and the evaluation cases, which nobody may change once merged.
@@ -37,8 +38,9 @@ from gh_rest import Rest, RestError
 
 ACTION = "fix-nits"
 PREFIX = review_step.NITS_PREFIX
-SKIPPED = (PREFIX, "cases/")
-# One small pull request: what a review of it still reads with care.
+SKIPPED = review_step.NITS_SKIPPED
+# One small pull request: what a review of it still reads with care. Only a
+# single merged pull request that left more brings more.
 MAX_NITS = 20
 # A week, less the hours by which a turn can come earlier in the day.
 SPACING = datetime.timedelta(days=6, hours=12)
@@ -46,17 +48,25 @@ SPACING = datetime.timedelta(days=6, hours=12)
 WINDOW = datetime.timedelta(days=14)
 TEXT = 1500
 # A body's line that only points to the inline nit it is about: by its label
-# in the review's table (`1.2: ...`), or in so many words.
-POINTER = re.compile(r"\W*(?:\d+|LGTM|Final)\.\d+\b|.*\(inline\)",
-                     re.IGNORECASE)
+# in the review's table (`1.2: ...`), or in so many words. A number with no
+# colon after it can be a version (`8.12 renamed ...`), so it is no label.
+POINTER = re.compile(r"\W*(?:(?:LGTM|Final)\.\d+\b|\d+\.\d+[*`\s]*:)"
+                     r"|.*\(inline\b", re.IGNORECASE)
 # An agent that ended so has been through its list.
 TAKEN = frozenset({"success", "rejected"})
 
 
+def taken(row):
+    """Whether a turn's line in the run log says that it went through its
+    list: its agent finished, or had opened the pull request, whose body has
+    a line for each nit, when a usage limit stopped it."""
+    return (row.get("outcome") in TAKEN or
+            str(row.get("next")).startswith("opened #"))
+
+
 def turns(log):
     """The run log's lines of the turns that went through their list."""
-    return [row for row in log if row.get("action") == ACTION and
-            row.get("outcome") in TAKEN]
+    return [row for row in log if row.get("action") == ACTION and taken(row)]
 
 
 def due(log, now):
@@ -68,17 +78,30 @@ def due(log, now):
 
 def of_pull(reviews, comments):
     """The nits that the LGTM on a merged pull request left, each with its
-    text and, for an inline one, its file."""
+    text and, for an inline one, its file. A merge of main has the reviewer
+    give the LGTM again, often without the nits, so the ones before it count
+    too, back to the last review that was none."""
     ours = sorted((row for row in reviews if review_step.by_review_agent(row)),
                   key=lambda row: row.get("submitted_at") or "")
     tagged = [(review_loop.parse_tag(row["body"]), row) for row in ours]
     tagged = [(tag, row) for tag, row in tagged if tag]
-    if not tagged or tagged[-1][0]["kind"] != "lgtm":
+    lgtms = []
+    for tag, row in reversed(tagged):
+        if tag["kind"] != "lgtm":
+            break
+        lgtms.insert(0, row)
+    if not lgtms:
         return []
     inline = []
-    answered = {row.get("in_reply_to_id") for row in comments
-                if review_loop.poster(row.get("body"), row["user"]["login"],
-                                      row.get("author_association"))}
+    # The last reply in a thread says whether its nit was answered. "Left for
+    # the owner" leaves it open.
+    last = {row.get("in_reply_to_id"): row for row in sorted(
+        comments, key=lambda row: row["id"]) if review_loop.poster(
+            row.get("body"), row["user"]["login"],
+            row.get("author_association"))}
+    answered = {root for root, row in last.items() if not (
+        review_step.by_review_agent(row) and
+        review_step._LEFT.match(review_step.first_line(row["body"])))}
     for row in comments:
         point = (not row.get("in_reply_to_id") and
                  review_step.by_review_agent(row) and
@@ -88,10 +111,12 @@ def of_pull(reviews, comments):
             text = row["body"].split("\n", 1)[-1]
             inline.append({"nit": improve_step.clip(text, TEXT),
                            "file": row["path"], "url": row.get("html_url")})
-    return [{"nit": improve_step.clip(text, TEXT)}
-            for severity, text in review_body.listed(tagged[-1][1]["body"])
-            if severity == "nit" and not (inline and POINTER.match(text))
-            ] + inline
+    # Each once, though a second LGTM may list it again.
+    told = dict.fromkeys(
+        text for row in lgtms
+        for severity, text in review_body.listed(row["body"])
+        if severity == "nit" and not (inline and POINTER.match(text)))
+    return [{"nit": improve_step.clip(text, TEXT)} for text in told] + inline
 
 
 def merged(rest, now, repository):
@@ -129,17 +154,17 @@ def pending(rest, log, now, repository):
         if not ci or ci["conclusion"] != "success" or ci["head"] != head:
             return None, "waiting for green CI on main"
         seen = {number for row in turns(log) for number in row["nits"]}
-        found, pulls, left = [], [], 0
+        found, pulls, left = [], [], False
         for pull in merged(rest, now, repository):
             number = pull["number"]
             if number in seen:
                 continue
-            if len(found) >= MAX_NITS:
-                left += 1
-                continue
             base = f"repos/{repository}/pulls/{number}"
             nits = of_pull(rest.get_all(f"{base}/reviews"),
                            rest.get_all(f"{base}/comments"))
+            if found and nits and len(found) + len(nits) > MAX_NITS:
+                left = True
+                break
             pulls.append(number)
             found += [{"pr": number, **nit} for nit in nits]
     except (RestError, KeyError, TypeError, ValueError) as error:

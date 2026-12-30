@@ -162,11 +162,12 @@ merged in the last two weeks.
 - **Once a week**, when nothing else is due, the fix agent drops what no longer
   applies and fixes the rest in one PR on an `auto/nits-` branch, with the
   normal review.
-- **At most 20 in one PR.** When more are left, the next PR comes once that one
-  is merged.
+- **At most 20 in one PR**, unless one merged PR alone left more. When others
+  are left, the next PR comes once that one is merged.
 - **Nits in files only the owner changes**, such as workflows and the
   benchmark's judge, go in one issue (`auto-fix: owner's nits`).
-- **Nits on such a PR itself** are not collected again.
+- **Nits on such a PR itself**, or on one with evaluation cases, are not
+  collected: they are left for the owner.
 
 ### Benchmark follow-up
 

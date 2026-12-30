@@ -1694,18 +1694,19 @@ class ImproveTest(unittest.TestCase):
         idea = {"title": "A planner\nagent", "post": "https://x", "text": "It"}
         turn = {"action": "improve", "track": "ideas"}
         found = list(coordinator.proposals(turn, {"proposals": [
-            idea, dict(idea, text=" "), dict(idea, title="")]}))
+            idea, dict(idea, text=" "), dict(idea, title="")]}, {}))
         self.assertEqual([(label[0], title) for label, title, _ in found],
                          [("self-improve: idea",
                            "[self-improve: idea] A planner agent")])
         self.assertTrue(found[0][2].startswith("It\n\nFrom: https://x\n"))
         self.assertEqual(len(list(coordinator.proposals(
-            turn, {"proposals": [idea] * 9}))), 3)
+            turn, {"proposals": [idea] * 9}, {}))), 3)
         for nothing in ({}, {"proposals": None}):
-            self.assertEqual(list(coordinator.proposals(turn, nothing)), [])
+            self.assertEqual(list(coordinator.proposals(turn, nothing, {})),
+                             [])
         # No other step's report opens one.
         self.assertEqual(list(coordinator.proposals(
-            dict(turn, track="fixes"), {"proposals": [idea]})), [])
+            dict(turn, track="fixes"), {"proposals": [idea]}, {})), [])
 
     def test_its_own_definition_comes_alone(self):
         own = coordinator.improve_step.OWN
@@ -1873,7 +1874,7 @@ class ImproveTest(unittest.TestCase):
 
 NITS = {"action": "fix-nits", "pr": None, "reason": "2 nits",
         "nits": [{"pr": 5, "nit": "a"}, {"pr": 6, "nit": "b"}],
-        "nits_from": [4, 5, 6], "nits_left": 3}
+        "nits_from": [4, 5, 6], "nits_left": True}
 
 
 class NitsTest(unittest.TestCase):
@@ -1886,11 +1887,25 @@ class NitsTest(unittest.TestCase):
         line = coordinator.log_line(dict(plan_, loop="review"), "success",
                                     run={"run": 1}, report={},
                                     after="opened #9")
-        self.assertEqual((line["nits"], line["nits_left"]), ([4, 5, 6], 3))
+        self.assertEqual((line["nits"], line["nits_left"]),
+                         ([4, 5, 6], True))
         self.assertEqual(coordinator.pr_kind(
             plan_["branch"], "", [{"filename": "server/a.cpp"}]), "nits")
         self.assertEqual(coordinator.KIND_LABELS["nits"][0],
                          "auto-fix: nits")
+
+    def test_a_held_step_is_recorded(self):
+        # Record writes a line for a step that no agent took, too.
+        held = make_plan(NITS, log=[
+            record(MONDAY_1500, action="fix", agent="auto-fix",
+                   outcome="failure", pr=number)
+            for number in range(coordinator.DAILY_FAILURE_CAP)])
+        self.assertIsNone(held["agent"])
+        line = coordinator.log_line(held, "none", run={"run": 1}, report={},
+                                    after=None)
+        self.assertEqual(line["nits"], [4, 5, 6])
+        self.assertFalse(coordinator.nits.taken(line))
+        coordinator.report_schema(held)
 
     def test_one_attempt_a_day(self):
         tried = record(MONDAY_1500, action="fix-nits", agent="auto-fix",
@@ -1939,16 +1954,38 @@ class NitsTest(unittest.TestCase):
                          coordinator.REPORT_SCHEMA)
 
     def test_the_owner_gets_one_list_of_the_nits_only_they_may_fix(self):
-        plan_ = make_plan(NITS)
-        (label, title, body), = coordinator.proposals(plan_, {
-            "owners_nits": ["#5 `ci.yml`: a", " ", "#6 `ci.yml`: b"]})
+        plan_, done = make_plan(NITS), {"outcome": "success"}
+        two = {"owners_nits": ["#5 `ci.yml`: a", " ", "#6 `ci.yml`: b"]}
+        (label, title, body), = coordinator.proposals(plan_, two, done)
         self.assertEqual((label[0], title), (
             "auto-fix: owner's nits", "[auto-fix: owner's nits] 2026-12-14"))
         self.assertTrue(body.endswith(
             "\n\n- [ ] #5 `ci.yml`: a\n- [ ] #6 `ci.yml`: b"))
         for nothing in ({}, {"owners_nits": []}, {"owners_nits": None},
                         {"owners_nits": [" "]}):
-            self.assertEqual(list(coordinator.proposals(plan_, nothing)), [])
+            self.assertEqual(list(coordinator.proposals(plan_, nothing,
+                                                        done)), [])
+        # Until the turn went through its list, all of it comes again, and
+        # its issue would be a second one.
+        for outcome, after, issues in (
+                ("rejected", None, 1), ("usage-limit", "opened #9", 1),
+                ("usage-limit", plan_["key"], 0), ("unfinished", None, 0),
+                ("failure", None, 0), ("no-progress", None, 0)):
+            self.assertEqual(len(list(coordinator.proposals(
+                plan_, two, {"outcome": outcome, "next": after}))), issues,
+                             outcome)
+
+    def test_a_long_list_reaches_the_owner_whole(self):
+        # One merged pull request can have left more than MAX_NITS.
+        many = [{"pr": 5, "nit": str(number)} for number in range(30)]
+        plan_ = make_plan(dict(NITS, nits=many))
+        self.assertEqual(coordinator.report_schema(plan_)["properties"][
+            "owners_nits"]["maxItems"], 30)
+        (_, _, body), = coordinator.proposals(
+            plan_, {"owners_nits": ["x" * 4000] * 31},
+            {"outcome": "success"})
+        self.assertEqual(body.count("- [ ] "), 30)
+        self.assertLess(len(body), 65536)
 
 
 class CommandsTest(unittest.TestCase):
@@ -2843,6 +2880,12 @@ class CommandsTest(unittest.TestCase):
                                       {"AUTOMATION_LOOP": "review"}):
             plan_, _ = self.decide({"action": "none", "pr": None,
                                     "reason": "nothing is due"})
+        self.nits.return_value = (dict(NITS, nits=NITS["nits"] * 15),
+                                  NITS["reason"])
+        with unittest.mock.patch.dict(os.environ,
+                                      {"AUTOMATION_LOOP": "review"}):
+            long, _ = self.decide({"action": "none", "pr": None,
+                                   "reason": "nothing is due"})
         report = {"done": True, "summary": "none holds", "left_for_owner": "",
                   "ledger": ["2026-12-14 · nits · #5 a · fixed since"],
                   "owners_nits": ["#6 `ci.yml`: b"]}
@@ -2856,11 +2899,21 @@ class CommandsTest(unittest.TestCase):
                                         REPORT=json.dumps(said))
             self.assertEqual((line["outcome"], line["nits"]),
                              (outcome, [4, 5, 6]))
-        with open(os.path.join(out, "proposals.jsonl"),
-                  encoding="utf-8") as file:
-            issue = json.loads(file.read())
-        self.assertEqual((issue["label"], issue["color"]),
-                         ("auto-fix: owner's nits", "fef2c0"))
+            with open(os.path.join(out, "proposals.jsonl"),
+                      encoding="utf-8") as file:
+                issues = [json.loads(row) for row in file]
+            self.assertEqual([(issue["label"], issue["color"])
+                              for issue in issues],
+                             [] if outcome == "no-progress" else
+                             [("auto-fix: owner's nits", "fef2c0")])
+        # Each nit that a long list's turn dropped keeps its ledger line.
+        with unittest.mock.patch.object(coordinator, "opened_key",
+                                        return_value=long["key"]):
+            _, out = self.record(long, REVIEW, AGENT_RESULT="success",
+                                 REPORT=json.dumps(dict(report, ledger=[
+                                     f"line {n}" for n in range(40)])))
+        with open(os.path.join(out, "ledger.txt"), encoding="utf-8") as file:
+            self.assertEqual(len(file.readlines()), 30)
 
     def test_a_live_review_run_on_main_has_the_judge_grade_a_change(self):
         choice = {"pr": 226, "key": "0123456789ab", "head": "b" * 40,

@@ -45,17 +45,17 @@ def pull(number, days=1, ref="feature", repo=REPO, merged=True):
                 "full_name": repo}}}
 
 
-def turn(days, outcome="success", numbers=(), left=0):
+def turn(days, outcome="success", numbers=(), left=False, **fields):
     return {"action": "fix-nits", "time": ago(days=days), "outcome": outcome,
-            "nits": list(numbers), "nits_left": left}
+            "nits": list(numbers), "nits_left": left, **fields}
 
 
 class FakeRest:
     """GitHub, with these pull requests and each one's reviews. main's CI
-    ended with `ci`."""
+    ended with `ci` on HEAD, and main is at `head`."""
 
-    def __init__(self, closed, reviews, opened=(), ci="success"):
-        self.closed, self.reviews = closed, reviews
+    def __init__(self, closed, reviews, opened=(), ci="success", head=HEAD):
+        self.closed, self.reviews, self.head = closed, reviews, head
         self.opened, self.ci, self.paths = list(opened), ci, []
 
     def get(self, path):
@@ -68,7 +68,7 @@ class FakeRest:
                 "status": "completed", "conclusion": self.ci,
                 "created_at": ago(hours=1), "head_sha": HEAD}]}
         assert path.endswith("/git/ref/heads/main"), path
-        return {"object": {"sha": HEAD}}
+        return {"object": {"sha": self.head}}
 
     def get_all(self, path):
         self.paths.append(path)
@@ -99,6 +99,39 @@ class OfPullTest(unittest.TestCase):
             {"nit": "Unanswered.", "file": "CLAUDE.md",
              "url": "https://x/1"}])
 
+    def test_a_nit_left_for_the_owner_is_still_open(self):
+        fixer = "🛠️ **Implementation agent**: "
+        left = "🔍 **Review agent** · left for the owner"
+        for replies, is_open in (
+                ([left], True),
+                ([fixer + "a workflow, which I may not push", left], True),
+                ([left, fixer + "fixed in abc"], False),
+                ([left, "🔍 **Review agent** · verified in abc"], False)):
+            with self.subTest(replies):
+                thread = [point(1, "A nit.")] + [
+                    comment(2 + index, body, to=1)
+                    for index, body in enumerate(replies)]
+                # GitHub's order does not matter.
+                found = nits.of_pull([review(LGTM)], thread[::-1])
+                self.assertEqual([nit["nit"] for nit in found],
+                                 ["A nit."] if is_open else [])
+
+    def test_a_second_lgtm_keeps_the_nits_of_the_first(self):
+        # As on #151, whose LGTM after a merge of main lists none.
+        first = review(LGTM + "**Nits**\n- a\n- b", days=3)
+        again = review(LGTM + "It covers the merge.", days=2, number=2)
+        self.assertEqual(nits.of_pull([again, first], []),
+                         [{"nit": "a"}, {"nit": "b"}])
+        # One that both list comes once.
+        both = review(LGTM + "**Nits**\n- b\n- c", days=1, number=3)
+        self.assertEqual(nits.of_pull([first, again, both], []),
+                         [{"nit": "a"}, {"nit": "b"}, {"nit": "c"}])
+        # The fix agent had those from before a round that asked for a fix.
+        between = review("🔍 **Review agent** · round 2 of 3 · head bbbbbbb",
+                         days=2, number=4)
+        self.assertEqual(nits.of_pull([first, between, both], []),
+                         [{"nit": "b"}, {"nit": "c"}])
+
     def test_a_line_that_points_to_an_inline_nit_is_not_a_second_one(self):
         body = LGTM + ("**Nits**\n- 1.2: the inline one\n- LGTM.1: this too\n"
                        "- `b.md` (inline): and this\n- `c.md`: its own")
@@ -108,6 +141,17 @@ class OfPullTest(unittest.TestCase):
                          ["`c.md`: its own", "The inline one."])
         # Without any inline one, each is the only place it is told.
         self.assertEqual(len(nits.of_pull([review(body)], [])), 4)
+        # How reviews wrote a label, and versions, which are none.
+        for text, is_label in (
+                ("**1.2**: x", True), ("**1.2:** x", True),
+                ("LGTM.3 x", True), ("**final.1** x", True),
+                ("**1.1** (inline, `a.cpp:4`) x", True),
+                ("8.12 renamed the field in `a.md`", False),
+                ("3.10 is the oldest Python", False)):
+            with self.subTest(text):
+                self.assertEqual(
+                    len(nits.of_pull([review(LGTM + f"**Nits**\n- {text}")],
+                                     inline)), 1 if is_label else 2)
 
     def test_only_an_lgtm_as_the_last_review_counts(self):
         lgtm = review(LGTM + "**Nits**\n- a", days=2)
@@ -137,13 +181,13 @@ class PendingTest(unittest.TestCase):
         self.assertEqual(step, {
             "action": "fix-nits", "pr": None, "reason": why,
             "nits": [{"pr": 5, "nit": "a"}, {"pr": 5, "nit": "b"}],
-            "nits_from": [5], "nits_left": 0})
+            "nits_from": [5], "nits_left": False})
 
     def test_it_comes_once_a_week(self):
         for days, outcome, left, due in (
-                (6, "success", 0, False), (7, "success", 0, True),
-                (6, "rejected", 0, False), (1, "failure", 0, True),
-                (1, "usage-limit", 0, True), (1, "success", 3, True)):
+                (6, "success", False, False), (7, "success", False, True),
+                (6, "rejected", False, False), (1, "failure", False, True),
+                (1, "usage-limit", False, True), (1, "success", True, True)):
             with self.subTest(days=days, outcome=outcome, left=left):
                 log = [turn(20), turn(days, outcome, left=left)]
                 self.assertEqual(nits.due(log, NOW), due)
@@ -164,6 +208,13 @@ class PendingTest(unittest.TestCase):
         self.assertEqual(self.pending([turn(8, numbers=[5, 6])], closed,
                                       reviews),
                          (None, "no merged pull request left a nit"))
+        # A limit that stopped the agent after it opened its pull request
+        # does not bring them again, one before that does.
+        for after, numbers in (("opened #9", [6]), ("fix-nits:main", [5, 6]),
+                               (None, [5, 6])):
+            step, _ = self.pending([turn(8, "usage-limit", [5], next=after)],
+                                   closed, reviews)
+            self.assertEqual(step["nits_from"], numbers, after)
 
     def test_which_pull_requests_it_reads(self):
         closed = [pull(1, ref="auto/nits-2026-12-20-7"),
@@ -176,12 +227,27 @@ class PendingTest(unittest.TestCase):
         self.assertEqual(step["nits_from"], [6, 5])
 
     def test_the_rest_waits_for_the_next_pull_request(self):
-        many = ([review(LGTM + "**Nits**\n" + "- a\n" * 8)], [])
-        closed = [pull(number, days=9 - number) for number in range(1, 6)]
-        step, _ = self.pending(closed=closed,
-                               reviews=dict.fromkeys(range(1, 6), many))
-        self.assertEqual((len(step["nits"]), step["nits_from"],
-                          step["nits_left"]), (24, [1, 2, 3], 2))
+        for counts, total, read, left in (
+                ((8, 8, 8, 8, 8), 16, [1, 2], True),
+                ((19, 19, 19), 19, [1], True),
+                ((10, 10), 20, [1, 2], False),
+                # All later ones wait too: the oldest merge comes first.
+                ((15, 8, 3), 15, [1], True),
+                # One pull request can have more by itself.
+                ((25, 1), 25, [1], True), ((25,), 25, [1], False),
+                # One without a nit brings no turn after this one.
+                ((20, 0, 0), 20, [1, 2, 3], False),
+                ((25, 0, 1), 25, [1, 2], True)):
+            with self.subTest(counts):
+                numbers = range(1, len(counts) + 1)
+                step, _ = self.pending(
+                    closed=[pull(number, days=9 - number)
+                            for number in numbers],
+                    reviews={number: ([review(LGTM + "**Nits**\n" + "".join(
+                        f"- {n}\n" for n in range(count)))], [])
+                             for number, count in zip(numbers, counts)})
+                self.assertEqual((len(step["nits"]), step["nits_from"],
+                                  step["nits_left"]), (total, read, left))
 
     def test_an_older_page_is_read_only_when_it_can_matter(self):
         for days, pages in ((1, 2), (15, 1)):
@@ -192,8 +258,10 @@ class PendingTest(unittest.TestCase):
     def test_what_makes_it_wait(self):
         self.assertEqual(self.pending(opened=[pull(
             9, ref="auto/nits-2026-12-28-3")]), (None, "#9 is still open"))
-        self.assertEqual(self.pending(ci="failure"),
-                         (None, "waiting for green CI on main"))
+        for fields in ({"ci": "failure"}, {"head": "b" * 40}):
+            # The second: main moved past its last green run.
+            self.assertEqual(self.pending(**fields),
+                             (None, "waiting for green CI on main"), fields)
         step, why = self.pending(closed=[{"number": 1,
                                           "merged_at": ago(days=1)}])
         self.assertIsNone(step)

@@ -342,8 +342,6 @@ PROPOSALS = {"type": "array", "maxItems": 3, "items": {
     "required": ["title", "post", "text"], "additionalProperties": False}}
 IDEA_LABEL = ("self-improve: idea", "c2e0c6", "An idea from Anthropic's or "
               "OpenAI's posts that no evaluation can prove")
-OWNERS_NITS = {"type": "array", "maxItems": nits.MAX_NITS,
-               "items": {"type": "string"}}
 NITS_LABEL = ("auto-fix: owner's nits", "fef2c0", "Nits of merged pull "
               "requests in files that only the owner changes")
 
@@ -365,27 +363,34 @@ def report_schema(plan_):
             REPORT_SCHEMA["properties"], proposals=PROPOSALS), required=[
                 *REPORT_SCHEMA["required"], "proposals"])
     if plan_["action"] == nits.ACTION:
+        owners = {"type": "array", "maxItems": plan_["nits_count"],
+                  "items": {"type": "string"}}
         return dict(REPORT_SCHEMA, properties=dict(
-            REPORT_SCHEMA["properties"], owners_nits=OWNERS_NITS), required=[
+            REPORT_SCHEMA["properties"], owners_nits=owners), required=[
                 *REPORT_SCHEMA["required"], "owners_nits"])
     return REPORT_SCHEMA
 
 
-def proposals(plan_, report):
+def proposals(plan_, report, line):
     """The issues that a run leaves the owner, as (label, title, body): what
     a lab's post suggests and no task can prove, from an ideas turn, or one
-    list of the nits in files that no agent may change."""
+    list of the nits in files that no agent may change. That list waits until
+    `line`, the run's line for the log, says that the turn went through its
+    nits: until then they all come again, and would make a second issue."""
     left = report.get("owners_nits")
     left = [str(nit).strip() for nit in (left if isinstance(left, list)
-                                         else [])[:nits.MAX_NITS]]
-    if plan_["action"] == nits.ACTION and any(left):
+                                         else [])]
+    left = [nit for nit in left if nit][:plan_.get("nits_count", 0)]
+    if plan_["action"] == nits.ACTION and left and nits.taken(line):
+        # GitHub takes 65,536 characters in an issue.
+        most = min(3000, 60000 // len(left))
         day = f"{tokyo(parse_time(plan_['time'])):%Y-%m-%d}"
         yield (NITS_LABEL, f"[{NITS_LABEL[0]}] {day}",
                "Reviews left these nits with an LGTM. They are in files that "
                "only you change, such as workflows and the benchmark's "
                "judge. None is urgent. Close the issue when you are done, "
                "or to leave them.\n\n" + "\n".join(
-                   f"- [ ] {nit[:3000]}" for nit in left if nit))
+                   f"- [ ] {nit[:most]}" for nit in left))
     found = report.get("proposals")
     if plan_.get("track") != improve_step.IDEAS:
         return
@@ -912,6 +917,11 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         "ref": ref,
         "retry": retry,
     }
+    if action == nits.ACTION:
+        # The log's line has these for a held step too.
+        result.update(nits=decision["nits_from"],
+                      nits_left=decision["nits_left"],
+                      nits_count=len(decision["nits"]))
 
     def hold(why, needs_owner=False):
         result.update(why=why, needs_owner=needs_owner)
@@ -1016,9 +1026,6 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
                                     now, run_number))
     if decision.get("track"):
         result["track"] = decision["track"]
-    if action == nits.ACTION:
-        result.update(nits=decision["nits_from"],
-                      nits_left=decision["nits_left"])
     if decision.get("phase"):
         phase = decision["phase"]
         result.update(focus="feature",
@@ -1489,9 +1496,9 @@ def read_report(text):
     return report if isinstance(report, dict) else {}
 
 
-def ledger_lines(report):
+def ledger_lines(report, most=LEDGER_LINES):
     """The report's ledger lines, each one line and bounded: the first
-    LEDGER_LINES, and one for each page that a turn for ideas read, which
+    `most`, and one for each page that a turn for ideas read, which
     the next one needs to go on from there."""
     if not isinstance(report.get("ledger"), list):
         return []
@@ -1506,7 +1513,7 @@ def ledger_lines(report):
             read[page] = line
         elif line:
             lines.append(line)
-    return [*read.values(), *lines[:LEDGER_LINES]]
+    return [*read.values(), *lines[:most]]
 
 
 def log_line(plan_, outcome, *, run, report, after):
@@ -1539,7 +1546,8 @@ def log_line(plan_, outcome, *, run, report, after):
     if plan_.get("track"):
         line["track"] = plan_["track"]
     if plan_["action"] == nits.ACTION:
-        # The merged pull requests it went through, and how many it did not.
+        # The merged pull requests it goes through, and whether later ones
+        # left nits too.
         line.update(nits=plan_["nits"], nits_left=plan_["nits_left"])
     if plan_.get("phase"):
         line["phase"] = plan_["phase"]
@@ -2936,14 +2944,16 @@ def command_record(arguments):
     write_text(os.path.join(arguments.out, "line.json"),
                json.dumps(line, ensure_ascii=False) + "\n")
     write_text(os.path.join(arguments.out, "ledger.txt"),
-               "".join(f"{entry}\n" for entry in ledger_lines(report)))
+               "".join(f"{entry}\n" for entry in ledger_lines(
+                   # One for each nit that the turn dropped.
+                   report, max(LEDGER_LINES, plan_.get("nits_count", 0)))))
     if plan_["mode"] == "live":
         write_text(os.path.join(arguments.out, "proposals.jsonl"), "".join(
             json.dumps({"label": name, "color": color, "about": about,
                         "title": title, "body": body},
                        ensure_ascii=False) + "\n"
             for (name, color, about), title, body in
-            proposals(plan_, report)))
+            proposals(plan_, report, line)))
     write_text(os.path.join(arguments.out, "subject.txt"),
                f"{plan_['label']}: {outcome}\n")
     due = due_notice(plan_)

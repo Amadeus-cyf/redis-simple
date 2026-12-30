@@ -61,6 +61,10 @@ REVIEWER_TAG = r"(?:🔍 \*\*Review agent|🧭 \*\*Design review agent)\*\*"
 IMPROVE_PREFIX = "improve/"
 # The week's fixes for the nits that came with an LGTM (nits.py).
 NITS_PREFIX = "auto/nits-"
+# Whose own nits it does not collect, so they are the owner's: its own, or
+# each would bring the next, and the evaluation cases, which nobody may
+# change once merged.
+NITS_SKIPPED = (NITS_PREFIX, "cases/")
 
 
 def next_after_lgtm(branch):

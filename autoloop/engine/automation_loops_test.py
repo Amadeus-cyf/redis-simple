@@ -273,7 +273,7 @@ class Coordinator(unittest.TestCase):
             self.assertEqual("## fix-ci and fix-flake" in definition, role == "auto-fix")
             for step in steps:
                 with self.subTest(step=step):
-                    plan = dict(agent=role, action=step)
+                    plan = dict(agent=role, action=step, nits_count=1)
                     self.assertEqual("ideas" in c.report_schema(plan)["properties"],
                                      step == "implement")
 

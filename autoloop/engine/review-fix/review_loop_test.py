@@ -856,6 +856,11 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(pull.table()[0][0][3],
                          "nothing left for the owner; "
                          "2 nit for the weekly fix")
+        # nits.py collects none on these, so they are the owner's.
+        for branch in review_loop.review_step.NITS_SKIPPED:
+            pull.data["pull"]["head"]["ref"] = branch + "2026-12-29"
+            self.assertEqual(pull.table()[0][0][3],
+                             "2 nit left for the owner")
 
     def test_rewritten_branch(self):
         pull = Synthetic(A)
