@@ -763,3 +763,11 @@
 - 2026-12-30 · #294 · the list of scripts that wait for a newer pinned commit left out scripts/build_latest_redis.sh; fixed in d5ecfaa, and a test now compares the list with what both hidden workflows run · should-fix, verified
 - 2026-12-30 · #294 · no test held fetch-depth: 0 in the pinned checkouts, which eval_edits.original needs to read a task's commit; a test now covers six jobs · nit, verified
 - 2026-12-30 · #294 · LGTM at d5ecfaa in round 2 of 5 · 6 of 6 broken rules caught by the new tests; server unchanged, benchmark not needed
+- 2026-12-30 · #291 · PushState::replies is never freed by the idle sweep: capacity 2,000 bytes after 4 s idle, BufferCapacity 0 · must-fix
+- 2026-12-30 · #291 · IoThread::Stop's last pass skips clients with a write callback: 219,264 of 307,208 bytes sent although the socket had room · should-fix
+- 2026-12-30 · #291 · The test of a reply that ends the connection has no frame after the QUIT, but the design's check says between frames · should-fix
+- 2026-12-30 · #291 · No test covers that ordinary clients now get their replies at Stop · should-fix
+- 2026-12-30 · #291 · The body's benchmark section still says Investigating after run 52620083713 passed with 342 rows · should-fix
+- 2026-12-30 · #291 · A write that fills the socket counts as 0 bytes toward the 4 MiB an iteration, up to 8 MiB uncounted (by reading) · nit
+- 2026-12-30 · #291 · A comment in io_thread.h names Send, which is now WakeForInbox · nit
+- 2026-12-30 · #291 · Phase 1 Speed reproduced: main thread 29.8 instructions a delivery (target 80), I/O thread about 420 (560), full socket flat at 201 · verified
