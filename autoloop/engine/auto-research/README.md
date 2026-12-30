@@ -145,6 +145,8 @@ flowchart LR
   [the week's pace](../../operations.md#recovery-and-alerts).
 - **A phase merges by itself** once the review agent's LGTM is on its last
   commit and every check has passed ([merge_phase.py](../merge_phase.py)).
+  A benchmark's red `Report` does not hold it once a later full run on the
+  same commit passed.
   No agent takes part. The owner still merges designs, their corrections, a
   phase that changes the automation, what agents load (`.claude/`,
   `.mcp.json`) or what CI checks with, and one with a point that the

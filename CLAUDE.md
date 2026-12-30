@@ -882,7 +882,9 @@ Before committing, run the relevant build and tests.
   builds one a pull request (`designs.py`), without another request and
   before the loop's own ideas. CI fails one that changes the approved list of
   phases, `Needs`, `Speed` or `## Performance` (`designs.kept`).
-  `merge_phase.py` merges one at its LGTM with every check passed, then
+  `merge_phase.py` merges one at its LGTM with every check passed (the
+  `Report` of a benchmark run that a later full pass on the same commit
+  replaced does not count), then
   starts `main`'s CI, and nothing else merges without the owner. It leaves to
   them a phase that changes what decides CI's result (`project.CI_GATE`: add
   a new gate file there) or what agents load (`merge_phase.AGENT_FILES`:

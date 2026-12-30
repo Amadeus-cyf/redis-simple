@@ -6,7 +6,8 @@ on 2026-12-30 that the automation may merge them. A phase's pull request is
 merged when the review loop would leave it to the owner to merge
 (review_step.WAITS_FOR_MERGE: the review agent's LGTM is on the head, CI is
 green, the benchmark lets it go on, nothing is unanswered) and every check on
-the head has passed. All else stays the owner's:
+the head has passed, but for the Report of a benchmark run that a later full
+one replaced (replaced()). All else stays the owner's:
 - a design, a correction of one, and every pull request that is no phase;
 - a phase that changes a PROTECTED path, what every agent loads
   (AGENT_FILES) or the checks that judge it (project.CI_GATE), or that
@@ -77,6 +78,22 @@ def owner_spoke(state):
         for when, who in state["posts"])
 
 
+def replaced(rest, base, check, state):
+    """Whether a check that did not pass is the Report job of a benchmark run
+    of the head whose verdict no longer counts: a later full run for the same
+    head passed. GitHub keeps the older run's job red on the commit."""
+    benchmark = state["benchmark"]
+    if (check["name"] != "Report" or check["conclusion"] != "failure" or
+            benchmark["status"] != "pass" or
+            (check.get("app") or {}).get("slug") != "github-actions"):
+        return False
+    # A job of GitHub Actions and its check have one id.
+    run = rest.get(f"{base}/actions/runs/" + str(
+        rest.get(f"{base}/actions/jobs/{check['id']}")["run_id"]))
+    return (run["path"] == review_step.BENCHMARK_WORKFLOW and
+            run["id"] < benchmark["run"])
+
+
 def left_to_the_owner(rest, pull, approved, now, repository=REPOSITORY):
     """Why this pull request is not merged now, or None when it is. `approved`
     is main's designs."""
@@ -116,10 +133,18 @@ def left_to_the_owner(rest, pull, approved, now, repository=REPOSITORY):
         return "the reviewer left a point for the owner"
     checks = rest.get_all(f"{base}/commits/{state['head']}/check-runs",
                           key="check_runs")
-    wrong = sorted({check["name"] for check in checks
-                    if check["conclusion"] not in FINE})
+    red = [check for check in checks if check["conclusion"] not in FINE]
+    wrong = sorted({check["name"] for check in red
+                    if not replaced(rest, base, check, state)})
     if wrong or not checks:
         return f"not passed: {', '.join(wrong) or 'no check ran'}"
+    # GitHub calls it unstable for a red check, a replaced one too, and for
+    # a commit status that did not pass.
+    if state["mergeable_state"] == "unstable" and red:
+        wrong = sorted(one["context"] for one in rest.get(
+            f"{base}/commits/{state['head']}/status")["statuses"]
+            if one["state"] != "success")
+        return f"not passed: {', '.join(wrong)}" if wrong else None
     if state["mergeable_state"] != "clean":
         return f"GitHub calls it {state['mergeable_state']}"
     return None

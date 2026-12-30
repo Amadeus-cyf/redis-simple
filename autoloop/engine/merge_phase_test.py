@@ -70,6 +70,9 @@ class Rest:
         # What repeat() reads of main's run.
         self.jobs = answers.get("jobs", [])
         self.notes = answers.get("notes", [])
+        self.statuses = answers.get("statuses", [])
+        self.report = {"id": 40, "path": merge_phase.review_step.
+                       BENCHMARK_WORKFLOW, **answers.get("report", {})}
 
     def get_all(self, path, key=None):
         if path == f"{BASE}/pulls?state=open&base=main":
@@ -92,6 +95,12 @@ class Rest:
                 "date": self.pushed}}}
         if path == f"{BASE}/git/ref/heads/main":
             return {"object": {"sha": MAIN}}
+        if path == f"{BASE}/actions/jobs/9":
+            return {"run_id": self.report["id"]}
+        if path == f"{BASE}/actions/runs/{self.report['id']}":
+            return self.report
+        if path == f"{BASE}/commits/{HEAD}/status":
+            return {"statuses": self.statuses}
         name = f"{BASE}/contents/docs/designs/pub-sub.md?ref="
         if path.startswith(name):
             # GitHub wraps the encoded file in lines, as encodebytes does.
@@ -160,6 +169,43 @@ class MergeTest(unittest.TestCase):
         # Any other word of the review loop.
         self.state["ci"] = {"state": "pending", "started": at(5)}
         self.assertEqual(self.why(), "CI is pending on the head")
+
+    def test_a_replaced_benchmarks_report_holds_nothing(self):
+        # #298: a run said "regression", and a later full one passed.
+        self.state.update(mergeable_state="unstable",
+                          benchmark={"status": "pass", "run": 50})
+        old = {**check("failure", "Report"), "id": 9,
+               "app": {"slug": "github-actions"}}
+        red = "not passed: Report"
+        for answers, said in (
+                ({}, None),
+                ({"statuses": [{"context": "x", "state": "success"}]}, None),
+                ({"statuses": [{"context": "x", "state": "failure"},
+                               {"context": "y", "state": "pending"}]},
+                 "not passed: x, y"),
+                # The verdict that counts is its own, or an older run's.
+                ({"report": {"id": 50}}, red), ({"report": {"id": 60}}, red),
+                # Another workflow's job may have that name.
+                ({"report": {"path": ".github/workflows/ci.yml"}}, red),
+                ({"checks": [{**old, "app": {"slug": "claude"}}]}, red),
+                ({"checks": [{**old, "conclusion": "cancelled"}]}, red),
+                ({"checks": [{**old, "name": "Fuzz"}]}, "not passed: Fuzz"),
+                ({"checks": [old, check("failure", "Fuzz")]},
+                 "not passed: Fuzz")):
+            self.assertEqual(self.why(**{"checks": [check("success"), old],
+                                         **answers}), said, answers)
+        # A Linux-only pass is no full one, and lets no phase go on.
+        for status in ("pass-partial", "none", "not-needed"):
+            with unittest.mock.patch.object(
+                    merge_phase.review_step, "decide_pr",
+                    return_value=("none", WAITS, {})):
+                self.state["benchmark"] = {"status": status, "run": 50}
+                self.assertEqual(self.why(checks=[old]), red)
+        # Unstable for no reason that is seen here.
+        self.state["benchmark"] = {"status": "pass", "run": 50}
+        self.assertEqual(self.why(), "GitHub calls it unstable")
+        self.state["mergeable_state"] = "dirty"
+        self.assertIsNotNone(self.why(checks=[check("success"), old]))
 
     def test_a_phase_that_changes_what_judges_it(self):
         phase = ["server/a.cpp", "docs/designs/pub-sub.md", "CLAUDE.md"]
