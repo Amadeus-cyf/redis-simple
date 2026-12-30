@@ -920,3 +920,8 @@
 - 2026-12-31 · #311 · a red Measure job of a replaced benchmark run still holds a phase's merge, and nobody is told · should-fix
 - 2026-12-31 · #311 · the merge notice says every check is on the commit, also when a red Report was left out · nit
 - 2026-12-31 · #311 · the body says #298 is still held, but the owner merged it by hand on 2026-12-30 at 15:15 UTC · nit
+- 2026-12-31 · #312 · a met speed target reports the first machine's change as its size, and agent_evidence reads it as the measured gain · x86_64 cpu -64.06% against -19.51%, -26.71% and -25.81% on the other machines · should-fix
+- 2026-12-31 · #312 · a regression that other machines proved on one platform becomes a neutral incomplete when another platform's machines give no result · 3 of 3 machines show it, verdict incomplete · should-fix
+- 2026-12-31 · #312 · mistakes in the judge's new rule that no test catches: the sign in shows_slowdown, --doubts with --platforms linux, missing latency distributions · 29 of 35 caught, 3 of the other 6 change verdicts · should-fix
+- 2026-12-31 · #312 · the Measure again jobs have not run on macOS yet · runs 52806135867 and 52806140971 still going at 19:14 UTC · should-fix
+- 2026-12-31 · #312 · replays of the five recorded no-change runs on Linux with three other machines · 8 of 8 doubtful draws pass, 126 of 126 planted slowdowns of 1.25 to 2 times the tolerance are regressions · evidence
