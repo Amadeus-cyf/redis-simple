@@ -909,3 +909,8 @@
 - 2026-12-31 · #308 · The `ran` output for review and improve agents that are cut off needs a patch to automation.yml, which the Claude app may not push · should-fix, left for the owner
 - 2026-12-31 · #308 · The comments above STOPS and FOCUSES in coordinator.py omit that a lost run which went on from another's work keeps its turn · nit
 - 2026-12-31 · #308 · claude-code-action sets safe.bareRepository=explicit while the agent works, so a script that uses a bare repository needs `-c safe.bareRepository=all` · without it 14 failures or errors in unfinished_test.py
+- 2026-12-31 · #310 · the repeat step filters on who started the newest dispatched run, while next_step.py waits on the run the benchmark comment names, so a person's newer cancelled dispatch leaves the loop waiting for nothing · should-fix, up to 12 h after the loop's run started
+- 2026-12-31 · #310 · a rerun that GitHub refuses for one PR stops the repeats for the PRs after it · nit, 1 of 2 runs tried
+- 2026-12-31 · #310 · benchmark.yml's concurrency group has no ref, so a repeat also cancels a run for the same PR dispatched from another branch, and a test expects that repeat · nit
+- 2026-12-31 · #310 · the README adds sentences to a table cell instead of a row and leaves out the 12-hour wait · nit
+- 2026-12-31 · #310 · whether rerun.yml hears of a run's end depends on the run's actor, not on who started the attempt · confirmed on runs 52742265596 (3 attempts, none heard) and 52725440747 (heard)
