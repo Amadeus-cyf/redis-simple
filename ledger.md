@@ -807,3 +807,10 @@
 - 2026-12-30 · #299 · the new function `waiting` in coordinator.py shares its name with a local list in `command_decide` that holds the pull requests at their day's cap · nit
 - 2026-12-30 · #298 · CI fix e29e358: PubSubTest.ManyClientsAndChannelsLeaveNothingBehind failed on OpenBSD 8.0 in every run (not flaky), because it opened more descriptors than the default limit allows; clients lowered from 300 to 100 · 602 descriptors needed against a limit of 512, 47 failed socketpair() calls, now 202
 - 2026-12-30 · #298 · A test that opens many sockets can be checked for the BSDs and macOS on Linux with `ulimit -Sn 512` (OpenBSD's default) and `ulimit -Sn 256` (macOS's) · reproduced OpenBSD's 47 failures exactly
+- 2026-12-30 · #298 · tests check only one way for a client to get its own limits back; 4 planted mistakes pass (StartPushes per channel, UnsubscribeAll or RemoveClient without EndPushes, overflowed on a former subscriber) · should-fix
+- 2026-12-30 · #298 · one run of bytes_per_name does not show the 110-byte target: 105 to 114 at 200,000 names and 115 in 8 of 10 runs at 196,700; 96 to 105 at both with huge pages off, about 96 live bytes at most by count · should-fix
+- 2026-12-30 · #298 · body behind its head: verdict still pending though run 52680692434 passed with 342 rows, and one commit named after the measured one instead of two · should-fix
+- 2026-12-30 · #298 · benchmarks/README.md filter without $ also runs 1,000,000 names, so a cost divided by 100,000 is 11 times too high · nit
+- 2026-12-30 · #298 · a channel's HandleSet does not shrink during a fork: 10.5 µs a ForEach against 11 ns after 9,998 of 10,000 clients leave, until the next one leaves · nit
+- 2026-12-30 · #298 · no test for the shrink in Dict::DeleteEntry or for Subscribers::Remove going back from a set to one client · nit
+- 2026-12-30 · #298 · phase 2 Speed measured again · 260 instructions a delivery (380), 976 a new name (1,350), 133 a drop (215)
