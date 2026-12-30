@@ -944,3 +944,10 @@
 - 2026-12-31 · #313 · cause of the false loss in `arrive`: readers learned one after the other how many messages were due, and the wait loop tested the timeout before asking again whether all was there · a healthy scenario with timeout=1 fails in 7 of 8 and 8 of 8 runs with either cause put back; with timeout=2 it missed the second cause in 5 of 5 runs
 - 2026-12-31 · #313 · the pub/sub prototype in #250's two patch comments lacks the last patch (5216beb, pace 100 ns and 0.5 ns a byte): set PROTO_PACE_DELIVERY=100 PROTO_PACE_BYTE=500 or apply it, or the row past a 1 MiB/s reader misses its target · EPYC 9V74, 1 and 4 I/O threads: 0.67 and 0.80 without it, 1.16 and 1.31 with it
 - 2026-12-31 · #313 · one round of compare_pubsub.py shows that the cases run, but does not judge targets, since a single value has no range to overlap · 6 of 47 rows missed in one round (1 min 55 s)
+- 2026-12-31 · #314 · second_review.py wait gives up at 60 minutes, past the review agent's 50-minute posting limit and at about its token's expiry, so a hung or queued job can cost the review · must-fix
+- 2026-12-31 · #314 · the second-review job's sandbox wiring has no test: 5 planted workflow mistakes passed all 46 autoloop test files · should-fix
+- 2026-12-31 · #314 · CLAUDE.md line 805 still says only the agent job holds Claude credentials, and second-review now holds them too · should-fix
+- 2026-12-31 · #314 · eval_compare counts nits, so a nit-only comparison starts a proof agent with nothing to prove (count 1 on the head, 0 on main) · nit
+- 2026-12-31 · #314 · with SECOND_REVIEW on by default the /code-review comparison stops at 17 of 20 pull requests, which the README does not say · nit
+- 2026-12-31 · #314 · the docstring's job name and eval_sandbox.sh's workflow list do not match the new job · nit
+- 2026-12-31 · #314 · the Agent job's Claude App token can list its own run's jobs and download artifacts, checked in run 52834249207 · evidence
