@@ -10,7 +10,7 @@ limit of their own.
 
 Exits with 1 when a row misses its target, when a client is closed where
 Redis closes none, and at once when a message is missing. Run it with nothing
-else running. Three rounds of every row take about six minutes; name some
+else running. Three rounds of every row take about four minutes; name some
 rows to take less.
 
   benchmarks/compare_pubsub.py build/release/erukv
@@ -52,6 +52,16 @@ class Row:
     load: str
     metrics: tuple
     io_threads: tuple = (1, 4)
+
+
+@dataclasses.dataclass
+class Result:
+    """The values of each round for a row at one count of I/O threads."""
+
+    row: Row
+    io_threads: int
+    redis: list = dataclasses.field(default_factory=list)
+    here: list = dataclasses.field(default_factory=list)
 
 
 def rate(name, accepted=None):
@@ -188,9 +198,9 @@ def meets_target(metric, io_threads, redis, here):
 
 
 def number(value):
-    """Three significant digits, with separators."""
-    digits = max(0, 2 - len(str(int(abs(value)))) + 1)
-    return f"{value:,.{digits}f}"
+    """At least three digits, with separators."""
+    decimals = 3 if value < 1 else max(0, 3 - len(str(int(value))))
+    return f"{value:,.{decimals}f}"
 
 
 def cell(values):
@@ -209,28 +219,30 @@ def report(results):
     print("| Case | I/O threads | | Redis | erukv | erukv / Redis | Target |")
     print("| --- | --- | --- | --- | --- | --- | --- |")
     missed = []
-    for (row, io_threads), (redis_runs, here_runs) in results.items():
-        for metric in row.metrics:
-            if any(metric.name not in run for run in redis_runs + here_runs):
+    for result in results:
+        name = f"{result.row.name} | {result.io_threads}"
+        for metric in result.row.metrics:
+            if any(metric.name not in run
+                   for run in result.redis + result.here):
                 # The CPU time, where the system has no /proc.
-                print(f"| {row.name} | {io_threads} | {metric.unit} | | | |"
-                      " not measured |")
+                print(f"| {name} | {metric.unit} | | | | not measured |")
                 continue
-            redis = [run[metric.name] for run in redis_runs]
-            here = [run[metric.name] for run in here_runs]
+            redis = [run[metric.name] for run in result.redis]
+            here = [run[metric.name] for run in result.here]
             target = ""
             if metric.judged:
-                met = meets_target(metric, io_threads, redis, here)
+                met = meets_target(metric, result.io_threads, redis, here)
                 target = "met" if met else "**missed**"
                 if not met:
-                    missed.append(f"{row.name}, {io_threads} I/O threads")
+                    missed.append(f"{result.row.name}, {result.io_threads} "
+                                  f"I/O threads: {metric.unit}")
             ratio = statistics.median(here) / statistics.median(redis)
-            print(f"| {row.name} | {io_threads} | {metric.unit} | "
-                  f"{cell(redis)} | {cell(here)} | {ratio:.2f} | {target} |")
-        if closed(here_runs) > closed(redis_runs):
-            missed.append(f"{row.name}, {io_threads} I/O threads: closed "
-                          f"{closed(here_runs)} clients that read, Redis "
-                          f"{closed(redis_runs)}")
+            print(f"| {name} | {metric.unit} | {cell(redis)} | {cell(here)} |"
+                  f" {ratio:.2f} | {target} |")
+        if closed(result.here) > closed(result.redis):
+            missed.append(f"{result.row.name}, {result.io_threads} I/O "
+                          f"threads: closed {closed(result.here)} clients "
+                          f"that read, Redis {closed(result.redis)}")
     return missed
 
 
@@ -269,21 +281,21 @@ def parse_arguments():
 def main():
     arguments = parse_arguments()
     raise_descriptor_limit()
-    results = {
-        (row, io_threads): ([], [])
+    results = [
+        Result(row, io_threads)
         for row in ROWS if re.search(arguments.rows, row.name)
         for io_threads in row.io_threads
         if arguments.io_threads in (None, io_threads)
-    }
+    ]
     if not results:
         sys.exit("no row matches")
     for turn in range(arguments.rounds):
         print(f"round {turn + 1} of {arguments.rounds}", file=sys.stderr)
-        for (row, io_threads), (redis_runs, here_runs) in results.items():
-            for binary, runs in ((arguments.redis, redis_runs),
-                                 (arguments.binary, here_runs)):
-                runs.append(run_load(arguments.load, binary, io_threads,
-                                     row.load))
+        for result in results:
+            for binary, runs in ((arguments.redis, result.redis),
+                                 (arguments.binary, result.here)):
+                runs.append(run_load(arguments.load, binary,
+                                     result.io_threads, result.row.load))
     missed = report(results)
     for row in missed:
         print(f"missed: {row}", file=sys.stderr)
