@@ -152,7 +152,8 @@ jobs:
       name: ${{ github.ref == 'refs/heads/main' && 'agents' || 'agents-test' }}
       deployment: false
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    # As long as the review agent waits for it (second_review.py's GIVE_UP).
+    timeout-minutes: 35
     permissions:
       contents: read
     steps:

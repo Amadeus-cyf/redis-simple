@@ -230,12 +230,11 @@ class WorkflowTest(unittest.TestCase):
         for line in (f"name: {second.JOB}", "continue-on-error: true",
                      "if: needs.decide.outputs.second_review != ''"):
             self.assertIn(f"    {line}\n", self.settings)
-        # Not stopped while the agent still waits, nor long after it: the
-        # loop's next run starts once every job of this one has ended.
+        # Not stopped while the agent still waits, nor later: the loop's next
+        # run starts once every job of this one has ended.
         minutes, = re.findall(r"    timeout-minutes: (\d+)\n", self.settings)
-        self.assertLessEqual(second.GIVE_UP,
-                             datetime.timedelta(minutes=int(minutes)))
-        self.assertLessEqual(int(minutes), 60)
+        self.assertEqual(second.GIVE_UP,
+                         datetime.timedelta(minutes=int(minutes)))
         self.assertRegex(self.settings, r"name: \S+ .* == 'refs/heads/main' "
                                         r"&& 'agents' \|\| 'agents-test' ")
         kept = self.steps[self.step("uses: actions/upload-artifact@")]
