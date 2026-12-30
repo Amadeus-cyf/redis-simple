@@ -341,7 +341,7 @@ GO_ON = """
 {work}
 
 - **Check that it still fits.** The decision above is newer than this work.
-  {moved}Drop what no longer fits, and say so in your report.
+  Drop what no longer fits, and say so in your report.
 - **What it pushed, posted or opened is still there.** Look at `{branch}`
   and at GitHub before you do any of it again. When it had opened the pull
   request of this step, do not open a second one: report that one.
@@ -368,6 +368,12 @@ def restore(arguments):
         text = (f"- Branch `{one['name']}`, from run {one['run']}"
                 + (f", which had it as `{one['branch']}`" if one["branch"]
                    else "") + f". Its head was {one['head'][:12]}.")
+        # Of the run that made it: a later one may have been stopped too.
+        then = work["runs"][one["run"] - 1]["head"]
+        if then != plan.get("head"):
+            text += (f" The pull request's head was {(then or '')[:12]} then "
+                     f"and is {(plan.get('head') or '')[:12]} now: put this "
+                     "work on the new head.")
         if one["uncommitted"]:
             text += (" The commit on top holds what was not committed: `git "
                      "reset HEAD^` in your worktree gives the files back "
@@ -387,14 +393,10 @@ def restore(arguments):
                      f"{number} said, ran and saw, planned at {run['time']}. "
                      "Read its end first.")
     last = work["runs"][-1]
-    moved = ("" if last["head"] == plan.get("head") else
-             f"The pull request's head was {(last['head'] or '')[:12]} then "
-             f"and is {(plan.get('head') or '')[:12]} now: put the work on "
-             "the new head. ")
     with open(arguments.brief, "a", encoding="utf-8") as file:
         file.write(GO_ON.format(
             why=STOPPED[last.get("why") or ""], work="\n".join(lines),
-            moved=moved, branch=last["branch"]))
+            branch=last["branch"]))
 
 
 def main(argv=None):

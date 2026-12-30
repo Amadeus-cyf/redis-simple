@@ -123,8 +123,8 @@ configuration. The [queue previews](README.md#scripts) are read-only.
 - The outcome `refused` means that GitHub no longer took an agent's token
   (it expires after an hour) or its push. The work is in the run's
   `unfinished` artifact, and the next run starts at once. After a second
-  refusal in a row on the same commit, look at the run's transcript: a new
-  token did not help.
+  refusal in a row (on the same commit, for a PR), look at the run's
+  transcript: a new token did not help.
 - The outcome `unfinished` means that the agent ended with `done: false`,
   mostly because its time for pushing was over. Its work is in the same
   artifact, its turn is not over, and the next run starts at once. `stops`

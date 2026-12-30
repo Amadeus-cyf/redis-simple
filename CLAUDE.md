@@ -839,10 +839,10 @@ Before committing, run the relevant build and tests.
   push and post within 50 minutes (`TOKEN_RULE`). When GitHub refuses the
   token or the push of an agent whose work is saved (outcome `refused`), the
   next run starts at once, ahead of the week's pace and of the steps that
-  wait for it, and it is no failed attempt. Every further one in a row on
-  the same commit is, also under the `auto-research-retry` label, which a
-  refusal leaves on (`since_retry`). The priority ends once another agent
-  has worked on the pull request.
+  wait for it, and it is no failed attempt. Every further one in a row is
+  (on the same commit, for a pull request), also under the
+  `auto-research-retry` label, which a refusal leaves on (`since_retry`).
+  The priority ends once another agent has worked on the pull request.
 - The week's quota is paced (`model_quota.pace`). While its last reading
   runs ahead of an even pace, every Claude agent step waits, as after a
   limit, except on a pull request the owner released (`retry`), for a

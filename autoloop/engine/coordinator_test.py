@@ -756,6 +756,15 @@ class ClassifyTest(unittest.TestCase):
                 ([first, line("quota-wait", agent=None)], True)):
             self.assertIs(coordinator.refused_before(self.plan, log),
                           expected, log)
+        # Work without a pull request starts from main, which moves on.
+        new = dict(self.plan, pr=None, action="implement",
+                   agent="auto-research", key="implement main bbb")
+        before = line("refused", refused=True, pr=None, action="implement",
+                      agent="auto-research", key="implement main aaa")
+        for row, expected in (
+                (before, True), (dict(before, action="fix-flake"), False),
+                (dict(before, refused=None), False)):
+            self.assertIs(coordinator.refused_before(new, [row]), expected)
         # The owner's release starts that count again too.
         self.assertFalse(coordinator.refused_before(
             dict(self.plan, retry=175), [first]))

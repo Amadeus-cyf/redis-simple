@@ -232,8 +232,8 @@ PROTECTED = (".claude/agents/", "autoloop/", ".claude/automation/",
 #   usage-limit  the agent stopped on a usage limit
 #   refused      GitHub refused the agent's token or its push, so its work is
 #                saved and the next run starts at once (unfinished.py). A
-#                second one in a row on the same commit is judged as any
-#                other run is: a new token did not help.
+#                second one in a row (refused_before) is judged as any other
+#                run is: a new token did not help.
 #   unfinished   the agent ended before it was done, and its work is saved: its
 #                turn is not over, and the next run goes on. After STOPS of
 #                them in a row on the same work, one more is no-progress.
@@ -1100,11 +1100,14 @@ def refused_steps(log):
 
 def refused_before(plan_, log):
     """Whether GitHub also refused the token or push of the last run of
-    this very step, on the same commit, whatever that run's outcome. The
-    owner's release starts it again, as it does the step's tries."""
+    this very step, whatever that run's outcome: on the same commit for a
+    pull request's. The owner's release starts it again, as it does the
+    step's tries."""
     log = since_retry(log, plan_.get("pr"), plan_.get("retry"))
-    last = next((row for row in reversed(log) if
-                 row.get("key") == plan_.get("key") and row.get("agent")), {})
+    # Work without a pull request starts from main, which moves in between.
+    same = (("key",) if plan_.get("pr") else ("action", "track", "pr"))
+    last = next((row for row in reversed(log) if row.get("agent") and all(
+                 row.get(part) == plan_.get(part) for part in same)), {})
     return bool(last.get("refused"))
 
 

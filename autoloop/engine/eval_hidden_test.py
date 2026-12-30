@@ -1015,8 +1015,19 @@ class WriteTest(Tasks):
             (checkout / "verdicts" / f"{name}.json").write_text(
                 json.dumps(row))
         ended(run, "go", None)                   # the limit: no report
+        # An answer that the transcript does not show is asked for again,
+        # as are all when the job was cut off and left no transcript.
+        (checkout / "verdicts" / "open-task.json").write_text(
+            json.dumps(dict(row, command="never ran")))
         shutil.copytree(checkout / "verdicts", run / "verdicts")
         run.rename(earlier)
+        cut_off = self.root / "cut-off"
+        shutil.copytree(earlier, cut_off)
+        (cut_off / eval_transcript.FILE).unlink()
+        checkout, text = attempt("cut-off", "--run", str(self.root / "none"),
+                                 "--earlier", str(cut_off))
+        self.assertNotIn("holds its answers", " ".join(text.split()))
+        self.assertEqual(list((checkout / "verdicts").iterdir()), [])
         # One of its tasks was written again since.
         path = write.folder_of(new, "fix", "changed-task")
         path.write_text(json.dumps(dict(json.loads(path.read_text()),

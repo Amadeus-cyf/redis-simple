@@ -159,6 +159,25 @@ class SavedTest(unittest.TestCase):
             self.assertIn(f"saved/{number}.md`", text)
         self.assertIn("built", (self.root / "saved/1.md").read_text())
 
+    def test_each_branch_says_whether_the_head_moved_since(self):
+        commit(self.runner(), "One", a="2\n")
+        self.save()
+        # Stopped at once, on the new head: the work is still the first's.
+        self.runner()
+        self.restore(head=MOVED)
+        self.save(head=MOVED)
+        clone = self.runner()
+        moved = "The pull request's head was aaaaaaaaaaaa then"
+        self.assertIn(moved, self.restore(head=MOVED))
+        git(clone, "switch", "--quiet", "-c", "feature", "unfinished/1")
+        commit(clone, "Two", b="2\n")
+        self.save(head=MOVED)
+        self.runner()
+        text = self.restore(head=MOVED)
+        self.assertEqual(text.count(moved), 1)
+        self.assertLess(text.index("`unfinished/1`, from run 1"),
+                        text.index(moved))
+
     def test_an_earlier_branch_that_the_agent_deleted_is_done_with(self):
         commit(self.runner(), "One", a="2\n")
         self.save()
