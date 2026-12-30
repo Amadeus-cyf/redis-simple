@@ -3672,6 +3672,49 @@ class CommandsTest(unittest.TestCase):
         with open(os.path.join(out, "ledger.txt"), encoding="utf-8") as file:
             self.assertEqual(file.read(), "2026-12-14 · #175 · x\n")
 
+    def test_record_goes_on_with_another_pull_request(self):
+        # An LGTM leaves #175 no step, and the run that was to review #176
+        # may have lost its place in line.
+        plan_, _ = self.decide(REVIEW)
+        plan_["loop"] = "review"
+        none, fix = {"action": "none", "pr": None}, {"action": "fix",
+                                                     "pr": 175}
+        other = {"action": "review", "pr": 176}
+        for own, queue, result, chain, asked in (
+                (none, (other, False), "success", "true", 2),
+                (none, (none, False), "success", "false", 2),
+                (none, (other, True), "success", "false", 2),
+                ({"action": "implement", "pr": None}, (other, False),
+                 "success", "true", 2),
+                (fix, (other, False), "success", "true", 1),
+                # The agent's job failed, but its step moved on.
+                (none, (other, False), "failure", "true", 2),
+                (REVIEW, (other, False), "success", "false", 1)):
+            with self.subTest(own=own, queue=queue, result=result), \
+                    unittest.mock.patch.object(
+                        coordinator, "next_decision",
+                        side_effect=[(own, False), queue]) as ask:
+                self.record(plan_, own, AGENT_RESULT=result, REPORT="")
+                self.assertEqual(ask.call_count, asked)
+                self.assertEqual(ask.call_args_list[0].kwargs["pr"], 175)
+                if asked == 2:
+                    self.assertNotIn("pr", ask.call_args.kwargs)
+                    self.assertEqual(ask.call_args.kwargs["loop"], "review")
+                self.assertEqual(self.outputs().split("chain=")[-1]
+                                 .split("\n")[0], chain)
+
+    def test_only_the_review_loops_agents_look_for_another(self):
+        for fields, outcome in (
+                ({"loop": "research"}, "success"),
+                ({"loop": "self-improve"}, "success"),
+                ({"loop": "review", "agent": "smoke"}, "success"),
+                ({"loop": "review"}, "failure"), ({}, "success")):
+            with unittest.mock.patch.object(
+                    coordinator, "next_decision") as ask:
+                self.assertIsNone(coordinator.waiting(
+                    dict({"agent": "auto-review"}, **fields), outcome, None))
+                ask.assert_not_called()
+
     def test_record_a_step_still_due_as_no_progress(self):
         plan_, _ = self.decide(REVIEW)
         line, _ = self.record(plan_, REVIEW, AGENT_RESULT="success",
