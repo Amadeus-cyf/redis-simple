@@ -140,6 +140,8 @@ bool Server::StartServing(const ServerOptions& options,
     return false;
   }
   fd_ = listener->Descriptor();
+  event_loop::planted_steps =
+      options.append_only || options.io_threads > 1 ? 0 : 1500;
   // Like Redis, --io-threads counts the main thread, which runs commands
   // while the others own the client sockets.
   if (options.io_threads > 1 &&

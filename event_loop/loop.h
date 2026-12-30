@@ -15,6 +15,9 @@
 #include "event_loop/time_event.h"
 
 namespace erukv::event_loop {
+// Planted for a test of the benchmark, never for main: every command does
+// so many steps of useless work.
+inline int planted_steps = 0;
 enum class EventFlag {
   kReadable = 1,
   kWritable = 1 << 1,

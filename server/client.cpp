@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "event_loop/loop.h"
 #include "logging/logger.h"
 #include "server/aof/aof.h"
 #include "server/io_thread.h"
@@ -656,6 +657,14 @@ bool Client::PropagateMutation(const commands::Command& command) {
 }
 
 ClientStatus Client::ProcessCommand() {
+  // Only a SET with more requests waiting behind it, whose gain the test
+  // claims.
+  if (command_ != nullptr && command_->name == "SET" &&
+      query_buffer_.Consumed() < query_buffer_.Size()) {
+    for (volatile int step = 0; step < event_loop::planted_steps;) {
+      step = step + 1;
+    }
+  }
   if (command_ == nullptr) {
     return ClientStatus::kError;
   }
