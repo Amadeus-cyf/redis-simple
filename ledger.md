@@ -954,3 +954,6 @@
 - 2026-12-31 · #314 · review round 1 answered: the review agent's wait for /code-review could outlast its 50 minutes for posting · limit 60 to 35 minutes; 6 of 6 points right; 49 test files pass
 - 2026-12-31 · #314 · GitHub refused a push that changes .github/workflows/automation.yml (the Claude app has no `workflows` permission), so that line went to the owner as a patch, as on #296 and #308 · 1 line
 - 2026-12-31 · #314 · planting mistakes in Python files in place gave false test results: an edit of the same size within the same second leaves a stale .pyc that is still used. Plant them in separate copies with PYTHONDONTWRITEBYTECODE=1 and an unchanged control · 2 false failures, then 22 of 22 caught
+- 2026-12-31 · #314 · LGTM at 6c5cf96 in round 2 of 5: `wait` for /code-review could outlast the review agent's 50 minutes to post, fixed with GIVE_UP at 35 minutes · 1 must-fix, 2 should-fix, 3 nits verified, 0 new · must-fix
+- 2026-12-31 · #314 · no test covered the sandbox of the new `second-review` job, now tested · 22 of 22 planted mistakes caught, 6 of 7 had survived round 1 · should-fix
+- 2026-12-31 · #314 · the fix agent cannot push workflow files, so `timeout-minutes: 60` to `35` in `automation.yml` is left for the owner with a patch · 1 line · nit
