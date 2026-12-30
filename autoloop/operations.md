@@ -340,11 +340,11 @@ the diff, expected rows and controls where available.
 - **What undoes that pin:** `@main` in place of a commit, or a `ref` passed in
   the calls. `ref` is only for a trial: it goes before the named commit, and
   with `ref: main` the summary has nothing to list. Pass none otherwise.
-- **A rewrite of those tasks** keeps up to five for each agent: the ones on
-  which a definition that failed the check was wrong at least half more
-  often than main's. The writer makes that many fewer, so a check costs the
-  same. A task that has become like a public one goes all the same. After a
-  leak, start it with `fresh`: then none stays.
+- **A rewrite of those tasks** keeps up to five for each agent, and two for
+  the design review agent: the ones on which a definition that failed the
+  check was wrong at least half more often than main's. The writer makes that
+  many fewer, so a check costs the same. A task that has become like a public
+  one goes all the same. After a leak, start it with `fresh`: then none stays.
 - **Who can read those tasks:** the owner's machine blocks Claude sessions
   from the repository, so only the owner reads its results, in a browser. Do
   not paste them into a session. Leave the repository out of every GitHub
@@ -374,6 +374,22 @@ the diff, expected rows and controls where available.
   `gh workflow run review-compare.yml -f pr=<number>`. A pull request whose
   run fails twice is left out. A usage limit counts as no try, and the next
   run waits for its reset.
+- **Hidden designs for the design review agent:** any PR that changes
+  `auto-design-review.md` gets the hidden check, an improve PR or not. Merge
+  it only once the status `hidden-check` is there. Before the first rewrite
+  there are no hidden designs, and none comes.
+- **What those cost:** main's rules read each design twice as soon as such a
+  PR is open and no draft, and the PR's own read it once at its LGTM. The
+  first check after a rewrite costs about $120 to $180, most of it for main's
+  readings, and a later one $40 to $120.
+- **`no result` in that status** (state `error`): the rounds, six for designs
+  and ten for the other agents, are used up. No more are paid for until the
+  rules, the model or the tasks change, or you delete that agent's file with
+  so many `rounds` on the private repository's branch `results`.
+- **A rewrite of the designs** writes up to five, and fewer when some stay. At
+  most two flawed ones and a sound one are kept. When too few hold, the
+  earlier ones stay, a warning says so, and the other agents still get their
+  new tasks.
 - **The hidden check of an improve PR** is off until
   `gh variable set HIDDEN_CHECK --body on --repo Amadeus-cyf/erukv`.
   A private repository of the owner looks every six hours for the comment

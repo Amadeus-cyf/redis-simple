@@ -5,13 +5,15 @@ owner's can see them.
 Whoever writes the agents' definitions must not know the hidden tasks, and
 that may be a session on the owner's machine. So nobody writes them by hand:
 hidden-write.yml runs in the private repository that keeps them, and
-replaces the earlier tasks there. For each agent up to MOST_STAY stay: the
-ones that caught a bad change (eval_hidden.catches), most catches first.
-None stays when the note beside them does not match, or without --results:
-after a leak, a rewrite has to replace them all.
+replaces the earlier tasks there. For each agent up to MOST_STAY stay (STAY
+for an agent with few): the ones that caught a bad change
+(eval_hidden.catches), most catches first. None stays when the note beside
+them does not match, or without --results: after a leak, a rewrite has to
+replace them all.
 
   staying how many stay for each agent, by kind. The writer is asked for
-          that many fewer of each, and learns nothing else of them
+          that many fewer of each, for none of a kind that has its HOLD, and
+          learns nothing else of them
   brief   what the writer is asked for one agent, in eval_sandbox.sh
   vet     scripts drop a task that does not hold together, is like a public
           one on whatever commit, or whose checks do not fail on the broken
@@ -24,7 +26,8 @@ after a leak, a rewrite has to replace them all.
           stopped is gone on from
   keep    takes the tasks that are left, without one like a task that stays,
           or fails when all are too few or none is new, and notes where they
-          were written (eval_hidden.exposed)
+          were written (eval_hidden.exposed). An agent in APART that has too
+          few keeps its earlier ones, and holds up no other's
 
 What this prints names no task: a log is easier to come by than a file. So
 `vet` prints only the kind of each fault, and `keep` reads the second
@@ -33,8 +36,8 @@ agent's report from its transcript, since GitHub prints a step's `env:`.
 Usage (HIDDEN_HOME and this file as in eval_hidden.py):
   eval_hidden_write.py staying [--results DIR]
   eval_hidden_write.py brief --agent A [--count N] [--kept JSON] [--new DIR]
-  eval_hidden_write.py check --agent A --new DIR
-  eval_hidden_write.py vet --agent A --new DIR --source DIR
+  eval_hidden_write.py check --agent A --new DIR [--real]
+  eval_hidden_write.py vet --agent A --new DIR --source DIR [--real]
   eval_hidden_write.py doubt --agent A --new DIR [--run DIR [--earlier DIR]]
   eval_hidden_write.py keep --written DIR --answers DIR [--results DIR]
                             [--least N]
@@ -53,6 +56,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import eval_common as common
 import eval_hidden as hidden
 import eval_designs
 import eval_edits
@@ -63,13 +67,21 @@ import models
 from project import eval_briefs
 
 COUNTS = {"review": {"bug": 16, "clean": 8}, "fix": {"task": 12},
-          "research": {"task": 8}}
+          "research": {"task": 8}, "design-review": {"flawed": 3, "sound": 2}}
+# The most that are kept, where one reading costs so much (eval_hidden.SIZES)
+# that the spare ones, written in case some do not hold, may not count too.
+HOLD = {"design-review": {"flawed": 2, "sound": 1}}
 # How many of each agent's stay in a rewrite, since they caught something.
 MOST_STAY = 5
+STAY = {"design-review": 2}             # of three: one is always new
 # With fewer left, the old tasks stay. Reviews have a number for each
-# answer: without clean changes nothing would show a false alarm.
+# answer: without clean changes nothing would show a false alarm. A flawed
+# design can show one too, and a sound one is hard to write.
 LEAST = {"review": {"bug": 10, "clean": 5}, "fix": {"task": 7},
-         "research": {"task": 5}}
+         "research": {"task": 5}, "design-review": {"flawed": 2}}
+# Few are written, so too few may hold: that is no reason to keep the others'
+# earlier tasks.
+APART = ("design-review",)
 # Two briefs alike in this share of their words, in order, ask for the same.
 # The public tasks' own are at most 0.32 alike.
 SAME_BRIEF = 0.5
@@ -77,10 +89,9 @@ PUBLIC_TASKS = {
     "review": ("review-fix/eval/review-tasks",),
     "fix": ("review-fix/eval/edit-tasks", "auto-research/eval/edit-tasks"),
     "research": ("review-fix/eval/edit-tasks",
-                 "auto-research/eval/edit-tasks")}
-PUBLIC_TASKS["design-review"] = ("eval/design-tasks",)
-# The design review agent has no hidden tasks, only real ones (eval_cases.py).
-NAMES = hidden.AGENTS | {"design-review": "auto-design-review"}
+                 "auto-research/eval/edit-tasks"),
+    "design-review": ("eval/design-tasks",)}
+NAMES = hidden.AGENTS
 FOLDERS = ("review", "design-review")       # a task of theirs is a folder
 FORMATS = eval_briefs.FORMATS
 # What the agent that tries to prove each case wrong is told.
@@ -116,7 +127,7 @@ task, and another agent tries to prove it. What fails there is dropped, so
 prove each one yourself first. A build in `/tmp` takes about two minutes.
 Finish one task before you start the next: a usage limit can stop you at any
 time, and only finished tasks count then.
-"""
+$more"""
 SHARES = """
 Some earlier tasks stay, so the shares above do not hold this time. Of the
 {count}, write {kinds}.
@@ -132,6 +143,10 @@ ANSWERED = """
 An earlier attempt was stopped. `{folder}/` holds its answers to {count} of
 the tasks. They stand: check only the tasks that have none there, and report
 only those.
+"""
+NOTHING_LEFT = """
+No task is left there, so there is nothing to check. Run nothing, and report
+an empty list of answers.
 """
 WRITTEN = {"type": "object", "additionalProperties": False,
            "required": ["tasks"], "properties": {
@@ -154,6 +169,10 @@ DOUBTED = {"type": "object", "additionalProperties": False,
 # Where the second agent writes its answers, in its checkout, and what is
 # kept of an attempt beside its transcript.
 VERDICTS, DIGESTS, EARLIER = "verdicts", "tasks.json", "earlier"
+# What vet() leaves beside the tasks. Without any file there would be no
+# artifact, and the job that takes it would fail: one agent whose tasks were
+# all dropped would then stop the others' rewrite (APART).
+VETTED = ".vetted"
 
 
 def script():
@@ -227,13 +246,15 @@ def places(agent, task):
             for number in range(place["lines"][0], place["lines"][1] + 1)}
 
 
-def alike(agent, task, other):
-    """Whether a task is like a public one, `other`. Line numbers mean
+def alike(agent, task, other, real=False):
+    """Whether a task is like a public one, `other`. A `real` design
+    (eval_cases.py) may be another version of a public one. Line numbers mean
     something only on the same commit. The text does on any: half of either
     change's lines (with_lines), a line that a plant changes, or a brief in
     nearly the same words."""
     if agent == "design-review":
-        return eval_designs.alike(task, other)
+        return (eval_designs.alike(task, other) if real else
+                task["path"] == other["path"])
     same_place = bool(places(agent, task) & places(agent, other))
     if agent != "review":
         return same_place or difflib.SequenceMatcher(
@@ -260,22 +281,23 @@ def public_tasks(agent):
     return found
 
 
-def faults(agent, root):
+def faults(agent, root, real=False):
     """{each file or folder there: None, or (the kind of fault, more of
-    it)}, without building anything. A log may have the kind only."""
+    it)}, without building anything. A log may have the kind only. `real` as
+    in hidden.problems: its writer checks before it has a `source`."""
     found, public = {}, public_tasks(agent)
     root = Path(root).resolve()        # git runs in another folder
     folder = root / agent
     for path in sorted(folder.iterdir()) if folder.is_dir() else ():
         try:
-            found[path.name] = fault(agent, root, path, public)
+            found[path.name] = fault(agent, root, path, public, real)
         # Anything at all may be in a file that a model wrote.
         except Exception as error:  # pylint: disable=broad-except
             found[path.name] = "it cannot be read", type(error).__name__
     return found
 
 
-def fault(agent, root, path, public):
+def fault(agent, root, path, public, real=False):
     name = path.name if agent in FOLDERS else path.stem
     if path.name != folder_of(root, agent, name).name or (
             path.is_dir() != (agent in FOLDERS)):
@@ -288,12 +310,8 @@ def fault(agent, root, path, public):
         into = folder_of(alone, agent, name)
         into.parent.mkdir(parents=True)
         (shutil.copytree if path.is_dir() else shutil.copyfile)(path, into)
-        if agent == "design-review":
-            task = eval_designs.designs(into.parent)[name]
-            said = eval_designs.faults(name, task, into.parent)
-        else:
-            said = hidden.problems(agent, alone)
-            task = hidden.tasks_of(agent, alone)[name]
+        said = hidden.problems(agent, alone, real)
+        task = hidden.tasks_of(agent, alone)[name]
         if agent == "review":
             task = with_lines(task, into)
     finally:
@@ -302,9 +320,10 @@ def fault(agent, root, path, public):
         return "it does not hold together", "; ".join(said)
     if name in public:
         return "a public task has its name", ""
-    if not hidden.of_main(task["base"]):
+    if not common.of_main(task["base"]):
         return "its base is no commit of main's", ""
-    like = [other for other in public if alike(agent, task, public[other])]
+    like = [other for other in public
+            if alike(agent, task, public[other], real)]
     if like:
         return "it is like a public task", ", ".join(like)
     return None
@@ -330,17 +349,27 @@ def begun(agent, new):
     return BEGUN.format(count=count, folder=folder) if count else ""
 
 
+def wanted_of(agent, kept):
+    """How many new tasks of each kind to write when `kept` stay: that many
+    fewer, and none where no new one could be kept beside them (HOLD)."""
+    most = HOLD.get(agent, {})
+    return {kind: count - kept.get(kind, 0)
+            for kind, count in COUNTS[agent].items()
+            if kept.get(kind, 0) < most.get(kind, count)}
+
+
 def brief(arguments):
     agent, kept = arguments.agent, json.loads(arguments.kept)
-    kinds = {kind: most - kept.get(kind, 0)
-             for kind, most in COUNTS[agent].items()}
+    kinds = wanted_of(agent, kept)
     count = arguments.count or sum(kinds.values())
     shares = SHARES.format(count=count, kinds=" and ".join(
+        f"{number} {kind}" if agent in eval_briefs.MORE else
         f"{number} with the truth `{kind}`" for kind, number in
-        kinds.items())) if (kept and len(kinds) > 1 and
+        kinds.items())) if (kept and len(COUNTS[agent]) > 1 and
                             not arguments.count) else ""
     hidden.output("text", filled(BRIEF, agent, count=str(count), base=head(),
-                                 script=script()) +
+                                 script=script(),
+                                 more=eval_briefs.MORE.get(agent, "")) +
                   shares + begun(agent, arguments.new))
     hidden.output("schema", json.dumps(WRITTEN, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
@@ -354,7 +383,7 @@ def head():
 
 def check(arguments):
     """For the writer, who may see everything."""
-    found = faults(arguments.agent, arguments.new)
+    found = faults(arguments.agent, arguments.new, arguments.real)
     wrong = [f"{name}: {': '.join(filter(None, said))}"
              for name, said in found.items() if said]
     print("\n".join(wrong) or f"{len(found)} tasks hold together")
@@ -364,7 +393,7 @@ def check(arguments):
 def vet(arguments):
     agent, root = arguments.agent, Path(arguments.new)
     found = {name: said and said[0]
-             for name, said in faults(agent, root).items()}
+             for name, said in faults(agent, root, arguments.real).items()}
     for name, kind in found.items():
         if kind:
             drop(root / agent / name)
@@ -386,6 +415,7 @@ def vet(arguments):
     for kind, count in collections.Counter(
             filter(None, found.values())).items():
         hidden.summary(f"- {count} dropped: {kind}")
+    (root / VETTED).touch()
 
 
 def answered(agent, new, earlier, run):
@@ -420,7 +450,8 @@ def doubt(arguments):
         count = answered(agent, arguments.new, arguments.earlier and
                          Path(arguments.earlier), Path(arguments.run))
     hidden.output("text", checking(agent) + (
-        ANSWERED.format(folder=VERDICTS, count=count) if count else ""))
+        ANSWERED.format(folder=VERDICTS, count=count) if count else
+        "" if hidden.cases_of(agent, arguments.new) else NOTHING_LEFT))
     hidden.output("schema", json.dumps(DOUBTED, separators=(",", ":")))
     hidden.output("model", models.live(str(hidden.PUBLIC)))
 
@@ -455,38 +486,70 @@ def believed(folder, names):
             said[name][0]["verdict"] == "right" and said[name][1]]
 
 
+def secret(results):
+    """Whether a rewrite may keep an earlier task at all: not after a leak
+    (without `results`), and not when they were not written there or have
+    changed since. It notes that its tasks are secret, and nobody knows that
+    of these."""
+    return bool(results) and hidden.read(
+        hidden.TASKS / "written.json") == hidden.written(
+            os.environ["GITHUB_REPOSITORY"])
+
+
+def holding(agent):
+    """The hidden tasks that still hold."""
+    return {name if agent in FOLDERS else Path(name).stem
+            for name, said in faults(agent, hidden.TASKS).items() if not said}
+
+
 def stays(agent, results):
     """The names of the hidden tasks that stay in a rewrite: at most
     MOST_STAY that caught a bad change and still hold. Those that caught the
-    most go first, then those that showed it most clearly. None does when
-    they were not written there or have changed since: a rewrite notes that
-    its tasks are secret, and nobody knows that of these."""
-    if not results or hidden.read(
-            hidden.TASKS / "written.json") != hidden.written(
-                os.environ["GITHUB_REPOSITORY"]):
+    most go first, then those that showed it most clearly."""
+    if not secret(results):
         return []
     caught = hidden.catches(results, agent, hidden.cases_of(agent))
-    wrong = {Path(name).stem if agent != "review" else name
-             for name, said in (faults(agent, hidden.TASKS).items()
-                                if caught else ()) if said}
-    return sorted(set(caught) - wrong, reverse=True, key=lambda name: (
-        len(caught[name]), max(caught[name]), name))[:MOST_STAY]
+    return sorted(set(caught) & holding(agent) if caught else (),
+                  reverse=True, key=lambda name: (
+                      len(caught[name]), max(caught[name]), name))[
+                          :STAY.get(agent, MOST_STAY)]
 
 
-def set_aside(agent, results, into):
+def set_aside(agent, names, into):
     """Copies the tasks that stay to `into`, and returns them as compared()
     does. The others are not read: a damaged one goes like any other."""
-    (into / agent).mkdir(parents=True)
-    for name in stays(agent, results):
-        path = folder_of(hidden.TASKS, agent, name)
-        (shutil.copytree if path.is_dir() else shutil.copyfile)(
-            path, folder_of(into, agent, name))
+    (into / agent).mkdir(parents=True, exist_ok=True)
+    for name in names:
+        path, kept = (folder_of(root, agent, name)
+                      for root in (hidden.TASKS, into))
+        if not kept.exists():
+            (shutil.copytree if path.is_dir() else shutil.copyfile)(path, kept)
     return compared(agent, into)
 
 
+def kind_of(task):
+    """A review is of a bug or clean, and a design flawed or sound."""
+    if "flaws" in task:
+        return "flawed" if task["flaws"] else "sound"
+    return task.get("truth", "task")
+
+
 def kinds_of(tasks):
-    """How many there are of each kind: a review is of a bug or clean."""
-    return collections.Counter(task.get("truth", "task") for task in tasks)
+    """How many there are of each kind."""
+    return collections.Counter(map(kind_of, tasks))
+
+
+def held(agent, names, tasks, earlier):
+    """The new tasks, but for those that are more than HOLD beside the
+    earlier ones that stay."""
+    counts, found = kinds_of(earlier.values()), []
+    most = HOLD.get(agent, {})
+    for name in names:
+        kind = kind_of(tasks[name])
+        if kind not in most or counts[kind] < most[kind]:
+            counts[kind] += 1
+            found.append(name)
+    return found
 
 
 def staying(arguments):
@@ -494,7 +557,7 @@ def staying(arguments):
     hidden.say_behind()
     with tempfile.TemporaryDirectory() as folder:
         counts = {agent: kinds_of(set_aside(
-            agent, arguments.results, Path(folder)).values())
+            agent, stays(agent, arguments.results), Path(folder)).values())
                   for agent in hidden.AGENTS}
     hidden.output("kept", json.dumps(counts))
     hidden.summary("Stay, since they caught a bad change: " + ", ".join(
@@ -520,12 +583,13 @@ def replace(arguments, aside):
         root = Path(arguments.written) / agent
         tasks = hidden.tasks_of(agent, root)
         names = believed(Path(arguments.answers) / agent, tasks)
-        earlier = set_aside(agent, arguments.results, aside)
+        earlier = set_aside(agent, stays(agent, arguments.results), aside)
         if earlier:
             new = compared(agent, root)
             names = [name for name in names if name not in earlier and
                      not any(alike(agent, new[name], task)
                              for task in earlier.values())]
+        names = held(agent, names, tasks, earlier)
         kept[agent] = root, names, list(earlier)
         counts = kinds_of([tasks[name] for name in names] +
                           list(earlier.values()))
@@ -538,14 +602,23 @@ def replace(arguments, aside):
             f"proven, {len(earlier)} earlier stay"] + [
                 f"{kind}: {counts.get(kind, 0)} in all, {least} needed"
                 for kind, least in wanted.items()]))
-        if not names or any(counts.get(kind, 0) < least
-                            for kind, least in wanted.items()):
+        if names and all(counts.get(kind, 0) >= least
+                         for kind, least in wanted.items()):
+            continue
+        if agent not in APART:
             few.append(agent)
+            continue
+        stay = holding(agent) if secret(arguments.results) else ()
+        kept[agent] = root, [], list(set_aside(agent, stay, aside))
+        print(f"::warning::Too few new tasks for {agent}: its {len(stay)} "
+              "earlier ones stay, and the others' are replaced.")
     if few:
         raise SystemExit(f"Too few tasks for {', '.join(few)}: "
                          "the earlier ones stay.")
     shutil.rmtree(hidden.TASKS, ignore_errors=True)
     for agent, (root, names, earlier) in kept.items():
+        if not names and not earlier:         # hidden.written
+            continue
         (hidden.TASKS / agent).mkdir(parents=True)
         for source, some in ((root, names), (aside, earlier)):
             for name in some:
@@ -565,10 +638,11 @@ def main(argv=None):
         command = commands.add_parser(name)
         if name not in ("keep", "staying"):
             command.add_argument("--agent", required=True,
-                                 choices=tuple(hidden.AGENTS if name == "brief"
-                                               else NAMES))
+                                 choices=tuple(NAMES))
         for option in wanted:
             command.add_argument(f"--{option}", required=True)
+        if name in ("check", "vet"):
+            command.add_argument("--real", action="store_true")
         if name == "brief":
             command.add_argument("--count", type=int, default=0)
             command.add_argument("--kept", default="{}")

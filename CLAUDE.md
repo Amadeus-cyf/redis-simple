@@ -1072,7 +1072,14 @@ Before committing, run the relevant build and tests.
     the commit status `hidden-check` by the owner's account, one verdict
     for each agent and no counts. "fail" counts as worse, and after 72
     hours without an answer a comment tells the owner. A pull request that
-    only switches the model has none. Raise `eval_hidden.GRADING` when an
+    only switches the model has none. The improve agent may not change the
+    design review agent's rules, so for that agent the check runs on every
+    pull request that does (`ANY_PULL`): once there are hidden designs, merge
+    none without its answer. One design read costs $13 to $20, so there are
+    at most three, read twice by main's rules, as soon as the pull request is
+    open and no draft, and once by the change's, at its LGTM. Each of their
+    flaws counts (`SIZES`). The status `error` with "no result" means that the
+    rounds are used up, not that they run. Raise `eval_hidden.GRADING` when an
     answer starts to be graded differently. The scripts that read those
     tasks come from the commit that the private repository names
     (`job.workflow_sha` in `hidden-check.yml` and `hidden-write.yml`), so a

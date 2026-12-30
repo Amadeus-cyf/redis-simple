@@ -16,9 +16,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import eval_hidden as hidden
-import eval_review
+import eval_common as common
 from eval_transcript import squeezed
+import loop_paths
+
+loop_paths.include(loop_paths.REVIEW)
+import eval_review  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 LABELS = ("candidate", "main")
@@ -61,12 +64,12 @@ def plan(arguments, rules, known, schema, put):
         folder = into / "cases" / name
         folder.mkdir(parents=True)
         put(name, folder)
-    hidden.output("matrix", json.dumps([
+    common.output("matrix", json.dumps([
         {"label": label, "task": name, "attempt": attempt,
          "base": known[name]}
         for name in names for label in labels_of(arguments)
         for attempt in range(1, arguments.attempts + 1)]))
-    hidden.output("schema", json.dumps(schema, separators=(",", ":")))
+    common.output("schema", json.dumps(schema, separators=(",", ":")))
 
 
 def commit(into, *message):
