@@ -813,6 +813,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AUTO_MERGE_PHASES: ${{ vars.AUTO_MERGE_PHASES }}
         run: python3 autoloop/engine/merge_phase.py
+      # GitHub does not tell rerun.yml that a run this job's token started
+      # has ended, so a job that no runner took is repeated here.
+      - name: Repeat the jobs that the loop's own benchmark runs lack
+        if: inputs.loop == 'review' && inputs.mode == 'live' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 autoloop/engine/review-fix/routine_fire.py repeat
       - name: Start the next run
         if: inputs.loop == 'review' && (steps.record.outputs.chain == 'true' || steps.record_2.outputs.chain == 'true') && github.ref == 'refs/heads/main'
         env:

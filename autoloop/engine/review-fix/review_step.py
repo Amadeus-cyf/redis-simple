@@ -683,7 +683,8 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
     pending (also while a job that no runner took, or that ran out of time,
-    is about to be repeated), or missing. A pull_request run that
+    is about to be repeated: with "repeat" when the loop has to do that
+    itself), or missing. A pull_request run that
     benchmark.yml skipped (on a branch that is not this repository's auto/
     one) is no verdict."""
     # The pull_request run on the head. A dispatch on the head's commit
@@ -723,8 +724,11 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                     if run["id"] == comment["run"]), None)
         if status == "incomplete" and run and (
                 repeat := ci_failures.repeat_coming(rest, repository, run)):
-            return {"status": "pending", "run": run["id"],
-                    "started": started_at(run), "detail": repeat}
+            state = {"status": "pending", "run": run["id"],
+                     "started": started_at(run), "detail": repeat}
+            if ci_failures.started_by_the_loop(run):
+                state["repeat"] = True
+            return state
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
         if from_dispatch:

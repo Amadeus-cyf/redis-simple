@@ -21,7 +21,8 @@ Project management files are checked in:
   judge the rest, so they do not count as failures of their own), reruns a
   first attempt's other failed jobs once to tell a flake (a job that ran out
   of time included, whose run ends "cancelled"), unless a failed step is one
-  a rerun cannot change, and starts
+  a rerun cannot change (GitHub never tells it that a benchmark the review
+  loop started has ended: the loop repeats that one's jobs itself), and starts
   the auto-research routine for a failure that stays or for a pull request
   the automation drives that passed its gate (`autoloop/README.md`;
   only once the owner sets the `ROUTINE_FIRE_ENABLED` variable).

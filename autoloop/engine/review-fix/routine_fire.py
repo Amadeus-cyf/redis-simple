@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Starts the cloud routine (README.md) when something it answers happens,
-for rerun.yml and routine-fire.yml.
+for rerun.yml and routine-fire.yml, and repeats what rerun.yml cannot.
 
   decide RUN_ID  rerun.yml, for a finished ci or benchmark run: reads it
                  and, when the routine should start for it, writes
@@ -73,6 +73,10 @@ for rerun.yml and routine-fire.yml.
                  follow one at a time: the merge's push runs CI on its pull
                  request, and when that run ends with nothing else to fire,
                  decide fires "conflict" for the next one.
+  repeat         automation.yml's Record job: repeats the failed jobs of a
+                 benchmark run that the loop dispatched, when rerun.yml
+                 would have (ci_failures.repeat_coming). GitHub does not
+                 tell rerun.yml that such a run ended.
   fire           posts TEXT to the routine at ROUTINE_FIRE_URL with
                  ROUTINE_FIRE_TOKEN; without them it only says so.
 
@@ -83,15 +87,15 @@ prints the token, the URL, or the session the routine starts, and a
 redirect is never followed, so the token goes nowhere else.
 
 Environment: GITHUB_REPOSITORY, GH_TOKEN (for gh), GITHUB_OUTPUT. With
-DRY_RUN=1, decide, post, and main-moved say what they would do and do it
-not: no rerun, no wait, no outputs. With ROUTINE_FIRE_SET=false (the
+DRY_RUN=1, decide, post, main-moved, and repeat say what they would do and
+do it not: no rerun, no wait, no outputs. With ROUTINE_FIRE_SET=false (the
 workflows' secrets, or their ROUTINE_FIRE_ENABLED variable, are not set, so
 fire starts nothing), they skip their waits. Until the owner sets that
 variable to true, routine-fire.yml's jobs do not run, and rerun.yml's runs
 only to rerun.
 
-Usage: routine_fire.py decide RUN_ID | routine_fire.py post |
-routine_fire.py main-moved SHA | routine_fire.py fire
+Usage: routine_fire.py decide RUN_ID | routine_fire.py main-moved SHA |
+routine_fire.py post | routine_fire.py repeat | routine_fire.py fire
 """
 
 import datetime
@@ -677,6 +681,51 @@ def rerun(repository, run_id, runner=subprocess.run):
             f"{int(run_id)}/rerun-failed-jobs", "--silent"], check=True)
 
 
+def unrepeated(rest, repository, now):
+    """The benchmark runs whose failed jobs the loop has to repeat, as (pull
+    request, run id, why): each open pull request's run that next_step.py
+    waits for, the one its benchmark comment names, also when a later run
+    ended without a comment. After STALE_HOURS next_step.py no longer waits,
+    and has a new run started."""
+    base = f"repos/{repository}"
+    runs = rest.get(f"{base}/actions/workflows/benchmark.yml/runs"
+                    "?event=workflow_dispatch&per_page=20")["workflow_runs"]
+    title = re.compile(review_step.DISPATCH_TITLE.format(r"(\d{1,10})"))
+    failed, running = [], set()
+    for run in runs:
+        name = title.fullmatch(run.get("display_title") or "")
+        if not name:
+            continue
+        number = int(name[1])
+        if run["status"] in review_step.RUNNING:
+            # A dispatch from any branch is in the pull request's
+            # concurrency group, where a repeat would cancel it.
+            running.add(number)
+        elif run["conclusion"] != "success":
+            failed.append(number)
+    found = []
+    for number in dict.fromkeys(failed):
+        if number in running:
+            continue
+        try:
+            pull = rest.get(f"{base}/pulls/{number}")
+            if pull["state"] != "open":
+                continue
+            head = pull["head"]["sha"]
+            state = review_step.benchmark_state(
+                rest, repository, number, head,
+                rest.get_all(f"{base}/actions/runs?head_sha={head}",
+                             key="workflow_runs"),
+                runs, rest.get_all(f"{base}/issues/{number}/comments"))
+        except RestError as error:
+            print(f"::warning::#{number}: {error}")
+            continue
+        if state.get("repeat") and review_step.hours_since(
+                state["started"], now) <= review_step.STALE_HOURS:
+            found.append((number, state["run"], state["detail"]))
+    return found
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """urllib would send the Authorization header on to where a redirect
     points; this makes a redirect an HTTPError instead."""
@@ -755,7 +804,7 @@ def main(argv=None, environ=None, rest=None, runner=subprocess.run,
     if argv == ["fire"]:
         return fire(environ.get("TEXT", ""), environ.get("ROUTINE_FIRE_URL"),
                     environ.get("ROUTINE_FIRE_TOKEN"), opener, sleep)
-    if argv != ["post"] and not (len(argv) == 2 and (
+    if argv not in (["post"], ["repeat"]) and not (len(argv) == 2 and (
             (argv[0] == "decide" and argv[1].isdigit()) or
             (argv[0] == "main-moved" and SHA.fullmatch(argv[1])))):
         print(" ".join(__doc__.strip().splitlines()[-2:]), file=sys.stderr)
@@ -772,8 +821,24 @@ def main(argv=None, environ=None, rest=None, runner=subprocess.run,
             print(f"Skipped a {seconds} s wait: the routine's secrets are "
                   "not set")
     what = {"post": "the event", "decide": f"run {argv[-1]}",
-            "main-moved": f"main at {argv[-1][:7]}"}[argv[0]]
+            "main-moved": f"main at {argv[-1][:7]}",
+            "repeat": "the loop's own benchmark runs"}[argv[0]]
     try:
+        if argv == ["repeat"]:
+            status = 0
+            for number, run, why in unrepeated(rest or Rest(), repository,
+                                               ci_failures.utc_now()):
+                print(f"#{number}: benchmark run {run}: {why}")
+                if dry:
+                    continue
+                try:
+                    rerun(repository, run, runner)
+                except subprocess.CalledProcessError as error:
+                    # The other pull requests' runs do not wait for it.
+                    print(f"::error::#{number}: could not repeat benchmark "
+                          f"run {run}: {error}")
+                    status = 1
+            return status
         if argv == ["post"]:
             with open(environ.get("GITHUB_EVENT_PATH") or "") as file:
                 event = json.load(file)
