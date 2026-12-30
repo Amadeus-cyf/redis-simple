@@ -103,6 +103,8 @@ configuration. The [queue previews](README.md#scripts) are read-only.
   stays on, and a held PR held, when the PR needs a merge while main's CI
   fix is due, which comes first, and when a push to main leaves the step
   to the run it dispatches.
+- On a PR held because its benchmark was no better after one more run (the fix
+  agent had found no slowdown in the change), the label starts another run.
 - The label also stays on after a refused push. The next run with it goes on
   with the same release, so a second refusal counts as a failed attempt.
 - Three consecutive failures or stalls can raise an `auto-research-alert`

@@ -1269,6 +1269,88 @@ class NextStepTest(unittest.TestCase):
         # Finding out why is an agent's work, not another run.
         self.assertNotIn("dispatch", decision)
 
+    # The fix agent's word that the change has no slowdown.
+    NO_SLOWDOWN = (review_step.NO_SLOWDOWN +
+                   "5505e7a: Linux x86_64, p99 of pipeline 16 / SET\n\n"
+                   "One of the five rounds stalled.")
+
+    def assert_measured_again(self, decision, verdict):
+        self.assertEqual(
+            (decision["action"], decision.get("dispatch"),
+             decision.get("no_slowdown")), ("fix", "benchmark", True))
+        self.assertIn(f"the benchmark verdict is {verdict}",
+                      decision["reason"])
+        self.assertIn("found no slowdown in the change: dispatch a full run",
+                      decision["reason"])
+
+    def test_no_slowdown_in_the_change_is_measured_again(self):
+        # #298, 2026-12-30: one stalled round made a "regression", the fix
+        # agent could only say so, and the same fix came back three times.
+        self.build_code()
+        self.verdict["status"] = "regression"
+        self.assertNotIn("dispatch", self.decide())
+        self.comment(self.NO_SLOWDOWN)
+        self.assert_measured_again(self.decide(), "regression")
+        # It says nothing of another verdict.
+        self.verdict["status"] = "pass"
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.verdict["status"] = "incomplete"
+        self.assertNotIn("no_slowdown", self.decide())
+
+    def test_no_slowdown_after_an_unclear_dispatched_run(self):
+        self.build_code()
+        self.verdict.update(status="unclear", unclear=[
+            {"platform": "Linux x86_64", "tool": "throughput",
+             "label": "pipeline 16 / SET"}])
+        self.comment(self.NO_SLOWDOWN)
+        # The first time a full run measures it again anyway.
+        decision = self.decide()
+        self.assertEqual(decision["dispatch"], "benchmark")
+        self.assertNotIn("no_slowdown", decision)
+        self.dispatched().insert(0, self.dispatched_run(5))
+        self.assert_measured_again(self.decide(), "unclear (Linux x86_64")
+
+    def test_no_slowdown_counts_for_its_head_and_from_the_agent_only(self):
+        self.build_code()
+        self.verdict["status"] = "regression"
+        comments = self.responses[f"{BASE}/issues/123/comments"]
+        for body, login, association in (
+                # An earlier head, and no head.
+                (self.NO_SLOWDOWN.replace("5505e7a", ROUND_2[:7]),
+                 "claude[bot]", "NONE"),
+                (review_step.NO_SLOWDOWN + "the change", "claude[bot]",
+                 "NONE"),
+                # Quoted in another comment of the agent's.
+                ("🛠️ **Implementation agent** · benchmark\n\n> " +
+                 self.NO_SLOWDOWN, "claude[bot]", "NONE"),
+                # A stranger's, and another bot's.
+                (self.NO_SLOWDOWN, "somebody", "NONE"),
+                (self.NO_SLOWDOWN, "github-actions[bot]", "NONE")):
+            comments.append({"id": 999, "body": body,
+                             "user": {"login": login},
+                             "author_association": association,
+                             "created_at": "2026-12-01T21:00:00Z"})
+            self.assertNotIn("dispatch", self.decide(), (body, login))
+            comments.pop()
+        comments.append({"id": 999, "body": self.NO_SLOWDOWN,
+                         "user": {"login": "claude[bot]"},
+                         "author_association": "NONE",
+                         "created_at": "2026-12-01T21:00:00Z"})
+        self.assert_measured_again(self.decide(), "regression")
+
+    def test_no_slowdown_answers_no_review(self):
+        self.build_code()
+        self.verdict["status"] = "regression"
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.comment(self.NO_SLOWDOWN, time="2026-12-01T22:00:00Z")
+        self.assert_measured_again(self.decide(), "regression")
+        # The new run passed: the round is still to be answered.
+        self.verdict["status"] = "pass"
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("review round 1 is not answered", decision["reason"])
+
     def test_pass_and_no_gain_hold_only_for_the_targets_they_judged(self):
         # Editing the body's Benchmark-Targets line starts no run, so the
         # head's "pass" may have judged other targets than the body names.
@@ -1938,6 +2020,38 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertNotIn("merges_left", decision)
         self.assertIn("also: the owner commented", decision["reason"])
+
+    # Who may not speak as an agent, and the agents' own account.
+    STRANGERS = (("somebody", "NONE"), ("somebody", "CONTRIBUTOR"),
+                 ("github-actions[bot]", "CONTRIBUTOR"))
+
+    def said_by(self, body, login, association, time):
+        self.comment(body, time=time)
+        self.responses[f"{BASE}/issues/123/comments"][-1].update(
+            user={"login": login}, author_association=association)
+
+    def test_a_stranger_cannot_leave_a_merge_to_the_owner(self):
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        body = review_step.MERGE_LEFT[0] + " origin/main: both rewrote it"
+        for login, association in self.STRANGERS:
+            self.said_by(body, login, association, "2026-12-01T22:00:00Z")
+            decision = self.decide()
+            self.assertEqual(decision["action"], "fix", login)
+            self.assertNotIn("merges_left", decision)
+        self.said_by(body, "claude[bot]", "NONE", "2026-12-01T22:00:00Z")
+        self.assertEqual(self.decide()["merges_left"], [123])
+
+    def test_a_stranger_cannot_spend_an_earlier_pass(self):
+        self.no_gain()
+        self.earlier_run(500)
+        for start in review_step.LOST_GAIN:
+            for login, association in self.STRANGERS:
+                self.said_by(start + "1234567 (Unroll the loop)", login,
+                             association, "2026-12-01T13:00:00Z")
+                self.assertEqual(self.decide()["action"], "fix", login)
+        self.said_by(review_step.LOST_GAIN[0] + "1234567 (Unroll the loop)",
+                     "claude[bot]", "NONE", "2026-12-01T13:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
 
     def test_a_merge_left_to_the_owner_answers_nothing(self):
         # The agent's word that it cannot merge is not an answer: once the

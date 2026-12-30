@@ -379,6 +379,10 @@ class Coordinator(unittest.TestCase):
         for start in review_step.MERGE_LEFT:
             self.assertIn(f"`{start}`", prompt)
 
+    def test_the_fix_agent_knows_how_its_no_slowdown_comment_starts(self):
+        rules = (Path(c.ROOT) / ".claude/agents/auto-fix.md").read_text()
+        self.assertIn(f"`{review_step.NO_SLOWDOWN}<head sha7>", rules)
+
     def test_briefs_keep_the_routine_prompts_hard_rules(self):
         # CLAUDE.md keeps the brief's hard rules in step with the routine
         # prompt's while both exist; each names every rule below.

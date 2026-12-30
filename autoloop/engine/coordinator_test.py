@@ -356,6 +356,41 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(make_plan(step, head="e" * 40, log=twice)["dispatch"],
                          179)
 
+    AGAIN = {"action": "fix", "pr": 179, "dispatch": "benchmark",
+             "no_slowdown": True, "reason": "the benchmark verdict is "
+             "regression, and the fix agent found no slowdown in the change"}
+
+    def test_a_head_without_a_slowdown_is_measured_once_more(self):
+        first = dict(self.AGAIN)
+        del first["no_slowdown"]
+        head = "d" * 40
+        earlier = MONDAY_1500 - datetime.timedelta(hours=3)
+        # Neither the runs that came before nor the agents' tries count.
+        log = [record(earlier, key=make_plan(first, head=head)["key"],
+                      pr=179, head=head, outcome="dispatched")] * 2 + [
+               record(earlier, key=coordinator.step_key("fix", 179, head),
+                      pr=179, head=head, agent="auto-fix",
+                      outcome="no-progress")] * 3
+        again = make_plan(self.AGAIN, head=head, log=log)
+        self.assertEqual((again["dispatch"], again["agent"]), (179, None))
+        # Still no better: the owner's, who is told, and the others go on.
+        log += [record(earlier, key=again["key"], pr=179, head=head,
+                       outcome="dispatched")]
+        held = make_plan(self.AGAIN, head=head, log=log)
+        self.assertNotIn("dispatch", held)
+        self.assertTrue(held["needs_owner"])
+        self.assertIn("no better after one more full benchmark run",
+                      held["why"])
+        self.assertTrue(coordinator.first_notice(held, log))
+        log += [coordinator.log_line(held, "none", run={"run": 1}, report={},
+                                     after=None)]
+        self.assertEqual(coordinator.held_prs(log), [f"179@{head[:12]}"])
+        # The owner's label starts another run, and a new head has its own.
+        self.assertEqual(make_plan(self.AGAIN, head=head, log=log,
+                                   retry=179)["dispatch"], 179)
+        self.assertEqual(make_plan(self.AGAIN, head="e" * 40, log=log)[
+            "dispatch"], 179)
+
     def test_a_failed_smoke_run_does_not_hold_the_days_agents(self):
         earlier = MONDAY_1500 - datetime.timedelta(hours=3)
         log = [record(earlier, kind="smoke", agent="smoke",
@@ -2563,6 +2598,27 @@ class CommandsTest(unittest.TestCase):
                                       {"AUTO_RESEARCH_MODE": "dry-run"}):
             self.decide(step)
         self.assertIn("dispatch_pr=\n", self.outputs())
+
+    def test_an_agent_that_leaves_a_benchmark_run_moved_its_step_on(self):
+        # Its head is the same, so the step's key was the same too, and
+        # #298's fix agent, which had found no slowdown, "made no progress"
+        # three times: no agent started for the rest of the day.
+        fix = {"action": "fix", "pr": 175, "reason": "the benchmark verdict "
+               "is regression: find out why"}
+        again = dict(fix, dispatch="benchmark", no_slowdown=True)
+        plan_, _ = self.decide(fix)
+        self.assertEqual(plan_["agent"], "auto-fix")
+        line, _ = self.record(plan_, again, AGENT_RESULT="success", REPORT="")
+        self.assertEqual(line["outcome"], "success")
+        # The next run starts at once, and it starts the benchmark.
+        self.assertIn("chain=true\n", self.outputs())
+        self.write("state/runs.jsonl", json.dumps(line) + "\n")
+        plan_, _ = self.decide(again)
+        self.assertEqual(plan_["dispatch"], 175)
+        # Without the comment the same step is still due.
+        plan_, _ = self.decide(fix)
+        line, _ = self.record(plan_, fix, AGENT_RESULT="success", REPORT="")
+        self.assertEqual(line["outcome"], "no-progress")
 
     def test_benchmark_behind_a_paused_review_keeps_scheduled_turn(self):
         reset = SUNDAY_0107 + datetime.timedelta(hours=4)

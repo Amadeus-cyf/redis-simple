@@ -225,8 +225,8 @@ Do what `reason` says, on the same pull request, then mark it ready when
   `unclear` that a full run dispatched for the head gave too (`reason` says
   "find out why") is likely a slowdown near the tolerance: compare the
   rows' per-round values, and measure what you can where it is steady
-  (instruction counts with callgrind), then fix the slowdown, or say in a
-  reply why the rows are noise and leave the verdict to the owner. The full
+  (instruction counts with callgrind), then fix the slowdown, or show that
+  the change has none ("No slowdown in the change" below). The full
   run is dispatched from `main` with the pull request's number
   alone (the run's name, "Benchmark pull request #<n>", is how the next run
   knows to wait for it; a dispatch from any other ref is not counted):
@@ -261,6 +261,17 @@ Do what `reason` says, on the same pull request, then mark it ready when
   - Otherwise check the measurement (base, head, a workload that reaches the
     change), the platform (compare callgrind on both builds), and the change
     itself. Fix what can be fixed, at most two rounds per pull request.
+  - No slowdown in the change: show it, and do not only call the row noise.
+    Read its value in every round (the run's `runs-*` artifacts), and measure
+    its workload on both builds, base and head alternating: neither the work
+    (instructions) nor the metric that failed may be worse by more than the
+    row's tolerance. Then push nothing and post one comment whose first line
+    is `🛠️ **Implementation agent** · no slowdown in <head sha7>: <the
+    rows>`, then what made the number, what you measured, and what you could
+    not rule out. The loop then measures this head once more by itself, and a
+    verdict that is no better goes to the owner. The comment answers nothing
+    else: a review's points and the owner's comments get their own replies.
+    When you could not measure it, say so in your report instead.
   - Proved not to pay off: close it (`PATCH pulls/<n> -f state=closed`) with
     a comment starting `🛠️ **Implementation agent** · closing:` and the
     numbers per platform and what you found.
@@ -276,7 +287,8 @@ Do what `reason` says, on the same pull request, then mark it ready when
   `next_step.py` reads it, and the next `no-gain` closes the pull request.
   Keep `## Benchmark CI verdict` current: per platform, the targets' change
   against the noise band, any regression, and "go ahead",
-  "investigating: <what>", or "no gain".
+  "investigating: <what>", or "no gain". When a head was measured again,
+  name both runs and both verdicts.
 - A review round or the owner's comments: weigh every point on its merits;
   fix what is right, decline with reasons what is wrong, out of scope, or
   against `CLAUDE.md` or the numbers. Answer a whole round in one update.

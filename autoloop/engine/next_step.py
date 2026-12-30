@@ -214,6 +214,13 @@ it names is a benchmark run of this pull request: the pull_request run on
 its head, or one dispatched from main for it. A dispatch from another ref
 measures and judges with that ref's scripts.
 
+A "regression", or an "unclear" that a full run dispatched for the head gave
+too, is the fix agent's to explain. When it finds no slowdown in the change,
+it says so in a comment that names the head (NO_SLOWDOWN) and pushes nothing;
+the step is then a full run that measures the head again (measured_again).
+The coordinator starts one for a head (AGAIN_LIMIT), and a verdict that is no
+better after it goes to the owner.
+
 An upgrade is named once per release: a pull request closed without merging
 that names the dependency and its latest release (the fix agent
 closes one whose regression it cannot fix, or on a "no-gain" when it claims

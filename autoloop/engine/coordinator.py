@@ -148,6 +148,9 @@ STEP_ATTEMPTS = 3
 # goes to the owner: one that is incomplete or unclear again would
 # otherwise be dispatched again after every run.
 DISPATCH_LIMIT = 2
+# And once the fix agent found no slowdown in the change
+# (review_step.measured_again): a new run that is no better is the owner's.
+AGAIN_LIMIT = 1
 LOG_DAYS = 90
 LEDGER_LINES = 20
 LEDGER_LINE_LENGTH = 500
@@ -708,9 +711,15 @@ def step_key(action, pr, head, round_number=None):
 
 def plan_key(decision, head):
     """The key of the step a run takes. The two tracks of an improvement are
-    two steps on the same commit of main."""
+    two steps on the same commit of main. A full benchmark run is a step of
+    its own, not the agent's on that head: an agent that leaves one to start
+    moved its step on, and its tries are not the run's. So is the run after
+    the fix agent found no slowdown, which a head gets once (AGAIN_LIMIT)."""
     action = " ".join(filter(None, (decision.get("action") or "none",
                                     decision.get("track"))))
+    if decision.get("dispatch") == "benchmark":
+        action = ("measure-again" if decision.get("no_slowdown") else
+                  "benchmark")
     return step_key(action, decision.get("pr"), head, decision.get("round"))
 
 
@@ -976,6 +985,11 @@ def plan(decision, *, kind, mode, log, now, main_sha, head=None,
         runs = sum(record.get("key") == result["key"] and
                    record.get("outcome") == "dispatched"
                    for record in history)
+        if decision.get("no_slowdown") and runs >= AGAIN_LIMIT:
+            return hold("the fix agent found no slowdown in the change, but "
+                        "the verdict on this head is no better after one more "
+                        "full benchmark run, so it goes to the owner",
+                        needs_owner=True)
         if runs >= DISPATCH_LIMIT:
             return hold(f"{runs} full benchmark runs for this head left its "
                         "verdict inconclusive, so it goes to the owner",
@@ -2927,9 +2941,7 @@ def command_record(arguments):
                 except (RestError, KeyError):
                     head = None
             if not decision.get("pr") or head:
-                after_key = step_key(decision.get("action") or "none",
-                                     decision.get("pr"), head or plan_["main"],
-                                     decision.get("round"))
+                after_key = plan_key(decision, head or plan_["main"])
         if plan_["action"] in ("implement", "upgrade") and not arguments.decision:
             opened = opened_key(Rest(), plan_)
             after_key = opened

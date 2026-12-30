@@ -86,6 +86,16 @@ OPT_IN_LABEL = "auto-loop"
 FIX_CI_PREFIX = "auto/fix-ci-"
 FIX_FLAKE_PREFIX = "auto/fix-flake-"
 CI_FIX_POST = "🛠️ **Implementation agent** · CI fix:"
+# The account the agents post from in GitHub Actions: claude-code-action
+# posts as the Claude GitHub App. Its tagged posts are the agents'; any other
+# bot's post, and an untagged one of its, is a bot's.
+AGENT_BOT = "claude[bot]"
+# Who may speak for the owner on this public repository: GitHub's
+# author_association of the post. Anyone else's post, tagged or not, is a
+# stranger's: neither the owner's nor an agent's, so it cannot start a
+# step, answer a review, or forge one. A post without the field (recorded
+# test data; GitHub's API always sends it) is read as before.
+TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # benchmark.yml's Report job ends with this step, which fails on a verdict
 # against the change. Runs from before 2026-12-04, and reruns of them, carry
 # its old name, which failed on incomplete too.
@@ -286,10 +296,24 @@ def run_facts(run):
             "pending": run.get("status") != "completed"}
 
 
+def agents_post(comment, starts):
+    """Whether a comment starts so and comes from an agent (AGENT_BOT) or
+    the owner's side, whose sessions post as the agents do. Anyone can copy
+    an agent's first line, so a stranger's, or another bot's, says
+    nothing."""
+    if not (comment.get("body") or "").lstrip().startswith(starts):
+        return False
+    login = (comment.get("user") or {}).get("login") or ""
+    if login.endswith("[bot]"):
+        return login == AGENT_BOT
+    association = comment.get("author_association")
+    return association is None or association in TRUSTED
+
+
 def fix_posts(comments):
     """When the fix agent posted CI_FIX_POST."""
     return sorted(c["created_at"] for c in comments
-                  if (c.get("body") or "").lstrip().startswith(CI_FIX_POST))
+                  if agents_post(c, CI_FIX_POST))
 
 
 class Scan:

@@ -559,7 +559,7 @@ def merge_scan(rest, repository, sleep):
                 unknown.append(f"#{number}")
             continue
         comments = rest.get_all(f"{base}/issues/{number}/comments")
-        if any((c.get("body") or "").startswith(review_step.MERGE_LEFT)
+        if any(ci_failures.agents_post(c, review_step.MERGE_LEFT)
                for c in comments) and review_step.needs_merge(
                    review_step.pr_state(rest, repository, number,
                                       review_step.ROOT, sleep)) != "agent":
