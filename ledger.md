@@ -851,3 +851,7 @@
 - 2026-12-30 · #298 · the row counted as a regression only because the ranges miss each other by 0.007 ms · main's highest round 0.821 ms, the head's lowest 0.828 ms; second measurement +4.3%
 - 2026-12-30 · #298 · the stall is not the server and redis-benchmark sharing a physical core; cause still unknown · pinned to one core: 30% less throughput, 40% more server CPU, highest p99 1.063 ms in 72 runs
 - 2026-12-30 · #298 · no p99 difference of pipelined SET on AMD EPYC 7763 · unpinned median 0.743 ms on main and 0.747 ms on the head, 20 runs each; pinned to one core +9.6% on average in 20 runs each (p 0.045), gone in 16 more each (0.88 ms both)
+- 2026-12-31 · #298 · LGTM at fffc8dd in round 2 of 7: all six points of round 1 verified, nothing new · 16 of 16 planted mistakes caught, 8 random seeds clean under ASan and UBSan
+- 2026-12-31 · #298 · phase 2 of pub/sub meets its Speed, measured again · 260 instructions a delivery (380), 962 to 1,025 a new name (1,350), 132 to drop one (215), 82.0 to 97.1 bytes a name (110)
+- 2026-12-31 · #298 · p99 of pipelined SET on Linux x86_64 failed one run and passed a later full run of the same commit · +39.8% in run 52695480781, +8.9% in run 52742265596, tolerance 25%
+- 2026-12-31 · #298 · a red Report check of an older benchmark run stays on the commit after a later pass, so merge_phase.py on main does not merge until #311 is in · run 52695480781
