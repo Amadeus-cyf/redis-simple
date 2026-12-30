@@ -925,3 +925,6 @@
 - 2026-12-31 · #312 · mistakes in the judge's new rule that no test catches: the sign in shows_slowdown, --doubts with --platforms linux, missing latency distributions · 29 of 35 caught, 3 of the other 6 change verdicts · should-fix
 - 2026-12-31 · #312 · the Measure again jobs have not run on macOS yet · runs 52806135867 and 52806140971 still going at 19:14 UTC · should-fix
 - 2026-12-31 · #312 · replays of the five recorded no-change runs on Linux with three other machines · 8 of 8 doubtful draws pass, 126 of 126 planted slowdowns of 1.25 to 2 times the tolerance are regressions · evidence
+- 2026-12-31 · #310 · LGTM at ae5789f: the loop repeats the failed jobs of the benchmark run that the comment names · 4 of 4 round 1 points verified, 13 of 13 deliberate mistakes caught, 46 test files pass on a merge with main
+- 2026-12-31 · #310 · README row says a new full run starts 12 hours after the last attempt, but it starts at once after the fourth attempt · nit
+- 2026-12-31 · #310 · benchmark_state ignores a person's benchmark dispatched from another branch, so the loop's new full run can cancel it (on main too) · nit
