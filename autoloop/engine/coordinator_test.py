@@ -1096,11 +1096,15 @@ class ModelTest(unittest.TestCase):
                                name)) as file:
             return file.read()
 
-    def users(self):
-        """Every workflow that runs the action."""
+    def using(self, *used):
+        """Every workflow that uses one of these actions or workflows."""
         return {name for name in os.listdir(os.path.join(
             coordinator.ROOT, ".github", "workflows"))
-                if "uses: anthropics/claude-code-action@" in self.read(name)}
+                if any(f"uses: {one}" in self.read(name) for one in used)}
+
+    def users(self):
+        """Every workflow that runs the action."""
+        return self.using("anthropics/claude-code-action@")
 
     def test_every_job_runs_the_model_of_one_file(self):
         # models.json alone names it, so that a branch can change it and
@@ -1143,8 +1147,14 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(len(set.union(*pins.values())), 1, pins)
 
     def test_only_the_owner_changes_a_workflow_that_runs_it(self):
+        # One that calls it counts too: it plans the runs and hands on the
+        # model's token.
+        users = self.users()
+        callers = self.using(*(f"./.github/workflows/{name}"
+                               for name in users))
+        self.assertLessEqual({"change-eval.yml", "rubric-eval.yml"}, callers)
         self.assertEqual({f".github/workflows/{name}" for name in
-                          self.users()} - set(coordinator.PROTECTED), set())
+                          users | callers} - set(coordinator.PROTECTED), set())
 
     def test_the_commit_credit_names_it(self):
         name = coordinator.models.title(coordinator.models.live())

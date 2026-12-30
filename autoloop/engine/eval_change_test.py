@@ -824,9 +824,19 @@ class WorkflowTest(unittest.TestCase):
                 not line.strip().startswith("#")]
 
     def test_the_scorer_reads_the_rubric_each_run_had(self):
-        for needed in ('cp "${rubric}" inputs/rubrics/main.md',
-                       'git show "${candidate}:${rubric}" > '
-                       'inputs/rubrics/candidate.md'):
+        # The candidate is the rubric that the run was asked to score, and
+        # `baseline` puts main's beside it.
+        for needed in ("REF: ${{ inputs.definition_ref }}\n",
+                       "BASELINE: ${{ inputs.baseline }}\n",
+                       'cp "${rubric}" inputs/rubrics/main.md\n',
+                       'git fetch --quiet origin "${REF}"\n'
+                       '          candidate="$(git rev-parse FETCH_HEAD)"\n'
+                       '          git show "${candidate}:${rubric}" > '
+                       'inputs/rubrics/candidate.md\n',
+                       "          labels=candidate\n",
+                       'if [[ "${BASELINE}" == true ]]; then\n'
+                       '            labels="candidate main"\n'
+                       "            arguments+=(--baseline)\n"):
             self.assertIn(needed, self.rubric_jobs["plan"])
         self.assertIn('--rubrics "${RUNNER_TEMP}/inputs/rubrics"',
                       self.jobs["score"])

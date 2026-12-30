@@ -969,30 +969,34 @@ Before committing, run the relevant build and tests.
   worker's `judge` job, which may only start workflows) for each new
   version of those files on an open pull request the loop drives: at most
   two a day and three per pull request, never while Claude waits, and never
-  when the variable `CHANGE_JUDGE` is `off`. Its `publish` job, which holds
-  no model token and checks out nothing, keeps one comment with the
-  scorecard on the pull request. Its flags give the fix agent a step
-  (`review_step.open_flags`): it checks each one, and fixes it or says why
-  it is wrong in a comment that names the graded head. No gate reads them.
-  They give no step once the pull request had every review it gets, or on a
-  draft that is not the fix agent's to mark ready. The review agent judges
-  without them: `auto-review.md` says not to act on the scorecard or the
-  fix agent's answer. A review that runs when they come is still posted
-  (`review_step.without_flags`).
+  when the variable `CHANGE_JUDGE` is `off`. `change-eval.yml` only plans
+  the runs. `change-judge.yml`, which it and `rubric-eval.yml` (below) call,
+  does the rest in three jobs: `judge` runs the model, `score` checks its
+  answers, and `publish`, which holds no model token and checks out nothing,
+  keeps one comment with the scorecard on the pull request. The flags give
+  the fix agent a step (`review_step.open_flags`): it checks each one, and
+  fixes it or says why it is wrong in a comment that names the graded head.
+  No gate reads them. They give no step once the pull request had every
+  review it gets, or on a draft that is not the fix agent's to mark ready.
+  The review agent judges without them: `auto-review.md` says not to act on
+  the scorecard or the fix agent's answer. A review that runs when they come
+  is still posted (`review_step.without_flags`).
   Both definitions say the same of the evaluations' comments: keep that
   line in both, with every comment marker a `publish` job writes.
-  The job that holds the model's token only reads, and only its
-  checkout (`--restricted`, and no allow rule, which would cover every
-  path on the runner). That checkout is the change's base, and the
-  rubric, tasks, and scorer are `main`'s. No judge grades its own rules:
-  a change to the rubric or its tasks (`eval_change.OWN`) is not shown to
-  it. Score a change to the rubric on the changes with known answers
-  (`autoloop/redis/eval/change-tasks/`) before merging it: the review loop
-  does on some of them (`rule_evals.py`), and scripts compare. Add one
-  only through a pull request the owner merges, with the evidence for
-  its answer, and never edit one, or its allowed flags, so that a run
-  passes. Keep the rubric's sections and `eval_change.DIMENSIONS` in
-  step.
+  `change-judge.yml`'s `judge`, the job that holds the model's token,
+  only reads, and only its checkout (`--restricted`, and no allow rule,
+  which would cover every path on the runner). That checkout is the
+  change's base, and the rubric, tasks, and scorer are `main`'s. No judge
+  grades its own rules: a change to the rubric or its tasks
+  (`eval_change.OWN`) is not shown to it. Score a change to the rubric
+  before merging it, with `rubric-eval.yml` (`eval_rubric.py`): it grades
+  the changes with known answers (`autoloop/redis/eval/change-tasks/`) by
+  the changed rubric, and with `baseline` by `main`'s too. The review loop
+  starts it on some of them (`rule_evals.py`), and scripts compare. Add a
+  known change only through a pull request the owner merges, with the
+  evidence for its answer, and never edit one, or its allowed flags, so
+  that a run passes. Keep the rubric's sections and
+  `eval_change.DIMENSIONS` in step.
 - Once a week the self-improve loop (`self-improve.yml`) improves the
   automation's agents; research is for the server. The improve agent gets two
   turns (`improve_step.TRACKS`), side by side in one run: `fixes` for what
