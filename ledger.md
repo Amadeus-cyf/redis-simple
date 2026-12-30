@@ -930,3 +930,8 @@
 - 2026-12-31 · #310 · benchmark_state ignores a person's benchmark dispatched from another branch, so the loop's new full run can cancel it (on main too) · nit
 - 2026-12-31 · #311 · review round 1 answered: main merged, whose #307 said the opposite in four places without a conflict; jobs of a replaced benchmark run no longer hold a phase's merge, except one that failed at a step or ran out of time · 2 should-fix and 1 nit fixed, 1 nit (the description) left to the owner; 16 of 16 deliberate mistakes caught
 - 2026-12-31 · #311 · the "Benchmark verdict" check is listed among the jobs of whichever run's check suite it lands in, a later run's too, so a rule that leaves out an older run's jobs must not leave out that check · seen on #298: the later pass's check is listed in run 52695480781
+- 2026-12-31 · #313 · the pub/sub load program's `steady` case never checks PUBLISH's count · should-fix; one miscounted message, exit code 0
+- 2026-12-31 · #313 · `arrive` reports missing messages against a healthy Redis 8.12.2 when the timeout is short · should-fix; failed 4 of 4 with timeout=1, 4 of 4 with 2, 1 of 4 with 3, 0 of 4 with 20; with both fixes 0 of 4 with 1
+- 2026-12-31 · #313 · the integration test covers a wrong count only for `fan` · should-fix; still passes with the check removed from any of 5 other cases
+- 2026-12-31 · #313 · compare_pubsub.py's row with 50 subscribers is looser than the design's "faster with 50 clients" · should-fix; a median 10% below Redis' was judged as met
+- 2026-12-31 · #313 · parallel runs of the load program against one Redis disturb each other, as they share the channel `news` · method note; use one server per run
