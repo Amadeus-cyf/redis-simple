@@ -805,3 +805,5 @@
 - 2026-12-30 · #297 · eval_change.against can call a changed rubric worse on identical answers when its text holds a known change's word · nit, reproduced on quiet-cap-change
 - 2026-12-30 · #299 · a benchmark-only run (outcome `dispatched`) still starts no next run, so another pull request's due step waits for an event or the hourly check; shown by running `record` on such a plan: no question asked, chain=false · nit
 - 2026-12-30 · #299 · the new function `waiting` in coordinator.py shares its name with a local list in `command_decide` that holds the pull requests at their day's cap · nit
+- 2026-12-30 · #298 · CI fix e29e358: PubSubTest.ManyClientsAndChannelsLeaveNothingBehind failed on OpenBSD 8.0 in every run (not flaky), because it opened more descriptors than the default limit allows; clients lowered from 300 to 100 · 602 descriptors needed against a limit of 512, 47 failed socketpair() calls, now 202
+- 2026-12-30 · #298 · A test that opens many sockets can be checked for the BSDs and macOS on Linux with `ulimit -Sn 512` (OpenBSD's default) and `ulimit -Sn 256` (macOS's) · reproduced OpenBSD's 47 failures exactly
