@@ -866,3 +866,5 @@
 - 2026-12-31 · #306 · the body does not say that the eval_hidden_write.py change waits for the private repository's pinned commit · should-fix
 - 2026-12-31 · #306 · CLAUDE.md:879 and next_step.py:131 still state the old extra-round and closing rules for designs · should-fix
 - 2026-12-31 · #306 · answered() copies the saved file although only the report's row was proven · nit
+- 2026-12-31 · #304 · round 1 answered in 9007c70: a rule for hidden designs keyed on `source`, which a real case gets only after its writer's own check, so that writer could not pass; the caller now says `--real` · 8 of 8 points fixed, 9 of 9 undone fixes caught by a test
+- 2026-12-31 · #304 · GitHub refuses the Claude GitHub App's push of a commit that changes .github/workflows/ (no `workflows` permission); a fix that can live in a script goes there, the rest is the owner's · 1 push refused, 1 accepted without the workflow file
