@@ -771,3 +771,11 @@
 - 2026-12-30 · #291 · A write that fills the socket counts as 0 bytes toward the 4 MiB an iteration, up to 8 MiB uncounted (by reading) · nit
 - 2026-12-30 · #291 · A comment in io_thread.h names Send, which is now WakeForInbox · nit
 - 2026-12-30 · #291 · Phase 1 Speed reproduced: main thread 29.8 instructions a delivery (target 80), I/O thread about 420 (560), full socket flat at 201 · verified
+- 2026-12-30 · #295 · nits.py reads only the last LGTM, so one given again after a merge of main hides the first one's nits (seen on #151) · should-fix
+- 2026-12-30 · #295 · a nit's thread that ends in the reviewer's "left for the owner" counts as answered and reaches nobody (seen on #292) · should-fix
+- 2026-12-30 · #295 · MAX_NITS is no maximum: the first live turn gets 21 nits, 3 pull requests with 19 each give 38, and the owner's list and ledger stop at 20 · should-fix
+- 2026-12-30 · #295 · the owner's nits from an unfinished run block the same day's fuller list, because the issue title is only the date · nit
+- 2026-12-30 · #295 · 12 new rules broken one at a time: 11 caught, the check of main's CI head in nits.py is untested · nit
+- 2026-12-30 · #291 · review round 1 answered in c1cad3d: idle subscribers free their reply string, Stop also tries full sockets that got new output, a write that fills the socket is counted · a delivery takes 29.8 instructions on the main thread (target 80) and at most 421.2 on an I/O thread (target 560); SET/GET with --io-threads 4 level with main, I/O threads +1.1% instructions
+- 2026-12-30 · #291 · cause found: assigning an empty std::string keeps the old storage in libstdc++, so it frees nothing; swap with an empty string instead · capacity after assigning 5000, after swapping 15
+- 2026-12-30 · #291 · key-expiry's instruction count varies between local runs, since its expiry cycle is timed; repeat it before reading a change · -3.3%, -2.9%, +1.1% for the same two binaries
