@@ -128,9 +128,10 @@ them, it is left to the owner. A review that only re-checks merges of the
 base after an LGTM (merge_only) does not count, nor does a fix that only
 merges the base, fixes CI or the benchmark, or answers the owner's
 comment. An LGTM on the head ends the loop. A design (designs.py) gets three
-rounds at any length, and one more when its final check leaves only one or
-two must-fix points (design_events). One that never had an LGTM is closed
-when they end, not left to the owner.
+rounds at any length, and one more when its final check leaves at most two
+must-fix points (design_events). One that never had an LGTM is closed when
+they end, not left to the owner, unless the owner comments on it: the
+design agent answers, and one more final check follows (owner_goes_on).
 
 A merge comes before every other step, on any pull request: the first one
 in that order that needs a merge (merge_fix) is handled before the others'
@@ -213,6 +214,13 @@ has main's commit there, so its head is read from its report artifact
 it names is a benchmark run of this pull request: the pull_request run on
 its head, or one dispatched from main for it. A dispatch from another ref
 measures and judges with that ref's scripts.
+
+A "regression", or an "unclear" that a full run dispatched for the head gave
+too, is the fix agent's to explain. When it finds no slowdown in the change,
+it says so in a comment that names the head (NO_SLOWDOWN) and pushes nothing;
+the step is then a full run that measures the head again (measured_again).
+The coordinator starts one for a head (AGAIN_LIMIT), and a verdict that is no
+better after it goes to the owner.
 
 An upgrade is named once per release: a pull request closed without merging
 that names the dependency and its latest release (the fix agent

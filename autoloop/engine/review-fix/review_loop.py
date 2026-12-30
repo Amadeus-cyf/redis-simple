@@ -552,7 +552,8 @@ class Loop:
         return None
 
     def _posts(self, reviews):
-        """(time, who, kind, item) for every tagged or owner post."""
+        """(time, who, kind, item) for every tagged or owner post but those
+        that answer nothing, as next_step.py reads them."""
         found = []
         for review in reviews:
             who = poster(review.get("body"), review["user"]["login"],
@@ -562,6 +563,8 @@ class Loop:
         for kind, items in (("issue", self.issue_comments),
                             ("inline", self.review_comments)):
             for item in items:
+                if review_step.answers_nothing(item):
+                    continue
                 who = poster(item.get("body"), item["user"]["login"],
                              item.get("author_association"))
                 if who:
@@ -797,6 +800,8 @@ class Loop:
                 used = max(e["round"] for e in self.pr["reviews"]
                            if e["kind"] == "round")
                 return due(f"review round {used + 1}")
+            if review_step.owner_goes_on(self.pr):
+                return due("the final check")
             if ends and review_step.without_agreement(self.pr):
                 return ("waiting for the design agent to close it: its "
                         "rounds ended without agreement" + draft)

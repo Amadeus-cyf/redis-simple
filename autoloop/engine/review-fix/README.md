@@ -75,12 +75,15 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
 | 301–1,000 | 5 | 6 | 5 |
 | Above 1,000 | 7 | 8 | 7 |
 | A design, at any length | 3 | 4 | 3 |
-| A design whose final check left one or two must-fix points | 4 | 5 | 4 |
+| A design whose final check left at most two must-fix points | 4 | 5 | 4 |
 
 - Once posted, the round allowance can grow but never shrink. The extra
   review is a final check. At a cap, the owner takes over.
 - A design is closed instead when its rounds end without an LGTM. One that
   had an LGTM is the owner's, like any other PR.
+- When the owner comments on a design after its rounds ended, or while the
+  final check that ends them runs, the design agent answers and one more final
+  check follows. Each such comment gives one.
 - Merges, CI repairs, benchmark fixes, answers to owner comments and a
   final check limited to a merge resolution do not consume those rounds.
 - A review with actionable findings returns the PR to draft. The fixer
@@ -150,13 +153,17 @@ merged in the last two weeks.
 
 The [benchmark guide](../../../scripts/measure/README.md#the-verdict)
 defines verdicts and targets. Record can start a full run without an agent,
-up to twice for the same head. An unresolved dispatch goes to the owner.
+up to twice for the same head, and once more after the fix agent's comment
+`no slowdown in <head>`. An unresolved dispatch goes to the owner.
 
 | Evidence | Next step |
 | --- | --- |
 | Missing, narrowed (`none`), `incomplete`, `pass-partial` or mismatched targets | Dispatch a full run. One whose missing jobs [rerun.yml](../../../.github/workflows/rerun.yml) is about to repeat waits up to 20 minutes for that, unless the run's branch has moved on. |
+| `incomplete`, from a run that the loop started, with a job that no runner took or that may be a flake | Record repeats the failed jobs in the loop's next run, by rerun.yml's rule: up to four attempts in all, a possible flake once. A new full run starts 12 hours after the last attempt began. |
 | `unclear` | Remeasure. If a dispatched run is still unclear, investigate the rows and tolerances. |
 | `regression` | Investigate and attempt a repair, at most twice. |
+| Either of these, and the fix agent showed that the change has no slowdown | Measure the head once more. If the verdict is no better, the PR goes to the owner and the other PRs go on. |
+| `pass` from a later run, on a phase of a design whose earlier run failed | The review goes on. The earlier run's failed `Report` check stays on the commit, but does not hold [the phase's merge](../auto-research/README.md#large-features). |
 | Linux-only `no-gain` | Request a full run before acting. |
 | Full `no-gain` on the declared targets | Close with the numbers unless the earlier-head exception below applies. |
 

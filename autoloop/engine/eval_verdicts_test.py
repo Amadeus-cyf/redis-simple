@@ -54,7 +54,7 @@ class Folder(unittest.TestCase):
     def output(self, run, **arguments):
         """What a step hands on, {name: value}."""
         found = {}
-        with patch.object(eval_verdicts.hidden, "output", found.__setitem__), \
+        with patch.object(eval_verdicts.common, "output", found.__setitem__), \
                 patch.dict(os.environ, {"BUILT": "/tmp/built"}):
             run(SimpleNamespace(**arguments))
         return found

@@ -9,6 +9,9 @@
 #include <string_view>
 #include <utility>
 
+#include "server/output_buffer_limits.h"
+#include "server/subscribers.h"
+
 namespace erukv {
 class Client;
 class IoThread;
@@ -39,6 +42,9 @@ class Frame {
   [[nodiscard]] const std::shared_ptr<const std::string>& Shared() const {
     return shared_;
   }
+  // Gives up the bytes of a frame that is copied, and nothing of a shared one,
+  // for their storage to hold another frame's.
+  [[nodiscard]] std::string TakeText() && { return std::move(text_); }
 
  private:
   static uint64_t NextId() {
@@ -59,6 +65,11 @@ struct PushState {
   // More unsent output than this makes a client lag, so that a publisher can
   // wait for it.
   static constexpr size_t kLagBytes = size_t{4} * 1024 * 1024;
+  // The sizes of a subscriber's output buffer and of the chunks after it,
+  // instead of ReplyBuffer's 16 KiB each. Messages are mostly small, and a
+  // server can have many clients that only wait for them.
+  static constexpr size_t kBufferBytes = 1024;
+  static constexpr size_t kChunkBytes = size_t{4} * 1024;
 
   explicit PushState(Client* owner) : client(owner) {}
 
@@ -74,7 +85,7 @@ struct PushState {
   bool redirected{false};
   // The redirect ends once the requests of this read have run.
   bool redirect_ends{false};
-  // Its own replies passed the hard limit, so it closes without them.
+  // Its output passed the hard limit, so it closes without the rest.
   bool overflowed{false};
   IoThread* io_thread{nullptr};
   // Its own replies to the requests of this read, until they are queued. Empty
@@ -83,6 +94,10 @@ struct PushState {
   std::string replies;
   // The bytes of its own replies in the requests of this read.
   size_t reply_bytes{0};
+  // The channels it is subscribed to, which only PubSub changes.
+  ChannelSet channels;
+  // While there are any, the limits its output had before.
+  OutputBufferLimits other_limits;
 
   // Output side. The client never changes.
   Client* const client;

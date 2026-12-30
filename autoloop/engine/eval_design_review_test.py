@@ -33,14 +33,14 @@ class CasesTest(Folder):
         there = lambda commit: subprocess.run(
             ["git", "cat-file", "-e", commit], cwd=ROOT, check=False,
             capture_output=True).returncode == 0
-        with patch.object(review.hidden, "of_main", there), \
+        with patch.object(review.common, "of_main", there), \
                 patch.object(review.eval_designs, "corrections",
                              return_value=[]):
             self.assertEqual(review.problems(), [])
 
     def test_a_sound_design_that_main_corrected_is_named(self):
         asked = []
-        with patch.object(review.hidden, "of_main", lambda _: True), \
+        with patch.object(review.common, "of_main", lambda _: True), \
                 patch.object(review.eval_designs, "corrections",
                              lambda *of: asked.append(of) or ["c" * 40]):
             found = review.problems()
@@ -153,7 +153,7 @@ class DesignTest(Folder):
                          ["A data race", "It hangs", "Split it", "Too slow",
                           "Wrong order"])
         shown = [one["text"] for one in rows[0]["points"]]
-        self.assertEqual(shown, sorted(shown, key=review.hidden.digest))
+        self.assertEqual(shown, sorted(shown, key=review.common.digest))
         text = review.question(rows)
         self.assertIn("It hangs", text)
         for word in ("main", "candidate", "same\"", "other\"", "must-fix",

@@ -93,6 +93,11 @@ MERGE_LEFT = ("🛠️ **Implementation agent** · cannot merge",
 # gain: it spends that head's pass (passed_before).
 LOST_GAIN = ("🛠️ **Implementation agent** · dropped ",
              "🛠️ **Implementation agent** · reverted ")
+# How the fix agent's comment starts, before the head's short id, when it
+# found no slowdown in the change behind the head's benchmark verdict: the
+# head is then measured once more (measured_again).
+NO_SLOWDOWN = "🛠️ **Implementation agent** · no slowdown in "
+_NO_SLOWDOWN = re.compile(re.escape(NO_SLOWDOWN) + r"`?([0-9a-f]{7,40})\b")
 # The comment change-eval.yml keeps with the model judge's scorecard
 # (eval_change.pull_scorecard): the head it graded, and a row for each
 # dimension, "⚠️" where a run flagged it. The fix agent answers the flags on
@@ -171,22 +176,12 @@ def started_at(run):
     return run.get("run_started_at") or run["created_at"]
 
 
-# The account the agents post from in GitHub Actions: claude-code-action
-# posts as the Claude GitHub App. Its tagged posts are the agents'; any other
-# bot's post, and an untagged one of its, is a bot's.
-AGENT_BOT = "claude[bot]"
+AGENT_BOT = ci_failures.AGENT_BOT
 REVIEW_TAGS = ("🔍", "🧭", "[review agent]", "Automated review")
 # The fix agent's posts, and on a design the design agent's (📐). The
 # reviews above are the design review agent's there (🧭).
 IMPLEMENTATION_TAGS = ("🛠", "📐", "[implementation agent]")
-
-
-# Who may speak for the owner on this public repository: GitHub's
-# author_association of the post. Anyone else's post, tagged or not, is a
-# stranger's: neither the owner's nor an agent's, so it cannot start a
-# step, answer a review, or forge one. A post without the field (recorded
-# test data; GitHub's API always sends it) is read as before.
-TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+TRUSTED = ci_failures.TRUSTED
 
 
 def poster(body, login, association=None):
@@ -305,12 +300,13 @@ def left_for_owner(reviews, review_comments):
 
 def design_events(events, posted, review_comments):
     """A design's reviews (review_events) with its one extra round: when its
-    first final check left one or two must-fix points (designs.EXTRA_POINTS)
+    first final check left at most designs.EXTRA_POINTS must-fix points
     and it never had an LGTM, that check is marked `extra` and asks for a
     fix, as a round does, instead of ending the rounds. The points are the
     must-fix threads open before the next review or answer (`posted`:
     posts()), or the must-fix points the check itself raised when those are
-    more, since its body may list one that has no thread."""
+    more, since its body may list one that has no thread. None are open
+    when the reviewer has closed them since, before its next review."""
     first = next((index for index, event in enumerate(events)
                   if event["kind"] == "final" and event["not_ready"]), None)
     if first is None or any(e["kind"] == "lgtm" for e in events[:first]):
@@ -322,7 +318,7 @@ def design_events(events, posted, review_comments):
     left = max(check["points"].count("must-fix"),
                len(open_thread_ids(review_comments, ("must-fix",),
                                    min(later, default=None))))
-    if not 1 <= left <= designs.EXTRA_POINTS:
+    if left > designs.EXTRA_POINTS:
         return events
     return [*events[:first], dict(check, extra=True, not_ready=False),
             *events[first + 1:]]
@@ -421,12 +417,20 @@ def lgtm(pull, reviews, review_comments, issue_comments):
         for entry in issue_comments)
 
 
+def answers_nothing(comment):
+    """Whether a comment is the agent's word to the loop, which answers no
+    review and no comment of the owner's: that it cannot make a merge
+    (MERGE_LEFT), or that the change has no slowdown (NO_SLOWDOWN)."""
+    return ci_failures.agents_post(comment, (*MERGE_LEFT, NO_SLOWDOWN))
+
+
 def posts(reviews, issue_comments, review_comments):
     """(time, who) for every post on the pull request, oldest first, but
     the fix agent's word that it cannot make a merge
     (MERGE_LEFT): that answers nothing it owes, so a review round or the
     owner's comment still waits for the run that makes the merge once the
-    owner hands it back (merge_left reads it on its own)."""
+    owner hands it back (merge_left reads it on its own). Nor does its word
+    that a verdict is no slowdown of the change (no_slowdown)."""
     found = []
     for review in reviews:
         who = poster(review.get("body"), review["user"]["login"],
@@ -434,7 +438,7 @@ def posts(reviews, issue_comments, review_comments):
         if who and review.get("submitted_at"):
             found.append((review["submitted_at"], who))
     for comment in issue_comments + review_comments:
-        if (comment.get("body") or "").startswith(MERGE_LEFT):
+        if answers_nothing(comment):
             continue
         who = poster(comment.get("body"), comment["user"]["login"],
                      comment.get("author_association"))
@@ -464,6 +468,15 @@ def ci_state(runs, check_runs):
                     check.get("conclusion") in FAILED)
     return {**state, "state": "failure", "conclusion": run["conclusion"],
             "failed": failed}
+
+
+def no_slowdown(issue_comments, head):
+    """Whether the fix agent said of this head that the change has no
+    slowdown (NO_SLOWDOWN)."""
+    said = [_NO_SLOWDOWN.match(comment["body"].lstrip())
+            for comment in issue_comments
+            if ci_failures.agents_post(comment, NO_SLOWDOWN)]
+    return any(one and same_commit(one[1], head) for one in said)
 
 
 def answers_flags(body):
@@ -670,7 +683,8 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
     """The benchmark verdict for the head: pass, pass-partial, no-gain,
     regression, incomplete, judge-changed, error, none (a narrowed run),
     pending (also while a job that no runner took, or that ran out of time,
-    is about to be repeated), or missing. A pull_request run that
+    is about to be repeated: with "repeat" when the loop has to do that
+    itself), or missing. A pull_request run that
     benchmark.yml skipped (on a branch that is not this repository's auto/
     one) is no verdict."""
     # The pull_request run on the head. A dispatch on the head's commit
@@ -710,8 +724,11 @@ def benchmark_state(rest, repository, number, head, runs, dispatched,
                     if run["id"] == comment["run"]), None)
         if status == "incomplete" and run and (
                 repeat := ci_failures.repeat_coming(rest, repository, run)):
-            return {"status": "pending", "run": run["id"],
-                    "started": started_at(run), "detail": repeat}
+            state = {"status": "pending", "run": run["id"],
+                     "started": started_at(run), "detail": repeat}
+            if ci_failures.started_by_the_loop(run):
+                state["repeat"] = True
+            return state
         state = {"status": status, "run": comment["run"],
                  "source": "artifact" if verdict else "comment"}
         if from_dispatch:
@@ -922,7 +939,7 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "head_time": commit["committer"]["date"],
         **merge_state(rest, repository, pull),
         "merge_left": max((c["created_at"] for c in issue_comments
-                           if (c.get("body") or "").startswith(MERGE_LEFT)),
+                           if ci_failures.agents_post(c, MERGE_LEFT)),
                           default=None),
         "judge_changed": any(JUDGE_PATHS.match(n) for n in names),
         "built_code": any(BUILT_CODE.search(n) for n in names),
@@ -943,8 +960,9 @@ def pr_state(rest, repository, number, root, sleep=time.sleep):
         "passed_before": (passed_before(rest, repository, pull, commits, line)
                           if closing else None),
         "lost_gain": max((c["created_at"] for c in issue_comments
-                          if (c.get("body") or "").startswith(LOST_GAIN)),
+                          if ci_failures.agents_post(c, LOST_GAIN)),
                          default=None),
+        "no_slowdown": no_slowdown(issue_comments, head),
     }
 
 
@@ -1146,6 +1164,21 @@ def without_agreement(pr):
     return pr["design"] and all(e["kind"] != "lgtm" for e in pr["reviews"])
 
 
+def owner_goes_on(pr):
+    """Whether the owner commented on a design after the final check that
+    ended its rounds, or while it ran, so that nobody had answered when it
+    was posted: they want it to go on, so what they asked for gets a final
+    check of its own instead of closing it. That one ends it again."""
+    events = pr["reviews"]
+    if not (without_agreement(pr) and events and
+            events[-1]["kind"] == "final" and events[-1]["not_ready"]):
+        return False
+    answered = max((when for when, who in pr["posts"]
+                    if who == "implementation" and
+                    when < events[-1]["time"]), default="")
+    return last_posts(pr).get("owner", "") > answered
+
+
 def grown_past(pr, max_rounds):
     """Whether the last review is a not-ready final check that ended the
     rounds of a smaller N ("not ready after <k> rounds", once round k of k
@@ -1168,7 +1201,7 @@ def review_capped(pr, max_rounds):
     the next one would count (it does not only re-check merges after an
     LGTM: rechecks_merge)."""
     events = pr["reviews"]
-    if not events:
+    if not events or owner_goes_on(pr):
         return False
     reviews, _ = counted(pr, max_rounds)
     return reviews >= max_rounds + 1 and not rechecks_merge(
@@ -1193,7 +1226,7 @@ def automation_draft(pr, max_rounds):
     events = pr["reviews"]
     if not events:
         return True
-    if grown_past(pr, max_rounds):
+    if grown_past(pr, max_rounds) or owner_goes_on(pr):
         return True
     return last_asks_fix(pr) and not fix_capped(pr, max_rounds)
 
@@ -1296,6 +1329,16 @@ def full_run(reason, extra):
     starts the run itself: the agents' token (the Claude GitHub App's) may
     not start workflows."""
     return "fix", reason, {**extra, "dispatch": "benchmark"}
+
+
+def measured_again(verdict, extra):
+    """The step for a verdict against the head in whose change the fix
+    agent found no slowdown (no_slowdown): one more full run. The
+    coordinator starts only one for a head, so a verdict that is no better
+    after it is the owner's."""
+    return full_run(f"{verdict}, and the fix agent found no slowdown in the "
+                    "change: dispatch a full run for the head, which "
+                    "measures it again", {**extra, "no_slowdown": True})
 
 
 def no_gain(pr, benchmark, extra):
@@ -1469,12 +1512,16 @@ def due_step(pr, now):
         # when their jobs measured them again. The first time, a full run
         # measures them again; after a full run dispatched for the head, the
         # rows are likely a slowdown near its tolerance, so the next step
-        # is to find out why, not to dispatch again.
+        # is to find out why, not to dispatch again. Nothing found, they
+        # are measured one last time.
         unclear = [f"{row['platform']}, {row['tool']}, {row['label']}"
                    for row in benchmark.get("unclear") or []]
         rows = (f" ({'; '.join(unclear[:3])}"
                 f"{', …' if len(unclear) > 3 else ''})" if unclear else "")
         if benchmark.get("dispatched"):
+            if pr["no_slowdown"]:
+                return measured_again(
+                    f"the benchmark verdict is unclear{rows}", extra)
             return ("fix", f"the benchmark verdict is unclear{rows} after a "
                     "full run dispatched for the head: find out why (each "
                     "row's interval and tolerance are in the verdict)",
@@ -1493,6 +1540,8 @@ def due_step(pr, now):
                 "run for the head", extra)
     if status == "no-gain":
         return no_gain(pr, benchmark, extra)
+    if status == "regression" and pr["no_slowdown"]:
+        return measured_again("the benchmark verdict is regression", extra)
     if status not in ("pass", "not-needed", "judge-changed"):
         detail = f" ({benchmark['detail']})" if benchmark.get("detail") else ""
         return ("fix", f"the benchmark verdict is {status}{detail}: find "

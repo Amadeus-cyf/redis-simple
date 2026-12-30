@@ -71,6 +71,10 @@ class HandleSet {
   // twice or not at all. The visitor must not change the set.
   template <typename Visitor>
   std::optional<size_t> Scan(size_t cursor, Visitor&& visitor) const;
+  // Calls `visitor(handle)` once for each member, also while a table is being
+  // rebuilt. The visitor must not change the set.
+  template <typename Visitor>
+  void ForEach(Visitor&& visitor) const;
 
  private:
   // A slot holds a handle's bits, kEmpty, or kDeleted. No handle has kDeleted's
@@ -244,6 +248,20 @@ std::optional<size_t> HandleSet<Handle, Hash>::Scan(size_t cursor,
     return next;
   }
   return std::nullopt;
+}
+
+template <typename Handle, typename Hash>
+template <typename Visitor>
+void HandleSet<Handle, Hash>::ForEach(Visitor&& visitor) const {
+  for (const Table* const table : {&main_, &old_}) {
+    const uintptr_t* const slots = table->slots.get();
+    for (size_t index = 0; index < table->capacity; ++index) {
+      // A member that has moved to main_ left a deleted slot in old_.
+      if (const uintptr_t slot = slots[index]; Holds(slot)) {
+        visitor(std::bit_cast<Handle>(slot));
+      }
+    }
+  }
 }
 
 template <typename Handle, typename Hash>

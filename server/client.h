@@ -20,6 +20,7 @@
 #include "server/db/db.h"
 #include "server/db/key_watcher.h"
 #include "server/multi_state.h"
+#include "server/output_buffer_limits.h"
 #include "server/push_state.h"
 #include "server/reply.h"
 #include "server/request_parser.h"
@@ -33,16 +34,6 @@ namespace erukv {
 enum class ClientStatus {
   kOk = 0,
   kError = -1,
-};
-
-// Bounds on a client's unsent reply bytes. The server stops reading from a
-// client with `soft_bytes` pending (0 turns that off) and reads again once
-// at most `resume_bytes` are left. A reply that would take the pending bytes
-// past `hard_bytes` is dropped, and the client is closed.
-struct OutputBufferLimits {
-  size_t resume_bytes{size_t{4} * 1024 * 1024};
-  size_t soft_bytes{size_t{8} * 1024 * 1024};
-  size_t hard_bytes{size_t{64} * 1024 * 1024};
 };
 
 // One connection's state: its query and reply buffers, the request being
@@ -98,14 +89,15 @@ class Client {
   bool HasPendingReplies() const { return !reply_buffer_.Empty(); }
   // Frees the buffers of a client that has read nothing since the previous
   // call: the query buffer and argument lists if it holds no unparsed input,
-  // the reply buffer and block list if it holds no unsent reply, and the
-  // string redirected replies collect in. Otherwise one large request or reply
-  // would keep its memory for as long as the connection lives; Redis'
-  // clientsCron shrinks idle clients' buffers for the same reason. Whether the
-  // client read or not, it also frees the reply chunks kept for reuse once
-  // none of them was used since the previous call
-  // (ReplyBuffer::ReleaseUnusedSpares). Only the side that owns the client may
-  // call this. Returns whether it freed a buffer.
+  // the reply buffer and block list if it holds no unsent reply and got no
+  // message since then, and the string redirected replies collect in.
+  // Otherwise one large request or reply would keep its memory for as long as
+  // the connection lives; Redis' clientsCron shrinks idle clients' buffers for
+  // the same reason. Whether the client read or not, it also frees the reply
+  // chunks kept for reuse once none of them was used since the previous call
+  // (ReplyBuffer::ReleaseUnusedSpares), and an empty reply buffer whose size
+  // StartPushes or EndPushes has changed since it was allocated. Only the side
+  // that owns the client may call this. Returns whether it freed a buffer.
   bool ReleaseIdleBuffers();
   // Bytes allocated for the query buffer, the reply buffer's main block, the
   // reply chunks it keeps for reuse, and the string redirected replies collect
@@ -148,6 +140,19 @@ class Client {
   // What a client that gets messages holds besides, or null for one that
   // never did. PushState says which thread uses which field.
   PushState* Push() { return push_.get(); }
+  // The same, made if there is none yet.
+  PushState* EnsurePush();
+  // For PubSub: the client gets its first subscription, or lost its last one.
+  // In between, `limits` bound its output, and its output buffer has the sizes
+  // PushState gives. The thread that owns the output buffer calls them.
+  void StartPushes(const OutputBufferLimits& limits);
+  void EndPushes();
+  // Appends a message to a subscriber's output, unless the client is about to
+  // close: nothing follows the reply that ends a connection. If the output
+  // would pass its hard limit, the client is marked to close without the rest
+  // (PushState::overflowed). For a client whose replies are redirected,
+  // IoThread::QueueOutput does this instead.
+  void AddPush(const Frame& frame);
   // Main thread, while it runs this client's commands: from here on, `thread`,
   // the client's I/O thread, alone appends to the output buffer and writes to
   // the socket, also while this thread holds the client, so that messages of
@@ -209,6 +214,8 @@ class Client {
  private:
   // Replays AOF commands through a client without a connection.
   friend class aof::FileReplayer;
+  // Lets tests see where the bytes of the output are.
+  friend class ClientOutputPeer;
   enum class RequestStatus {
     kReady,
     kIncomplete,
@@ -242,6 +249,7 @@ class Client {
   [[gnu::always_inline]] inline bool PropagateMutation(
       const commands::Command& command);
   bool CanQueueReply(size_t size);
+  void ExceedOutputLimit();
   // Take the replies of a client whose `discard_replies_` is set. Without a
   // PushState the client replays the AOF, which drops them. Otherwise they are
   // redirected, and the Divert functions collect them. All return the bytes
@@ -276,6 +284,8 @@ class Client {
   OutputBufferLimits output_limits_;
   reply::ProtocolVersion protocol_{reply::ProtocolVersion::kResp2};
   bool read_since_sweep_{};
+  // The same for output that came without a read, for ReleaseIdleBuffers.
+  bool pushed_since_sweep_{};
   size_t sweep_index_{kNotSwept};
   bool reads_paused_{};
   bool handed_to_main_{};

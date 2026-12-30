@@ -165,7 +165,9 @@ class FindTest(Folder):
         self.git("switch", "--quiet", "main")
         self.commit("Other (#8)", c="x\n")
         self.git("remote", "add", "origin", str(self.repo))
-        data = {"pull": {"head": {"sha": after}}, "review_comments": [
+        data = {"pull": {"head": {"sha": after}}, "reviews": [
+            {"id": 7, "body": "One **must-fix**: line 6, in the body."},
+            {"id": 8, "body": ""}], "review_comments": [
             {"id": 1, "original_commit_id": reviewed, "path": "b",
              "original_line": 3, "body": "**must-fix** It is wrong."}]}
         case, evidence = cases.caught(self.loop("must-fix", "nit"), data)
@@ -173,6 +175,28 @@ class FindTest(Folder):
                                 "head": reviewed})
         for part in ("b:3:", "It is wrong.", "+right"):
             self.assertIn(part, evidence)
+        self.assertNotIn("Later reviews", evidence)
+        # A later review's point may be a second defect of this change.
+        again = self.loop("must-fix")
+        again.events += [{"id": 8, "points": [
+            {"severity": "must-fix", "comment": 2},
+            {"severity": "nit", "comment": 3}]}]
+        _, evidence = cases.caught(again, dict(data, review_comments=[
+            *data["review_comments"], {"id": 2, "body": "So is line 5."},
+            {"id": 3, "body": "A word is missing."}]))
+        self.assertIn("make no case then.\n\nSo is line 5.", evidence)
+        self.assertNotIn("A word is missing.", evidence)
+        # One that only the review's body lists has no comment.
+        again.events += [{"id": 7, "points": [
+            {"severity": "must-fix", "comment": None}] * 2}]
+        _, evidence = cases.caught(again, dict(data, review_comments=[
+            *data["review_comments"], {"id": 2, "body": "So is line 5."}]))
+        self.assertTrue(evidence.endswith(
+            "make no case then.\n\nSo is line 5.\n\nOne **must-fix**: line "
+            "6, in the body."), evidence)
+        again.events[-1]["points"] = [{"severity": "nit", "comment": None}]
+        again.events[-2]["points"] = []
+        self.assertNotIn("Later reviews", cases.caught(again, data)[1])
         for loop in (self.loop("must-fix", "must-fix"), self.loop("nit"),
                      self.loop("must-fix", status="declined"),
                      self.loop("must-fix", comment=None)):

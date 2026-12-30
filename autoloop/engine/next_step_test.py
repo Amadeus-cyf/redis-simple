@@ -27,6 +27,7 @@ import ci_failures  # noqa: E402 (next_step finds its folder)
 import research_step  # noqa: E402
 import review_loop  # noqa: E402
 import review_step  # noqa: E402
+import routine_fire  # noqa: E402
 from gh_rest import RestError  # noqa: E402
 
 REPOSITORY = "Amadeus-cyf/erukv"
@@ -489,7 +490,8 @@ class NextStepTest(unittest.TestCase):
         self.design()
         ends = ("🔍 **Review agent** · final check · head 5505e7a · not "
                 "ready after 3 rounds")
-        self.review(ends)
+        self.must_fix(3, "2026-12-02T14:00:00Z")
+        self.review(ends, time="2026-12-02T14:00:00Z")
         decision = self.decide()
         self.assertEqual(decision["action"], "close")
         self.assertIn("without agreement", decision["reason"])
@@ -635,6 +637,66 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual((decision["action"], decision["max_rounds"]),
                          ("close", 4))
 
+    def test_a_design_with_every_point_closed_is_not_closed(self):
+        # The design agent pushed its fix and was stopped before it posted,
+        # and the reviewer has closed the point but not posted its review.
+        thread = self.checked_design(1, check=self.CHECK.replace(
+            "5505e7a", "46ca30a"))
+        self.pull()["draft"] = False
+        self.reply(thread, "🧭 **Design review agent** · verified in 5505e7a",
+                   "2026-12-02T15:59:00Z")
+        decision = self.decide()
+        self.assertEqual((decision["action"], decision["round"]),
+                         ("final-check", "final"))
+
+    def test_the_owners_comment_gives_an_ended_design_one_more_check(self):
+        def step():
+            decision = self.decide()
+            return decision["action"], self.now_line()
+
+        closes = ("close", "waiting for the design agent to close it: its "
+                  "rounds ended without agreement (draft)")
+        self.checked_design(3)
+        self.assertEqual(step(), closes)
+        for hour in (16, 19):        # each comment gives one
+            self.comment("Please go on.", time=f"2026-12-02T{hour}:00:00Z")
+            self.assertEqual(step(), (
+                "fix", "waiting for the fix agent to answer the owner's "
+                "comment (draft)"))
+            self.comment("📐 **Design agent** · fixed in 5505e7a",
+                         time=f"2026-12-02T{hour}:30:00Z")
+            self.assertEqual(step(), (
+                "ready", "waiting for the fix agent to mark it ready for "
+                "the final check"))
+            self.pull()["draft"] = False
+            self.assertEqual(step(), ("final-check",
+                                      "waiting for the final check"))
+            self.review(self.CHECK, time=f"2026-12-02T{hour + 1}:00:00Z")
+            self.pull()["draft"] = True
+            self.assertEqual(step(), closes)
+
+    def test_the_owners_comment_while_the_final_check_ran_counts_too(self):
+        self.checked_design(3)
+        self.assertEqual(self.decide()["action"], "close")
+        self.comment("Please go on.", time="2026-12-02T13:50:00Z")
+        self.assertEqual(self.own_reason(self.decide()),
+                         "the owner commented after the last answer")
+        self.comment("📐 **Design agent** · fixed in 5505e7a",
+                     time="2026-12-02T16:30:00Z")
+        self.assertEqual(self.decide()["action"], "ready")
+        self.pull()["draft"] = False
+        self.assertEqual(self.decide()["action"], "final-check")
+        # It gives one check.
+        self.review(self.CHECK, time="2026-12-02T17:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
+
+    def test_an_answered_comment_of_the_owner_does_not_go_on(self):
+        self.checked_design(3)
+        self.comment("Please change it.", time="2026-12-02T10:00:00Z")
+        self.comment("📐 **Design agent** · fixed in 5505e7a",
+                     time="2026-12-02T11:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
+
     def test_a_must_fix_only_the_final_checks_body_lists_counts(self):
         for threads, listed, action, rounds in (
                 (0, 1, "fix", 4), (0, 2, "fix", 4), (0, 3, "close", 3),
@@ -660,6 +722,7 @@ class NextStepTest(unittest.TestCase):
         self.design()
         self.tagged_rounds(3, 3)
         self.assertEqual(self.decide()["round"], "final")
+        self.must_fix(3, "2026-12-01T14:00:00Z")
         self.review("🔍 **Review agent** · final check · head 46ca30a · not "
                     "ready after 3 rounds", time="2026-12-01T14:00:00Z")
         self.comment("🛠️ **Implementation agent** · answered, no change",
@@ -1150,6 +1213,136 @@ class NextStepTest(unittest.TestCase):
             self.assert_full_run(self.decide_after(minutes, run,
                                                    self.UNTAKEN))
 
+    def loops_run(self, **changes):
+        """A dispatched run that the loop started itself, whose end no
+        workflow hears of, with main moved on since."""
+        self.build_code()
+        self.verdict["status"] = "incomplete"
+        run = {**self.dispatched_run(5),
+               "actor": {"login": "github-actions[bot]"}, **changes}
+        self.dispatched().insert(0, run)
+        self.branch_at("main", "b" * 40)
+        self.pull()["state"] = "open"
+        return run
+
+    def repeated(self, minutes):
+        """The runs that the loop repeats that long after they ended."""
+        now = review_step.parse_time("2026-12-01T22:00:00Z") + (
+            datetime.timedelta(minutes=minutes))
+        with contextlib.redirect_stdout(io.StringIO()), (
+                unittest.mock.patch.object(ci_failures, "utc_now",
+                                           return_value=now)):
+            found = routine_fire.unrepeated(self.rest(), REPOSITORY, now)
+        return [(number, run) for number, run, _ in found]
+
+    def test_the_loop_repeats_the_untaken_jobs_of_its_own_run(self):
+        run = self.loops_run()
+        # Its next run may come an hour later, or after an agent of hours.
+        for minutes in (2, 70, 590):
+            for attempt in (1, 3):
+                self.assert_waits(
+                    self.decide_after(minutes, run, self.UNTAKEN,
+                                      attempt=attempt),
+                    "the review loop repeats the failed jobs")
+                self.assertEqual(self.repeated(minutes), [(123, 5)])
+        # 12 hours after it began a new run starts, and nothing stops that.
+        decision = self.decide_after(610, run, self.UNTAKEN)
+        self.assertEqual(decision["dispatch"], "benchmark")
+        self.assertEqual(self.repeated(610), [])
+
+    def test_the_loop_repeats_only_what_rerun_yml_would(self):
+        run = self.loops_run()
+        # Its attempts are used up, or every job ran and rows are missing.
+        for failed, attempt in (([self.UNTAKEN], 4), ([], 1)):
+            self.assert_full_run(self.decide_after(2, run, *failed,
+                                                   attempt=attempt))
+            self.assertEqual(self.repeated(2), [])
+        self.decide_after(2, run, self.UNTAKEN)
+        self.assertEqual(self.repeated(2), [(123, 5)])
+        # A verdict that says more, a closed pull request, a new head.
+        self.verdict["status"] = "regression"
+        self.assertEqual(self.repeated(2), [])
+        self.verdict["status"] = "incomplete"
+        self.pull()["state"] = "closed"
+        self.assertEqual(self.repeated(2), [])
+        self.pull()["state"] = "open"
+        self.assertEqual(self.repeated(2), [(123, 5)])
+        self.pull()["head"]["sha"] = "c" * 40
+        self.responses[f"{BASE}/actions/runs?head_sha={'c' * 40}"] = {
+            "workflow_runs": []}
+        self.assertEqual(self.repeated(2), [])
+
+    def test_a_newer_run_for_the_pull_request_is_not_stopped(self):
+        # Both are in one concurrency group, where the later start wins.
+        run = self.loops_run()
+        self.decide_after(2, run, self.UNTAKEN)
+        self.dispatched().insert(0, {**run, "id": 6, "status": "queued",
+                                     "conclusion": None})
+        self.assertEqual(self.repeated(2), [])
+        # Also one that a person dispatched from another branch.
+        for status in sorted(review_step.RUNNING):
+            self.dispatched()[0] = {**run, "id": 6, "status": status,
+                                    "conclusion": None,
+                                    "head_branch": "feature",
+                                    "actor": {"login": "owner"}}
+            self.assertEqual(self.repeated(2), [], status)
+        # Once that one has ended, or when it is another pull request's.
+        for other in ({"status": "completed", "conclusion": "success"},
+                      {"display_title": "Benchmark pull request #124"}):
+            self.dispatched()[0] = {**run, "id": 6, "status": "queued",
+                                    "conclusion": None,
+                                    "head_branch": "feature", **other}
+            self.assertEqual(self.repeated(2), [(123, 5)], other)
+        # An older one, which someone else had started, is over (#298).
+        self.dispatched()[:2] = [run, {**run, "id": 4, "conclusion": "success",
+                                       "actor": {"login": "owner"}}]
+        self.assertEqual(self.repeated(2), [(123, 5)])
+
+    def test_the_repeated_run_is_the_one_that_the_comment_names(self):
+        # A later run was cancelled, or its setup failed, so its Report job
+        # was skipped, and the loop still waits for its own run's repeat.
+        run = self.loops_run()
+        self.dispatched().insert(0, {})
+        for conclusion in ("cancelled", "failure", "success"):
+            for login in ("owner", "github-actions[bot]"):
+                self.dispatched()[0] = {**run, "id": 6, "status": "completed",
+                                        "conclusion": conclusion,
+                                        "actor": {"login": login}}
+                for minutes in (2, 70, 590):
+                    with self.subTest((conclusion, login, minutes)):
+                        self.assert_waits(
+                            self.decide_after(minutes, run, self.UNTAKEN),
+                            "the review loop repeats the failed jobs")
+                        self.assertEqual(self.repeated(minutes), [(123, 5)])
+
+    def test_a_named_run_of_someone_else_is_not_repeated(self):
+        # An earlier run was the loop's, but the one that the comment names
+        # was not: rerun.yml repeats that one.
+        run = self.loops_run(actor={"login": "owner"})
+        self.dispatched().insert(1, {**run, "id": 4, "conclusion": "failure",
+                                     "actor": {"login": "github-actions[bot]"}
+                                     })
+        self.branch_at("main", "a" * 40)
+        self.assert_waits(self.decide_after(2, run, self.UNTAKEN),
+                          "rerun_unacquired_jobs.sh")
+        self.assertEqual(self.repeated(2), [])
+
+    def test_a_run_that_someone_started_is_left_to_rerun_yml(self):
+        for actor in ({"login": "owner"}, None):
+            with self.subTest(actor):
+                run = self.loops_run(actor=actor)
+                self.assert_full_run(self.decide_after(2, run, self.UNTAKEN))
+                self.assertEqual(self.repeated(2), [])
+                self.branch_at("main", "a" * 40)
+                decision = self.decide_after(2, run, self.UNTAKEN)
+                self.assert_waits(decision, "rerun_unacquired_jobs.sh")
+                self.assertNotIn("repeat", decision["benchmark"])
+                self.assertEqual(self.repeated(2), [])
+                self.dispatched().pop(0)
+        # The loop repeats dispatched runs only, so no other waits for it.
+        run = {**self.own_run(), "actor": {"login": "github-actions[bot]"}}
+        self.assertFalse(ci_failures.started_by_the_loop(run))
+
     def test_a_benchmark_job_that_ran_out_of_time_is_repeated_once(self):
         self.build_code()
         self.verdict["status"] = "incomplete"
@@ -1268,6 +1461,88 @@ class NextStepTest(unittest.TestCase):
                       "why", decision["reason"])
         # Finding out why is an agent's work, not another run.
         self.assertNotIn("dispatch", decision)
+
+    # The fix agent's word that the change has no slowdown.
+    NO_SLOWDOWN = (review_step.NO_SLOWDOWN +
+                   "5505e7a: Linux x86_64, p99 of pipeline 16 / SET\n\n"
+                   "One of the five rounds stalled.")
+
+    def assert_measured_again(self, decision, verdict):
+        self.assertEqual(
+            (decision["action"], decision.get("dispatch"),
+             decision.get("no_slowdown")), ("fix", "benchmark", True))
+        self.assertIn(f"the benchmark verdict is {verdict}",
+                      decision["reason"])
+        self.assertIn("found no slowdown in the change: dispatch a full run",
+                      decision["reason"])
+
+    def test_no_slowdown_in_the_change_is_measured_again(self):
+        # #298, 2026-12-30: one stalled round made a "regression", the fix
+        # agent could only say so, and the same fix came back three times.
+        self.build_code()
+        self.verdict["status"] = "regression"
+        self.assertNotIn("dispatch", self.decide())
+        self.comment(self.NO_SLOWDOWN)
+        self.assert_measured_again(self.decide(), "regression")
+        # It says nothing of another verdict.
+        self.verdict["status"] = "pass"
+        self.assertEqual(self.decide()["action"], "final-check")
+        self.verdict["status"] = "incomplete"
+        self.assertNotIn("no_slowdown", self.decide())
+
+    def test_no_slowdown_after_an_unclear_dispatched_run(self):
+        self.build_code()
+        self.verdict.update(status="unclear", unclear=[
+            {"platform": "Linux x86_64", "tool": "throughput",
+             "label": "pipeline 16 / SET"}])
+        self.comment(self.NO_SLOWDOWN)
+        # The first time a full run measures it again anyway.
+        decision = self.decide()
+        self.assertEqual(decision["dispatch"], "benchmark")
+        self.assertNotIn("no_slowdown", decision)
+        self.dispatched().insert(0, self.dispatched_run(5))
+        self.assert_measured_again(self.decide(), "unclear (Linux x86_64")
+
+    def test_no_slowdown_counts_for_its_head_and_from_the_agent_only(self):
+        self.build_code()
+        self.verdict["status"] = "regression"
+        comments = self.responses[f"{BASE}/issues/123/comments"]
+        for body, login, association in (
+                # An earlier head, and no head.
+                (self.NO_SLOWDOWN.replace("5505e7a", ROUND_2[:7]),
+                 "claude[bot]", "NONE"),
+                (review_step.NO_SLOWDOWN + "the change", "claude[bot]",
+                 "NONE"),
+                # Quoted in another comment of the agent's.
+                ("🛠️ **Implementation agent** · benchmark\n\n> " +
+                 self.NO_SLOWDOWN, "claude[bot]", "NONE"),
+                # A stranger's, and another bot's.
+                (self.NO_SLOWDOWN, "somebody", "NONE"),
+                (self.NO_SLOWDOWN, "github-actions[bot]", "NONE")):
+            comments.append({"id": 999, "body": body,
+                             "user": {"login": login},
+                             "author_association": association,
+                             "created_at": "2026-12-01T21:00:00Z"})
+            self.assertNotIn("dispatch", self.decide(), (body, login))
+            comments.pop()
+        comments.append({"id": 999, "body": self.NO_SLOWDOWN,
+                         "user": {"login": "claude[bot]"},
+                         "author_association": "NONE",
+                         "created_at": "2026-12-01T21:00:00Z"})
+        self.assert_measured_again(self.decide(), "regression")
+
+    def test_no_slowdown_answers_no_review(self):
+        self.build_code()
+        self.verdict["status"] = "regression"
+        self.reviews().clear()
+        self.review("🔍 **Review agent** · round 1 of 3 · head 5505e7a")
+        self.comment(self.NO_SLOWDOWN, time="2026-12-01T22:00:00Z")
+        self.assert_measured_again(self.decide(), "regression")
+        # The new run passed: the round is still to be answered.
+        self.verdict["status"] = "pass"
+        decision = self.decide()
+        self.assertEqual(decision["action"], "fix")
+        self.assertIn("review round 1 is not answered", decision["reason"])
 
     def test_pass_and_no_gain_hold_only_for_the_targets_they_judged(self):
         # Editing the body's Benchmark-Targets line starts no run, so the
@@ -1938,6 +2213,38 @@ class NextStepTest(unittest.TestCase):
         self.assertEqual(decision["action"], "fix")
         self.assertNotIn("merges_left", decision)
         self.assertIn("also: the owner commented", decision["reason"])
+
+    # Who may not speak as an agent, and the agents' own account.
+    STRANGERS = (("somebody", "NONE"), ("somebody", "CONTRIBUTOR"),
+                 ("github-actions[bot]", "CONTRIBUTOR"))
+
+    def said_by(self, body, login, association, time):
+        self.comment(body, time=time)
+        self.responses[f"{BASE}/issues/123/comments"][-1].update(
+            user={"login": login}, author_association=association)
+
+    def test_a_stranger_cannot_leave_a_merge_to_the_owner(self):
+        self.pull().update(mergeable_state="dirty", mergeable=False)
+        body = review_step.MERGE_LEFT[0] + " origin/main: both rewrote it"
+        for login, association in self.STRANGERS:
+            self.said_by(body, login, association, "2026-12-01T22:00:00Z")
+            decision = self.decide()
+            self.assertEqual(decision["action"], "fix", login)
+            self.assertNotIn("merges_left", decision)
+        self.said_by(body, "claude[bot]", "NONE", "2026-12-01T22:00:00Z")
+        self.assertEqual(self.decide()["merges_left"], [123])
+
+    def test_a_stranger_cannot_spend_an_earlier_pass(self):
+        self.no_gain()
+        self.earlier_run(500)
+        for start in review_step.LOST_GAIN:
+            for login, association in self.STRANGERS:
+                self.said_by(start + "1234567 (Unroll the loop)", login,
+                             association, "2026-12-01T13:00:00Z")
+                self.assertEqual(self.decide()["action"], "fix", login)
+        self.said_by(review_step.LOST_GAIN[0] + "1234567 (Unroll the loop)",
+                     "claude[bot]", "NONE", "2026-12-01T13:00:00Z")
+        self.assertEqual(self.decide()["action"], "close")
 
     def test_a_merge_left_to_the_owner_answers_nothing(self):
         # The agent's word that it cannot merge is not an answer: once the

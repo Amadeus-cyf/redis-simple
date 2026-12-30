@@ -41,8 +41,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import eval_common as common
 import eval_designs
-import eval_hidden as hidden
 import eval_review
 import eval_transcript
 import eval_verdicts as shared
@@ -113,10 +113,10 @@ def tasks():
     return {name: task["base"] for name, task in designs().items()}
 
 
-def put(name, folder):
-    """Writes one design as the agent will find it."""
-    task = designs()[name]
-    (folder / "design.md").write_text(document(name, task))
+def put(name, folder, home=eval_designs.TASKS):
+    """Writes one design as the agent will find it. `home` has the tasks."""
+    task = designs(home)[name]
+    (folder / "design.md").write_text(document(name, task, home))
     (folder / "design.json").write_text(json.dumps(
         {key: task[key] for key in ("path", "title", "body")}))
 
@@ -126,7 +126,7 @@ def plan(arguments):
     names = shared.chosen(arguments, known)
     crowded(names, len(shared.labels_of(arguments)) * arguments.attempts)
     shared.plan(arguments, RULES, known, POINTS, put)
-    hidden.output("matches", json.dumps(MATCHES, separators=(",", ":")))
+    common.output("matches", json.dumps(MATCHES, separators=(",", ":")))
     examine(names, Path(arguments.into) / "exam")
 
 
@@ -140,15 +140,19 @@ def prepare(arguments):
     path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(case / "design.md", path)
     shared.commit(into, about["title"], about["body"])
-    hidden.output("text", eval_review.without_front_matter(rules).rstrip(
+    common.output("text", eval_review.without_front_matter(rules).rstrip(
         "\n") + eval_briefs.DESIGN_RUN.format(
             path=about["path"], built=os.environ["BUILT"]))
 
 
 def reported(folder):
     """The review that a run ended with, or None."""
-    report = eval_transcript.report(hidden.read(
-        folder / eval_transcript.FILE))
+    return whole(eval_transcript.report(common.read(
+        folder / eval_transcript.FILE)))
+
+
+def whole(report):
+    """The report, or None when it is none."""
     if not isinstance(report, dict) or not isinstance(
             report.get("points"), list) or not isinstance(
                 report.get("lgtm"), bool):
@@ -160,11 +164,10 @@ def reported(folder):
     return report
 
 
-def asked(run, points=(), longest=LONGEST):
+def asked(run, flaws, points=(), longest=LONGEST):
     """What the judge is asked about one run, {"run", "flaws", "points"}: the
     review's points with the two known ones of each flaw among them, in an
     order that says nothing. `points` tells what each number is."""
-    flaws = designs()[run[1]]["flaws"]
     points = [{"text": point["summary"], "point": number}
               for number, point in enumerate(points)]
     points += [{"text": flaw[key], key: flaw["name"]}
@@ -172,24 +175,30 @@ def asked(run, points=(), longest=LONGEST):
     points = [dict(point, text=squeezed(point["text"])[:longest])
               for point in points]
     return {"run": list(run), "points": sorted(
-        points, key=lambda point: hidden.digest(point["text"])),
+        points, key=lambda point: common.digest(point["text"])),
             "flaws": {flaw["name"]: flaw["about"] for flaw in flaws}}
 
 
 def reviews(runs):
-    """What the judge is asked about the reviews of flawed designs, in an
-    order that says nothing. All points are cut alike when they are too long
-    for one question."""
-    found = [(run, report["points"]) for run, folder in runs.items()
-             if designs()[run[1]]["flaws"] and (report := reported(folder))]
+    """What the judge is asked about the reviews of flawed designs."""
+    return fitted([(run, flaws, report["points"])
+                   for run, folder in runs.items()
+                   if (flaws := designs()[run[1]]["flaws"]) and
+                   (report := reported(folder))])
+
+
+def fitted(found):
+    """What the judge is asked about each (run, flaws, points), in an order
+    that says nothing. All points are cut alike when they are too long for one
+    question."""
     for longest in range(LONGEST, 0, -50):
-        rows = [asked(run, points, longest) for run, points in found]
+        rows = [asked(*one, longest) for one in found]
         if fits(rows):
             break
     if longest < LONGEST:
-        hidden.summary(f"The judge reads {longest} characters of each point: "
+        common.summary(f"The judge reads {longest} characters of each point: "
                        "one question has no room for more.")
-    return sorted(rows, key=lambda row: hidden.digest(row["points"]))
+    return sorted(rows, key=lambda row: common.digest(row["points"]))
 
 
 def question(rows):
@@ -209,8 +218,9 @@ def crowded(names, each):
     """Stops before the first review when the judge could not be asked about
     all of them: `each` of every design."""
     point = {"summary": "x" * SHORT}
-    names = [name for name in names if designs()[name]["flaws"]]
-    if not fits([asked(("", name, number), [point] * POINTS_EACH)
+    flaws = {name: designs()[name]["flaws"] for name in names}
+    names = [name for name in names if flaws[name]]
+    if not fits([asked(("", name, number), flaws[name], [point] * POINTS_EACH)
                  for name in names for number in range(each)]):
         raise SystemExit(
             f"{each * len(names)} reviews of flawed designs are more than one "
@@ -240,17 +250,19 @@ def named(rows, answers):
     return found
 
 
-def put_question(rows, into):
+def put_question(rows, into, name="ask"):
+    """Writes what the judge is asked, and hands on as `name` whether there
+    is anything."""
     into.mkdir(parents=True, exist_ok=True)
     (into / "asked.json").write_text(json.dumps(rows, indent=1) + "\n")
     (into / "question.md").write_text(question(rows))
-    hidden.output("ask", "true" if rows else "")
+    common.output(name, "true" if rows else "")
 
 
 def examine(names, into):
     """Asks the judge for the known points of these designs alone."""
-    put_question([asked(("exam", name, 1)) for name in names
-                  if designs()[name]["flaws"]], into)
+    put_question([asked(("exam", name, 1), flaws) for name in names
+                  if (flaws := designs()[name]["flaws"])], into)
 
 
 def ask(arguments):
@@ -260,7 +272,7 @@ def ask(arguments):
 def exam(arguments):
     """Whether the judge got every known point right."""
     wrong = [run[1] for run, flaws in named(
-        read(arguments.asked), hidden.read(arguments.answers)).items()
+        read(arguments.asked), common.read(arguments.answers)).items()
              if flaws is None]
     print(f"The judge got a known point wrong: {', '.join(wrong)}. No review "
           "is worth its cost until it does." if wrong else
@@ -336,7 +348,7 @@ def scorecard(runs, names=None):
 def score(arguments):
     names = {}
     if arguments.asked:
-        answers = hidden.read(arguments.answers) if arguments.answers else None
+        answers = common.read(arguments.answers) if arguments.answers else None
         names = named(read(arguments.asked), answers)
     print(scorecard(runs_in(arguments.runs), names))
 

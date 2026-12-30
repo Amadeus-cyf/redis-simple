@@ -152,10 +152,12 @@ a step hand it to the owner.
 
 After a usage limit, [resume.yml](../.github/workflows/resume.yml) sleeps
 until the reset and starts the loop again
-([restart.py](engine/restart.py)).
+([restart.py](engine/restart.py)). After a failed run it does so 10 minutes
+later, then after an hour.
 
 A fix, design or research agent that stopped before it was done goes on
-from its own work ([unfinished.py](engine/unfinished.py)). That next run
+from its own work ([unfinished.py](engine/unfinished.py)), also when its
+runner was lost: its work is copied to GitHub every 5 minutes. The next run
 starts at once when the agent's time was over or GitHub had refused its
 token or its push. The third run in a row that stops on the same work ends
 its turn.
@@ -267,6 +269,14 @@ main's, in one run for all changed files that one evaluation scores
 [small-sets.json](redis/eval/small-sets.json)). A comment shows the result, which decides
 nothing. The model judge's [rubric](#evaluating-a-change-to-the-agents) has a
 small set too. The design agent and the improve agent have no evaluation yet.
+
+**Hidden designs.** A pull request that changes the design review agent's rules
+also gets the [hidden check](operations.md#evaluating-the-automation), since the
+sessions that write those rules also wrote the public flaws. At most two flawed
+designs and a sound one are read twice by main's rules, from when the pull
+request is open and no draft, and once by its own, at its LGTM. The answer is
+the status `hidden-check`. None comes before the first hidden designs are
+written.
 
 ### Evaluating edits
 

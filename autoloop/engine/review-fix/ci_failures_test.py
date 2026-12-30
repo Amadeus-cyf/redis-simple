@@ -242,6 +242,18 @@ class CiCase(unittest.TestCase):
             {"body": f"{ci_failures.CI_FIX_POST} looked at it",
              "created_at": at(minutes_ago)})
 
+    def test_only_the_agents_say_that_a_failure_is_answered(self):
+        def post(login, association, body=ci_failures.CI_FIX_POST + " x"):
+            return {"body": body, "created_at": login,
+                    "user": login and {"login": login},
+                    "author_association": association}
+        self.assertEqual(ci_failures.fix_posts([
+            post("claude[bot]", "NONE"), post("Amadeus-cyf", "OWNER"),
+            post("somebody", "NONE"), post("former", "CONTRIBUTOR"),
+            post("other[bot]", "MEMBER"), post(None, "NONE"),
+            post("claude[bot]", "NONE", "> " + ci_failures.CI_FIX_POST)]),
+            ["Amadeus-cyf", "claude[bot]"])
+
     def gather(self, now=NOW, flakes=True):
         return ci_failures.gather(FakeRest(self.responses), REPOSITORY,
                                   self.responses[OPEN_PULLS], now=now,

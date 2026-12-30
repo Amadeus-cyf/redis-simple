@@ -148,7 +148,17 @@ Moved and shared replies, chunks sized for one long reply, and the chunk
 that follows a moved or shared reply are freed as soon as they are sent:
 that chunk holds what trails the reply, such as a large GET's CRLF, and
 keeping it cost 16 KiB per client and 6.8% on 3,000 idle connections
-after a 48 KiB GET.
+after a 48 KiB GET. It is also smaller, 256 bytes unless its first reply needs
+more, since a client can have many of them unsent
+(`ReplyBuffer::kChunkSizeAfterOwnedReply`).
+
+A client subscribed to channels has a main buffer of 1 KiB and chunks of 4 KiB
+(`Client::StartPushes`), as a server can have many that only wait for small
+messages. A message counts as use of these two, so the sweep leaves them alone
+while messages keep coming, but not of the query buffer. A main buffer whose
+size no longer fits, since the client subscribed or unsubscribed while it held
+a reply, goes at the first visit that finds it empty
+(`ReplyBuffer::ReleaseOutgrownBuffer`).
 
 ### Returning freed memory
 
@@ -309,6 +319,32 @@ queue that returns clients. No command uses this yet: it is the first phase of
   whose last write filled its socket. Only a backlog that got nothing new is
   left to its write callback. A batch that was not sent, as after a failed AOF
   flush, never leaves.
+
+### Who is subscribed to a channel
+
+`PubSub` (`server/pubsub.h`) is the registry, as Redis' `pubsub.c` is. No
+command uses it yet: it is the second phase of
+[pub/sub](designs/pub-sub.md), which adds the commands later.
+
+- **Two maps.** A `Dict` leads from a channel's name to its clients, and each
+  client's `PushState` holds the set of its channels, as handles to the dict's
+  entries. The name is stored once. `Subscribers`, the value, is one word: the
+  client itself while there is one, and from the second on a
+  `HandleSet<Client*>`, from which one of thousands leaves without a search.
+  `Publish` walks that set's whole table, so it first finishes a rebuild and
+  starts a shrink that a forked child held back (`Subscribers::Compact`).
+- **Leaving.** A client that disconnects frees one entry for each channel only
+  it had, found by its handle (`Dict::DeleteEntry`), so no name is hashed or
+  compared. It must leave (`PubSub::RemoveClient`) before it is freed.
+- **A message** is encoded at most once for each protocol version, into a
+  `Frame`. Below 1 KiB its bytes are copied into each client's output, and its
+  storage is kept for the next message. From 1 KiB on, every client's output
+  refers to the one string.
+- **The hard limit.** While a client is subscribed, its unsent output may reach
+  32 MiB, Redis' default for `pubsub`, and its reads never pause for it, or it
+  could not unsubscribe. What would pass the limit is dropped, and
+  `PushState::overflowed` marks the client to be closed without the rest.
+  `Publish` still counts it, and any client about to close, but adds nothing.
 
 ## The append-only file
 

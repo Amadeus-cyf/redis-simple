@@ -17,9 +17,12 @@ a pull request, and DAILY in all. Changed files that one evaluation scores
 share the run. GitHub holds the state: a run's name
 carries the pull request and the version (`review-eval #250
 small-0123456789ab on ...`).
-A run that a usage limit stopped is the owner's to start again, but for the
-rubric's: it ends without a failed job, and without a scorecard, so the loop
-starts that version again after the reset.
+A run that ended with failed jobs, as after a usage limit or a lost runner,
+goes on RETRY_AFTER later, once its workflow is not busy and Claude does not
+wait: its failed jobs run again, TRIES times in all, and the finished ones
+stay. The rubric's ends without a failed job at a limit, and without a
+scorecard, so the loop starts that version again after the reset. One that
+the owner cancelled stays so.
 
 Usage:
   rule_evals.py pending      what the loop would start now
@@ -38,6 +41,7 @@ from gh_rest import Rest, RestError
 import loop_paths
 
 loop_paths.include(loop_paths.REVIEW, loop_paths.IMPROVE, loop_paths.PROJECT)
+import improve_evals  # noqa: E402
 import improve_step  # noqa: E402
 import review_step  # noqa: E402
 
@@ -48,6 +52,11 @@ RUBRIC = "rubric-eval.yml"
 TITLE = re.compile(r"[a-z-]+ #([1-9][0-9]*) (small-[0-9a-f]{12})(?: .+)?")
 DAILY = 3             # runs in a day (Asia/Tokyo)
 PER_PULL = 2
+TRIES = 3             # of one run, the first included
+# From a failed try to the next: a usage limit may have stopped it, which the
+# loop's log does not have, so its window has to pass.
+RETRY_AFTER = improve_evals.RETRY_AFTER
+RERUNS = datetime.timedelta(days=30)    # how long GitHub reruns a run
 
 
 def version(*files):
@@ -82,9 +91,21 @@ def started(runs):
             (match := TITLE.fullmatch(run.get("display_title") or ""))]
 
 
+def failed(runs, number, key, now):
+    """The run of this version whose failed jobs are to run again, or None:
+    its last one, when it has tries left and GitHub still takes them."""
+    last = next((run for run in runs if started([run]) and
+                 started([run])[0][:2] == (number, key)), {})
+    return last if (last.get("conclusion") == "failure" and
+                    last.get("run_attempt", 1) < TRIES and
+                    now - review_step.parse_time(last["created_at"]) < RERUNS
+                    ) else None
+
+
 def choose(pulls, files_of, runs_of, now):
     """What to start, as {"pr", "head", "start": [one run], "comments": []}
-    (improve_evals.pending's form), or None, and why. `files_of(number)`
+    (improve_evals.pending's form), or None, and why. A run that failed is
+    named as "again" instead, with nothing in "start". `files_of(number)`
     lists a pull request's files, `runs_of(workflow)` the latest runs."""
     day = now.astimezone(change_judge.TOKYO).date()
     names = sorted({one["workflow"] for one in SETS.values()})
@@ -105,15 +126,30 @@ def choose(pulls, files_of, runs_of, now):
                     for found in done.values() for _, _, when in found)
         for changed, workflow, inputs in together(files):
             mine = [key for pr, key, _ in done[workflow] if pr == number]
+            # The waiting one of two in a concurrency group is cancelled.
+            busy = any(run.get("status") != "completed"
+                       for run in runs[workflow])
             if version(*changed) in mine:
+                last = failed(runs[workflow], number, version(*changed), now)
+                if last and busy:
+                    whys.append(f"{workflow} is busy")
+                elif last and now < RETRY_AFTER + review_step.parse_time(
+                        last["updated_at"]):
+                    whys.append(f"{workflow}'s run {last['id']} for "
+                                f"#{number} failed less than "
+                                f"{RETRY_AFTER.seconds // 3600} hours ago")
+                elif last:
+                    return {"pr": number, "head": pull["head"]["sha"],
+                            "comments": [], "start": [],
+                            "again": last["id"]}, (
+                        f"the failed jobs of {workflow}'s run {last['id']} "
+                        f"for #{number} run again")
                 continue
             if len(mine) >= PER_PULL:
                 whys.append(f"#{number} had {PER_PULL} runs of {workflow}")
             elif today >= DAILY:
                 whys.append(f"{today} started today, the most a day")
-            elif any(run.get("status") != "completed"
-                     for run in runs[workflow]):
-                # The waiting one of two in a concurrency group is cancelled.
+            elif busy:
                 whys.append(f"{workflow} is busy")
             else:
                 return {"pr": number, "head": pull["head"]["sha"],
