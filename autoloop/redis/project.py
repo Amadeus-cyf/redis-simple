@@ -16,8 +16,7 @@ import eval_idea         # noqa: F401
 
 REPOSITORY = "Amadeus-cyf/erukv"
 # The owner's line under every commit an agent makes.
-OWNER_TRAILER = ("Co-Authored-By: 久遠寺有珠 "
-                 "<43771138+Amadeus-cyf@users.noreply.github.com>")
+OWNER_TRAILER = "Co-Authored-By: 久遠寺有珠 <Amadeuscyf@gmail.com>"
 # The scripts here that the agents or the coordinator run.
 UPSTREAM = "check_upstream.py"
 TOOLS = ("eval_idea.py", "hot_functions.py", "redis_gaps.py")
