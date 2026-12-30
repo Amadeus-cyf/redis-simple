@@ -1357,6 +1357,19 @@ class NextStepTest(unittest.TestCase):
         self.assertNotIn("passed_before", decision)
         self.assertEqual(decision["benchmark"]["targets"][0]["platforms"][
             "Linux x86_64"]["change"], -0.42)
+        # One that too few of the benchmark's machines measured is not named.
+        self.verdict["targets"].append(
+            {"target": "throughput/pipeline 16 / SET", "met": False,
+             "platforms": {"Linux arm64": {"change": 20.0, "met": False,
+                                           "undecided": True}}})
+        self.pull()["body"] = self.pull()["body"].replace(
+            "Benchmark-Targets: instructions/list-edits",
+            "Benchmark-Targets: instructions/list-edits; "
+            "throughput/pipeline 16 / SET")
+        decision = self.decide()
+        self.assertEqual((decision["action"], self.own_reason(decision)), (
+            "close", "the benchmark verdict is no-gain "
+            "(instructions/list-edits not met): close it"))
         # A labeled pull request too.
         self.opt_in()
         decision = self.decide()

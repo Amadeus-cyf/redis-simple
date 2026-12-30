@@ -705,7 +705,8 @@ jobs:
           PR: ${{ needs.setup.outputs.pr }}
           BASE: ${{ needs.setup.outputs.base }}
           HEAD: ${{ needs.setup.outputs.head }}
-          MEASURED: ${{ needs.again.result == 'failure' && 'failure' || needs.measure.result }}
+          # A job that runs out of time ends "cancelled".
+          MEASURED: ${{ contains(fromJSON('["failure", "cancelled"]'), needs.again.result) && needs.again.result || needs.measure.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           marker="<!-- benchmark-workflow -->"
@@ -799,7 +800,7 @@ jobs:
             title+=": this pull request edits what measures or judges it, so a person reads its tables and decides"
           fi
           if [[ "${status}" == unclear ]]; then
-            title+=": ${unclear} rows worse than one measurement can call, not measured again"
+            title+=": ${unclear} rows that no measurement shows within their tolerance"
           fi
           if [[ "${status}" == incomplete ]]; then
             title+=": ${missing} missing"
@@ -846,9 +847,8 @@ jobs:
       # a slow runner left rows out, or the change edits what measures or
       # judges it, so a person reads its tables and decides (the automation
       # never approves it); both warn, and their check is neutral. Fails on
-      # no-gain and regression, unclear (a row worse than one measurement
-      # can call, which its job could not measure again), and error (no
-      # verdict).
+      # no-gain and regression, unclear (a row that no measurement shows
+      # within its tolerance), and error (no verdict).
       # autoloop/engine/review-fix/ci_failures.py knows the step by its name
       # (VERDICT_STEPS), so rename it there too.
       - name: Fail on a verdict against the change

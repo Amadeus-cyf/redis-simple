@@ -1298,6 +1298,15 @@ def full_run(reason, extra):
     return "fix", reason, {**extra, "dispatch": "benchmark"}
 
 
+def target_missed(target):
+    """Whether a judged target is known not to show its gain, and not only
+    left undecided by the benchmark's other machines."""
+    platforms = (target.get("platforms") or {}).values()
+    return not target.get("met") and (not platforms or any(
+        not entry.get("met") and not entry.get("undecided")
+        for entry in platforms))
+
+
 def no_gain(pr, benchmark, extra):
     """The step for a "no-gain" on the targets the body names: close, or
     fix when an earlier head passed on them (passed_before) and no commit
@@ -1309,7 +1318,7 @@ def no_gain(pr, benchmark, extra):
         return full_run("the no-gain verdict's targets could not be read (its "
                 "verdict artifact): dispatch a full run for the head", extra)
     missed = "; ".join(target["target"] for target in benchmark["targets"]
-                       if not target.get("met"))
+                       if target_missed(target))
     verdict = "the benchmark verdict is no-gain" + (
         f" ({missed} not met)" if missed else "")
     if benchmark.get("platforms") == "linux":

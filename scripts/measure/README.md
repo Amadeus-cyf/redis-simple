@@ -244,7 +244,7 @@ change), and fails only on a verdict against the change:
 | `no-gain` | a target does not show its gain, for speed and latency on two of three other machines too ("Targets") | fails | failure |
 | `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row ("Tolerances") shows a change that counts, or a slowdown beyond its tolerance with 90% confidence, on both measurements together; for speed and latency, on two of three other machines (step 7) | fails | failure |
 | `unclear` | a row is not shown within its tolerance ("Tolerances"), even on both measurements' rounds when its job measured it again, nor on other machines | fails | failure |
-| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds, or the other machines gave too few results for a slowdown, or for a claimed gain that the verdict would pass on | passes, with a warning that names what is missing | neutral |
+| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds; or nothing else fails the verdict, and the other machines gave too few results for a slowdown or a claimed gain | passes, with a warning that names what is missing | neutral |
 | `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | passes, with a warning | neutral |
 | `error` | the judge could not run, such as on a target it cannot read | fails | failure |
 | `none` | no verdict: the workflow's, for the scan and a run narrowed with `workloads` | passes | neutral (the scan posts no check) |
@@ -395,7 +395,8 @@ How a row shows it:
      tolerance, the row is cleared; if not, it is `unclear`.
    - The first machine no longer counts. It only raised the doubt.
    - A machine without a result, or short of rounds, says nothing. Without
-     two that agree the verdict is `incomplete`.
+     two that agree the row is undecided, and the verdict `incomplete` unless
+     something else fails it, such as a regression on another platform.
    - None are asked when a job is missing, when a row fails that no machine
      moves (instruction counts, memory), or when more than six workloads of
      one platform are in doubt: that is no hiccup.
@@ -475,6 +476,17 @@ Benchmark-Targets: instructions/small-mix; throughput/pipeline 16 / SET
 | `memory/<case>` | 1% less | all four platforms |
 | `cpu/<workload>`, `throughput/` or `latency-p50/` or `latency-p99/<workload> / <command>` | 2% in its direction | both Linux platforms, the only ones whose bands can show it |
 
+- Without the line, the verdict only looks for regressions.
+- The judge reads every metric the jobs measure, on every platform that
+  measures it (macOS's server instruction counts have no band yet, so none of
+  their changes counts). Throughput is better when it grows, everything else
+  when it shrinks.
+- The judge's tests run in CI's Quality job:
+
+  ```sh
+  python3 -m unittest discover -s scripts/measure -p '*_test.py'
+  ```
+
 A server CPU, throughput or latency gain needs **more than one machine**, by
 the rule for slowdowns ("Tolerances", step 7):
 
@@ -483,8 +495,11 @@ the rule for slowdowns ("Tolerances", step 7):
 - **Two of three show it:** the target is met. A machine shows it when its
   own rounds have a change that counts, of at least 2%.
 - **Two of three do not:** the target is not met.
+- **Its size** is the median of the three. The first machine's was picked for
+  showing the gain, so the verdict names it only beside theirs.
 - A machine without a result, or short of rounds, says nothing. Without two
-  that agree, a verdict that would pass is `incomplete`.
+  that agree the gain is undecided, and the verdict `incomplete` unless
+  something else fails it.
 - A gain the first machine does not show is not met, and asks no others.
 - Instruction counts and memory need no other machine, since none moves them.
 
@@ -497,17 +512,6 @@ standing in for the three (1,200 claims each, over the four metrics):
 | 1.5 | 815 | 705 |
 | 2 | 983 | 934 |
 | 3 | 1,071 | 1,046 |
-
-- Without the line, the verdict only looks for regressions.
-- The judge reads every metric the jobs measure, on every platform that
-  measures it (macOS's server instruction counts have no band yet, so none of
-  their changes counts). Throughput is better when it grows, everything else
-  when it shrinks.
-- The judge's tests run in CI's Quality job:
-
-  ```sh
-  python3 -m unittest discover -s scripts/measure -p '*_test.py'
-  ```
 
 ### Reading the tables
 

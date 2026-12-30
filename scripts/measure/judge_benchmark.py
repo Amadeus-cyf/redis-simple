@@ -63,8 +63,11 @@ no longer counts: it only raised the doubt.
 A gain in those metrics that the change claims (--targets) follows the same
 rule. Where the first runner shows it, the other runners measure it too, and
 it counts only when FRESH_NEEDED of them show it, each on its own rounds
-(judge_target). A verdict that would pass on a claimed gain that too few of
-them measured is incomplete.
+(judge_target). Its size is then the median of theirs: the first runner's was
+picked for showing it.
+
+Too few of them with a result leave a slowdown or a gain undecided. The
+verdict is then incomplete, unless something else already decides it.
 
 A row with no tolerance (macOS p99 latency, whose shared runners' tails move
 too much to bound) is shown, and only a change that counts fails it
@@ -74,8 +77,8 @@ Statuses, the first that applies:
   judge-changed  the pull request edits the measurement scripts or workflow,
                  so a person has to judge it
   incomplete     a platform or a row is missing, or ran fewer rounds; or,
-                 when nothing below applies, too few other machines
-                 measured a claimed speed or latency gain
+                 when none of the next three applies, too few other
+                 machines measured a slowdown or a claimed gain
   regression     a row is worse by a change that counts (an instruction
                  count, by more than 1%, and bytes per key, by more than
                  0.25%): more instructions, CPU, latency or memory, or less
@@ -498,7 +501,9 @@ def corroborate(rows, tolerances):
 
 def regressed(row):
     """Whether the verdict counts the row as a regression: by the fresh
-    machines when they measured it."""
+    machines when they measured it, and not while they leave it open."""
+    if row.get("undecided"):
+        return False
     if "fresh" in row:
         return row["fresh"]["slower"] >= FRESH_NEEDED
     return is_regression(row) or bool(row.get("repeated"))
@@ -534,8 +539,9 @@ def fresh_rows(files, platform, part, row):
 
 def recheck(rows, sources, files, asked, bands, tolerances):
     """Lets the fresh machines decide each row in doubt, and returns the
-    ones they were asked for (asked: --doubts' answer) and cannot decide."""
-    missing = []
+    ones they were asked for (asked: --doubts' answer) and cannot decide,
+    marked "undecided"."""
+    left = []
     for row, (part, _) in zip(rows, sources):
         if not doubted(row):
             continue
@@ -545,8 +551,9 @@ def recheck(rows, sources, files, asked, bands, tolerances):
         slower = sum(map(shows_slowdown, judged))
         if max(slower, len(judged) - slower) < FRESH_NEEDED:
             if row["platform"] in asked:
-                missing.append(f"{row['platform']} / {part}, other machines: "
-                               f"{row['tool']}, {row['label']}")
+                row["undecided"] = True
+                left.append(f"{row['platform']} / {part}, other machines: "
+                            f"{row['tool']}, {row['label']}")
             continue
         # The median of all their rounds, which no stalled round moves. A
         # stall that the change causes is in most machines' percentiles.
@@ -561,7 +568,7 @@ def recheck(rows, sources, files, asked, bands, tolerances):
                 bound is not None and bound <= row["tolerance"])}
         row["unclear"] = (slower < FRESH_NEEDED and
                           not row["fresh"]["within"])
-    return missing
+    return left
 
 
 def parse_target(text):
@@ -604,7 +611,8 @@ def judge_target(rows, target, expected, files, bands, tolerances):
     """Whether the change shows a gain it claims. One in speed or latency
     that the platforms' own runners show is the fresh machines' to decide:
     "shown" says how many of them show it, and "undecided" that too few
-    have a result."""
+    have a result. Decided, its change is the median of theirs, and "first"
+    keeps the own runner's."""
     tool, label = target
     claimed, shown = claimed_rows(rows, target, expected)
     platforms = {}
@@ -621,6 +629,9 @@ def judge_target(rows, target, expected, files, bands, tolerances):
             others=[one["change"] for one in judged], shown=gains,
             met=gains >= FRESH_NEEDED,
             undecided=max(gains, len(judged) - gains) < FRESH_NEEDED)
+        if not entry["undecided"]:
+            entry["first"] = entry["change"]
+            entry["change"] = round(statistics.median(entry["others"]), 2)
     sign = 1 if tool in HIGHER_IS_BETTER else -1
     return {"target": f"{tool}/{label}", "needed": sign * TARGETS[tool][0],
             "met": all(entry["met"] for entry in platforms.values()),
@@ -634,7 +645,8 @@ def missed(target):
 
 
 def undecided(targets):
-    """What too few fresh machines measured, as the verdict's "missing"."""
+    """The claimed gains that too few fresh machines measured, as recheck
+    names rows."""
     return [f"{platform} / {FRESH_PART}, other machines: "
             + target["target"].replace("/", ", ", 1)
             for target in targets
@@ -674,10 +686,10 @@ def one_machine(files, bands, linux_only, tolerances):
 def doubts(files, bands, linux_only=False, tolerances=None, targets=()):
     """{platform: its workloads to measure on fresh machines, for
     benchmark_rounds.py --workloads}: those of the rows in doubt, and of
-    the claimed gains that the platforms' own runners show. Nothing when
-    they could not change the verdict: something is missing, or a row fails
-    that no machine's speed moves; nor when a platform has too many in
-    doubt (FRESH_WORKLOADS)."""
+    the claimed gains that the platforms' own runners show, also beside a
+    target that they miss: each claim gets its answer. Nothing when
+    something is missing, or a row fails that no machine's speed moves; nor
+    when a platform has too many in doubt (FRESH_WORKLOADS)."""
     if tolerances is None:
         tolerances = load_tolerances()
     rows, _, missing, expected = one_machine(files, bands, linux_only,
@@ -716,11 +728,13 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
         tolerances = load_tolerances()
     rows, sources, missing, expected = one_machine(files, bands, linux_only,
                                                    tolerances)
-    missing += recheck(rows, sources, files, asked, bands, tolerances)
+    left = recheck(rows, sources, files, asked, bands, tolerances)
     verdicts = [judge_target(rows, target, expected, files, bands,
                              tolerances) for target in targets]
+    left += undecided(verdicts)
     regressions = [row for row in rows if regressed(row)]
-    unclear = [row for row in rows if row["unclear"]]
+    unclear = [row for row in rows
+               if row["unclear"] and not row.get("undecided")]
     if judge_changed:
         status = "judge-changed"
     elif missing:
@@ -731,15 +745,28 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
         status = "unclear"
     elif any(map(missed, verdicts)):
         status = "no-gain"
-    elif undecided(verdicts):
+    elif left:
         status = "incomplete"
-        missing += undecided(verdicts)
+        missing, left = left, []
     else:
         status = "pass-partial" if linux_only else "pass"
-    # A claimed gain that the other machines do not show is none.
-    refuted = {(platform, verdict["target"]) for verdict in verdicts
+    # What the other machines say of a claimed gain: its size, or that it is
+    # none.
+    decided = {(platform, verdict["target"]): entry for verdict in verdicts
                for platform, entry in verdict["platforms"].items()
-               if "shown" in entry and not entry["met"]}
+               if "first" in entry}
+    gains = []
+    for row in rows:
+        claim = decided.get((row["platform"], f"{row['tool']}/{row['label']}"))
+        if not row["confirmed"] or not row["better"]:
+            continue
+        if claim is None:
+            gains.append(row)
+        elif claim["met"]:
+            gains.append({key: value for key, value in row.items()
+                          if key not in ("interval", "both")} |
+                         {key: claim[key]
+                          for key in ("change", "first", "others")})
     # The base moved against itself by more than the band: the band is too
     # narrow for this row, so widen it (scripts/measure/README.md).
     noisy = [row for row in rows
@@ -749,14 +776,12 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
             "cleared": [row for row in rows if ("both" in row or
                                                 "fresh" in row) and
                         not regressed(row) and not row["unclear"] and
+                        not row.get("undecided") and
                         not row.get("corroborated")],
             "corroborated": [row for row in rows
                              if row.get("corroborated")],
-            "gains": [row for row in rows
-                      if row["confirmed"] and row["better"] and
-                      (row["platform"], f"{row['tool']}/{row['label']}")
-                      not in refuted],
-            "noisy": noisy, "missing": missing,
+            "gains": gains, "noisy": noisy, "missing": missing,
+            "undecided": left,
             "guarantee": guarantee(rows, tolerances)}
 
 
@@ -785,6 +810,9 @@ def guarantee(rows, tolerances):
 
 
 def describe(row):
+    if "first" in row:
+        return (f"{row['platform']}, {row['tool']}, {row['label']}: "
+                + describe_gain(row))
     text = (f"{row['platform']}, {row['tool']}, {row['label']}: "
             f"{row['change']:+.2f}% (A/A {row['aa']:+.2f}%, "
             f"band {row['band']}%")
@@ -813,13 +841,15 @@ def describe(row):
 
 
 def describe_gain(entry):
-    """A target's change on one platform, and on its fresh machines."""
+    """A claimed gain's size on one platform, and each machine's."""
     if entry["change"] is None:
         return "missing"
     text = f"{entry['change']:+.2f}%"
     if "others" in entry:
         others = ", ".join(f"{change:+.2f}%" for change in entry["others"])
-        text += f" (other machines: {others or 'no result'})"
+        first = (f"; the first: {entry['first']:+.2f}%" if "first" in entry
+                 else "")
+        text += f" (other machines: {others or 'no result'}{first})"
     return text
 
 
@@ -864,6 +894,10 @@ def summary(verdict):
         lines.append(f"- Missing: {name}")
     if len(verdict["missing"]) > 4:
         lines.append(f"- Missing: {len(verdict['missing']) - 4} more")
+    if left := verdict["undecided"]:
+        more = f", and {len(left) - 2} more" if len(left) > 2 else ""
+        lines.append("- Not decided, too few results: "
+                     f"{'; '.join(left[:2])}{more}")
     for platform, tools in verdict.get("guarantee", {}).items():
         bounds = ", ".join(f"{TOOL_NAMES.get(tool, tool)} {value:g}%"
                            for tool, value in tools.items())

@@ -623,6 +623,78 @@ class JudgeTest(unittest.TestCase):
                 # Not asked for, the first machine's word stands.
                 self.assertEqual(self.status(), "regression")
 
+    def test_a_verdict_decided_elsewhere_outranks_an_undecided_row(self):
+        # arm64's machines gave nothing, as when GitHub has none free.
+        arm = ("Linux arm64", *self.P99[1:])
+        left = "Linux arm64 / cpu, other machines: latency-p99, " + arm[2]
+        for x86, status in (((75.0,) * 3, "regression"),
+                            ((75.0, 0.0, 0.0), "unclear"),
+                            ((0.0,) * 3, "incomplete")):
+            with self.subTest(status=status):
+                self.setUp()
+                self.slow_p99()
+                self.set_row(arm[0], "cpu", row(*arm[1:], 75.0))
+                self.fresh(*x86)
+                verdict = self.judged_again()
+                self.assertEqual(verdict["status"], status)
+                known = status != "incomplete"
+                self.assertEqual(verdict["undecided"], [left] * known)
+                self.assertEqual(verdict["missing"], [left] * (not known))
+                self.assertIn(("Not decided, too few results: " if known else
+                               "Missing: ") + left,
+                              judge_benchmark.summary(verdict))
+                # The undecided row is listed as nothing else.
+                listed = verdict["regressions"] + verdict["unclear"] + (
+                    verdict["cleared"])
+                self.assertEqual([row["platform"] for row in listed],
+                                 ["Linux x86_64"])
+
+    def test_an_undecided_row_is_not_listed_by_its_first_machine(self):
+        # Whatever two measurements on that machine said of it.
+        for second, first in ((None, "unclear"), (True, "repeated")):
+            with self.subTest(first=first):
+                self.setUp()
+                label, tolerance = self.unclear_macos_drop()
+                if second:
+                    drop = row("throughput", label, -(tolerance + 10),
+                               jitter=2.0)
+                    self.set_row("macOS arm64", "cpu", drop)
+                    self.confirm("macOS arm64", "cpu", drop)
+                verdict = self.judged_again()
+                self.assertEqual(verdict["status"], "incomplete")
+                self.assertEqual(verdict["missing"], [
+                    "macOS arm64 / cpu, other machines: throughput, " + label])
+                self.assertEqual([verdict[key] for key in (
+                    "regressions", "unclear", "cleared", "corroborated")],
+                    [[], [], [], []])
+
+    def test_a_missed_target_outranks_an_undecided_row(self):
+        self.slow_p99()
+        verdict = self.judged_again("instructions/list-edits")
+        self.assertEqual(verdict["status"], "no-gain")
+        self.assertEqual(len(verdict["undecided"]), 1)
+
+    def test_a_machine_far_better_than_the_base_shows_no_slowdown(self):
+        tolerance = self.slow_p99()
+        self.fresh(*[-2 * tolerance] * 3)
+        verdict = self.judged_again()
+        self.assertEqual(verdict["status"], "pass")
+        self.assertEqual(verdict["cleared"][0]["fresh"]["slower"], 0)
+
+    def test_a_machine_that_lacks_a_rounds_requests_bounds_nothing(self):
+        # What is missing might be the slow round.
+        self.slow_p99()
+        self.fresh(0.0, 0.0, 0.0)
+        self.assertEqual(self.judged_again()["status"], "pass")
+        calm = [[[1.0, 980], [3.0, 1000]]] * 5
+        short = latency_row("latency-p99", calm, calm, calm)
+        short["distributions"]["head"] = calm[:4]
+        part = f"cpu{judge_benchmark.FRESH_SUFFIX}1"
+        self.files[(self.P99[0], part)]["rows"] = [short]
+        verdict = self.judged_again()
+        self.assertEqual(verdict["status"], "unclear")
+        self.assertEqual(len(verdict["unclear"][0]["fresh"]["changes"]), 3)
+
     def test_a_machine_that_ran_short_of_rounds_has_no_result(self):
         self.slow_p99()
         self.fresh(0.0, 0.0, 0.0, incomplete=["pipeline 16"])
@@ -705,6 +777,37 @@ class JudgeTest(unittest.TestCase):
                     self.assertTrue(verdict["targets"][0]["met"])
                     self.assertEqual(len(verdict["gains"]), 2)
 
+    def test_a_claimed_gains_size_is_the_other_machines(self):
+        # The first machine's was picked for showing the gain.
+        self.claim(90.0)
+        self.others((20.0, 40.0, 30.0), (0.0, 30.0, 50.0))
+        verdict = self.judged_again(self.GAIN)
+        self.assertEqual(verdict["status"], "pass")
+        platforms = verdict["targets"][0]["platforms"]
+        self.assertEqual([(entry["change"], entry["first"])
+                          for entry in platforms.values()],
+                         [(30.0, 90.0), (30.0, 90.0)])
+        self.assertEqual([(row["platform"], row["change"], row["first"])
+                          for row in verdict["gains"]],
+                         [(platform, 30.0, 90.0) for platform in self.LINUX])
+        self.assertNotIn("interval", verdict["gains"][0])
+        self.assertIn("- Gain: Linux arm64, throughput, pipeline 16 / SET: "
+                      "+30.00% (other machines: +0.00%, +30.00%, +50.00%; the "
+                      "first: +90.00%)", judge_benchmark.summary(verdict))
+        # None that they refute keeps the first machine's either.
+        self.others((0.0, 1.0, 2.0), (20.0, 20.0, 20.0))
+        entry = self.judged_again(self.GAIN)["targets"][0]["platforms"][
+            "Linux x86_64"]
+        self.assertEqual((entry["change"], entry["first"]), (1.0, 90.0))
+        # Undecided, there is no other yet.
+        self.setUp()
+        self.claim(90.0)
+        self.others((20.0, None, None), (20.0, 20.0, 20.0))
+        entry = self.judged_again(self.GAIN)["targets"][0]["platforms"][
+            "Linux x86_64"]
+        self.assertEqual(entry["change"], 90.0)
+        self.assertNotIn("first", entry)
+
     def test_a_claimed_gain_one_other_machine_shows_does_not_count(self):
         shown = (20.0, 20.0, 20.0)
         for x86, arm in (((0.0, 0.0, 0.0), shown), (shown, (20.0, 0.0, 0.0)),
@@ -743,7 +846,8 @@ class JudgeTest(unittest.TestCase):
                     "Linux arm64 / cpu, other machines: throughput, "
                     "pipeline 16 / SET"])
                 self.assertIn("): not decided: Linux x86_64 +20.00% (other "
-                              "machines: +20.00%, +20.00%, +20.00%), "
+                              "machines: +20.00%, +20.00%, +20.00%; the "
+                              "first: +20.00%), "
                               "Linux arm64 +20.00% (other machines: " +
                               ("no result" if not arm else "+20.00%"),
                               judge_benchmark.summary(verdict))
@@ -869,6 +973,21 @@ class JudgeTest(unittest.TestCase):
             save()
             self.assertIn("Verdict: pass",
                           self.run_judge(directory, "--asked", asked))
+
+    def test_doubts_of_a_linux_run_miss_no_macos_job(self):
+        self.slow_p99()
+        with tempfile.TemporaryDirectory() as directory:
+            for (platform, part), data in self.files.items():
+                if platform in self.LINUX:
+                    with open(os.path.join(
+                            directory, f"{platform}--{part}.json"),
+                            "w") as file:
+                        json.dump(data, file)
+            self.assertEqual(json.loads(self.run_judge(
+                directory, "--doubts", "--platforms", "linux")),
+                {"Linux x86_64": "=pipeline 16"})
+            self.assertEqual(self.run_judge(directory, "--doubts").strip(),
+                             "{}")
 
     def test_doubts_reads_the_claimed_gains(self):
         self.claim()
@@ -1149,7 +1268,8 @@ class JudgeTest(unittest.TestCase):
             self.files, self.bands, [judge_benchmark.parse_target(target)])
         self.assertEqual(verdict["targets"][0]["needed"], 2.0)
         self.assertIn(f"Target {target} (needs +2%): met: Linux x86_64 "
-                      "+20.00% (other machines: +20.00%, +20.00%, +0.00%)",
+                      "+20.00% (other machines: +20.00%, +20.00%, +0.00%; "
+                      "the first: +20.00%)",
                       judge_benchmark.summary(verdict))
 
     def test_latency_target_needs_a_fall(self):
