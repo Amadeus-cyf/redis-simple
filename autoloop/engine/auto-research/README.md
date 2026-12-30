@@ -149,8 +149,10 @@ flowchart LR
   phase that changes the automation, what agents load (`.claude/`,
   `.mcp.json`) or what CI checks with, and one with a point that the
   reviewer left for them.
-- **A phase that needed a second benchmark run is the owner's to merge.** The
-  first run's failed `Report` check stays on its commit after a `pass`.
+- **An older benchmark run holds no phase** once a later full run on the same
+  commit passed: not its red `Report`, nor a job that no runner took. A
+  `Measure` job that failed at a step still does: the server may have
+  crashed there.
 - **To stop a phase,** close it, or keep every merge for the owner:
   `gh variable set AUTO_MERGE_PHASES --body off`.
   - A comment of the owner's before the LGTM holds a phase only until the

@@ -184,6 +184,11 @@ class PickTest(unittest.TestCase):
         fork = pull(8, head={"sha": HEAD, "repo": {"full_name": "x/y"}})
         self.assertIsNone(self.pick(FakeRest([fork], {8: [review()]}))[0])
 
+    def test_a_review_with_the_second_ones_points_is_left_out(self):
+        both = review()
+        both["body"] += f"\n{compare.second_review.LINE} none (a limit)\n"
+        self.assertIsNone(self.pick(FakeRest([pull(8)], {8: [both]}))[0])
+
     def test_an_lgtm_is_a_first_review_and_the_earliest_one_counts(self):
         rest = FakeRest([pull(8)], {8: [review(LGTM)]})
         self.assertEqual(self.pick(rest)[1]["head"], HEAD)
@@ -294,7 +299,7 @@ class OutputsTest(unittest.TestCase):
         self.assertIn(values["about"], values["brief"])
         self.assertNotIn("$about", values["brief"])
         self.assertNotIn("Fixed", values["brief"])
-        self.assertEqual(json.loads(values["schema"]), compare.REVIEW_SCHEMA)
+        self.assertEqual(json.loads(values["schema"]), compare.second_review.SCHEMA)
         self.assertEqual(values["model"], coordinator.models.live())
 
     def test_nothing_is_chosen_while_claude_waits(self):
@@ -331,8 +336,11 @@ class OutputsTest(unittest.TestCase):
             self.assertEqual(
                 {point["text"]: sources[point["id"]] for point in points},
                 {"It breaks.": AGENT, "The first line and its second.":
-                 AGENT, "Mine": SECOND})
-            self.assertEqual(values["count"], "3")
+                 AGENT, "A nit.": AGENT + compare.NIT, "Mine": SECOND,
+                 "Meh": SECOND + compare.NIT})
+            self.assertEqual({point["text"] for point in points
+                              if point.get("nit")}, {"A nit.", "Meh"})
+            self.assertEqual(values["count"], "5")
             self.assertEqual(values["brief"], compare.fill(
                 compare.PROOF_BRIEF, points=json.dumps(points, indent=1),
                 about="# The text"))
@@ -346,6 +354,13 @@ class OutputsTest(unittest.TestCase):
                 pooled([], finished=False)
             rest.comments, rest.reviews = [], {8: [review(LGTM)]}
             self.assertEqual(pooled([])["count"], "0")
+            # Nits alone start no proof (review-compare.yml's `proof`).
+            rest.comments = [inline("**nit**\n\nMeh.")]
+            self.assertEqual(pooled([point("Meh", "nit")])["count"], "0")
+            self.assertEqual(
+                [compare.read(folder, name, f"{name}.json")
+                 for name in ("points", "sources")], [[], {}])
+            self.assertEqual(pooled([point("Mine")])["count"], "2")
 
 
 class IsolateTest(unittest.TestCase):
@@ -410,8 +425,11 @@ class PointsTest(unittest.TestCase):
         self.assertEqual(compare.agent_points(rest, 8, entry), [
             {"severity": "must-fix", "path": "a.py", "line": 12,
              "text": "It breaks."},
+            {"severity": "nit", "path": "a.py", "line": 12, "text": "Meh."},
             {"severity": "should-fix", "path": "", "line": None,
-             "text": "The first line and its second."}])
+             "text": "The first line and its second."},
+            {"severity": "nit", "path": "", "line": None,
+             "text": "A nit."}])
 
     def test_a_point_ends_where_its_section_does(self):
         for body, texts in (
@@ -422,13 +440,12 @@ class PointsTest(unittest.TestCase):
                 ("**Should-fix**\n- a\n\n**What I checked**\n\n- b:\n"
                  "  - no branch check", ["a"]),
                 ("**Should-fix**\n- a\n**Checked**\n  not a", ["a"]),
-                ("- **nit** x\n  more\n- **must-fix** a", ["a"]),
+                ("- **nit** x\n  more\n- **must-fix** a", ["x more", "a"]),
                 ("No list.", [])):
             self.assertEqual([p["text"] for p in compare.listed_points(body)],
                              texts, body)
             counts = compare.review_body.body_points(body)
-            self.assertEqual(sum(counts[s] for s in compare.SERIOUS),
-                             len(texts), body)
+            self.assertEqual(sum(counts.values()), len(texts), body)
 
     def test_a_points_place_does_not_tell_who_raised_it(self):
         points = compare.listed_points(
@@ -442,15 +459,19 @@ class PointsTest(unittest.TestCase):
         first = [point(f"a{n}") for n in range(6)]
         second = [point(f"b{n}") for n in range(6)] + [point("n", "nit")]
         points, sources = compare.pool(first, second, HEAD)
-        self.assertEqual(len(points), 12)
+        self.assertEqual(len(points), 13)
+        [nit] = [p for p in points if p.pop("nit", False)]
+        self.assertEqual((nit["text"], sources[nit["id"]]),
+                         ("n", SECOND + compare.NIT))
         self.assertEqual({tuple(p) for p in points},
                          {("id", "path", "line", "text")})
+        points.remove(nit)
         for entry in points:
             self.assertEqual(sources[entry["id"]],
                              AGENT if entry["text"][0] == "a" else SECOND)
         order = "".join(p["text"][0] for p in points)
         self.assertNotIn(order, ("a" * 6 + "b" * 6, "b" * 6 + "a" * 6))
-        self.assertEqual(compare.pool(first, second, HEAD), (points, sources))
+        self.assertEqual(compare.pool(first, second, HEAD)[1], sources)
 
 
 class TreeTest(unittest.TestCase):
@@ -516,6 +537,16 @@ class ProofTest(TreeTest):
         self.assertEqual(compare.tally(sources, judged), {
             AGENT: {"raised": 2, "proven": 1, "alone": 0, "wrong": 1},
             SECOND: {"raised": 2, "proven": 2, "alone": 1, "wrong": 0}})
+
+    def test_a_nit_of_the_other_is_no_problem_that_only_one_found(self):
+        sources = {"P1": AGENT, "P2": SECOND + compare.NIT, "P3": AGENT,
+                   "P4": AGENT + compare.NIT}
+        judged = self.judge(sources, [
+            answer("P1"), answer("P2", "unproven", same_as="P1"),
+            answer("P3"), answer("P4", "unproven")])
+        self.assertEqual(compare.tally(sources, judged), {
+            AGENT: {"raised": 2, "proven": 2, "alone": 1, "wrong": 0},
+            SECOND: {"raised": 0, "proven": 0, "alone": 0, "wrong": 0}})
 
     def test_a_wrong_point_is_not_one_that_nobody_could_check(self):
         sources = {f"P{n}": AGENT for n in range(1, 5)} | {"P5": SECOND}

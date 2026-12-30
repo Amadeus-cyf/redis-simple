@@ -1184,7 +1184,7 @@ class ModelTest(unittest.TestCase):
         # the evaluations can compare the two.
         pick = ("${{ matrix.label == 'candidate' && "
                 "needs.plan.outputs.model || needs.plan.outputs.live }}")
-        jobs = (("automation.yml", "${{ needs.decide.outputs.model }}", 2),
+        jobs = (("automation.yml", "${{ needs.decide.outputs.model }}", 3),
                 ("change-judge.yml", "${{ inputs.model }}", 2),
                 ("review-eval.yml", pick, 2), ("edit-eval.yml", pick, 1),
                 ("implementation-eval.yml", pick, 1),
@@ -2104,6 +2104,11 @@ class CommandsTest(unittest.TestCase):
             coordinator.unfinished_work, "there", return_value=False)
         there.start()
         self.addCleanup(there.stop)
+        # Nor for the pull request that /code-review reads.
+        beside = unittest.mock.patch.object(
+            coordinator.second_review, "request", return_value=None)
+        self.beside = beside.start()
+        self.addCleanup(beside.stop)
         labeled = unittest.mock.patch.object(coordinator, "labeled_retry",
                                              return_value=None)
         self.labeled = labeled.start()
@@ -2208,6 +2213,54 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(coordinator.log_line(
             plan_, "success", run={}, report={}, after=None)["unfinished"],
                          77)
+
+    def test_code_review_reads_the_head_beside_a_first_review(self):
+        def second():
+            """(the output, the brief for the job, the review agent's)."""
+            texts = []
+            for name in ("second-review.md", "brief.md"):
+                path = os.path.join(self.root, "plan", name)
+                texts.append(coordinator.read_text(path))
+                if os.path.exists(path):
+                    os.remove(path)
+            [head] = [line for line in self.outputs().split("\n")
+                      if line.startswith("second_review=")][-1:]
+            return head.removeprefix("second_review="), *texts
+        rule = coordinator.second_review.RULE
+        self.beside.return_value = "Review it."
+        plan_, _ = self.decide(REVIEW)
+        self.assertEqual(plan_["second_review"], "b" * 40)
+        head, asked, brief = second()
+        self.assertEqual((head, asked), ("b" * 40, "Review it."))
+        self.assertIn(rule, brief)
+        self.assertIn('second_review_schema={"type":"object"',
+                      self.outputs())
+        # Not when GitHub gives no pull request, and only for that step.
+        for step, says, switch in (
+                (REVIEW, None, ""), (REVIEW, "Review it.", "off"),
+                (dict(REVIEW, round=2), "Review it.", ""),
+                (dict(REVIEW, action="final-check"), "Review it.", ""),
+                (dict(REVIEW, action="fix"), "Review it.", ""),
+                (dict(REVIEW, branch="cases/1"), "Review it.", "")):
+            with self.subTest(step=step, says=says, switch=switch), \
+                    unittest.mock.patch.dict(os.environ,
+                                             {"SECOND_REVIEW": switch}):
+                self.beside.return_value = says
+                plan_, _ = self.decide(step)
+                self.assertNotIn("second_review", plan_)
+                head, asked, brief = second()
+                self.assertEqual((head, asked), ("", ""))
+                self.assertNotIn(rule, brief)
+
+    def test_code_review_reads_what_the_second_agent_reviews(self):
+        self.beside.return_value = "Review it."
+        fix = dict(REVIEW, action="fix", pr=42)
+        self.decide([fix, REVIEW])
+        self.assertIn(f"second_review={'b' * 40}\n", self.outputs())
+        for name, asked in (("brief.md", False), ("brief-2.md", True)):
+            brief = coordinator.read_text(
+                os.path.join(self.root, "plan", name))
+            self.assertIs(coordinator.second_review.RULE in brief, asked)
 
     def test_a_push_hands_an_agents_step_to_a_dispatched_run(self):
         # claude-code-action refuses a push event, so the run takes no

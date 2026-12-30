@@ -669,6 +669,8 @@ Before committing, run the relevant build and tests.
   - `integration/rdb_client_test.cpp`
   - `integration/io_threads_client_test.cpp`
   - `integration/tcp/`
+  - `integration/pubsub_load_test.cpp`, which tests the pub/sub load program
+    and not the server, against a stand-in that loses messages
 - Keep server option and graceful shutdown coverage in the lifecycle integration
   test rather than introducing a separate command-test server implementation.
 - Keep `SAVE`, `BGSAVE`, `LASTSAVE`, save points, the save at shutdown,
@@ -798,12 +800,16 @@ Before committing, run the relevant build and tests.
   job, `wake`, starts the loops (`ci.yml` and the evaluations;
   `restart.py`). Test the rules in code,
   as `next_step.py`'s are. Every trigger runs main's workflow file, and
-  every job checks out `main`. `auto-loop.yml` is the one a pull request
-  runs from its own copy, so its dispatch starts nothing, and passes, while
-  the workflow it names is not on `main` yet (`RelayTest`): only the pull
-  request that adds or renames that workflow meets this, and `main`'s runs
-  still find it. Only the agent job holds Claude credentials,
-  in the `agents` environment, which only `main` may use. Its
+  every job but `second-review` checks out `main`. `auto-loop.yml` is the
+  one a pull request runs from its own copy, so its dispatch starts nothing,
+  and passes, while the workflow it names is not on `main` yet
+  (`RelayTest`): only the pull request that adds or renames that workflow
+  meets this, and `main`'s runs still find it. Only the Agent jobs and
+  `second-review` hold Claude credentials, in the `agents` environment,
+  which only `main` may use.
+  `second-review` checks out the pull request's commit, so its agent runs
+  only in the sandbox (`eval_sandbox.sh`), with a read-only token, and the
+  scripts outside it are `main`'s (`second_review_test.py`). An Agent job's
   checkout keeps no token (`persist-credentials: false`), so git pushes
   with the Claude GitHub App's, whose pushes start CI; with the workflow's
   own token a push's runs wait for approval (`coordinator_test.py`'s
@@ -903,9 +909,11 @@ Before committing, run the relevant build and tests.
   `auto-research.md` then builds one a pull request (`designs.py`), without
   another request and before the loop's own ideas. CI fails one that changes the approved list of
   phases, `Needs`, `Speed` or `## Performance` (`designs.kept`).
-  `merge_phase.py` merges one at its LGTM with every check passed, then
-  starts `main`'s CI, and nothing else merges without the owner. It leaves to
-  them a phase that changes what decides CI's result (`project.CI_GATE`: add
+  `merge_phase.py` merges one at its LGTM with every check passed (once a
+  later full benchmark run on the commit passed, an older run's jobs do not
+  count, except one, its `Report` aside, that failed at a step or ran out of
+  time), then starts `main`'s CI, and nothing else merges without the owner.
+  It leaves to them a phase that changes what decides CI's result (`project.CI_GATE`: add
   a new gate file there) or what agents load (`merge_phase.AGENT_FILES`:
   `.claude/`, `.mcp.json`), one with a point the reviewer left for them, and
   one they commented on without an LGTM after the answer. A phase that misses
@@ -1180,8 +1188,14 @@ Before committing, run the relevant build and tests.
   commit outside the sandbox. The sandbox (`eval_sandbox.sh`) hides the
   event that started the run, which holds `main`'s last commit message:
   the runner writes its file again before each step, so a step cannot edit
-  it. The workflow writes to one issue and changes nothing in the loop: the
-  owner decides which reviewer stays.
+  it. The workflow writes to one issue and changes nothing in the loop. It
+  compares a review only when `/code-review` did not run beside it (next
+  point).
+- `/code-review` also runs beside the review agent on a pull request's first
+  review (`second_review.py`, `automation.yml`'s `second-review` job). Keep it
+  from ever blocking a review: the review agent stops waiting for it in time
+  to post (`GIVE_UP`, against `TOKEN_RULE`'s 50 minutes). Keep its points from
+  the review agent until that agent's own list is done.
 - Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
   (`autoloop/redis/auto-research/eval/implement-tasks/`), in a snapshot without
@@ -1376,6 +1390,12 @@ Before committing, run the relevant build and tests.
   measured on three other machines first, and fails it only when two of
   them show the slowdown (`scripts/measure/README.md`, step 7). A gain
   claimed in one counts only when two of them show it too ("Targets").
+- Compare pub/sub with Redis through `benchmarks/compare_pubsub.py`, which
+  runs `erukv_pubsub_load` against both servers and judges the rows by the
+  targets of `docs/designs/pub-sub.md`. The load program numbers its messages
+  and fails when a subscriber misses one, or when a `PUBLISH` counts the wrong
+  number of clients: keep both checks in every case added to it that
+  publishes, each with a scenario in `integration/pubsub_load_test.cpp`.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.

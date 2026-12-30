@@ -123,6 +123,84 @@ TEST(RespParserTest, ParseSet) {
   EXPECT_EQ(reply, std::vector<std::string>({"one", "two", "\n"}));
 }
 
+// The pushes below are as Redis 8.12.2 sent them.
+TEST(RespParserTest, ParsePush) {
+  std::vector<std::string> reply;
+  constexpr std::string_view kMessage =
+      ">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n";
+
+  ASSERT_EQ(ParseBytes(kMessage, reply), kMessage.size());
+  EXPECT_EQ(reply,
+            std::vector<std::string>({"message", "news", "hello", "\n"}));
+
+  // UNSUBSCRIBE without a channel to leave.
+  reply.clear();
+  constexpr std::string_view kNoChannel =
+      ">3\r\n$11\r\nunsubscribe\r\n_\r\n:0\r\n";
+  ASSERT_EQ(ParseBytes(kNoChannel, reply), kNoChannel.size());
+  EXPECT_EQ(reply,
+            std::vector<std::string>({"unsubscribe", "(nil)", "0", "\n"}));
+
+  // Only arrays have a null form.
+  EXPECT_EQ(Parse(">-1\r\n", reply).status, ParseStatus::kInvalid);
+  EXPECT_EQ(Parse(">\r\n", reply).status, ParseStatus::kInvalid);
+}
+
+TEST(RespParserTest, WaitsForTheRestOfAPushSplitAtAnyByte) {
+  constexpr std::string_view kPush =
+      ">4\r\n$8\r\npmessage\r\n$2\r\nn*\r\n$4\r\nnews\r\n$1\r\nm\r\n";
+  for (size_t length = 0; length < kPush.size(); ++length) {
+    std::vector<std::string> reply = {"before"};
+    const ParseResult result = Parse(kPush.substr(0, length), reply);
+    EXPECT_EQ(result.status, ParseStatus::kIncomplete) << length;
+    EXPECT_EQ(result.consumed, 0) << length;
+    EXPECT_EQ(reply, std::vector<std::string>({"before"})) << length;
+  }
+  std::vector<std::string> reply;
+  ASSERT_EQ(ParseBytes(kPush, reply), kPush.size());
+  EXPECT_EQ(reply,
+            std::vector<std::string>({"pmessage", "n*", "news", "m", "\n"}));
+}
+
+TEST(RespParserTest, ParseNestedPush) {
+  // An array in a push: the keys CLIENT TRACKING invalidates.
+  std::vector<std::string> reply;
+  constexpr std::string_view kInvalidate =
+      ">2\r\n$10\r\ninvalidate\r\n*1\r\n$1\r\nk\r\n";
+  ASSERT_EQ(ParseBytes(kInvalidate, reply), kInvalidate.size());
+  EXPECT_EQ(reply, std::vector<std::string>({"invalidate", "k", "\n", "\n"}));
+
+  // A push in an array: EXEC of SUBSCRIBE b, PUBLISH b x and PING. The
+  // client's own message comes after it.
+  reply.clear();
+  constexpr std::string_view kExec =
+      "*3\r\n>3\r\n$9\r\nsubscribe\r\n$1\r\nb\r\n:3\r\n:1\r\n+PONG\r\n";
+  constexpr std::string_view kMessage =
+      ">3\r\n$7\r\nmessage\r\n$1\r\nb\r\n$1\r\nx\r\n";
+  const std::string input = std::string(kExec) + std::string(kMessage);
+  ASSERT_EQ(ParseBytes(input, reply), kExec.size());
+  EXPECT_EQ(reply, std::vector<std::string>(
+                       {"subscribe", "b", "3", "\n", "1", "PONG", "\n"}));
+}
+
+TEST(RespParserTest, ParsePushesBetweenReplies) {
+  // The replies to GET k, PUBLISH news hello and PING of a subscriber.
+  constexpr std::string_view kStream =
+      "_\r\n:1\r\n>3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n"
+      "+PONG\r\n";
+  const std::vector<std::vector<std::string>> expected = {
+      {"(nil)"}, {"1"}, {"message", "news", "hello", "\n"}, {"PONG"}};
+  std::string_view rest = kStream;
+  for (const std::vector<std::string>& values : expected) {
+    std::vector<std::string> reply;
+    const ParseResult result = Parse(rest, reply);
+    ASSERT_EQ(result.status, ParseStatus::kComplete);
+    EXPECT_EQ(reply, values);
+    rest.remove_prefix(result.consumed);
+  }
+  EXPECT_TRUE(rest.empty());
+}
+
 TEST(RespParserTest, ParseNullArray) {
   std::vector<std::string> reply;
   ASSERT_EQ(ParseBytes("*-1\r\n", reply), 5);

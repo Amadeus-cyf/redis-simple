@@ -6,7 +6,8 @@ on 2026-12-30 that the automation may merge them. A phase's pull request is
 merged when the review loop would leave it to the owner to merge
 (review_step.WAITS_FOR_MERGE: the review agent's LGTM is on the head, CI is
 green, the benchmark lets it go on, nothing is unanswered) and every check on
-the head has passed. All else stays the owner's:
+the head has passed, but for the jobs of a benchmark run that a later full one
+replaced (replaced()). All else stays the owner's:
 - a design, a correction of one, and every pull request that is no phase;
 - a phase that changes a PROTECTED path, what every agent loads
   (AGENT_FILES) or the checks that judge it (project.CI_GATE), or that
@@ -15,9 +16,6 @@ the head has passed. All else stays the owner's:
 - a phase with a point that the reviewer left for the owner, or with a post
   of the owner's that came after the LGTM or was answered only after it: an
   answer without a new review does not take the owner's word back;
-- a phase whose head keeps a failed check, also when a later benchmark run
-  gave it a `pass`: that run belongs to main's commit, so the first one's
-  failed Report job stays on the head;
 - a draft, and every phase while the variable AUTO_MERGE_PHASES is `off`.
 
 It runs in the Record job, which no agent's output reaches as code, with that
@@ -80,6 +78,38 @@ def owner_spoke(state):
         for when, who in state["posts"])
 
 
+def replaced(rest, base, state):
+    """The head's checks that say nothing any more, each with its run: the
+    jobs of its older benchmark runs, once a later full run passed. GitHub
+    keeps them red on the commit, such as the Report of a run with another
+    verdict, or a Measure job that no runner took. A job in which a step
+    failed or ran out of time still counts, but for the Report: the head's
+    server may have crashed or hung there, which a later pass does not
+    disprove. The fix agent looks into such a job (ci_failures.py)."""
+    benchmark, found = state["benchmark"], {}
+    if benchmark["status"] != "pass":
+        return found
+    for run in rest.get_all(f"{base}/actions/runs?head_sha={state['head']}",
+                            key="workflow_runs"):
+        if (run["path"] != review_step.BENCHMARK_WORKFLOW or
+                run["status"] != "completed" or
+                run["id"] >= benchmark["run"]):
+            continue
+        jobs = rest.get_all(f"{base}/actions/runs/{run['id']}/jobs",
+                            key="jobs")
+        late = ci_failures.timeouts(jobs, lambda job: rest.get_all(
+            f"{base}/check-runs/{job}/annotations"))
+        failed = {failure["id"] for failure in ci_failures.failures(
+            jobs, True, late) if failure["kind"] == "step" and
+            failure["job"] != "Report"}
+        # A job and its check have one id. The verdict's check is no job, and
+        # a later run's may be listed here too.
+        found.update({job["id"]: run["id"] for job in jobs
+                      if job["id"] not in failed and
+                      job["name"] != ci_failures.VERDICT_CHECK})
+    return found
+
+
 def left_to_the_owner(rest, pull, approved, now, repository=REPOSITORY):
     """Why this pull request is not merged now, or None when it is. `approved`
     is main's designs."""
@@ -119,10 +149,21 @@ def left_to_the_owner(rest, pull, approved, now, repository=REPOSITORY):
         return "the reviewer left a point for the owner"
     checks = rest.get_all(f"{base}/commits/{state['head']}/check-runs",
                           key="check_runs")
-    wrong = sorted({check["name"] for check in checks
-                    if check["conclusion"] not in FINE})
+    red = [check for check in checks if check["conclusion"] not in FINE]
+    old = replaced(rest, base, state) if red else {}
+    wrong = sorted({check["name"] for check in red if check["id"] not in old})
     if wrong or not checks:
         return f"not passed: {', '.join(wrong) or 'no check ran'}"
+    for run in sorted({old[check["id"]] for check in red}):
+        print(f"#{number}: benchmark run {run}'s red checks do not count: run "
+              f"{state['benchmark']['run']} passed later on the same commit")
+    # GitHub calls it unstable for a red check, a replaced one too, and for
+    # a commit status that did not pass.
+    if state["mergeable_state"] == "unstable" and red:
+        wrong = sorted(one["context"] for one in rest.get(
+            f"{base}/commits/{state['head']}/status")["statuses"]
+            if one["state"] != "success")
+        return f"not passed: {', '.join(wrong)}" if wrong else None
     if state["mergeable_state"] != "clean":
         return f"GitHub calls it {state['mergeable_state']}"
     return None
@@ -198,8 +239,8 @@ def main(now=None):
             continue
         merged = True
         print(f"::notice title=Merged a phase::#{number} at {head[:7]}: the "
-              "review agent's LGTM and every check are on it, and the owner "
-              "approved its design")
+              "review agent's LGTM is on it, every check that counts passed, "
+              "and the owner approved its design")
         break                       # The next one is tested with it first.
     needed = ci_for_main(rest, now, merged)
     if needed == "run":

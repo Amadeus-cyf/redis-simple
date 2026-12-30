@@ -439,6 +439,17 @@ erukv_add_executable(
 )
 target_link_libraries(erukv_integration_io_threads_client PRIVATE erukv_cli)
 
+erukv_add_executable(
+  erukv_integration_pubsub_load
+  "integration/pubsub_load_test.cpp"
+)
+target_link_libraries(
+  erukv_integration_pubsub_load
+  PRIVATE
+    erukv_cli
+    erukv_core
+)
+
 add_test(
   NAME erukv_integration_tcp
   COMMAND
@@ -454,6 +465,14 @@ add_test(
     /bin/sh
     "${CMAKE_SOURCE_DIR}/scripts/run_server_lifecycle_test.sh"
     $<TARGET_FILE:erukv>
+)
+
+# The test is its own server, on a port the system picks.
+add_test(
+  NAME erukv_integration_pubsub_load
+  COMMAND
+    erukv_integration_pubsub_load
+    $<TARGET_FILE:erukv_pubsub_load>
 )
 
 foreach(variant IN ITEMS "" _io_threads _command_base)
@@ -608,6 +627,7 @@ endforeach()
 
 set_tests_properties(
   erukv_integration_tcp
+  erukv_integration_pubsub_load
   erukv_integration_server_lifecycle
   erukv_integration_aof
   erukv_integration_aof_io_threads
@@ -657,9 +677,12 @@ set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "Disable benchmark's tests" FORCE)
 add_subdirectory("third_party/benchmark")
 
 erukv_collect_sources(ERUKV_BENCHMARK_SOURCES benchmarks)
-# Replaces operator new and delete, so it is built only on request.
+# The first replaces operator new and delete, so it is built only on request.
+# The second is a program of its own, below.
 erukv_exclude_sources(ERUKV_BENCHMARK_SOURCES
-  "/benchmarks/mimalloc_new_delete\\.cpp$")
+  "/benchmarks/mimalloc_new_delete\\.cpp$"
+  "/benchmarks/pubsub_load\\.cpp$"
+)
 
 erukv_add_executable(erukv_benchmarks ${ERUKV_BENCHMARK_SOURCES})
 target_link_libraries(
@@ -674,6 +697,10 @@ if(ERUKV_MIMALLOC_ALLOWED AND ERUKV_BENCHMARK_WITH_MIMALLOC)
   target_link_libraries(erukv_benchmarks PRIVATE mimalloc-static)
   erukv_export_new_and_delete(erukv_benchmarks)
 endif()
+
+# Drives a running server, this one or Redis, through a pub/sub case.
+erukv_add_executable(erukv_pubsub_load "benchmarks/pubsub_load.cpp")
+target_link_libraries(erukv_pubsub_load PRIVATE erukv_cli erukv_core)
 
 if(ERUKV_BUILD_FUZZERS)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$")

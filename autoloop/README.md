@@ -216,11 +216,15 @@ review too ([eval_compare.py](engine/eval_compare.py)).
   live loop does not wait for it.
 - `main`'s files are deleted before either agent starts, and the sandbox
   hides the event that started the run, with `main`'s last commit message.
-- Only pull requests targeting `main` at their first review qualify.
+- Only pull requests targeting `main` at their first review qualify, and
+  none whose first review
+  [had `/code-review` beside it](engine/review-fix/README.md#the-review-loop).
+  So the comparison goes on only while the variable `SECOND_REVIEW` is `off`.
 - Another agent, not told who raised which point, tries to prove each
   must-fix and should-fix, or to show it wrong, with a command or two quoted
   lines. The script looks both up, in that agent's transcript and in the
-  files.
+  files. A nit is only matched: what one calls a nit, the other did not find
+  alone.
 - One issue lists what each reviewer proved, what only it found, what was
   shown wrong or could not be proven, and its cost. After 20 pull requests
   the owner decides which one stays.

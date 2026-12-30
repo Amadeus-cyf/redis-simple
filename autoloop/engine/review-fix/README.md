@@ -86,6 +86,13 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
   check follows. Each such comment gives one.
 - Merges, CI repairs, benchmark fixes, answers to owner comments and a
   final check limited to a merge resolution do not consume those rounds.
+- On a PR's first review, Claude Code's own `/code-review` reads the same
+  commit in a job beside the review agent ([second_review.py](second_review.py)),
+  since each finds what the other misses. The review agent ends its own list
+  first, checks the other's points, and posts one review with both. The
+  body's `**With /code-review:**` line says what became of them. When that
+  job gives nothing within 35 minutes, the review is posted without it. The
+  weekly cases, designs and later rounds have the review agent alone.
 - A review with actionable findings returns the PR to draft. The fixer
   answers each thread, pushes once and marks it ready when instructed.
   A round with no points can advance on the same head after the gate.
@@ -163,7 +170,7 @@ up to twice for the same head, and once more after the fix agent's comment
 | `unclear` | Remeasure. If a dispatched run is still unclear, investigate the rows and tolerances. |
 | `regression` | Investigate and attempt a repair, at most twice. |
 | Either of these, and the fix agent showed that the change has no slowdown | Measure the head once more. If the verdict is no better, the PR goes to the owner and the other PRs go on. |
-| `pass` from a later run, on a phase of a design whose earlier run failed | The review goes on, but the owner merges the phase: the earlier run's failed `Report` check stays on its commit. |
+| `pass` from a later run, on a phase of a design whose earlier run failed | The review goes on. The earlier run's failed `Report`, or a job that no runner took, stays red on the commit, but does not hold [the phase's merge](../auto-research/README.md#large-features). |
 | Linux-only `no-gain` | Request a full run before acting. |
 | Full `no-gain` on the declared targets | Close with the numbers unless the earlier-head exception below applies. |
 
