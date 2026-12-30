@@ -4,7 +4,7 @@ request's first review.
 
 Each finds what the other misses (eval_compare.py compared them on 17 pull
 requests), so both read the same commit at the same time: the review agent in
-the worker's Agent job, /code-review in its "Second review" job
+the worker's Agent job, /code-review in its `second-review` job
 (automation.yml), without network. The review agent ends its own list first,
 then takes /code-review's points from here, checks each, and posts one review
 with both, so there is one round to fix. Later rounds and the LGTM are the
@@ -14,7 +14,7 @@ review agent's alone.
 or takes too long, `wait` says so and the review is posted without it.
 
   wait   for the review agent, in its own job: the points of this run's
-         "Second review" job, as JSON lines. It returns within WAIT_SECONDS,
+         `second-review` job, as JSON lines. It returns within WAIT_SECONDS,
          less than a shell command of an agent may take, so it may have to be
          run again: it says when.
 
@@ -40,14 +40,18 @@ import review_step  # noqa: E402
 from gh_rest import Rest, RestError  # noqa: E402
 
 JOB = ARTIFACT = "second-review"        # as automation.yml names them
+BRIEF_FILE = "second-review.md"         # in the plan, for that job
 # The weekly cases (eval_cases.BRANCH): their bugs are planted on purpose,
 # and the review agent has rules of its own for them.
 LEFT_OUT = ("cases/",)
 WAIT_SECONDS = 540
 PAUSE_SECONDS = 20
 # /code-review took 3 to 13 minutes on 17 pull requests. Counted from the
-# job's creation, so a job that gets no runner is given up too.
-GIVE_UP = datetime.timedelta(minutes=60)
+# job's creation, so a job that gets no runner is given up too. The Agent job
+# is created with it, and its agent has to post by minute 50
+# (coordinator.TOKEN_RULE): this leaves 15 minutes for the points and the
+# posts.
+GIVE_UP = datetime.timedelta(minutes=35)
 SEVERITIES = ("must-fix", "should-fix", "nit")
 # The line of a review that had /code-review beside it.
 LINE = "**With /code-review:**"
@@ -91,7 +95,9 @@ run. Its points belong in your one review:
 1. End your own list first, and write it to a file outside the repository.
 2. Then run `python3 autoloop/engine/review-fix/second_review.py wait` with a
    timeout of 10 minutes, and again as long as it says so. It is the one job
-   you wait for.
+   you wait for, and `wait` gives up 35 minutes after both jobs were created.
+   Your 50 minutes for posting come first: from minute 40 on, do not run it
+   again, and post without the points that you have no time to check.
 3. Check each of its points as you check your own, and give it a severity by
    your definition. Add each that your list lacks. Leave one out only when it
    says the same as one of yours, or when a command or two lines of the files
@@ -100,6 +106,7 @@ run. Its points belong in your one review:
    marker says what became of them, such as
    `{LINE} 5 points: 2 added, 2 the same as mine, 1 wrong (<why>)`, or
    `{LINE} none (<the script's reason>)`.
+   Count the points that you had no time to check there too.
 
 A must-fix or should-fix that you add counts as your own: no LGTM with one."""
 

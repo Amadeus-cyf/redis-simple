@@ -354,6 +354,13 @@ class OutputsTest(unittest.TestCase):
                 pooled([], finished=False)
             rest.comments, rest.reviews = [], {8: [review(LGTM)]}
             self.assertEqual(pooled([])["count"], "0")
+            # Nits alone start no proof (review-compare.yml's `proof`).
+            rest.comments = [inline("**nit**\n\nMeh.")]
+            self.assertEqual(pooled([point("Meh", "nit")])["count"], "0")
+            self.assertEqual(
+                [compare.read(folder, name, f"{name}.json")
+                 for name in ("points", "sources")], [[], {}])
+            self.assertEqual(pooled([point("Mine")])["count"], "2")
 
 
 class IsolateTest(unittest.TestCase):

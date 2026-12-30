@@ -91,8 +91,8 @@ requires the owner's judgment. The reviewer cannot give it an LGTM.
   since each finds what the other misses. The review agent ends its own list
   first, checks the other's points, and posts one review with both. The
   body's `**With /code-review:**` line says what became of them. When that
-  job gives nothing, the review is posted without it. The weekly cases,
-  designs and later rounds have the review agent alone.
+  job gives nothing within 35 minutes, the review is posted without it. The
+  weekly cases, designs and later rounds have the review agent alone.
 - A review with actionable findings returns the PR to draft. The fixer
   answers each thread, pushes once and marks it ready when instructed.
   A round with no points can advance on the same head after the gate.

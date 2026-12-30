@@ -219,6 +219,7 @@ review too ([eval_compare.py](engine/eval_compare.py)).
 - Only pull requests targeting `main` at their first review qualify, and
   none whose first review
   [had `/code-review` beside it](engine/review-fix/README.md#the-review-loop).
+  So the comparison goes on only while the variable `SECOND_REVIEW` is `off`.
 - Another agent, not told who raised which point, tries to prove each
   must-fix and should-fix, or to show it wrong, with a command or two quoted
   lines. The script looks both up, in that agent's transcript and in the

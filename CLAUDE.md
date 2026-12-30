@@ -798,12 +798,16 @@ Before committing, run the relevant build and tests.
   job, `wake`, starts the loops (`ci.yml` and the evaluations;
   `restart.py`). Test the rules in code,
   as `next_step.py`'s are. Every trigger runs main's workflow file, and
-  every job checks out `main`. `auto-loop.yml` is the one a pull request
-  runs from its own copy, so its dispatch starts nothing, and passes, while
-  the workflow it names is not on `main` yet (`RelayTest`): only the pull
-  request that adds or renames that workflow meets this, and `main`'s runs
-  still find it. Only the agent job holds Claude credentials,
-  in the `agents` environment, which only `main` may use. Its
+  every job but `second-review` checks out `main`. `auto-loop.yml` is the
+  one a pull request runs from its own copy, so its dispatch starts nothing,
+  and passes, while the workflow it names is not on `main` yet
+  (`RelayTest`): only the pull request that adds or renames that workflow
+  meets this, and `main`'s runs still find it. Only the Agent jobs and
+  `second-review` hold Claude credentials, in the `agents` environment,
+  which only `main` may use.
+  `second-review` checks out the pull request's commit, so its agent runs
+  only in the sandbox (`eval_sandbox.sh`), with a read-only token, and the
+  scripts outside it are `main`'s (`second_review_test.py`). An Agent job's
   checkout keeps no token (`persist-credentials: false`), so git pushes
   with the Claude GitHub App's, whose pushes start CI; with the workflow's
   own token a push's runs wait for approval (`coordinator_test.py`'s
@@ -1180,11 +1184,14 @@ Before committing, run the relevant build and tests.
   commit outside the sandbox. The sandbox (`eval_sandbox.sh`) hides the
   event that started the run, which holds `main`'s last commit message:
   the runner writes its file again before each step, so a step cannot edit
-  it. The workflow writes to one issue and changes nothing in the loop.
+  it. The workflow writes to one issue and changes nothing in the loop. It
+  compares a review only when `/code-review` did not run beside it (next
+  point).
 - `/code-review` also runs beside the review agent on a pull request's first
   review (`second_review.py`, `automation.yml`'s `second-review` job). Keep it
-  from ever blocking a review, and keep its points from the review agent until
-  that agent's own list is done.
+  from ever blocking a review: the review agent stops waiting for it in time
+  to post (`GIVE_UP`, against `TOKEN_RULE`'s 50 minutes). Keep its points from
+  the review agent until that agent's own list is done.
 - Score a change to the research agent's instructions before merging
   it: `implementation-eval.yml` runs it on slowdowns planted in the server
   (`autoloop/redis/auto-research/eval/implement-tasks/`), in a snapshot without

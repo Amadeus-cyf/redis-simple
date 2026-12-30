@@ -17,6 +17,7 @@ import zipfile
 
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [DIRECTORY, os.path.dirname(DIRECTORY)]
+import coordinator  # noqa: E402
 import eval_cases  # noqa: E402
 import review_body  # noqa: E402
 import second_review as second  # noqa: E402
@@ -120,6 +121,30 @@ class WaitTest(unittest.TestCase):
         self.assertLess(spent, 600)
         self.assertGreater(spent, 480)
 
+    def test_the_review_agent_has_time_left_to_post(self):
+        # Both jobs are created at minute 0. This one gets no runner, and
+        # the agent ends its own list at minute `ready`.
+        limit, = map(int, re.findall(r"Push and post within (\d+) minutes",
+                                     coordinator.TOKEN_RULE))
+        created = NOW - datetime.timedelta(minutes=10)
+        for ready in (0, 9, 25, 34, 45):
+            spent = [ready * 60]
+
+            def sleep(seconds):
+                spent[0] += seconds
+            said = "run this command again"
+            while "run this command again" in said:
+                said = second.wait(
+                    FakeRest([("second-review", "queued", None)]), 77,
+                    clock=lambda: spent[0], sleep=sleep,
+                    now=lambda: created + datetime.timedelta(
+                        seconds=spent[0]))
+            with self.subTest(ready=ready):
+                self.assertEqual(said, "none: it took too long")
+                self.assertLessEqual(spent[0] / 60, max(ready, limit - 14))
+        # The longest /code-review took 13 minutes.
+        self.assertGreater(second.GIVE_UP, datetime.timedelta(minutes=25))
+
     def test_a_job_that_gives_nothing_never_holds_the_review_up(self):
         late = NOW + second.GIVE_UP
         for rest, now, why in (
@@ -180,6 +205,93 @@ class RequestTest(unittest.TestCase):
             self.assertNotIn("\n", line)
             self.assertEqual(sum(review_body.body_points(
                 f"tag\n\n{line}\n\n**Nits**\n- a").values()), 1)
+
+
+class WorkflowTest(unittest.TestCase):
+    """The `second-review` job of automation.yml. No run on a branch can
+    test it, and without its sandbox the review would still come out."""
+
+    def setUp(self):
+        with open(os.path.join(coordinator.ROOT, ".github", "workflows",
+                               "automation.yml"), encoding="utf-8") as file:
+            jobs = file.read().split("\njobs:\n")[1]
+        job = re.split(r"\n  \w+:\n", jobs.split("\n  second_review:\n")[1])[0]
+        self.job = re.sub(r"(?m)^ *#.*\n|  +#.*$", "", job)
+        self.settings, steps = self.job.split("    steps:\n")
+        self.steps = re.split(r"(?m)^      - ", steps)[1:]
+
+    def step(self, text):
+        """The place of the one step that holds a text."""
+        place, = [index for index, step in enumerate(self.steps)
+                  if text in step]
+        return place
+
+    def test_what_the_review_agent_waits_for(self):
+        for line in (f"name: {second.JOB}", "continue-on-error: true",
+                     "if: needs.decide.outputs.second_review != ''"):
+            self.assertIn(f"    {line}\n", self.settings)
+        # Not stopped while the agent still waits, nor long after it: the
+        # loop's next run starts once every job of this one has ended.
+        minutes, = re.findall(r"    timeout-minutes: (\d+)\n", self.settings)
+        self.assertLessEqual(second.GIVE_UP,
+                             datetime.timedelta(minutes=int(minutes)))
+        self.assertLessEqual(int(minutes), 60)
+        self.assertRegex(self.settings, r"name: \S+ .* == 'refs/heads/main' "
+                                        r"&& 'agents' \|\| 'agents-test' ")
+        kept = self.steps[self.step("uses: actions/upload-artifact@")]
+        self.assertIn(f"          name: {second.ARTIFACT}\n", kept)
+        self.assertIn("        if: always()\n", kept)
+
+    def test_its_agent_runs_only_in_the_sandbox(self):
+        agent = self.step("uses: anthropics/claude-code-action@")
+        self.assertLess(self.step("autoloop/engine/eval_sandbox.sh"), agent)
+        sandbox = self.steps[self.step("autoloop/engine/eval_sandbox.sh")]
+        self.assertIn('"${RUNNER_TEMP}/sandbox" .\n', sandbox)
+        self.assertNotIn("if:", sandbox)
+        self.assertNotIn("continue-on-error", sandbox)
+        for line in ("path_to_claude_code_executable: "
+                     "${{ runner.temp }}/sandbox/claude",
+                     "github_token: ${{ github.token }}",
+                     '  --disallowedTools "WebFetch,WebSearch"',
+                     "  --strict-mcp-config"):
+            self.assertIn(f"          {line}\n", self.steps[agent])
+        self.assertEqual(re.findall(r"permissions:\n((?: {6}.*\n)+)",
+                                    self.job), ["      contents: read\n"])
+        # The model's token, and only in the step that runs the agent.
+        self.assertEqual(re.findall(r"secrets\.\w+", self.job),
+                         ["secrets.CLAUDE_CODE_OAUTH_TOKEN"])
+        self.assertIn("secrets.", self.steps[agent])
+
+    def test_no_script_of_the_reviewed_commit_runs_outside_the_sandbox(self):
+        reviewed, scripts = [step for step in self.steps
+                             if step.startswith("uses: actions/checkout@")]
+        for checkout, ref in (
+                (reviewed, "needs.decide.outputs.second_review"),
+                (scripts, "github.sha")):
+            self.assertIn(f"          ref: ${{{{ {ref} }}}}\n", checkout)
+            self.assertIn("          persist-credentials: false\n", checkout)
+        self.assertIn("          fetch-depth: 0\n", reviewed)
+        self.assertIn("          path: automation\n", scripts)
+        self.assertIn('run: mv automation "${RUNNER_TEMP}/automation"\n',
+                      self.job)
+        paths = re.findall(r"\S*\w\.(?:sh|py)\b", self.job)
+        self.assertEqual(len(paths), 4, paths)
+        for path in paths:
+            self.assertIn('"${RUNNER_TEMP}/automation/', path)
+
+    def test_its_brief_is_the_one_that_decide_writes(self):
+        self.assertIn("          path: ${{ runner.temp }}/plan\n",
+                      self.steps[self.step("uses: actions/download-artifact@")])
+        brief = self.steps[self.step("coordinator.py")]
+        self.assertIn("        id: brief\n", brief)
+        self.assertIn("output --name text --file "
+                      f'"${{RUNNER_TEMP}}/plan/{second.BRIEF_FILE}"\n', brief)
+        agent = self.steps[self.step("uses: anthropics/claude-code-action@")]
+        self.assertIn("          prompt: ${{ steps.brief.outputs.text }}\n",
+                      agent)
+        self.assertIn("--json-schema '${{ "
+                      "needs.decide.outputs.second_review_schema }}'\n",
+                      agent)
 
 
 if __name__ == "__main__":

@@ -2904,8 +2904,8 @@ def command_decide(arguments, now=None):
             asked = second_review.request(Rest(), plan_)
             if asked:
                 plan_["second_review"] = plan_["head"]
-                write_text(os.path.join(arguments.out, "second-review.md"),
-                           asked)
+                write_text(os.path.join(
+                    arguments.out, second_review.BRIEF_FILE), asked)
         output = suffix.replace("-", "_")
         write_output(f"unfinished{output}", str(plan_.get("unfinished", "")))
         write_output(f"unfinished_from{output}", source)

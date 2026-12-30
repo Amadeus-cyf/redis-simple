@@ -11,7 +11,8 @@ first review of each new pull request (review-compare.yml).
   pool    after /code-review read the same commit, puts the points of both
           into one list, shuffled and without their source, for the agent
           that tries to prove each. A nit is only matched: what one reviewer
-          calls a nit, the other did not find alone.
+          calls a nit, the other did not find alone. With nits alone there
+          is nothing to prove, and the list is empty.
   record  checks that agent's answers, counts what each reviewer proved,
           and writes it to one issue. After TARGET pull requests a last
           comment gives the totals, and the owner decides which stays.
@@ -317,9 +318,12 @@ def agent_points(rest, number, review):
 
 
 def pool(first, second, seed):
-    """(the points without their source, the source of each id)."""
+    """(the points without their source, the source of each id). Both are
+    empty when every point is a nit: there is none to match it with."""
     points = [(source, point) for source, found in (
         (AGENT, first), (SECOND, second)) for point in found]
+    if all(point["severity"] not in SERIOUS for _, point in points):
+        points = []
     random.Random(seed).shuffle(points)
     nits = [point["severity"] not in SERIOUS for _, point in points]
     return ([{"id": f"P{index}", "path": point["path"], "line": point["line"],
