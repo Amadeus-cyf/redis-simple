@@ -905,3 +905,7 @@
 - 2026-12-31 · #304 · eval_cases.py:589 is over the 79-character width after --real was added · nit, 81 characters
 - 2026-12-31 · #309 · LGTM in round 1: the change rubric names autoloop/ in place of .claude/automation/ · 0 must-fix, 0 should-fix, 0 nits
 - 2026-12-31 · #309 · rubric-eval.yml had not run when the LGTM was given; rule_evals.py names it as the next small set · 0 runs, 8 of 17 tasks due
+- 2026-12-31 · #308 · LGTM in round 2: all 7 points of round 1 settled, 6 verified and 1 left for the owner · 47 test files pass on a merge with main 2bfcff3, 13 of 13 deliberate breaks caught
+- 2026-12-31 · #308 · The `ran` output for review and improve agents that are cut off needs a patch to automation.yml, which the Claude app may not push · should-fix, left for the owner
+- 2026-12-31 · #308 · The comments above STOPS and FOCUSES in coordinator.py omit that a lost run which went on from another's work keeps its turn · nit
+- 2026-12-31 · #308 · claude-code-action sets safe.bareRepository=explicit while the agent works, so a script that uses a bare repository needs `-c safe.bareRepository=all` · without it 14 failures or errors in unfinished_test.py
