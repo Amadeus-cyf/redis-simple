@@ -382,7 +382,7 @@ of `CLAUDE.md` it touches. "Scenarios" compare several connections with Redis in
 
 ### Phase 3: A load program, and pushes in the client library
 
-- **Status:** planned
+- **Status:** built
 - **Needs:** none
 - **Adds:** `benchmarks/pubsub_load.cpp`, which drives either server through the
   rows of [Performance](#measured-against-redis), a script that alternates them,

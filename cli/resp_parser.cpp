@@ -112,8 +112,8 @@ ParseResult ParseInteger(std::string_view input, size_t start,
   return {ParseStatus::kComplete, line.consumed - start + 2};
 }
 
-// Parses an array, map, or set of `length * element_multiplier` elements
-// (2 for a map's keys and values) and flattens them into `reply`.
+// Parses an array, map, set, or push of `length * element_multiplier`
+// elements (2 for a map's keys and values) and flattens them into `reply`.
 ParseResult ParseAggregate(std::string_view input, size_t start,
                            size_t element_multiplier,
                            std::vector<std::string>* const reply) {
@@ -161,6 +161,14 @@ ParseResult ParseMap(std::string_view input, size_t start,
 
 ParseResult ParseSet(std::string_view input, size_t start,
                      std::vector<std::string>* const reply) {
+  return ParseAggregate(input, start, 1, reply);
+}
+
+// A push holds what the server sends without being asked, such as a pub/sub
+// message. It has the form of an array and mostly stands between replies, but
+// EXEC returns the confirmation of a queued SUBSCRIBE as one of its elements.
+ParseResult ParsePush(std::string_view input, size_t start,
+                      std::vector<std::string>* const reply) {
   return ParseAggregate(input, start, 1, reply);
 }
 
@@ -297,6 +305,8 @@ ParseResult ParseAt(std::string_view input, size_t start,
       return ParseMap(input, start, reply);
     case '~':
       return ParseSet(input, start, reply);
+    case '>':
+      return ParsePush(input, start, reply);
     case '_':
       return ParseNull(input, start, reply);
     case ',':

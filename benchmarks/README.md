@@ -10,6 +10,8 @@ cmake --build --preset release --target erukv_benchmarks
 ./build/release/erukv_benchmarks
 ```
 
+A program of its own [compares pub/sub with Redis](#pubsub-against-redis).
+
 Run one group with `--benchmark_filter`, for example
 `--benchmark_filter=ListIndex`. The groups cover:
 
@@ -127,3 +129,52 @@ cmake -S . -B build/benchmark-mimalloc -DCMAKE_BUILD_TYPE=Release \
 cmake --build build/benchmark-mimalloc --target erukv_benchmarks
 ./build/benchmark-mimalloc/erukv_benchmarks --benchmark_filter=DbSetString
 ```
+
+## Pub/sub against Redis
+
+`compare_pubsub.py` runs the rows of the
+[pub/sub design](../docs/designs/pub-sub.md#measured-against-redis) against
+Redis and this server in turn, and prints a table that says which rows meet the
+design's targets. It needs a `redis-server`
+(`scripts/build_latest_redis.sh` builds one) and a server with the commands,
+which come with phase 4 of the design:
+
+```sh
+cmake --build --preset release --target erukv erukv_pubsub_load
+benchmarks/compare_pubsub.py build/release/erukv
+benchmarks/compare_pubsub.py build/release/erukv --rows '1 MiB' --io-threads 4
+```
+
+- Three rounds of every row take five to six minutes. Run nothing else
+  meanwhile.
+- It exits with 1 when a row misses its target, and at once when a message is
+  missing.
+- CPU times come from Linux's `/proc`. Elsewhere those rows are not measured.
+
+Each row is one case of `erukv_pubsub_load` (`pubsub_load.cpp`), which also runs
+alone against any server. It prints a `name value` pair on each line, and
+without arguments its cases with their options:
+
+```sh
+./build/release/erukv_pubsub_load 6379 fan clients=1000 count=300 pipeline=1
+```
+
+| Case | Measures |
+| --- | --- |
+| `lone` | how long one message takes to an idle client |
+| `fan` | messages to many clients, also past `stalled` ones that never read |
+| `steady` | the same past `slow` clients that read at a steady rate |
+| `arrive` | many publishers that wait for their replies, and how late messages come |
+| `pairs` | many publishers and channels with one client each |
+| `burst` | one message to 10,000 clients, and the longest `PING` of another |
+| `stalled` | the server's CPU for a client that stopped reading |
+| `resubscribe`, `get` | a subscriber's own requests |
+| `patterns` | `PUBLISH` past patterns that do not match |
+| `subscribe` | one client that takes 200,000 names, and disconnects |
+
+Every message carries its publisher and a number, and every subscriber checks
+both. So the program exits with 1 when a message is missing, repeated, late, or
+sent to the wrong channel, when a `PUBLISH` counts the wrong number of clients,
+or when nothing comes for `timeout` seconds. A client that the server closes for
+falling behind is counted as `closed` in `fan` and `steady`, and fails the
+others.

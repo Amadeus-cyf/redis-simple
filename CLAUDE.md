@@ -669,6 +669,8 @@ Before committing, run the relevant build and tests.
   - `integration/rdb_client_test.cpp`
   - `integration/io_threads_client_test.cpp`
   - `integration/tcp/`
+  - `integration/pubsub_load_test.cpp`, which tests the pub/sub load program
+    and not the server, against a stand-in that loses messages
 - Keep server option and graceful shutdown coverage in the lifecycle integration
   test rather than introducing a separate command-test server implementation.
 - Keep `SAVE`, `BGSAVE`, `LASTSAVE`, save points, the save at shutdown,
@@ -1384,6 +1386,12 @@ Before committing, run the relevant build and tests.
   workflow, so no pull request is judged by its own version of them, and
   keep `ERUKV_HASH_SEED_FROM_ENVIRONMENT` off in every build that is
   not a measurement.
+- Compare pub/sub with Redis through `benchmarks/compare_pubsub.py`, which
+  runs `erukv_pubsub_load` against both servers and judges the rows by the
+  targets of `docs/designs/pub-sub.md`. The load program numbers its messages
+  and fails when a subscriber misses one, or when a `PUBLISH` counts the wrong
+  number of clients: keep both checks in every case added to it that
+  publishes, each with a scenario in `integration/pubsub_load_test.cpp`.
 - Keep `CMakeLists.txt`, `CMakePresets.json`, `.github/workflows/ci.yml`,
   `.clang-format`, `.clang-tidy`, and `.editorconfig` aligned with project
   conventions.
