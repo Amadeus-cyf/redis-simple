@@ -53,15 +53,16 @@ void RunOperations(FuzzInput* input) {
       ReadSize(input, containers::ReplyBuffer::kDefaultBufferSize);
   const size_t chunk_size =
       ReadSize(input, containers::ReplyBuffer::kDefaultChunkSize);
-  // The main buffer and at most kMaxSpareChunks spare chunks.
-  const size_t max_capacity =
-      buffer_size + (containers::ReplyBuffer::kMaxSpareChunks * chunk_size);
+  // The largest sizes so far: the main buffer and at most kMaxSpareChunks
+  // spare chunks.
+  size_t max_buffer_size = buffer_size;
+  size_t max_chunk_size = chunk_size;
   containers::ReplyBuffer buffer(buffer_size, chunk_size);
   std::string model;
 
   for (size_t operation_count = 0; operation_count < 128 && input->HasData();
        ++operation_count) {
-    const uint8_t operation = input->ReadByte() % 6;
+    const uint8_t operation = input->ReadByte() % 7;
     std::string value = input->ReadValue(256);
     switch (operation) {
       case 0:
@@ -98,7 +99,7 @@ void RunOperations(FuzzInput* input) {
                 (buffer.BufferCapacity() < capacity));
         if (value.size() % 2 == 1) {
           buffer.ReleaseUnusedSpares();
-          Require(buffer.BufferCapacity() <= buffer_size);
+          Require(buffer.BufferCapacity() <= max_buffer_size);
         }
         break;
       }
@@ -111,12 +112,30 @@ void RunOperations(FuzzInput* input) {
                       std::move(value))) == value_size);
         }
         break;
+      case 6: {
+        // The first or last subscription of a client, or a sweep's visit to
+        // it.
+        const size_t new_buffer_size =
+            ReadSize(input, containers::ReplyBuffer::kDefaultBufferSize);
+        const size_t new_chunk_size =
+            ReadSize(input, containers::ReplyBuffer::kDefaultChunkSize);
+        if (value.size() % 2 == 1) {
+          buffer.ReleaseOutgrownBuffer();
+          break;
+        }
+        buffer.Resize(new_buffer_size, new_chunk_size);
+        max_buffer_size = std::max(max_buffer_size, new_buffer_size);
+        max_chunk_size = std::max(max_chunk_size, new_chunk_size);
+        break;
+      }
       default:
         break;
     }
     BoundPendingBytes(&buffer, &model);
     Verify(&buffer, model);
-    Require(buffer.BufferCapacity() <= max_capacity);
+    Require(buffer.BufferCapacity() <=
+            max_buffer_size +
+                (containers::ReplyBuffer::kMaxSpareChunks * max_chunk_size));
   }
 }
 }  // namespace

@@ -22,6 +22,8 @@
 #include "server/aof/aof.h"
 #include "server/client_connection/write_reply.h"
 #include "server/db/db.h"
+#include "server/output_buffer_limits.h"
+#include "server/push_state.h"
 #include "server/reply.h"
 #include "tcp/tcp.h"
 
@@ -967,5 +969,77 @@ TEST(ClientTest, IdleSweepKeepsAPartialRequestAndAnUnsentReply) {
   client->ReleaseIdleBuffers();
   client->ReleaseIdleBuffers();
   EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), "$5\r\nhello\r\n");
+}
+
+// A subscriber that reads nothing itself, and gets a message now and then.
+TEST(ClientTest, IdleSweepKeepsTheReplyBufferWhileMessagesArrive) {
+  auto [client, peer] = CreateClient();
+  client->StartPushes(kSubscriberOutputLimits);
+  ASSERT_EQ(Roundtrip(client.get(), peer.Get(), EncodeRequest({"PING"})),
+            "+PONG\r\n");
+  const Frame message(std::string(100, 'm'));
+  // Notes that the client was active.
+  client->ReleaseIdleBuffers();
+  for (int visit = 0; visit < 3; ++visit) {
+    client->AddPush(message);
+    EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), message.Bytes());
+    // The query buffer goes at the first of these visits, as messages do not
+    // use it.
+    EXPECT_EQ(client->ReleaseIdleBuffers(), visit == 0);
+    EXPECT_EQ(client->BufferCapacity(), PushState::kBufferBytes);
+  }
+
+  // Eleven at once also need a chunk. It stays while they come more than once
+  // between two visits.
+  for (int visit = 0; visit < 3; ++visit) {
+    for (int batch = 0; batch < 2; ++batch) {
+      for (int count = 0; count < 11; ++count) {
+        client->AddPush(message);
+      }
+      EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()).size(), 1100);
+    }
+    EXPECT_FALSE(client->ReleaseIdleBuffers());
+    EXPECT_EQ(client->BufferCapacity(),
+              PushState::kBufferBytes + PushState::kChunkBytes);
+  }
+
+  // Once none came between two visits, everything goes.
+  EXPECT_TRUE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), 0);
+  EXPECT_FALSE(client->ReleaseIdleBuffers());
+}
+
+TEST(ClientTest, ALimitLoweredBelowTheRedirectedRepliesTakesNoMore) {
+  auto [client, peer] = CreateClient({.soft_bytes = 0, .hard_bytes = 200});
+  // The replies only collect here, so no I/O thread is needed.
+  client->RedirectReplies(nullptr);
+  const std::string reply(150, 'r');
+  EXPECT_EQ(client->AddReply(std::string_view(reply)), reply.size());
+  client->StartPushes({.soft_bytes = 0, .hard_bytes = 100});
+  EXPECT_EQ(client->AddReply(reply::kOk), 0);
+  EXPECT_TRUE(client->ShouldCloseAfterReply());
+  EXPECT_TRUE(client->Push()->overflowed);
+}
+
+TEST(ClientTest, SweepReplacesTheBufferFromBeforeTheFirstSubscription) {
+  auto [client, peer] = CreateClient();
+  // A reply still waits when the client subscribes, so its buffer stays.
+  client->AddReply(reply::kOk);
+  client->StartPushes(kSubscriberOutputLimits);
+  // This visit frees only the query buffer.
+  client->ReleaseIdleBuffers();
+  EXPECT_EQ(client->BufferCapacity(),
+            containers::ReplyBuffer::kDefaultBufferSize);
+  EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), "+OK\r\n");
+
+  // Also while messages arrive.
+  const Frame message(std::string(100, 'm'));
+  client->AddPush(message);
+  EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), message.Bytes());
+  EXPECT_TRUE(client->ReleaseIdleBuffers());
+  EXPECT_EQ(client->BufferCapacity(), 0);
+  client->AddPush(message);
+  EXPECT_EQ(client->BufferCapacity(), PushState::kBufferBytes);
+  EXPECT_EQ(SendAndReadReply(client.get(), peer.Get()), message.Bytes());
 }
 }  // namespace erukv

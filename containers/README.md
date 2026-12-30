@@ -20,7 +20,7 @@ buffers.
 | `intset.h` | sorted set of integers with one width | `intset` | byte-identical to Redis'; widens and never narrows |
 | `quicklist.h` | linked list of listpack nodes, 8 KiB each by default | `quicklist` | merges neighbors that fit together after removals, where Redis leaves them |
 | `skiplist.h` | ordered skiplist with ranks | `zskiplist` | searched by any probe its comparator accepts; a node and its levels are one allocation |
-| `handle_set.h` | open-addressed set of 8-byte handles | `expires` dict | the TTL index: no allocation per member |
+| `handle_set.h` | open-addressed set of 8-byte handles | `expires` dict | the TTL index, and who is subscribed to what: no allocation per member |
 | `compact_string.h` | 16-byte string, up to 15 bytes inline | the `sds` values of a hash's dict | holds a dict-encoded hash's values |
 
 ## Buffers

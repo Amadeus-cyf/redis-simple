@@ -271,6 +271,12 @@ Guidance for AI coding agents working in this repository.
   The I/O thread writes to clients through its `OutputList`, at most 128 or
   4 MiB an iteration, and never tries a socket that has a write callback:
   the last write filled it.
+- `PubSub` (`server/pubsub.h`) alone adds to and removes from a channel's
+  `Subscribers` and a client's `PushState::channels`, which mirror each other.
+  A client leaves through `PubSub::RemoveClient` before it is freed. Publishing
+  never removes a client: one over its limit, or about to close, is marked and
+  still counted, as in Redis. Encode a message once for each protocol version
+  (`MessageFrames`), not for each client.
 - Commands reach server-wide state (the database, the AOF, the password, the
   I/O threads) through `Client::Server()`, the `ServerContext` the server
   owns. Add server-wide state there, not to `Client`.

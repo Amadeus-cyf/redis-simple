@@ -365,7 +365,7 @@ of `CLAUDE.md` it touches. "Scenarios" compare several connections with Redis in
 
 ### Phase 2: The registry of channels
 
-- **Status:** planned
+- **Status:** built
 - **Needs:** 1
 - **Adds:** `PubSub` with subscribing, unsubscribing and publishing to channels,
   `Client::AddPush`, the encoded messages, a subscriber's buffer and chunks and

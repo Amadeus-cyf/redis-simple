@@ -265,6 +265,9 @@ class Dict {
   // indexing entries elsewhere can drop it there without a second lookup.
   template <typename Lookup, typename Callback>
   bool DeleteWith(const Lookup& key, Callback&& before_delete);
+  // Deletes the entry a handle refers to, which must be in this Dict, for a
+  // caller that holds the handle already: neither hashes nor compares keys.
+  void DeleteEntry(EntryRef ref);
   std::optional<V> Extract(const K& key) { return ExtractImpl(key); }
   std::optional<V> Extract(std::string_view key) { return ExtractImpl(key); }
   std::optional<V> Extract(const char* key) {
@@ -695,6 +698,27 @@ bool Dict<K, V, Hash, KeyEqual>::DeleteWith(const Lookup& key,
   entry.reset();
   ShrinkIfNeeded();
   return true;
+}
+
+template <typename K, typename V, typename Hash, typename KeyEqual>
+void Dict<K, V, Hash, KeyEqual>::DeleteEntry(EntryRef ref) {
+  RS_CHECK(ref.entry_ != nullptr);
+  RehashStepIfNeeded();
+  EntryPtr entry(ref.entry_);
+  // While rehashing, an entry is in table 0 or has moved to table 1.
+  for (int table = 0; table <= (IsRehashing() ? 1 : 0); ++table) {
+    for (DictEntry** link = &tables_[table][entry->hash & TableMask(table)];
+         *link != nullptr; link = &(*link)->next) {
+      if (*link == entry.get()) {
+        *link = entry->next;
+        --table_used_[table];
+        entry.reset();
+        ShrinkIfNeeded();
+        return;
+      }
+    }
+  }
+  utils::Unreachable();
 }
 
 template <typename K, typename V, typename Hash, typename KeyEqual>

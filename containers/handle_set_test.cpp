@@ -234,4 +234,35 @@ TEST(HandleSetTest, ReusesDeletedSlotsUnderChurn) {
   }
   EXPECT_LE(positions, 1024);
 }
+TEST(HandleSetTest, ForEachVisitsEachMemberOnceAlsoWhileRebuilding) {
+  const auto items = MakeItems(3000, 3000);
+  ItemSet set;
+  std::set<ItemRef> expected;
+  size_t rebuilding = 0;
+  const auto check = [&] {
+    rebuilding += set.IsRebuilding() ? 1 : 0;
+    std::set<ItemRef> visited;
+    set.ForEach([&visited](ItemRef ref) {
+      EXPECT_TRUE(visited.insert(ref).second) << "member visited twice";
+    });
+    ASSERT_EQ(visited, expected);
+  };
+  ASSERT_NO_FATAL_FAILURE(check());
+  for (size_t index = 0; index < items.size(); ++index) {
+    set.Insert({items[index].get()});
+    expected.insert({items[index].get()});
+    if (index % 7 == 0) {
+      ASSERT_NO_FATAL_FAILURE(check());
+    }
+  }
+  for (size_t index = 0; index < items.size(); ++index) {
+    set.Delete({items[index].get()});
+    expected.erase({items[index].get()});
+    if (index % 7 == 0) {
+      ASSERT_NO_FATAL_FAILURE(check());
+    }
+  }
+  ASSERT_NO_FATAL_FAILURE(check());
+  EXPECT_GT(rebuilding, 10);
+}
 }  // namespace erukv::containers
