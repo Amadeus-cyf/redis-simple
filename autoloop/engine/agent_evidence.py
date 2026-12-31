@@ -97,12 +97,15 @@ def measurement(rest, data, runs, targets, dispatches):
 
 
 def measured_targets(state):
-    """{target: {platform: percent change}} from a verdict artifact."""
+    """{target: {platform: percent change}} from a verdict artifact. Not
+    what the benchmark's other machines left undecided: that change is only
+    the first machine's."""
     result = {}
     for target in state.get("targets") or []:
         platforms = {name: entry.get("change") for name, entry in
                      (target.get("platforms") or {}).items()
-                     if isinstance(entry.get("change"), (int, float))}
+                     if isinstance(entry.get("change"), (int, float)) and
+                     not entry.get("undecided")}
         if isinstance(target.get("target"), str) and platforms:
             result[target["target"]] = platforms
     return result

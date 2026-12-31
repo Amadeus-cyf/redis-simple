@@ -21,9 +21,14 @@ run-name: >-
 # the job warns, and the check is neutral. A row one measurement does not
 # show within its tolerance (judge_benchmark.py's "unclear") is measured
 # again by its job (the Confirm step), and the verdict judges it on both
-# measurements' rounds together. A run of one commit against itself, a
-# record for the judge's evaluation (autoloop/redis/eval/), tests the
-# judge, not a change: its check is neutral, and the job never fails.
+# measurements' rounds together. A speed or latency row that would still
+# fail the verdict is measured on three other machines (the "Measure again"
+# jobs), and two of them have to show the slowdown, as the agents'
+# evaluations run a task again that looks worse. So is one whose gain the
+# pull request claims, and two of them have to show the gain. A run of one
+# commit against itself, a record for the judge's evaluation
+# (autoloop/redis/eval/), tests the judge, not a change: its check is
+# neutral, and the job never fails.
 #
 # The scripts that measure and judge come from main (from the dispatched ref
 # for a dispatch), never from the pull request, so a change cannot be judged
@@ -414,6 +419,24 @@ jobs:
             --names "${NAMES}" --time-limit "${limit}" \
             --json "${PLATFORM}--${PART}--confirm.json" |
             tee confirm.md
+      # The same builds for the "Measure again" jobs, which so differ from
+      # this one by their machine alone.
+      - name: Keep the builds
+        if: >-
+          ${{ steps.measure.outcome == 'success' && matrix.part == 'cpu' &&
+          env.BASE != 'redis-server' && !inputs.workloads }}
+        run: |
+          for tree in base head; do
+            mkdir -p "builds/${tree}"
+            cp -L "${tree}/build/release/erukv" "builds/${tree}/erukv"
+          done
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('builds/head/erukv') != ''
+        with:
+          name: builds-${{ env.ORDER }}
+          path: builds
+          retention-days: 7
+          overwrite: true
       - name: Write the report
         if: always()
         env:
@@ -477,9 +500,135 @@ jobs:
           path: "*--*.json"
           if-no-files-found: ignore
 
+  # Names the workloads whose speed or latency would fail the verdict, or
+  # meet a target, on one machine's word (judge_benchmark.py --doubts):
+  # mostly none.
+  doubts:
+    name: Doubts
+    needs: [setup, measure]
+    if: needs.setup.outputs.base != 'redis-server' && !inputs.workloads
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      asked: ${{ steps.doubts.outputs.asked }}
+      platforms: ${{ steps.doubts.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: tools
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: runs-*
+          path: runs
+          merge-multiple: true
+      - name: Name the workloads in doubt
+        id: doubts
+        env:
+          PLATFORMS: ${{ inputs.platforms || 'all' }}
+          TARGETS: ${{ needs.setup.outputs.targets }}
+        run: |
+          # When the judge cannot name them, a slowdown stands on one
+          # machine, and a claimed gain leaves the verdict incomplete.
+          if ! asked="$(python3 tools/scripts/measure/judge_benchmark.py \
+            runs --doubts --platforms "${PLATFORMS}" \
+            --targets "${TARGETS}")"; then
+            echo "::warning::The judge named no workloads for other machines"
+            asked='{}'
+          fi
+          echo "In doubt: ${asked}"
+          {
+            echo "asked=${asked}"
+            echo "platforms=$(jq -c keys <<< "${asked}")"
+          } >> "$GITHUB_OUTPUT"
+
+  # Measures the workloads in doubt on other machines, each of which GitHub
+  # picks anew. Without instruction counts, which no machine moves.
+  again:
+    name: Measure again
+    needs: [setup, doubts]
+    if: needs.doubts.outputs.platforms != '[]'
+    runs-on: ${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.doubts.outputs.platforms) }}
+        # judge_benchmark.py's FRESH_MACHINES.
+        machine: [1, 2, 3]
+    env:
+      BASE: ${{ needs.setup.outputs.base }}
+      HEAD: ${{ needs.setup.outputs.head }}
+      REDIS_VERSION: ${{ needs.setup.outputs.redis-version }}
+      OS: ${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].os }}
+      REDIS_MALLOC: ${{ startsWith(fromJSON(needs.setup.outputs.runners)[matrix.platform].os, 'ubuntu') && 'jemalloc' || 'libc' }}
+      # As the measure job's names, so the Report job gathers both.
+      NAME: ${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].order }}-cpu-fresh-${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: tools
+          persist-credentials: false
+      - name: Restore the Redis build
+        uses: actions/cache@v6
+        with:
+          path: redis
+          key: benchmark-redis-${{ env.OS }}-${{ runner.arch }}-${{ env.REDIS_VERSION }}-${{ env.REDIS_MALLOC }}
+      - name: Build Redis ${{ env.REDIS_VERSION }}
+        run: |
+          tools/scripts/build_latest_redis.sh redis
+          echo "${GITHUB_WORKSPACE}/redis/src" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        with:
+          name: builds-${{ fromJSON(needs.setup.outputs.runners)[matrix.platform].order }}
+          path: builds
+      - name: Measure
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          MACHINE: ${{ matrix.machine }}
+          WORKLOADS: ${{ fromJSON(needs.doubts.outputs.asked)[matrix.platform] }}
+        run: |
+          # An artifact keeps no file's mode.
+          chmod +x builds/base/erukv builds/head/erukv
+          # As many rounds as the measure job's.
+          rounds="${ROUNDS}"
+          if [[ "${RUNNER_OS}" == macOS ]]; then
+            rounds=$(( ROUNDS * 2 ))
+            cpu="$(sysctl -n machdep.cpu.brand_string)"
+          else
+            cpu="$(lscpu | awk -F': *' '/^Model name/ && !n++ { print $2 }')"
+          fi
+          {
+            echo "## ${PLATFORM}: CPU, other machine ${MACHINE}"
+            echo
+            echo "Base \`${BASE:0:7}\` against head \`${HEAD:0:7}\`, the rows in doubt. \`${OS}\` (image ${ImageVersion:-unknown}), $(getconf _NPROCESSORS_ONLN) × ${cpu}."
+            echo
+          } > "report-${NAME}.md"
+          # The verdict calls a row that runs out of time missing.
+          tools/scripts/measure/benchmark_rounds.py builds/base/erukv \
+            builds/head/erukv --rounds "${rounds}" --tools latency \
+            --workloads "${WORKLOADS}" --time-limit 45 \
+            --json "${PLATFORM}--cpu--fresh-${MACHINE}.json" |
+            tee -a "report-${NAME}.md"
+          cat "report-${NAME}.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-${{ env.NAME }}.md
+          path: report-${{ env.NAME }}.md
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: runs-${{ env.NAME }}
+          path: "*--*.json"
+          if-no-files-found: ignore
+
   report:
     name: Report
-    needs: [setup, measure]
+    needs: [setup, measure, doubts, again]
     # Also after a failed job, so the others' tables still reach the pull
     # request; not when a newer run cancelled this one.
     if: >-
@@ -516,6 +665,7 @@ jobs:
           TARGETS: ${{ needs.setup.outputs.targets }}
           JUDGE_CHANGED: ${{ needs.setup.outputs.judge-changed }}
           WORKLOADS: ${{ inputs.workloads }}
+          ASKED: ${{ needs.doubts.outputs.asked }}
         run: |
           mkdir -p runs
           # The scan has no base to judge by, and a narrowed run not enough
@@ -530,6 +680,9 @@ jobs:
             --platforms "${PLATFORMS}")
           if [[ "${JUDGE_CHANGED}" == true ]]; then
             arguments+=(--judge-changed)
+          fi
+          if [[ -n "${ASKED}" && "${ASKED}" != '{}' ]]; then
+            arguments+=(--asked "${ASKED}")
           fi
           # The tables are still posted when the judge fails, such as on a
           # target it cannot read.
@@ -552,7 +705,8 @@ jobs:
           PR: ${{ needs.setup.outputs.pr }}
           BASE: ${{ needs.setup.outputs.base }}
           HEAD: ${{ needs.setup.outputs.head }}
-          MEASURED: ${{ needs.measure.result }}
+          # A job that runs out of time ends "cancelled".
+          MEASURED: ${{ contains(fromJSON('["failure", "cancelled"]'), needs.again.result) && needs.again.result || needs.measure.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           marker="<!-- benchmark-workflow -->"
@@ -646,7 +800,7 @@ jobs:
             title+=": this pull request edits what measures or judges it, so a person reads its tables and decides"
           fi
           if [[ "${status}" == unclear ]]; then
-            title+=": ${unclear} rows worse than one measurement can call, not measured again"
+            title+=": ${unclear} rows that no measurement shows within their tolerance"
           fi
           if [[ "${status}" == incomplete ]]; then
             title+=": ${missing} missing"
@@ -693,9 +847,8 @@ jobs:
       # a slow runner left rows out, or the change edits what measures or
       # judges it, so a person reads its tables and decides (the automation
       # never approves it); both warn, and their check is neutral. Fails on
-      # no-gain and regression, unclear (a row worse than one measurement
-      # can call, which its job could not measure again), and error (no
-      # verdict).
+      # no-gain and regression, unclear (a row that no measurement shows
+      # within its tolerance), and error (no verdict).
       # autoloop/engine/review-fix/ci_failures.py knows the step by its name
       # (VERDICT_STEPS), so rename it there too.
       - name: Fail on a verdict against the change

@@ -216,6 +216,11 @@ move more:
   gathers them into one comment on the pull request, which later runs update
   in place: the verdict, then each job's tables folded under its title
   ("Linux x86_64: CPU").
+- **Other machines:** the `Doubts` job names the workloads whose speed or
+  latency would fail the verdict, or show a claimed gain, on one machine's
+  word, mostly none, and three `Measure again (PLATFORM, MACHINE)` jobs
+  measure those with the `cpu` job's builds ("Tolerances", step 7, and
+  "Targets").
 - **Jobs** are named `Measure (PLATFORM, PART)`, and the setup job's
   `runners` output maps each platform to its runner. A newer run for the same
   pull request cancels an older one.
@@ -236,10 +241,10 @@ change), and fails only on a verdict against the change:
 | --- | --- | --- | --- |
 | `pass` | every row is within its tolerance ("Tolerances"), and every target shows its gain | passes | success |
 | `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead | passes | success |
-| `no-gain` | a target does not show its gain | fails | failure |
-| `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row ("Tolerances") shows a change that counts, or a slowdown beyond its tolerance with 90% confidence, on both measurements together | fails | failure |
-| `unclear` | a row is not shown within its tolerance ("Tolerances"), even on both measurements' rounds when its job measured it again | fails | failure |
-| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds | passes, with a warning that names what is missing | neutral |
+| `no-gain` | a target does not show its gain, for speed and latency on two of three other machines too ("Targets") | fails | failure |
+| `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row ("Tolerances") shows a change that counts, or a slowdown beyond its tolerance with 90% confidence, on both measurements together; for speed and latency, on two of three other machines (step 7) | fails | failure |
+| `unclear` | a row is not shown within its tolerance ("Tolerances"), even on both measurements' rounds when its job measured it again, nor on other machines | fails | failure |
+| `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds; or nothing else fails the verdict, and the other machines gave too few results for a slowdown or a claimed gain | passes, with a warning that names what is missing | neutral |
 | `judge-changed` | the pull request edits `scripts/measure/`, `build_latest_redis.sh`, or the workflow, so a person has to judge it | passes, with a warning | neutral |
 | `error` | the judge could not run, such as on a target it cannot read | fails | failure |
 | `none` | no verdict: the workflow's, for the scan and a run narrowed with `workloads` | passes | neutral (the scan posts no check) |
@@ -376,6 +381,38 @@ How a row shows it:
      could tell from the stall: arm64 p99 `AOF always, pipeline 16 / SET`,
      +364% and then -1% (49907667215).
 
+7. A server CPU, throughput or latency row that would still fail the verdict
+   is measured on **three other machines**, base and head alike, as the
+   agents' evaluations run a task again that looks worse
+   (`improve_evals.py`'s `AGAIN_ATTEMPTS`). Until here one runner decides,
+   and one hiccup of it can: #298's first run called p99 `pipeline 16 / SET`
+   a regression, +40%, for one round of five at 1.44 ms instead of 0.84, and
+   the next run passed it.
+   - A machine shows the slowdown when its own rounds have a change that
+     counts, or one beyond the row's tolerance.
+   - **Two of three show it:** a `regression`.
+   - **Otherwise** the median round of all the machines decides: within its
+     tolerance, the row is cleared; if not, it is `unclear`. macOS p99 has no
+     tolerance, so there the row is cleared.
+   - The first machine no longer counts. It only raised the doubt.
+   - A machine without a result, or short of rounds, says nothing. Without
+     two that agree the row is undecided, and the verdict `incomplete` unless
+     something else fails it, such as a regression on another platform.
+   - None are asked when a job is missing, when a row fails that no machine
+     moves (instruction counts, memory), or when more than six workloads of
+     one platform are in doubt: that is no hiccup.
+
+   The evidence, from replays of 22 saved Linux and 9 macOS runs without a
+   slowdown, other runs' machines standing in for the three:
+
+   | Runs | One machine | With the others |
+   | --- | --- | --- |
+   | No slowdown, each platform by itself (744 draws) | 36 unclear, 12 regressions | all pass |
+   | #298's first run | regression | pass |
+   | One workload's metric slower by 1.5 times its tolerance (840) | 617 regressions, 206 unclear, 17 pass | 806 regressions, 14 unclear or incomplete, 20 pass |
+   | By 2 times (840) | 674, 164, 2 | 835, 3, 2 |
+   | By 3 times (840) | 776, 63, 1 | 839, 0, 1 |
+
 These rows have their own tolerance, since the runner's disk syncs, threads,
 or a key's TTL move them more than the rest of their metric:
 
@@ -450,6 +487,32 @@ Benchmark-Targets: instructions/small-mix; throughput/pipeline 16 / SET
   ```sh
   python3 -m unittest discover -s scripts/measure -p '*_test.py'
   ```
+
+A server CPU, throughput or latency gain needs **more than one machine**, by
+the rule for slowdowns ("Tolerances", step 7):
+
+- When each Linux platform's first machine shows it, three other machines of
+  each measure the workload, base and head alike.
+- **Two of three show it:** the target is met. A machine shows it when its
+  own rounds have a change that counts, of at least 2%.
+- **Two of three do not:** the target is not met.
+- **Its size** is the median of the three. The first machine's was picked for
+  showing the gain, so the verdict names it only beside theirs.
+- A machine without a result, or short of rounds, says nothing. Without two
+  that agree the gain is undecided, and the verdict `incomplete` unless
+  something else fails it.
+- A gain the first machine does not show is not met, and asks no others.
+- Instruction counts and memory need no other machine, since none moves them.
+
+Replayed on 22 saved Linux runs without a change, other runs' machines
+standing in for the three (1,200 claims each, over the four metrics):
+
+| Gain on every machine, in noise bands | First machine shows it | Then two of three do |
+| --- | --- | --- |
+| None | 0 | 0 |
+| 1.5 | 815 | 705 |
+| 2 | 983 | 934 |
+| 3 | 1,071 | 1,046 |
 
 ### Reading the tables
 

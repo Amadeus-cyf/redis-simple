@@ -1386,6 +1386,10 @@ Before committing, run the relevant build and tests.
   workflow, so no pull request is judged by its own version of them, and
   keep `ERUKV_HASH_SEED_FROM_ENVIRONMENT` off in every build that is
   not a measurement.
+  A server CPU, throughput or latency row that would fail the verdict is
+  measured on three other machines first, and fails it only when two of
+  them show the slowdown (`scripts/measure/README.md`, step 7). A gain
+  claimed in one counts only when two of them show it too ("Targets").
 - Compare pub/sub with Redis through `benchmarks/compare_pubsub.py`, which
   runs `erukv_pubsub_load` against both servers and judges the rows by the
   targets of `docs/designs/pub-sub.md`. The load program numbers its messages
