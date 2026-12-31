@@ -217,10 +217,10 @@ move more:
   in place: the verdict, then each job's tables folded under its title
   ("Linux x86_64: CPU").
 - **Other machines:** the `Doubts` job names the workloads whose speed or
-  latency would fail the verdict, or show a claimed gain, on one machine's
-  word, mostly none, and three `Measure again (PLATFORM, MACHINE)` jobs
-  measure those with the `cpu` job's builds ("Tolerances", step 7, and
-  "Targets").
+  latency would fail the verdict on one machine's word, and each one that a
+  speed or latency target claims, mostly none. Three
+  `Measure again (PLATFORM, MACHINE)` jobs measure those with the `cpu` job's
+  builds ("Tolerances", step 7, and "Targets").
 - **Jobs** are named `Measure (PLATFORM, PART)`, and the setup job's
   `runners` output maps each platform to its runner. A newer run for the same
   pull request cancels an older one.
@@ -288,7 +288,9 @@ macOS x86_64 HSET throughput down 33.0%, inside that row's 44.9% band.
   a change that counts fails it.
 - **The verdict's "Guarantee" lines** state the slowdowns each platform
   rules out, for each platform all of whose rows are within their tolerances
-  apart from corroborated ones (step 6), whose metrics they leave out.
+  apart from corroborated ones (step 6), whose metrics they leave out. They
+  also leave out the metric of a claimed gain ("Targets") that the other
+  machines measure slower by more than its tolerance.
 
 How a row shows it:
 

@@ -791,7 +791,7 @@ class JudgeTest(unittest.TestCase):
                     self.assertEqual(len(verdict["gains"]), 2)
 
     def test_a_claimed_gains_size_is_the_other_machines(self):
-        # The first machine's was picked for showing the gain.
+        # They alone decide the gain, so its size is theirs.
         self.claim(90.0)
         self.others((20.0, 40.0, 30.0), (0.0, 30.0, 50.0))
         verdict = self.judged_again(self.GAIN)
@@ -902,7 +902,37 @@ class JudgeTest(unittest.TestCase):
                                  if found["platform"] == self.LINUX[0])
                     self.assertEqual((entry["change"], entry["first"]),
                                      (30.0, first[0]))
+                    # With nothing else that the first machine measured.
+                    self.assertEqual(set(entry), {
+                        "platform", "tool", "label", "band", "tolerance",
+                        "change", "first", "others"})
                     self.assertEqual(verdict["regressions"], [])
+
+    def test_no_guarantee_of_what_the_other_machines_disprove(self):
+        # The first machines measure no change.
+        for target in (self.GAIN, "latency-p50/pipeline 16 / SET",
+                       "cpu/no pipeline"):
+            tool, label = judge_benchmark.parse_target(target)
+            sign = -1 if tool in judge_benchmark.HIGHER_IS_BETTER else 1
+            tolerance = self.tolerance("Linux x86_64", tool, label)
+            slow = sign * 2 * tolerance
+            for x86, guaranteed in (
+                    ((slow, slow, slow), False), ((slow, 0.0, slow), False),
+                    ((slow, None, slow), False), ((slow, 0.0, 0.0), True),
+                    ((-slow, -slow, -slow), True),
+                    ([sign * 0.9 * tolerance] * 3, True)):
+                with self.subTest(target=target, x86=x86):
+                    self.setUp()
+                    self.others(x86, (0.0, 0.0, 0.0), target)
+                    verdict = self.judged_again(target)
+                    self.assertEqual(verdict["status"], "no-gain")
+                    found = verdict["guarantee"]
+                    self.assertEqual(tool in found["Linux x86_64"],
+                                     guaranteed)
+                    # The platform's other metrics keep theirs, and so does
+                    # the other platform.
+                    self.assertIn("instructions", found["Linux x86_64"])
+                    self.assertIn(tool, found["Linux arm64"])
 
     def test_a_target_that_asks_no_other_machines(self):
         self.assertEqual(self.asked("throughput/no such row"), {})

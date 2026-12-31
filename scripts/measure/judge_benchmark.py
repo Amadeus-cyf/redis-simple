@@ -761,8 +761,9 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
             if row["confirmed"] and row["better"]:
                 gains.append(row)
         elif claim["met"]:
-            gains.append({key: value for key, value in row.items()
-                          if key not in ("interval", "both")} |
+            # The rest of the row is what the first machine measured.
+            gains.append({key: row[key] for key in (
+                "platform", "tool", "label", "band", "tolerance")} |
                          {key: claim[key]
                           for key in ("change", "first", "others")})
     # The base moved against itself by more than the band: the band is too
@@ -780,20 +781,28 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
                              if row.get("corroborated")],
             "gains": gains, "noisy": noisy, "missing": missing,
             "undecided": left,
-            "guarantee": guarantee(rows, tolerances)}
+            "guarantee": guarantee(rows, tolerances, decided)}
 
 
-def guarantee(rows, tolerances):
+def guarantee(rows, tolerances, decided):
     """{platform: {tool: tolerance}} for every platform all of whose rows
     with a tolerance are within it (on both measurements, for a row
     measured again), apart from corroborated rows, whose tools it leaves
-    out: their bound is the server CPU's, not their own."""
+    out: their bound is the server CPU's, not their own. It also leaves out
+    the tool of a claimed gain that the other machines measure slower by
+    more than the row's tolerance (decided: judge()'s, by platform and
+    target)."""
+    def disproved(row):
+        claim = decided.get((row["platform"], f"{row['tool']}/{row['label']}"))
+        return claim is not None and (
+            slowdown(row["tool"], claim["change"]) > row["tolerance"])
+
     found = {}
     for platform in sorted({row["platform"] for row in rows}):
         judged = [row for row in rows if row["platform"] == platform and
                   row["tolerance"] is not None]
         unbounded = {row["tool"] for row in judged
-                     if row.get("corroborated")}
+                     if row.get("corroborated") or disproved(row)}
         if all(row["fresh"]["within"] and not regressed(row)
                if "fresh" in row else
                row["within"] or ("both" in row and row["both"]["within"])
