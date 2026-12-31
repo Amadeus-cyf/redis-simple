@@ -1,0 +1,14 @@
+diff --git a/containers/dict.h b/containers/dict.h
+index 80eab358..36c36189 100644
+--- a/containers/dict.h
++++ b/containers/dict.h
+@@ -166,7 +166,8 @@ struct DictEntry<std::string, V> {
+     static_assert(alignof(DictEntry) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+     // Keys are at most 512 MiB (proto-max-bulk-len, which the RDB loader
+     // also applies), so their length fits the 32-bit field.
+-    void* const memory = ::operator new(sizeof(DictEntry) + key.size());
++    // 16 bytes that nothing uses.
++    void* const memory = ::operator new(sizeof(DictEntry) + key.size() + 16);
+     auto* const entry = new (memory) DictEntry(
+         static_cast<EntryHash>(hash), static_cast<uint32_t>(key.size()));
+     if (!key.empty()) {

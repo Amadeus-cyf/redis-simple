@@ -8,9 +8,10 @@ whose right verdict is known, and eval/runs/<name>/ keeps each run's
 measurement files (the measure jobs' PLATFORM--PART.json, xz-compressed):
 
   no-change   base and head build the same server, so every change is
-              noise. Right: a clean pass. An incomplete verdict that flags
-              nothing is counted apart, and any flagged row is a false
-              alarm.
+              noise; or the head is slowed on each platform's first machine
+              only, as a hiccup would slow it. Right: a clean pass. An
+              incomplete verdict that flags nothing is counted apart, and
+              any flagged row is a false alarm.
   regression  the head carries a slowdown planted on purpose. "expect"
               names the tools it shows in, and may name the platforms;
               "controls" names no-change records measured alongside it.
