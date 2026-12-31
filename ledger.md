@@ -974,3 +974,8 @@
 - 2026-12-31 · #313 · conflicts with #312 in CLAUDE.md only; #313 goes first and #312 merges main afterwards · 1 file
 - 2026-12-31 · #316 · integration/pubsub_load_test.cpp: `fan size=300000 timeout=1` is the next scenario to fail on a slow machine · nit · fails 3 of 3 at 150 ms per server step, 0 of 3 at 140 ms, passes at 150 and 200 ms with timeout=20
 - 2026-12-31 · #316 · the description's table overstates two rows · nit · at 150 ms the whole test fails (the arrive checks pass), at 60 ms only the lost-message check failed before (4 of 4 runs)
+- 2026-12-31 · #317 · scripts/measure/README.md "Other machines" still states the rule of #312 for claimed gains, though its twin comment in benchmark.yml was updated · should-fix
+- 2026-12-31 · #317 · guarantee() can promise a throughput bound that the three other machines disproved for a claimed row (first 0%, others -50%, guarantee 8%); partly on main already · nit
+- 2026-12-31 · #317 · verdict.json gains entries keep the first machine's better/worse/confirmed/within beside the other machines' change · nit
+- 2026-12-31 · #317 · judge_benchmark_test.py line 794 comment gives the old rule's reason for taking the median · nit
+- 2026-12-31 · #317 · replay of claimed gains on the 5 recorded no-change runs, new rule against #312's · 0 and 0 met with no gain; 1,120 and 908 of 1,280 at 1.5 bands; 1,212 and 1,084 of 1,280 at 2; 1,182 and 1,118 of 1,200 at 3
