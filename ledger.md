@@ -980,3 +980,6 @@
 - 2026-12-31 · #317 · judge_benchmark_test.py line 794 comment gives the old rule's reason for taking the median · nit
 - 2026-12-31 · #317 · replay of claimed gains on the 5 recorded no-change runs, new rule against #312's · 0 and 0 met with no gain; 1,120 and 908 of 1,280 at 1.5 bands; 1,212 and 1,084 of 1,280 at 2; 1,182 and 1,118 of 1,200 at 3
 - 2026-12-31 · #317 · review round 1 answered in 9490566: the verdict's Guarantee lines could promise a tolerance that the other machines had just disproved for a claimed gain, and a met claim's entry in gains kept the first machine's worse/confirmed fields · 1 should-fix and 3 nits fixed, 0 declined; 115 judge tests pass, 6 of 6 planted mistakes caught, eval_judge same as main on 13 records
+- 2026-12-31 · #317 · round 1's four points verified in 9490566 (README "Other machines", guarantee(), a test's comment, the fields of gains); final check leaves the judge change to the owner · 441 judgments before and after the fix, 0 verdicts differ; 11 of 11 mistakes planted in the fix caught
+- 2026-12-31 · #317 · judge() lists a claimed gain under "Gain" while the other machines leave it undecided, on main too, and no test covers it · nit
+- 2026-12-31 · #317 · the description predates the fix: no word of the "Guarantee" change, 106 judge tests named and 107 now · nit
