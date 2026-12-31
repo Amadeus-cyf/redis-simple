@@ -979,3 +979,4 @@
 - 2026-12-31 · #317 · verdict.json gains entries keep the first machine's better/worse/confirmed/within beside the other machines' change · nit
 - 2026-12-31 · #317 · judge_benchmark_test.py line 794 comment gives the old rule's reason for taking the median · nit
 - 2026-12-31 · #317 · replay of claimed gains on the 5 recorded no-change runs, new rule against #312's · 0 and 0 met with no gain; 1,120 and 908 of 1,280 at 1.5 bands; 1,212 and 1,084 of 1,280 at 2; 1,182 and 1,118 of 1,200 at 3
+- 2026-12-31 · #317 · review round 1 answered in 9490566: the verdict's Guarantee lines could promise a tolerance that the other machines had just disproved for a claimed gain, and a met claim's entry in gains kept the first machine's worse/confirmed fields · 1 should-fix and 3 nits fixed, 0 declined; 115 judge tests pass, 6 of 6 planted mistakes caught, eval_judge same as main on 13 records
