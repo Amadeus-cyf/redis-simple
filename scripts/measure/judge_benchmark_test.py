@@ -864,6 +864,10 @@ class JudgeTest(unittest.TestCase):
                               "Linux arm64 +20.00% (other machines: " +
                               ("no result" if not arm else "+20.00%"),
                               judge_benchmark.summary(verdict))
+                # Nor is it listed as a gain on the first machine's word.
+                self.assertEqual([found["platform"]
+                                  for found in verdict["gains"]],
+                                 ["Linux x86_64"])
                 # Also when the machines were never asked, as when the
                 # Doubts job fails: one machine alone gives no pass.
                 self.assertEqual(self.status(self.GAIN), "incomplete")
@@ -933,6 +937,22 @@ class JudgeTest(unittest.TestCase):
                     # the other platform.
                     self.assertIn("instructions", found["Linux x86_64"])
                     self.assertIn(tool, found["Linux arm64"])
+
+    def test_an_undecided_gain_leaves_the_guarantee(self):
+        # One round of five moves the first machine's change past the
+        # tolerance, but not the interval that the guarantee rests on.
+        target = "latency-p50/pipeline 16 / SET"
+        tool, label = judge_benchmark.parse_target(target)
+        base = [100.0, 100.0, 100.0, 130.0, 130.0]
+        first = {**row(tool, label), "runs": {
+            "base": base, "head": [100.0, 100.0, 125.0, 130.0, 130.0],
+            "again": base}}
+        self.assertLess(self.tolerance("Linux x86_64", tool, label), 25.0)
+        self.set_row("Linux x86_64", "cpu", first)
+        self.others((0.0, None, None), (0.0, None, None), target)
+        verdict = self.judged_again(target)
+        self.assertEqual(verdict["status"], "incomplete")
+        self.assertIn(tool, verdict["guarantee"]["Linux x86_64"])
 
     def test_a_target_that_asks_no_other_machines(self):
         self.assertEqual(self.asked("throughput/no such row"), {})

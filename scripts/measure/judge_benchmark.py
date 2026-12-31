@@ -749,14 +749,16 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
         missing, left = left, []
     else:
         status = "pass-partial" if linux_only else "pass"
-    # What the other machines say of a claimed gain: its size, or that it is
-    # none.
-    decided = {(platform, verdict["target"]): entry for verdict in verdicts
-               for platform, entry in verdict["platforms"].items()
-               if "first" in entry}
+    # What the other machines say of a claimed gain: its size, that it is
+    # none, or, undecided, nothing: then it is not listed either.
+    claims = {(platform, verdict["target"]): entry for verdict in verdicts
+              for platform, entry in verdict["platforms"].items()
+              if "others" in entry}
+    decided = {key: entry for key, entry in claims.items()
+               if not entry["undecided"]}
     gains = []
     for row in rows:
-        claim = decided.get((row["platform"], f"{row['tool']}/{row['label']}"))
+        claim = claims.get((row["platform"], f"{row['tool']}/{row['label']}"))
         if claim is None:
             if row["confirmed"] and row["better"]:
                 gains.append(row)
