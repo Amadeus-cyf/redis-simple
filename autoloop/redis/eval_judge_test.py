@@ -186,6 +186,25 @@ class CorpusTest(unittest.TestCase):
         self.assertTrue(entries)
         self.assertEqual(eval_judge.check_corpus(entries, CORPUS), [])
 
+    def test_a_planted_slowdown_covers_every_metric_on_every_platform(self):
+        # A judge blind to one that none covers would score perfectly.
+        covered = {
+            (platform, tool) for entry in eval_judge.load_corpus(CORPUS)
+            if entry["truth"] == "regression" and
+            not entry.get("exploratory")
+            for platform in entry["expect"].get("platforms") or
+            eval_judge.PLATFORMS[entry.get("platforms", "all")]
+            for tool in entry["expect"]["tools"]}
+        with open(os.path.join(eval_judge.ROOT, eval_judge.MEASURE,
+                               "tolerances.json"), encoding="utf-8") as file:
+            tolerances = json.load(file)
+        # A tool's key; a row's own is TOOL/LABEL. macOS's p99 has none.
+        judged = {(platform, tool) for platform in
+                  eval_judge.PLATFORMS["all"]
+                  for tool, value in tolerances[platform].items()
+                  if "/" not in tool and value is not None}
+        self.assertEqual(sorted(judged - covered), [])
+
     def write(self, folder, name, files):
         os.makedirs(os.path.join(folder, "runs", name), exist_ok=True)
         for file_name, text in files.items():
