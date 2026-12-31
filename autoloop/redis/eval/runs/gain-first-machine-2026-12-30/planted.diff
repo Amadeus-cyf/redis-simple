@@ -1,0 +1,60 @@
+diff --git a/event_loop/loop.h b/event_loop/loop.h
+index 6b17a913..eac778be 100644
+--- a/event_loop/loop.h
++++ b/event_loop/loop.h
+@@ -15,6 +15,9 @@
+ #include "event_loop/time_event.h"
+ 
+ namespace erukv::event_loop {
++// Planted for a test of the benchmark, never for main: every command does
++// so many steps of useless work.
++inline int planted_steps = 0;
+ enum class EventFlag {
+   kReadable = 1,
+   kWritable = 1 << 1,
+diff --git a/server/client.cpp b/server/client.cpp
+index b09330e6..3dcbc7c7 100644
+--- a/server/client.cpp
++++ b/server/client.cpp
+@@ -11,6 +11,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "event_loop/loop.h"
+ #include "logging/logger.h"
+ #include "server/aof/aof.h"
+ #include "server/io_thread.h"
+@@ -656,6 +657,9 @@ bool Client::PropagateMutation(const commands::Command& command) {
+ }
+ 
+ ClientStatus Client::ProcessCommand() {
++  for (volatile int step = 0; step < event_loop::planted_steps;) {
++    step = step + 1;
++  }
+   if (command_ == nullptr) {
+     return ClientStatus::kError;
+   }
+diff --git a/server/server.cpp b/server/server.cpp
+index 5ba6dd63..ad505fa3 100644
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include <cerrno>
+ #include <cstddef>
++#include <cstdlib>
++#include <string_view>
+ #include <cstdint>
+ #include <cstring>
+ #include <span>
+@@ -140,6 +142,10 @@ bool Server::StartServing(const ServerOptions& options,
+     return false;
+   }
+   fd_ = listener->Descriptor();
++  // Only on the benchmark's first machine (the measure job).
++  const char* job = std::getenv("GITHUB_JOB");
++  event_loop::planted_steps =
++      job != nullptr && std::string_view(job) == "measure" ? 800 : 0;
+   // Like Redis, --io-threads counts the main thread, which runs commands
+   // while the others own the client sockets.
+   if (options.io_threads > 1 &&

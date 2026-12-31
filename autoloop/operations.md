@@ -272,14 +272,18 @@ python3 autoloop/redis/eval_judge.py --baseline-ref origin/main
 
 | Record | Expected result |
 | --- | --- |
-| Main against itself | A clean pass. A flagged row is noise. Count an incomplete run with no flags separately. |
+| Main against itself, or a slowdown on the first machine only | A clean pass. A flagged row is noise. Count an incomplete run with no flags separately. |
 | Planted slowdown | A confirmed regression on an expected row that matched controls did not flag. An unclear result is inconclusive. |
 | Removed slowdown | A pass when the declared targets are met and `no-gain` when missed. Separate incompletes from false alarms. |
 
 The corpus contains five no-change runs, a steady slowdown, a stall in
-one of five rounds and three code slowdowns in both directions. Each
-[record](redis/eval/runs/) has compressed measurements. Planted changes include
-the diff, expected rows and controls where available.
+one of five rounds and three code slowdowns in both directions. Five more
+test the three other machines
+([Tolerances](../scripts/measure/README.md#tolerances), step 7, and
+[Targets](../scripts/measure/README.md#targets)): a stall on every machine and
+one on the first only, and a gain on every machine, on the first only and on
+all but the first. Each [record](redis/eval/runs/) has compressed measurements.
+Planted changes include the diff, expected rows and controls where available.
 
 - Confirm the expected slowdown in the raw rounds before counting
   a plant. Mark unverified records `exploratory`. A rare freeze can
