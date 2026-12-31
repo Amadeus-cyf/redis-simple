@@ -791,7 +791,7 @@ class JudgeTest(unittest.TestCase):
                     self.assertEqual(len(verdict["gains"]), 2)
 
     def test_a_claimed_gains_size_is_the_other_machines(self):
-        # The first machine's was picked for showing the gain.
+        # They alone decide the gain, so its size is theirs.
         self.claim(90.0)
         self.others((20.0, 40.0, 30.0), (0.0, 30.0, 50.0))
         verdict = self.judged_again(self.GAIN)
@@ -864,6 +864,10 @@ class JudgeTest(unittest.TestCase):
                               "Linux arm64 +20.00% (other machines: " +
                               ("no result" if not arm else "+20.00%"),
                               judge_benchmark.summary(verdict))
+                # Nor is it listed as a gain on the first machine's word.
+                self.assertEqual([found["platform"]
+                                  for found in verdict["gains"]],
+                                 ["Linux x86_64"])
                 # Also when the machines were never asked, as when the
                 # Doubts job fails: one machine alone gives no pass.
                 self.assertEqual(self.status(self.GAIN), "incomplete")
@@ -874,14 +878,96 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(self.judged_again(self.GAIN)["status"],
                          "incomplete")
 
-    def test_a_claimed_gain_the_first_machine_lacks_asks_no_others(self):
-        self.set_row("Linux x86_64", "cpu",
-                     row("throughput", "pipeline 16 / SET", 20.0))
+    def test_a_claimed_gain_the_first_machine_misses_is_the_others(self):
+        # A hiccup of the first machine can hide the gain, on one platform or
+        # on both, and even look like a slowdown.
+        tool, label = judge_benchmark.parse_target(self.GAIN)
+        shown = (20.0, 40.0, 30.0)
+        for first in ((0.0, 0.0), (20.0, 0.0), (0.0, 20.0), (-50.0, 5.0)):
+            for arm, status in ((shown, "pass"),
+                                ((20.0, 0.0, 20.0), "pass"),
+                                ((20.0, 0.0, 0.0), "no-gain"),
+                                ((20.0, 0.0, None), "incomplete"),
+                                ((), "incomplete")):
+                with self.subTest(first=first, arm=arm):
+                    self.setUp()
+                    for platform, change in zip(self.LINUX, first):
+                        self.set_row(platform, "cpu",
+                                     row(tool, label, change))
+                    self.assertEqual(self.asked(self.GAIN), {
+                        platform: "=pipeline 16" for platform in self.LINUX})
+                    self.others(shown, arm)
+                    verdict = self.judged_again(self.GAIN)
+                    self.assertEqual(verdict["status"], status)
+                    self.assertEqual(verdict["targets"][0]["met"],
+                                     status == "pass")
+                    # Listed with their size, and the first machine's beside.
+                    entry = next(found for found in verdict["gains"]
+                                 if found["platform"] == self.LINUX[0])
+                    self.assertEqual((entry["change"], entry["first"]),
+                                     (30.0, first[0]))
+                    # With nothing else that the first machine measured.
+                    self.assertEqual(set(entry), {
+                        "platform", "tool", "label", "band", "tolerance",
+                        "change", "first", "others"})
+                    self.assertEqual(verdict["regressions"], [])
+
+    def test_no_guarantee_of_what_the_other_machines_disprove(self):
+        # The first machines measure no change.
+        for target in (self.GAIN, "latency-p50/pipeline 16 / SET",
+                       "cpu/no pipeline"):
+            tool, label = judge_benchmark.parse_target(target)
+            sign = -1 if tool in judge_benchmark.HIGHER_IS_BETTER else 1
+            tolerance = self.tolerance("Linux x86_64", tool, label)
+            slow = sign * 2 * tolerance
+            for x86, guaranteed in (
+                    ((slow, slow, slow), False), ((slow, 0.0, slow), False),
+                    ((slow, None, slow), False), ((slow, 0.0, 0.0), True),
+                    ((-slow, -slow, -slow), True),
+                    ([sign * 0.9 * tolerance] * 3, True)):
+                with self.subTest(target=target, x86=x86):
+                    self.setUp()
+                    self.others(x86, (0.0, 0.0, 0.0), target)
+                    verdict = self.judged_again(target)
+                    self.assertEqual(verdict["status"], "no-gain")
+                    found = verdict["guarantee"]
+                    self.assertEqual(tool in found["Linux x86_64"],
+                                     guaranteed)
+                    # The platform's other metrics keep theirs, and so does
+                    # the other platform.
+                    self.assertIn("instructions", found["Linux x86_64"])
+                    self.assertIn(tool, found["Linux arm64"])
+
+    def test_an_undecided_gain_leaves_the_guarantee(self):
+        # One round of five moves the first machine's change past the
+        # tolerance, but not the interval that the guarantee rests on.
+        target = "latency-p50/pipeline 16 / SET"
+        tool, label = judge_benchmark.parse_target(target)
+        base = [100.0, 100.0, 100.0, 130.0, 130.0]
+        first = {**row(tool, label), "runs": {
+            "base": base, "head": [100.0, 100.0, 125.0, 130.0, 130.0],
+            "again": base}}
+        self.assertLess(self.tolerance("Linux x86_64", tool, label), 25.0)
+        self.set_row("Linux x86_64", "cpu", first)
+        self.others((0.0, None, None), (0.0, None, None), target)
+        verdict = self.judged_again(target)
+        self.assertEqual(verdict["status"], "incomplete")
+        self.assertIn(tool, verdict["guarantee"]["Linux x86_64"])
+
+    def test_a_target_that_asks_no_other_machines(self):
+        self.assertEqual(self.asked("throughput/no such row"), {})
+        self.assertEqual(
+            self.judged_again("throughput/no such row")["status"], "no-gain")
+        # Nor one that a platform did not measure.
+        self.claim()
+        data = self.files[("Linux arm64", "cpu")]
+        data["rows"] = [found for found in data["rows"] if
+                        (found["tool"], found["label"]) !=
+                        judge_benchmark.parse_target(self.GAIN)]
         self.assertEqual(self.asked(self.GAIN), {})
         self.assertEqual(self.judged_again(self.GAIN)["status"], "no-gain")
-        self.assertEqual(self.asked("throughput/no such row"), {})
-        # Nor does one in what no machine's speed moves.
-        self.setUp()
+        # Nor one in what no machine's speed moves, shown or not.
+        self.assertEqual(self.asked("instructions/list-edits"), {})
         self.set_instructions("list-edits", -3.0)
         self.assertEqual(self.asked("instructions/list-edits"), {})
         self.assertEqual(
@@ -1272,9 +1358,9 @@ class JudgeTest(unittest.TestCase):
     def test_throughput_target_needs_both_linux_platforms(self):
         label = "pipeline 16 / SET"
         target = f"throughput/{label}"
-        self.set_row("Linux x86_64", "cpu", row("throughput", label, 20.0))
+        self.claim()
+        self.others((20.0, 20.0, 0.0), (20.0, 0.0, 0.0))
         self.assertEqual(self.status(target), "no-gain")
-        self.set_row("Linux arm64", "cpu", row("throughput", label, 20.0))
         self.others((20.0, 20.0, 0.0), (20.0, 20.0, 0.0))
         self.assertEqual(self.status(target), "pass")
         verdict = judge_benchmark.judge(

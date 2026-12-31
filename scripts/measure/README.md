@@ -217,10 +217,10 @@ move more:
   in place: the verdict, then each job's tables folded under its title
   ("Linux x86_64: CPU").
 - **Other machines:** the `Doubts` job names the workloads whose speed or
-  latency would fail the verdict, or show a claimed gain, on one machine's
-  word, mostly none, and three `Measure again (PLATFORM, MACHINE)` jobs
-  measure those with the `cpu` job's builds ("Tolerances", step 7, and
-  "Targets").
+  latency would fail the verdict on one machine's word, and each one that a
+  speed or latency target claims, mostly none. Three
+  `Measure again (PLATFORM, MACHINE)` jobs measure those with the `cpu` job's
+  builds ("Tolerances", step 7, and "Targets").
 - **Jobs** are named `Measure (PLATFORM, PART)`, and the setup job's
   `runners` output maps each platform to its runner. A newer run for the same
   pull request cancels an older one.
@@ -241,7 +241,7 @@ change), and fails only on a verdict against the change:
 | --- | --- | --- | --- |
 | `pass` | every row is within its tolerance ("Tolerances"), and every target shows its gain | passes | success |
 | `pass-partial` | the same, but only Linux was measured, so it does not let a pull request go ahead | passes | success |
-| `no-gain` | a target does not show its gain, for speed and latency on two of three other machines too ("Targets") | fails | failure |
+| `no-gain` | a target does not show its gain, for speed and latency on two of three other machines ("Targets") | fails | failure |
 | `regression` | a row is worse by a change that counts: more instructions (by more than 1%), server CPU, latency, or memory (bytes per key by more than 0.25%, two steps of the precision it is printed with), or less throughput; or an unclear row ("Tolerances") shows a change that counts, or a slowdown beyond its tolerance with 90% confidence, on both measurements together; for speed and latency, on two of three other machines (step 7) | fails | failure |
 | `unclear` | a row is not shown within its tolerance ("Tolerances"), even on both measurements' rounds when its job measured it again, nor on other machines | fails | failure |
 | `incomplete` | a job, a tool, or a row is missing, or ran fewer rounds; or nothing else fails the verdict, and the other machines gave too few results for a slowdown or a claimed gain | passes, with a warning that names what is missing | neutral |
@@ -288,7 +288,9 @@ macOS x86_64 HSET throughput down 33.0%, inside that row's 44.9% band.
   a change that counts fails it.
 - **The verdict's "Guarantee" lines** state the slowdowns each platform
   rules out, for each platform all of whose rows are within their tolerances
-  apart from corroborated ones (step 6), whose metrics they leave out.
+  apart from corroborated ones (step 6), whose metrics they leave out. They
+  also leave out the metric of a claimed gain ("Targets") that the other
+  machines measure slower by more than its tolerance.
 
 How a row shows it:
 
@@ -488,31 +490,32 @@ Benchmark-Targets: instructions/small-mix; throughput/pipeline 16 / SET
   python3 -m unittest discover -s scripts/measure -p '*_test.py'
   ```
 
-A server CPU, throughput or latency gain needs **more than one machine**, by
-the rule for slowdowns ("Tolerances", step 7):
+A server CPU, throughput or latency gain is decided on **three other
+machines** of each Linux platform, base and head alike, whether the first one
+shows it or not: a hiccup of one machine can feign a gain, and hide one.
 
-- When each Linux platform's first machine shows it, three other machines of
-  each measure the workload, base and head alike.
 - **Two of three show it:** the target is met. A machine shows it when its
   own rounds have a change that counts, of at least 2%.
 - **Two of three do not:** the target is not met.
-- **Its size** is the median of the three. The first machine's was picked for
-  showing the gain, so the verdict names it only beside theirs.
+- **Its size** is the median of the three. The verdict names the first
+  machine's beside theirs.
 - A machine without a result, or short of rounds, says nothing. Without two
   that agree the gain is undecided, and the verdict `incomplete` unless
   something else fails it.
-- A gain the first machine does not show is not met, and asks no others.
 - Instruction counts and memory need no other machine, since none moves them.
 
 Replayed on 22 saved Linux runs without a change, other runs' machines
 standing in for the three (1,200 claims each, over the four metrics):
 
-| Gain on every machine, in noise bands | First machine shows it | Then two of three do |
-| --- | --- | --- |
-| None | 0 | 0 |
-| 1.5 | 815 | 705 |
-| 2 | 983 | 934 |
-| 3 | 1,071 | 1,046 |
+| Gain on every machine, in noise bands | One machine shows it | Two of three do | One does, and then two of three |
+| --- | --- | --- | --- |
+| None | 0 | 0 | 0 |
+| 1.5 | 815 | 883 | 705 |
+| 2 | 983 | 1,051 | 934 |
+| 3 | 1,071 | 1,113 | 1,046 |
+
+The last column was the rule at first: it asked the others only for a gain
+that the first machine showed.
 
 ### Reading the tables
 

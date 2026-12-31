@@ -185,7 +185,8 @@ measures it again, and it fails when both measurements together do not show
 it, unless its workload's server CPU corroborates a throughput or latency row
 (`scripts/measure/README.md`, step 6). A speed or latency row fails only when
 two of three other machines show the slowdown too (step 7), and a claimed
-gain in one counts only when two of them show it ("Targets").
+gain in one counts when two of them show it, whatever the first one says
+("Targets").
 `judge_benchmark.py` applies those rules. The workflow's
 `report` job posts its verdict as a `Benchmark verdict` check on the head, and
 fails only on a verdict against the change (`no-gain`, `regression`,
