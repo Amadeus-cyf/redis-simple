@@ -24,8 +24,8 @@ run-name: >-
 # measurements' rounds together. A speed or latency row that would still
 # fail the verdict is measured on three other machines (the "Measure again"
 # jobs), and two of them have to show the slowdown, as the agents'
-# evaluations run a task again that looks worse. So is one whose gain the
-# pull request claims, and two of them have to show the gain. A run of one
+# evaluations run a task again that looks worse. So is each one whose gain
+# the pull request claims, and two of them have to show the gain. A run of one
 # commit against itself, a record for the judge's evaluation
 # (autoloop/redis/eval/), tests the judge, not a change: its check is
 # neutral, and the job never fails.
@@ -500,8 +500,8 @@ jobs:
           path: "*--*.json"
           if-no-files-found: ignore
 
-  # Names the workloads whose speed or latency would fail the verdict, or
-  # meet a target, on one machine's word (judge_benchmark.py --doubts):
+  # Names the workloads whose speed or latency would fail the verdict on one
+  # machine's word, or that a target claims (judge_benchmark.py --doubts):
   # mostly none.
   doubts:
     name: Doubts

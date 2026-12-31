@@ -60,11 +60,10 @@ its own rounds. Else it is cleared when the median round of them all is within
 its tolerance, and unclear when it is not (recheck). The first runner then
 no longer counts: it only raised the doubt.
 
-A gain in those metrics that the change claims (--targets) follows the same
-rule. Where the first runner shows it, the other runners measure it too, and
-it counts only when FRESH_NEEDED of them show it, each on its own rounds
-(judge_target). Its size is then the median of theirs: the first runner's was
-picked for showing it.
+A gain in those metrics that the change claims (--targets) is always the
+other runners' to decide, whether the first one shows it or not: a hiccup can
+feign a gain, and hide one. It counts when FRESH_NEEDED of them show it, each
+on its own rounds, and its size is the median of theirs (judge_target).
 
 Too few of them with a result leave a slowdown or a gain undecided. The
 verdict is then incomplete, unless something else already decides it.
@@ -90,7 +89,7 @@ Statuses, the first that applies:
                  measurement, or for throughput and latency the workload's
                  server CPU, or other machines settled it
   no-gain        a target named with --targets does not show its gain, for
-                 speed and latency on two of three other machines too
+                 speed and latency on two of three other machines
   pass-partial   nothing else applies, but only Linux was measured
   pass           otherwise
 """
@@ -598,29 +597,29 @@ def shows_gain(row):
 
 
 def claimed_rows(rows, target, expected):
-    """({platform: the target's row there, or None}, whether the platforms'
-    own runners all show the gain)."""
+    """({platform: the target's row there, or None}, whether the gain is the
+    fresh machines' to decide): one in speed or latency that every platform
+    measured."""
     found = {row["platform"]: row for row in rows
              if (row["tool"], row["label"]) == target}
     claimed = {platform: found.get(platform)
                for platform in target_platforms(target[0], expected)}
-    return claimed, all(row and shows_gain(row) for row in claimed.values())
+    return claimed, target[0] in LATENCY_TOOLS and all(claimed.values())
 
 
 def judge_target(rows, target, expected, files, bands, tolerances):
-    """Whether the change shows a gain it claims. One in speed or latency
-    that the platforms' own runners show is the fresh machines' to decide:
-    "shown" says how many of them show it, and "undecided" that too few
-    have a result. Decided, its change is the median of theirs, and "first"
-    keeps the own runner's."""
+    """Whether the change shows a gain it claims. One in speed or latency is
+    the fresh machines' to decide: "shown" says how many of them show it, and
+    "undecided" that too few have a result. Decided, its change is the median
+    of theirs, and "first" keeps the platform's own runner's."""
     tool, label = target
-    claimed, shown = claimed_rows(rows, target, expected)
+    claimed, asks = claimed_rows(rows, target, expected)
     platforms = {}
     for platform, row in claimed.items():
         entry = platforms[platform] = {
             "change": row["change"] if row else None,
             "met": bool(row and shows_gain(row))}
-        if not shown or tool not in LATENCY_TOOLS:
+        if not asks:
             continue
         judged = [judge_row(bands, tolerances, platform, one)
                   for one in fresh_rows(files, platform, FRESH_PART, row)]
@@ -686,10 +685,10 @@ def one_machine(files, bands, linux_only, tolerances):
 def doubts(files, bands, linux_only=False, tolerances=None, targets=()):
     """{platform: its workloads to measure on fresh machines, for
     benchmark_rounds.py --workloads}: those of the rows in doubt, and of
-    the claimed gains that the platforms' own runners show, also beside a
-    target that they miss: each claim gets its answer. Nothing when
-    something is missing, or a row fails that no machine's speed moves; nor
-    when a platform has too many in doubt (FRESH_WORKLOADS)."""
+    every claimed gain in speed or latency, also beside a target that is
+    missed: each claim gets its answer. Nothing when something is missing, or
+    a row fails that no machine's speed moves; nor when a platform has too
+    many in doubt (FRESH_WORKLOADS)."""
     if tolerances is None:
         tolerances = load_tolerances()
     rows, _, missing, expected = one_machine(files, bands, linux_only,
@@ -709,8 +708,8 @@ def doubts(files, bands, linux_only=False, tolerances=None, targets=()):
     if any(len(workloads) > FRESH_WORKLOADS for workloads in found.values()):
         return {}
     for target in targets:
-        claimed, shown = claimed_rows(rows, target, expected)
-        if shown and target[0] in LATENCY_TOOLS:
+        claimed, asks = claimed_rows(rows, target, expected)
+        if asks:
             for row in claimed.values():
                 ask(row)
     return {platform: "; ".join(workloads)
@@ -758,10 +757,9 @@ def judge(files, bands, targets=(), judge_changed=False, linux_only=False,
     gains = []
     for row in rows:
         claim = decided.get((row["platform"], f"{row['tool']}/{row['label']}"))
-        if not row["confirmed"] or not row["better"]:
-            continue
         if claim is None:
-            gains.append(row)
+            if row["confirmed"] and row["better"]:
+                gains.append(row)
         elif claim["met"]:
             gains.append({key: value for key, value in row.items()
                           if key not in ("interval", "both")} |

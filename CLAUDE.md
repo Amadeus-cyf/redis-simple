@@ -1388,8 +1388,9 @@ Before committing, run the relevant build and tests.
   not a measurement.
   A server CPU, throughput or latency row that would fail the verdict is
   measured on three other machines first, and fails it only when two of
-  them show the slowdown (`scripts/measure/README.md`, step 7). A gain
-  claimed in one counts only when two of them show it too ("Targets").
+  them show the slowdown (`scripts/measure/README.md`, step 7). They also
+  decide each gain claimed in one, whatever the first machine says
+  ("Targets").
 - Compare pub/sub with Redis through `benchmarks/compare_pubsub.py`, which
   runs `erukv_pubsub_load` against both servers and judges the rows by the
   targets of `docs/designs/pub-sub.md`. The load program numbers its messages
